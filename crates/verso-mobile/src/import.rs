@@ -171,7 +171,12 @@ fn unparsed(format: BookFormat, error: anyhow::Error) -> Unread {
 /// written under its name, so it isn't changed, only checked.
 pub(crate) fn linked_name(name: &str, size: Option<u64>, text: &TextFiles) -> Result<(), ImportError> {
     intake::check_book_name(name).map_err(map_intake)?;
-    let format = BookFormat::from_path(Path::new(name)).ok_or(ImportError::UnsupportedFormat)?;
+    // Linked folders can't group or play audio yet, so their audio files are no
+    // books: one per song would be hashed whole, with nothing to open it. An
+    // `UnsupportedFormat` is what the app skips without a word.
+    let format = BookFormat::from_path(Path::new(name))
+        .filter(|&format| format != BookFormat::Audio)
+        .ok_or(ImportError::UnsupportedFormat)?;
     if let Some(size) = size {
         check_size(format, name, size)?;
     }

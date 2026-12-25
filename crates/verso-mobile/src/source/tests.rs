@@ -238,6 +238,26 @@ fn same_name_and_content_stay_distinct_while_moves_keep_both_ids_and_replacement
 }
 
 #[test]
+fn a_linked_folders_audio_files_are_skipped_like_any_other_non_book() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let provider = Arc::new(Provider::default());
+    let library = app.library().unwrap();
+    app.set_book_source(Some(provider.clone())).unwrap();
+
+    let documents = vec![doc("song", "song.mp3"), doc("talk", "talk.M4B")];
+    let request = library.reconcile_links(vec![listing("root", documents)], false).unwrap();
+    let events = wait_event(
+        &library,
+        |event| matches!(event, LibraryEvent::Linked { request_id, .. } if *request_id == request),
+    );
+    let Some(LibraryEvent::Linked { books, failures, unread, .. }) = events.into_iter().last() else { panic!() };
+    assert_eq!((books.len(), unread, provider.opens.load(Ordering::SeqCst)), (0, 0, 0));
+    // The error the app's scan leaves out of its skipped list.
+    assert_eq!(failures.len(), 2);
+    assert!(failures.iter().all(|f| f.error == ImportError::UnsupportedFormat), "{failures:?}");
+}
+
+#[test]
 fn an_incoming_document_resolves_to_its_linked_book_by_identity_not_name() {
     let (_dir, app) = test_app(TestWaker::new());
     let provider = Arc::new(Provider::default());
