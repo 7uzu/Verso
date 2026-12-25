@@ -62,24 +62,31 @@ internal suspend fun animateTabJump(onProgress: (Float) -> Unit) {
 
 /** Minimal layer surface used by [LibraryTabSlide], backed by [GraphicsLayer] in production. */
 internal interface TabSlideLayer {
-    val size: IntSize
+    val hasContent: Boolean
     var compositingStrategy: CompositingStrategy
+    fun invalidateContent()
     fun record(scope: ContentDrawScope)
     fun draw(scope: DrawScope)
 }
 
 private class GraphicsTabSlideLayer(private val layer: GraphicsLayer) : TabSlideLayer {
-    override val size: IntSize get() = layer.size
+    private var stale = false
+    override val hasContent: Boolean get() = !stale && layer.size != IntSize.Zero
     override var compositingStrategy: CompositingStrategy
         get() = layer.compositingStrategy
         set(value) {
             layer.compositingStrategy = value
         }
 
+    override fun invalidateContent() {
+        stale = true
+    }
+
     override fun record(scope: ContentDrawScope) {
         with(scope) {
             layer.record { scope.drawContent() }
         }
+        stale = false
     }
 
     override fun draw(scope: DrawScope) {
@@ -111,11 +118,12 @@ class LibraryTabSlide internal constructor(first: TabSlideLayer, second: TabSlid
      */
     fun start(forward: Boolean) {
         leaving?.let(::finish)
-        if (active.size == IntSize.Zero) return
+        if (!active.hasContent) return
         traced("verso.tab.picture") {
             val captured = active
             active = spare
             spare = captured
+            active.invalidateContent()
             captured.compositingStrategy = CompositingStrategy.Offscreen
             leaving = Leaving(captured, forward)
         }
@@ -150,13 +158,7 @@ class LibraryTabSlide internal constructor(first: TabSlideLayer, second: TabSlid
         }
     }
 
-    /**
-     * Draws the slide over the pager, and keeps the current page recorded in
-     * the active layer behind a [graphicsLayer] boundary so per-frame progress
-     * updates replay the cached inner node without re-recording the incoming
-     * page.
-     */
-    fun modifier(): Modifier = Modifier
+    private val slideModifier: Modifier = Modifier
         .drawWithContent {
             val current = leaving
             if (current == null) {
@@ -176,6 +178,14 @@ class LibraryTabSlide internal constructor(first: TabSlideLayer, second: TabSlid
             target.record(this)
             target.draw(this)
         }
+
+    /**
+     * Draws the slide over the pager, and keeps the current page recorded in
+     * the active layer behind a [graphicsLayer] boundary so per-frame progress
+     * updates replay the cached inner node without re-recording the incoming
+     * page.
+     */
+    fun modifier(): Modifier = slideModifier
 }
 
 @Composable

@@ -124,9 +124,23 @@ class LibraryMotionTest {
         assertEquals(LibrarySurface.SearchResults, librarySurface(found.copy(query = "e")))
     }
 
-    private class FakeTabSlideLayer(override var size: IntSize = IntSize.Zero) : TabSlideLayer {
+    private class FakeTabSlideLayer(var size: IntSize = IntSize.Zero) : TabSlideLayer {
+        private var stale = false
+        override val hasContent: Boolean get() = !stale && size != IntSize.Zero
         override var compositingStrategy: CompositingStrategy = CompositingStrategy.Auto
-        override fun record(scope: ContentDrawScope) = Unit
+        override fun invalidateContent() {
+            stale = true
+        }
+
+        fun markDrawn(size: IntSize = IntSize(400, 800)) {
+            this.size = size
+            stale = false
+        }
+
+        override fun record(scope: ContentDrawScope) {
+            stale = false
+        }
+
         override fun draw(scope: DrawScope) = Unit
     }
 
@@ -169,7 +183,7 @@ class LibraryMotionTest {
         assertEquals(CompositingStrategy.Auto, second.compositingStrategy)
 
         // Second layer is now active; once drawn, a new jump puts it into leaving and cancellation resets it.
-        second.size = IntSize(400, 800)
+        second.markDrawn()
         slide.start(forward = false)
         assertTrue(slide.running)
         assertEquals(CompositingStrategy.Offscreen, second.compositingStrategy)
@@ -202,7 +216,7 @@ class LibraryMotionTest {
         val firstRun = launch(clock) { slide.runCurrent() }
         frame(0)
         // Frame 1 drew the incoming page into the second layer.
-        second.size = IntSize(400, 800)
+        second.markDrawn()
         frame(20)
         assertTrue(slide.running)
         assertEquals(CompositingStrategy.Offscreen, first.compositingStrategy)
@@ -220,14 +234,17 @@ class LibraryMotionTest {
         assertEquals(CompositingStrategy.Offscreen, second.compositingStrategy)
 
         val secondRun = launch(clock) { slide.runCurrent() }
+        // Frame 1 of the second slide records into the first layer.
+        first.markDrawn()
         for (step in 2L..15L) frame(step * 20)
         assertTrue(secondRun.isCompleted)
         assertFalse(slide.running)
         assertEquals(CompositingStrategy.Auto, first.compositingStrategy)
         assertEquals(CompositingStrategy.Auto, second.compositingStrategy)
 
-        // Same-frame double jump before the spare layer has been drawn resets leaving and stays idle.
-        second.size = IntSize.Zero
+        // Same-frame double jump after both layers have non-zero size: the spare layer was not
+        // re-recorded yet, so the second start resets leaving and stays idle instead of sliding
+        // stale content from an earlier jump.
         slide.start(forward = true)
         assertTrue(slide.running)
         assertEquals(CompositingStrategy.Offscreen, first.compositingStrategy)
@@ -236,5 +253,11 @@ class LibraryMotionTest {
         assertFalse(slide.running)
         assertEquals(CompositingStrategy.Auto, first.compositingStrategy)
         assertEquals(CompositingStrategy.Auto, second.compositingStrategy)
+
+        // Once the next draw records into the active layer, a later jump slides normally again.
+        second.markDrawn()
+        slide.start(forward = true)
+        assertTrue(slide.running)
+        assertEquals(CompositingStrategy.Offscreen, second.compositingStrategy)
     }
 }

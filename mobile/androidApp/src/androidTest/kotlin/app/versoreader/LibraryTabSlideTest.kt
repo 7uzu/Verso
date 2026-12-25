@@ -67,6 +67,7 @@ class LibraryTabSlideTest {
             val slide = checkNotNull(slideRef)
 
             // Start a distant slide synchronously and change the page color as the pager jump does.
+            val drawsBeforeSlide = contentDraws.get()
             instrumentation.runOnMainSync {
                 slide.start(forward = true)
                 pageColor = Color.Blue
@@ -77,6 +78,7 @@ class LibraryTabSlideTest {
             awaitFrame()
             awaitFrame()
             val drawsAfterFirstSlideFrame = contentDraws.get()
+            assertTrue("Frame 1 recorded the incoming page", drawsAfterFirstSlideFrame > drawsBeforeSlide)
             assertTrue("still sliding after Frame 1", slide.running)
 
             // Wait for the slide to finish; outer progress frames must not re-record active.
@@ -96,6 +98,7 @@ class LibraryTabSlideTest {
             awaitFrame()
             assertTrue("second slide running before interrupt", slide.running)
 
+            val drawsBeforeInterrupt = contentDraws.get()
             instrumentation.runOnMainSync {
                 slide.start(forward = false)
                 pageColor = Color.Yellow
@@ -104,6 +107,7 @@ class LibraryTabSlideTest {
             awaitFrame()
             awaitFrame()
             val drawsAfterInterruptFrame = contentDraws.get()
+            assertTrue("interrupt frame recorded the new incoming page", drawsAfterInterruptFrame > drawsBeforeInterrupt)
 
             await("interrupted slide completes") { !slide.running }
             assertEquals(
