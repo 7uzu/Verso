@@ -61,10 +61,13 @@ internal val CoverShape = RoundedCornerShape(8.dp)
 internal val LocalCoverTextMeasurer = staticCompositionLocalOf<TextMeasurer?> { null }
 
 /** A cover identified by its core cover key and size. */
-private data class CoverKey(val key: String, val small: Boolean)
+internal data class CoverKey(val key: String, val small: Boolean)
+
+/** Shared Coil memory-cache key for a cover at the given size variant. */
+internal fun coverCacheKey(key: String, small: Boolean): String = "verso-cover:$small:$key"
 
 private class CoverKeyer : Keyer<CoverKey> {
-    override fun key(data: CoverKey, options: Options): String = "verso-cover:${data.small}:${data.key}"
+    override fun key(data: CoverKey, options: Options): String = coverCacheKey(data.key, data.small)
 }
 
 private class CoverFetcherFactory(private val loader: CoverLoader) : Fetcher.Factory<CoverKey> {
@@ -110,7 +113,7 @@ fun versoImageLoader(context: PlatformContext, loader: CoverLoader): ImageLoader
 internal const val COVER_MEMORY_FRACTION = 0.10
 
 /** Duration for a cold cover fading in over its placeholder. */
-private const val COVER_FADE_MS = 150
+internal const val COVER_FADE_MS = 150
 
 /** The letter drawn when a book has no cover art or its cover can't be read. */
 internal fun coverPlaceholderInitial(title: String): String = title.trim().take(1).uppercase().ifEmpty { "?" }
@@ -171,6 +174,7 @@ private fun CoverArtwork(
     val request = remember(context, coverKey, small, fadeMs) {
         ImageRequest.Builder(context)
             .data(CoverKey(coverKey, small))
+            .memoryCacheKey(coverCacheKey(coverKey, small))
             .size(SizeResolver.ORIGINAL)
             // Coil doesn't fade covers from its memory cache.
             .crossfade(fadeMs)
