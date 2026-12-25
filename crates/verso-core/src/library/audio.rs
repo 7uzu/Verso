@@ -2,8 +2,9 @@
 //! wears its extension, and reading one's tags, cover, duration and chapters.
 //!
 //! Files are untrusted. Every length, count and offset read from one is checked
-//! before it is allocated or sought, the MP4 atom, ID3 frame and Ogg page walks
-//! are bounded in depth and count, and lofty reads under a byte budget.
+//! before it is allocated or sought, the MP4 atom, ID3 frame, FLAC block, Vorbis
+//! comment and Ogg page walks are bounded in depth and count, and lofty, which
+//! only gives durations, reads under a byte budget.
 //!
 //! Only the narrator and duration join [`Metadata`], which the library index
 //! and Home hold in memory. Chapters (up to [`MAX_CHAPTERS`] per file) are
@@ -16,6 +17,7 @@ mod id3;
 mod mp4;
 mod tags;
 mod text;
+mod vorbis;
 
 pub use check::{check, magic};
 pub use folder::read_folder;
@@ -189,7 +191,7 @@ fn parse<R: Read + Seek>(reader: R, mut out: Parsed) -> Result<Parsed> {
     let head = &mut head[..len.min(8) as usize];
     read_at(&mut reader, 0, head)?;
     if head.get(4..8) == Some(b"ftyp") {
-        tags::read(&mut reader, 0, tags::Container::Mp4, &mut out)?;
+        tags::read(&mut reader, 0, len, tags::Container::Mp4, &mut out)?;
         if out.wants_chapters {
             match mp4::chapters(&mut reader, len) {
                 Ok(chapters) => out.info.chapters = chapters,
@@ -199,7 +201,7 @@ fn parse<R: Read + Seek>(reader: R, mut out: Parsed) -> Result<Parsed> {
         }
     } else if head.starts_with(b"OggS") {
         let codec = check::codec(&mut reader)?;
-        tags::read(&mut reader, 0, tags::Container::Ogg(codec), &mut out)?;
+        tags::read(&mut reader, 0, len, tags::Container::Ogg(codec), &mut out)?;
     } else {
         let mut at = 0;
         for _ in 0..MAX_ID3_TAGS {
@@ -213,7 +215,7 @@ fn parse<R: Read + Seek>(reader: R, mut out: Parsed) -> Result<Parsed> {
         let container = if &marker == b"fLaC" { tags::Container::Flac } else { tags::Container::Mpeg };
         // lofty starts past the ID3 tags, so it never parses one.
         if &marker[..3] != b"ID3" {
-            tags::read(&mut reader, at, container, &mut out)?;
+            tags::read(&mut reader, at, len, container, &mut out)?;
         }
         id3::read_v1(&mut reader, len, &mut out)?;
     }

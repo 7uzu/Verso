@@ -1,4 +1,10 @@
-//! What lofty reads: MP4 and Vorbis comment tags, and every format's duration.
+//! The tags and cover of MP4, Ogg and FLAC files, and every format's
+//! duration.
+//!
+//! lofty reads durations alone. Its tag readers build every item before any
+//! can be counted, so a 32 MiB file of tiny comments or `ilst` atoms took
+//! 400 MB; `vorbis` and `mp4` read the tags instead and keep only what is
+//! wanted.
 //!
 //! lofty's own limits don't bound a hostile file: its allocation limit is per
 //! buffer and several readers grow theirs past it (Ogg packets over many
@@ -13,22 +19,115 @@ use anyhow::Result;
 use lofty::config::{GlobalOptions, ParseOptions, apply_global_options};
 use lofty::file::AudioFile;
 use lofty::flac::FlacFile;
-use lofty::mp4::{AtomData, AtomIdent, Ilst, Mp4File};
+use lofty::mp4::Mp4File;
 use lofty::mpeg::MpegFile;
-use lofty::ogg::tag::VorbisComments;
-use lofty::ogg::{OggPictureStorage, OpusFile, SpeexFile, VorbisFile};
-use lofty::picture::{Picture, PictureType};
-use lofty::tag::Accessor;
+use lofty::ogg::{OpusFile, SpeexFile, VorbisFile};
 
 use super::check::Codec;
 use super::text::clean;
-use super::{IMAGE_LIMIT, Parsed, number};
+use super::{IMAGE_LIMIT, MAX_AUTHORS, Parsed, folder, mp4, number, vorbis};
 
 /// The most bytes lofty may read from one file: room for a 12 MiB cover in
 /// base64 and the sample tables of a long book.
 pub(super) const READ_BUDGET: u64 = 32 * 1024 * 1024;
 /// lofty's largest single buffer: the cover in base64, with its field name.
 const ALLOCATION_LIMIT: usize = 20 * 1024 * 1024;
+
+/// The fields wanted of a tag, under their Vorbis comment names; `NRT` is
+/// MP4's narrator atom.
+const KEYS: [&str; 14] = [
+    "TITLE",
+    "ALBUM",
+    "ARTIST",
+    "ALBUMARTIST",
+    "NRT",
+    "NARRATOR",
+    "COMPOSER",
+    "LANGUAGE",
+    "SERIES",
+    "MVNM",
+    "SERIES-PART",
+    "MVIN",
+    "TRACKNUMBER",
+    "DISCNUMBER",
+];
+
+/// The first value of each wanted field, and every artist.
+#[derive(Default)]
+pub(super) struct Fields {
+    first: [String; KEYS.len()],
+    artists: Vec<String>,
+}
+
+impl Fields {
+    fn index(key: &[u8]) -> Option<usize> {
+        KEYS.iter().position(|k| key.eq_ignore_ascii_case(k.as_bytes()))
+    }
+
+    pub(super) fn wants(key: &[u8]) -> bool {
+        Self::index(key).is_some()
+    }
+
+    pub(super) fn add(&mut self, key: &[u8], value: &str) {
+        let Some(at) = Self::index(key) else { return };
+        let value = clean(value);
+        if value.is_empty() {
+            return;
+        }
+        if KEYS[at] == "ARTIST" && self.artists.len() < MAX_AUTHORS {
+            self.artists.push(value.clone());
+        }
+        if self.first[at].is_empty() {
+            self.first[at] = value;
+        }
+    }
+
+    /// The first of `keys` with a value.
+    fn first(&self, keys: &[&str]) -> Option<&str> {
+        let mut values = keys.iter().filter_map(|key| Self::index(key.as_bytes())).map(|at| self.first[at].as_str());
+        values.find(|value| !value.is_empty())
+    }
+
+    /// Fills what `out` still lacks.
+    fn apply(mut self, out: &mut Parsed) {
+        let artists = std::mem::take(&mut self.artists);
+        let info = &mut out.info;
+        for (field, keys) in [
+            (&mut info.title, &["TITLE"][..]),
+            (&mut info.album, &["ALBUM"]),
+            (&mut info.narrator, &["NRT", "NARRATOR", "COMPOSER"]),
+            (&mut info.language, &["LANGUAGE"]),
+            (&mut info.series, &["SERIES", "MVNM"]),
+            (&mut info.series_index, &["SERIES-PART", "MVIN"]),
+        ] {
+            if field.is_empty()
+                && let Some(value) = self.first(keys)
+            {
+                value.clone_into(field);
+            }
+        }
+        if info.authors.is_empty() {
+            info.authors = artists;
+        }
+        if info.authors.is_empty() {
+            info.authors.extend(self.first(&["ALBUMARTIST"]).map(str::to_owned));
+        }
+        info.number = info.number.or_else(|| self.first(&["TRACKNUMBER"]).and_then(number));
+        info.disc = info.disc.or_else(|| self.first(&["DISCNUMBER"]).and_then(number));
+    }
+}
+
+/// Takes an embedded picture: the front cover, else the first.
+pub(super) fn picture(out: &mut Parsed, data: Vec<u8>, front: bool) {
+    if data.is_empty() || data.len() as u64 > IMAGE_LIMIT {
+        return;
+    }
+    out.info.has_cover = true;
+    if out.wants_cover && (out.picture.is_none() || (front && !out.front)) {
+        out.picture = Some(data);
+        out.front = front;
+    }
+}
 
 /// The file from `start`, readable for [`READ_BUDGET`] bytes.
 struct View<R> {
@@ -87,9 +186,35 @@ pub(super) enum Container {
     Mpeg,
 }
 
-/// Adds what lofty reads of the file from `start` to `out`. A file lofty
-/// can't parse keeps what it has: it plays all the same.
-pub(super) fn read<R: Read + Seek>(reader: R, start: u64, container: Container, out: &mut Parsed) -> Result<()> {
+/// Adds the tags and duration of the file of `len` bytes, whose audio starts
+/// at `start`, to `out`. A damaged file keeps what was read: it plays all the
+/// same.
+pub(super) fn read<R: Read + Seek>(
+    mut reader: R,
+    start: u64,
+    len: u64,
+    container: Container,
+    out: &mut Parsed,
+) -> Result<()> {
+    let mut fields = Fields::default();
+    let tags = match container {
+        Container::Mp4 => mp4::tags(&mut reader, len, &mut fields, out),
+        Container::Ogg(codec) => vorbis::ogg(&mut reader, codec, &mut fields, out),
+        Container::Flac => vorbis::flac(&mut reader, start, len, &mut fields, out),
+        // MP3's tags are read by `id3`.
+        Container::Mpeg => Ok(()),
+    };
+    if let Err(e) = tags {
+        if folder::failed_io(&e).is_some() {
+            return Err(e);
+        }
+        log::warn!("audio tags not read: {e}");
+    }
+    fields.apply(out);
+    duration(reader, start, container, out)
+}
+
+fn duration<R: Read + Seek>(reader: R, start: u64, container: Container, out: &mut Parsed) -> Result<()> {
     let mut view = View { inner: reader, start, left: READ_BUDGET, failed: None };
     view.seek(SeekFrom::Start(0))?;
     // Per thread, so set on whichever one reads.
@@ -102,8 +227,8 @@ pub(super) fn read<R: Read + Seek>(reader: R, start: u64, container: Container, 
     }
     match parsed {
         Ok(Ok(())) => {}
-        Ok(Err(e)) => log::warn!("audio tags not read: {e}"),
-        Err(_) => log::warn!("audio tags not read: the reader panicked"),
+        Ok(Err(e)) => log::warn!("audio duration not read: {e}"),
+        Err(_) => log::warn!("audio duration not read: the reader panicked"),
     }
     Ok(())
 }
@@ -113,123 +238,17 @@ fn parse<R: Read + Seek>(
     container: Container,
     out: &mut Parsed,
 ) -> Result<(), lofty::error::FileParseError> {
-    // MP3's tags are read by `id3`.
-    let options = ParseOptions::new().read_tags(!matches!(container, Container::Mpeg));
+    let options = ParseOptions::new().read_tags(false).read_cover_art(false);
     let duration = match container {
-        Container::Mp4 => {
-            let file = Mp4File::read_from(view, options)?;
-            if let Some(ilst) = file.ilst() {
-                mp4(ilst, out);
-            }
-            file.properties().duration()
-        }
-        Container::Ogg(Codec::Vorbis) => {
-            let file = VorbisFile::read_from(view, options)?;
-            comments(file.vorbis_comments(), out);
-            file.properties().duration()
-        }
-        Container::Ogg(Codec::Opus) => {
-            let file = OpusFile::read_from(view, options)?;
-            comments(file.vorbis_comments(), out);
-            file.properties().duration()
-        }
-        Container::Ogg(Codec::Speex) => {
-            let file = SpeexFile::read_from(view, options)?;
-            comments(file.vorbis_comments(), out);
-            file.properties().duration()
-        }
+        Container::Mp4 => Mp4File::read_from(view, options)?.properties().duration(),
+        Container::Ogg(Codec::Vorbis) => VorbisFile::read_from(view, options)?.properties().duration(),
+        Container::Ogg(Codec::Opus) => OpusFile::read_from(view, options)?.properties().duration(),
+        Container::Ogg(Codec::Speex) => SpeexFile::read_from(view, options)?.properties().duration(),
         // lofty has no reader for FLAC in Ogg.
         Container::Ogg(Codec::Flac) => return Ok(()),
-        Container::Flac => {
-            let file = FlacFile::read_from(view, options)?;
-            if let Some(tag) = file.vorbis_comments() {
-                comments(tag, out);
-            }
-            pictures(file.pictures().iter().map(|(p, _)| p), out);
-            file.properties().duration()
-        }
+        Container::Flac => FlacFile::read_from(view, options)?.properties().duration(),
         Container::Mpeg => MpegFile::read_from(view, options)?.properties().duration(),
     };
     out.info.duration_ms = duration.as_millis().try_into().unwrap_or(0);
     Ok(())
-}
-
-fn set(field: &mut String, value: Option<&str>) {
-    if field.is_empty()
-        && let Some(value) = value
-    {
-        *field = clean(value);
-    }
-}
-
-fn mp4(ilst: &Ilst, out: &mut Parsed) {
-    let values = |ident: AtomIdent<'static>| {
-        ilst.get(&ident).into_iter().flat_map(|atom| atom.data()).filter_map(|data| match data {
-            AtomData::UTF8(s) | AtomData::UTF16(s) => Some(clean(s)),
-            _ => None,
-        })
-    };
-    let value = |ident| values(ident).find(|v| !v.is_empty()).unwrap_or_default();
-    let named = |code: &[u8; 4]| value(AtomIdent::Fourcc(*code));
-    let free = |name: &'static str| value(AtomIdent::Freeform { mean: "com.apple.iTunes".into(), name: name.into() });
-    let or = |a: String, b: String| if a.is_empty() { b } else { a };
-    let info = &mut out.info;
-    info.title = named(b"\xa9nam");
-    info.album = named(b"\xa9alb");
-    info.authors = values(AtomIdent::Fourcc(*b"\xa9ART")).filter(|a| !a.is_empty()).collect();
-    if info.authors.is_empty() {
-        info.authors.extend(Some(named(b"aART")).filter(|a| !a.is_empty()));
-    }
-    info.narrator = or(or(named(b"\xa9nrt"), free("NARRATOR")), named(b"\xa9wrt"));
-    info.language = free("LANGUAGE");
-    info.series = or(free("SERIES"), named(b"\xa9mvn"));
-    info.series_index = free("SERIES-PART");
-    if info.series_index.is_empty() {
-        let movement = ilst.get(&AtomIdent::Fourcc(*b"\xa9mvi")).into_iter().flat_map(|atom| atom.data()).next();
-        info.series_index = match movement {
-            Some(AtomData::SignedInteger(n)) => n.to_string(),
-            Some(AtomData::UnsignedInteger(n)) => n.to_string(),
-            _ => String::new(),
-        };
-    }
-    info.number = ilst.track();
-    info.disc = ilst.disk();
-    pictures(ilst.pictures().into_iter().flatten(), out);
-}
-
-fn comments(tag: &VorbisComments, out: &mut Parsed) {
-    let info = &mut out.info;
-    set(&mut info.title, tag.get("TITLE"));
-    set(&mut info.album, tag.get("ALBUM"));
-    if info.authors.is_empty() {
-        info.authors = tag.get_all("ARTIST").map(clean).filter(|a| !a.is_empty()).collect();
-    }
-    if info.authors.is_empty() {
-        info.authors.extend(tag.get("ALBUMARTIST").map(clean).filter(|a| !a.is_empty()));
-    }
-    set(&mut info.narrator, tag.get("NARRATOR"));
-    set(&mut info.narrator, tag.get("COMPOSER"));
-    set(&mut info.language, tag.get("LANGUAGE"));
-    set(&mut info.series, tag.get("SERIES"));
-    set(&mut info.series, tag.get("MVNM"));
-    set(&mut info.series_index, tag.get("SERIES-PART"));
-    set(&mut info.series_index, tag.get("MVIN"));
-    info.number = info.number.or_else(|| tag.get("TRACKNUMBER").and_then(number));
-    info.disc = info.disc.or_else(|| tag.get("DISCNUMBER").and_then(number));
-    pictures(tag.pictures().iter().map(|(p, _)| p), out);
-}
-
-/// The front cover, else the first picture.
-fn pictures<'a>(found: impl Iterator<Item = &'a Picture>, out: &mut Parsed) {
-    for picture in found {
-        if picture.data().is_empty() || picture.data().len() as u64 > IMAGE_LIMIT {
-            continue;
-        }
-        out.info.has_cover = true;
-        let front = picture.pic_type() == PictureType::CoverFront;
-        if out.wants_cover && (out.picture.is_none() || (front && !out.front)) {
-            out.picture = Some(picture.data().to_vec());
-            out.front = front;
-        }
-    }
 }

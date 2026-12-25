@@ -30,7 +30,7 @@ pub(super) fn unmarked(bytes: &[u8]) -> Cow<'_, str> {
     }
 }
 
-fn utf16(bytes: &[u8], big: bool) -> String {
+pub(super) fn utf16(bytes: &[u8], big: bool) -> String {
     let units = bytes
         .as_chunks::<2>()
         .0

@@ -1,5 +1,6 @@
-//! A small bounded walk over MP4 atoms: the tracks (for [`super::check`]) and
-//! the chapters, from a QuickTime `chap` text track or Nero's `chpl`.
+//! A small bounded walk over MP4 atoms: the tracks (for [`super::check`]), the
+//! iTunes tags and cover, and the chapters, from a QuickTime `chap` text track
+//! or Nero's `chpl`.
 //!
 //! Every count and offset comes from the file: each is checked against its
 //! atom or the file before anything is allocated or read.
@@ -8,8 +9,9 @@ use std::io::{Read, Seek};
 
 use anyhow::Result;
 
-use super::text::{clean, unmarked};
-use super::{Chapter, MAX_ATOMS, MAX_CHAPTERS, MAX_DEPTH, MAX_TEXT_BYTES, Refused, read_at};
+use super::tags::{Fields, picture};
+use super::text::{clean, unmarked, utf16};
+use super::{Chapter, IMAGE_LIMIT, MAX_ATOMS, MAX_CHAPTERS, MAX_DEPTH, MAX_TEXT_BYTES, Parsed, Refused, read_at};
 
 /// The most tracks looked at for chapters.
 const MAX_TRAKS: usize = 64;
@@ -374,6 +376,131 @@ impl<R: Read + Seek> Mp4<R> {
             chapters.push(Chapter { title: clean(&unmarked(&title)), start_ms: be(&head[..8]) / 10_000 });
         }
         Ok(chapters)
+    }
+}
+
+/// The tags of `moov/udta/meta/ilst` in the file of `len` bytes.
+pub(super) fn tags<R: Read + Seek>(reader: R, len: u64, fields: &mut Fields, out: &mut Parsed) -> Result<()> {
+    let mut mp4 = Mp4::new(reader);
+    let file = Atom { kind: *b"    ", body: 0, end: len };
+    let Some(moov) = mp4.child(file, b"moov")? else { return Ok(()) };
+    let mut at = moov.body;
+    while moov.end - at >= 8 {
+        let udta = mp4.atom(at, moov.end)?;
+        at = udta.end;
+        if &udta.kind != b"udta" {
+            continue;
+        }
+        let Some(mut meta) = mp4.child(udta, b"meta")? else { continue };
+        // `meta` has a version and flags, except where a child follows at once.
+        let mut kind = [0; 4];
+        if meta.end - meta.body >= 8 {
+            read_at(&mut mp4.reader, meta.body + 4, &mut kind)?;
+            if !matches!(&kind, b"hdlr" | b"ilst" | b"mhdr" | b"ctry" | b"lang") {
+                meta.body += 4;
+            }
+        }
+        if let Some(ilst) = mp4.child(meta, b"ilst")? {
+            mp4.items(ilst, fields, out)?;
+        }
+    }
+    Ok(())
+}
+
+impl<R: Read + Seek> Mp4<R> {
+    /// The first atom of `kind` directly in `parent`.
+    fn child(&mut self, parent: Atom, kind: &[u8; 4]) -> Result<Option<Atom>> {
+        let mut at = parent.body;
+        while parent.end - at >= 8 {
+            let atom = self.atom(at, parent.end)?;
+            if &atom.kind == kind {
+                return Ok(Some(atom));
+            }
+            at = atom.end;
+        }
+        Ok(None)
+    }
+
+    /// Each item of `ilst` holds its values in `data` atoms: a type, a locale,
+    /// then the value.
+    fn items(&mut self, ilst: Atom, fields: &mut Fields, out: &mut Parsed) -> Result<()> {
+        let mut at = ilst.body;
+        while ilst.end - at >= 8 {
+            let item = self.atom(at, ilst.end)?;
+            at = item.end;
+            let key = match &item.kind {
+                b"\xa9nam" => "TITLE",
+                b"\xa9alb" => "ALBUM",
+                b"\xa9ART" => "ARTIST",
+                b"aART" => "ALBUMARTIST",
+                b"\xa9nrt" => "NRT",
+                b"\xa9wrt" => "COMPOSER",
+                b"\xa9mvn" => "MVNM",
+                b"\xa9mvi" => "MVIN",
+                b"trkn" => "TRACKNUMBER",
+                b"disk" => "DISCNUMBER",
+                b"covr" => "",
+                b"----" => match self.freeform(item)? {
+                    Some(key) => key,
+                    None => continue,
+                },
+                _ => continue,
+            };
+            let mut next = item.body;
+            while item.end - next >= 8 {
+                let data = self.atom(next, item.end)?;
+                next = data.end;
+                if &data.kind != b"data" || data.end - data.body <= 8 {
+                    continue;
+                }
+                // A type above 0xFF_FFFF is of no known set.
+                let (kind, value, size) = (self.u32_at(data.body)?, data.body + 8, data.end - data.body - 8);
+                if &item.kind == b"covr" {
+                    // Untyped, GIF, JPEG, PNG or BMP.
+                    if matches!(kind, 0 | 12 | 13 | 14 | 27) && size <= IMAGE_LIMIT {
+                        let mut image = vec![0; size as usize];
+                        read_at(&mut self.reader, value, &mut image)?;
+                        picture(out, image, false);
+                    }
+                    continue;
+                }
+                let mut bytes = vec![0; size.min(MAX_TEXT_BYTES as u64) as usize];
+                read_at(&mut self.reader, value, &mut bytes)?;
+                match (&item.kind, kind) {
+                    // Zero, then the number and often the total.
+                    (b"trkn" | b"disk", 0) if bytes.len() >= 4 => {
+                        fields.add(key.as_bytes(), &be(&bytes[2..4]).to_string());
+                    }
+                    (b"\xa9mvi", 21 | 22) if size <= 4 => fields.add(key.as_bytes(), &be(&bytes).to_string()),
+                    (b"trkn" | b"disk" | b"\xa9mvi", _) => {}
+                    (_, 1) => fields.add(key.as_bytes(), &String::from_utf8_lossy(&bytes)),
+                    (_, 2) => fields.add(key.as_bytes(), &utf16(&bytes, true)),
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The field a `----` item of iTunes' own names.
+    fn freeform(&mut self, item: Atom) -> Result<Option<&'static str>> {
+        for (kind, wanted) in
+            [(b"mean", &["com.apple.iTunes"][..]), (b"name", &["NARRATOR", "LANGUAGE", "SERIES", "SERIES-PART"])]
+        {
+            let Some(part) = self.child(item, kind)? else { return Ok(None) };
+            // Version and flags, then the text.
+            let size = (part.end - part.body).saturating_sub(4);
+            if size > 32 {
+                return Ok(None);
+            }
+            let mut text = vec![0; size as usize];
+            read_at(&mut self.reader, part.body + 4, &mut text)?;
+            let Some(found) = wanted.iter().find(|w| w.as_bytes() == text) else { return Ok(None) };
+            if kind == b"name" {
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
     }
 }
 

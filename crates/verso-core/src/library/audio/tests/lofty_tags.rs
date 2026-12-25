@@ -72,15 +72,25 @@ fn flac(items: &[String]) -> Vec<u8> {
 
 /// An Opus file of 10 s: its two headers and a last page.
 fn opus(items: &[String]) -> Vec<u8> {
-    let page = |flags: u8, granule: u64, sequence: u32, packet: &[u8]| {
+    let page = |flags: u8, granule: u64, sequence: u32, packet: &[u8], ends: bool| {
         let mut lacing = vec![255; packet.len() / 255];
-        lacing.push((packet.len() % 255) as u8);
+        // A packet that goes on fills the page's segments.
+        if ends {
+            lacing.push((packet.len() % 255) as u8);
+        }
         let head = [&b"OggS\0"[..], &[flags], &granule.to_le_bytes(), &[1, 0, 0, 0], &sequence.to_le_bytes(), &[0; 4]];
         [&head.concat()[..], &[lacing.len() as u8], &lacing, packet].concat()
     };
     let head = [&b"OpusHead\x01\x02\0\0"[..], &48_000u32.to_le_bytes(), &[0, 0, 0]].concat();
     let tags = [&b"OpusTags"[..], &comments(items)].concat();
-    [page(2, 0, 0, &head), page(0, 0, 1, &tags), page(4, 480_000, 2, &[0; 10])].concat()
+    // A packet too long for one page goes on in the next.
+    let mut pages = page(2, 0, 0, &head, true);
+    let parts = tags.chunks(255 * 254);
+    let last = parts.len() - 1;
+    for (at, part) in parts.enumerate() {
+        pages.extend(page(u8::from(at > 0), 0, 1 + at as u32, part, at == last));
+    }
+    [pages, page(4, 480_000, 9, &[0; 10], true)].concat()
 }
 
 fn items() -> Vec<String> {
@@ -136,6 +146,27 @@ fn oversized_tags_are_cut_or_dropped_and_the_book_still_reads() {
     endless.extend(first);
     endless.extend(full.repeat(pages));
     assert_eq!(read_bytes(&endless).duration_ms, 0);
+}
+
+#[test]
+fn tags_past_the_item_cap_are_not_built() {
+    // A title, then more items than are looked at, then an artist.
+    let many = |items: usize| {
+        let mut all = vec!["TITLE=Emma".to_owned()];
+        all.resize(items, "a=".to_owned());
+        all.push("ARTIST=Jane Austen".to_owned());
+        all
+    };
+    let name = atom(b"\xa9nam", &atom(b"data", &[&be32(1)[..], &[0; 4], b"Emma"].concat()));
+    let artist = atom(b"\xa9ART", &atom(b"data", &[&be32(1)[..], &[0; 4], b"Jane Austen"].concat()));
+    let ilst = [name, atom(b"free", &[]).repeat(MAX_ATOMS as usize), artist].concat();
+    let meta = atom(b"meta", &[&[0; 4][..], &atom(b"ilst", &ilst)].concat());
+    let moov = [sound(), atom(b"udta", &meta)].concat();
+    let m4b = [atom(b"ftyp", b"M4B \0\0\0\0"), atom(b"moov", &moov)].concat();
+    for (what, bytes) in [("flac", flac(&many(20_000))), ("opus", opus(&many(20_000))), ("m4b", m4b)] {
+        let read = read_bytes(&bytes);
+        assert_eq!((read.title.as_str(), read.authors.len()), ("Emma", 0), "{what}");
+    }
 }
 
 #[test]
