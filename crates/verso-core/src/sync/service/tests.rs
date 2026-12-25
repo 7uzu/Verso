@@ -1461,6 +1461,9 @@ fn opened_books_filters_real_store_entries() -> anyhow::Result<()> {
             entry("fb2", "book.fb2", true),
             entry("txt", "notes.txt", true),
             entry("md", "readme.md", true),
+            entry("heard", "heard.epub", true),
+            // An audiobook in a folder with a book's name.
+            LibraryBook { audio: Some(Box::default()), ..entry("audiobook", "folder.epub", true) },
         ],
         ..Default::default()
     };
@@ -1479,6 +1482,18 @@ fn opened_books_filters_real_store_entries() -> anyhow::Result<()> {
     save_state("fb2", "/body/p[1]", 1000, 700)?;
     save_state("txt", "/body/p[1]", 1000, 800)?;
     save_state("md", "/body/p[1]", 1000, 900)?;
+    save_state("audiobook", "/body/p[1]", 1000, 900)?;
+    // A readaloud listened to after it was read goes out with the page's time
+    // and progress, and one never read doesn't go at all.
+    let listen = |id: &str| -> anyhow::Result<()> {
+        use crate::store::{audio, position::Writer};
+        let writer = Writer::new(store.clone(), id.into(), crate::device::Waker::new(|| {}));
+        writer.save_readaloud_mode(audio::ReadaloudMode::Listen);
+        writer.save_audio(audio::AudioPosition { place: Default::default(), progress: 9000, at: 1000 })?;
+        writer.flush()
+    };
+    listen("epub-zero")?;
+    listen("heard")?;
 
     let got = opened_books(&store).expect("non-empty library");
     let ids: Vec<&str> = got.iter().map(|b| b.id.as_str()).collect();

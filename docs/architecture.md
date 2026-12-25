@@ -211,8 +211,8 @@ support are checked once per run).
   home-synopsis.json           The Continue reading card's synopsis excerpt (book id, file stamp, plain text, ≤8 KiB), written by its read thread; a mismatch means read again
   library-navigation.json      Saved Library view (Browse by), folder or group, and pages
   reading-speed.json           Global seed reading speed (chars/sec)
-  books/<id>.json              Authoritative BookState (XPointer or `pdf:<page>[.<part>]`, page, progress, finished, status_at, rereading, did_not_finish, language, reading_speed, reading_info, pdf_view, koreader_seen, sync_seen, wikipedia_language, stats)
-                               hide_notes inherits Settings when unset. hidden_sections stores {position, level}. progress counts main text only. raw_progress records whole-book progress for reopening when it differs.
+  books/<id>.json              Authoritative BookState (XPointer or `pdf:<page>[.<part>]`, page, progress, finished, status_at, rereading, did_not_finish, language, reading_speed, reading_info, pdf_view, koreader_seen, sync_seen, wikipedia_language, stats, audio)
+                               hide_notes inherits Settings when unset. hidden_sections stores {position, level}. progress counts main text only. raw_progress records whole-book progress for reopening when it differs. In a readaloud, listening moves last_opened: compare or send a text position with `text_at()`, and ask for any place with `has_place()` (`store/audio.rs`).
   sync-clippings.json          Highlights sent to the server (written by `verso-sync` only, scoped to the account without the password key): books `due`, per book the ids and digests `sent`, ids `removed` (never reused), `backfilled`, `unsupported`. Losing it resends every highlight, which the server takes twice harmlessly
   calibre.json                 Written by `verso-calibre` only: calibre's device info and, by calibre `lpath`, each book's file (with its size and modified time) and calibre metadata (no thumbnail); pruned of missing or replaced files, and seeded once per change from calibre's USB/MTP `metadata.calibre`
   sync-state.json              Progress sync (rebuildable, written by `verso-sync` only): this device's id, cached book keys by library stamp and matching (kosync partial MD5, or a file name MD5 that holds while its file exists), pending positions with the book details (title, authors, language, file name) captured at queue time; scoped to `login`, matching included (cleared on change): pushed timestamps (kept for the last 3 other logins), the position last `sent` to Readest (its records don't say who wrote them) and, whatever the login, `last_sent` to any server (a Readest record at or just behind it is our own, saved again), `refused` (records that stopped a send; on the phone every unanswered one, also for opening offline), `clock` (the server's minus ours, phone only), `backfilled`. A book's `pushed`/`refused` also clear when its key changes; a `sync_seen` covers only records read under its matching and key
@@ -310,13 +310,13 @@ new shows: `update/whats_new.rs`.
 1. **Presented-only:** a page enters `verso-position` only from
    `Reader::after_present()` after `platform.present` returns; speculative or
    prefetched pages never enter the FIFO.
-2. **Single FIFO:** `Presented`, `Status` (finished/unfinished/rereading/resumed),
+2. **Single FIFO:** `Presented`, `Audio` (a place really played, with `AudioSpeed` and `ReadaloudMode`), `Status` (finished/unfinished/rereading/resumed),
    `Language`, `Seen` (KOReader), `Seed`, `HideNotes`, `HiddenSections` and `ReadingMark` all serialize through `verso-position`
    so background metadata never clobbers a newer reading position. `Stats`
    uses the same FIFO but is best effort: sent with `Flush`, or on a turn or
    pause 10 minutes after the last, and a failure never blocks close. Consecutive
-   `Presented` saves coalesce to the newest without crossing barriers or status
-   changes.
+   `Presented` or `Audio` saves coalesce to the newest without crossing each
+   other, barriers or status changes. A book has one `Writer` at a time.
 3. **Authoritative vs derived:** `books/<id>.json` is authoritative; `home.json`
    and `opened.json` are derived caches serialized under `SUMMARY_WRITE` and
    updated only on fresh open, status change and `Flush`. Adds reselect Home

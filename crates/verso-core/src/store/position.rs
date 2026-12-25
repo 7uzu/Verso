@@ -3,6 +3,7 @@
 //! Reading statistics ride the same FIFO, best effort: a failed write is
 //! logged and retried at the next barrier, never reported. Their derived
 //! files wait until the queue is idle, after the barrier's acknowledgement.
+use super::audio::{AudioPosition, ReadaloudMode};
 use super::{BookState, BookWrite, FinishUndo, FixedOffset, HiddenSection, ReadingMark, Store};
 use crate::stats::{Sitting, Title, store::Finish, store::Recorder};
 use crate::{device::Waker, reader::speed::ReadingSpeed};
@@ -11,6 +12,7 @@ use crate::{
     library::language::DetectedLanguage,
 };
 use anyhow::{Context, Result};
+use std::mem::discriminant;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 
@@ -57,6 +59,12 @@ pub enum Status {
 }
 enum Command {
     Save(Presented),
+    /// Played up to here, in order with pages: a readaloud has both places.
+    Audio(AudioPosition),
+    /// This book's playback speed; None goes back to the app's.
+    AudioSpeed(Option<f32>),
+    /// Whether a readaloud is read or only listened to.
+    ReadaloudMode(ReadaloudMode),
     /// Saved in order with positions, so a page-turn save never writes back
     /// an older label.
     Status(Status),
@@ -93,8 +101,23 @@ enum Command {
     Flush(Box<dyn FnOnce(Result<()>) + Send + Sync>),
     Stop,
 }
+/// A place to save. One that failed is kept until it is written or a newer one
+/// of its kind replaces it.
+enum Place {
+    Page(Presented),
+    Audio(AudioPosition),
+}
 trait Backend: Send + 'static {
     fn save(&mut self, p: &Presented) -> Result<()>;
+    fn audio(&mut self, _p: &AudioPosition) -> Result<()> {
+        Ok(())
+    }
+    fn audio_speed(&mut self, _speed: Option<f32>) -> Result<()> {
+        Ok(())
+    }
+    fn readaloud_mode(&mut self, _mode: ReadaloudMode) -> Result<()> {
+        Ok(())
+    }
     fn flush_home(&mut self) {}
     fn seed(&mut self, _speed: &ReadingSpeed) -> Result<()> {
         Ok(())
@@ -202,17 +225,16 @@ impl StoreBackend {
         edit(&mut state);
         self.write(state, generation, lock)
     }
-}
-impl Backend for StoreBackend {
-    fn save(&mut self, p: &Presented) -> Result<()> {
+    /// Changes the state's place and writes it.
+    fn save_place(&mut self, change: impl FnOnce(&mut BookState, bool)) -> Result<()> {
         let Some((mut state, generation, lock)) = self.take_state()? else { return Ok(()) };
-        state.presented(p, self.fresh_open);
+        change(&mut state, self.fresh_open);
         // `scripts/perf` reads this line.
         let started = std::time::Instant::now();
         let result = self.write(state, generation, lock);
         log::debug!("position write: {:?}, ok={}", started.elapsed(), result.is_ok());
         result?;
-        // Update Home on the first presented save of an open session so this
+        // Update Home on the first place saved in an open session so this
         // book becomes the resume book; routine page turns defer Home until Flush.
         if std::mem::replace(&mut self.fresh_open, false) {
             if let Some((state, _)) = &self.cached
@@ -225,6 +247,20 @@ impl Backend for StoreBackend {
             self.home_dirty = !self.guide;
         }
         Ok(())
+    }
+}
+impl Backend for StoreBackend {
+    fn save(&mut self, p: &Presented) -> Result<()> {
+        self.save_place(|state, fresh_open| state.presented(p, fresh_open))
+    }
+    fn audio(&mut self, p: &AudioPosition) -> Result<()> {
+        self.save_place(|state, fresh_open| state.listened(p, fresh_open))
+    }
+    fn audio_speed(&mut self, speed: Option<f32>) -> Result<()> {
+        self.edit_state(|state| state.set_audio_speed(speed))
+    }
+    fn readaloud_mode(&mut self, mode: ReadaloudMode) -> Result<()> {
+        self.edit_state(|state| state.set_readaloud_mode(mode))
     }
     fn flush_home(&mut self) {
         if !self.home_dirty {
@@ -353,30 +389,49 @@ fn write_stats(backend: &mut impl Backend, failed: &mut Vec<Sitting>, sittings: 
         Err(e) => log::warn!("saving reading statistics: {e:#}"),
     }
 }
-/// Retries the failed position save and the failed status change,
-/// forgetting each once it's written. Returns the first error.
-fn retry(backend: &mut impl Backend, failed: &mut Option<Presented>, failed_status: &mut Option<Status>) -> Result<()> {
-    let saved = failed.as_ref().map_or(Ok(()), |p| backend.save(p));
-    if saved.is_ok() {
-        *failed = None;
+/// Writes the places not saved yet, oldest first. A failure keeps the rest
+/// back: a page and an audio place change the same record, so they must reach
+/// it in order.
+fn write_places(backend: &mut impl Backend, unsaved: &mut Vec<Place>) -> Result<()> {
+    while let Some(place) = unsaved.first() {
+        match place {
+            Place::Page(p) => backend.save(p)?,
+            Place::Audio(p) => backend.audio(p)?,
+        }
+        unsaved.remove(0);
     }
+    Ok(())
+}
+/// Saves `place` after the unsaved one of the other kind, in place of an
+/// unsaved one of its own.
+fn save_place(backend: &mut impl Backend, unsaved: &mut Vec<Place>, place: Place) -> Result<()> {
+    unsaved.retain(|p| discriminant(p) != discriminant(&place));
+    unsaved.push(place);
+    write_places(backend, unsaved)
+}
+/// Retries the unsaved places and the failed status change, forgetting each
+/// once it's written. Returns the first error.
+fn retry(backend: &mut impl Backend, unsaved: &mut Vec<Place>, failed_status: &mut Option<Status>) -> Result<()> {
+    let saved = write_places(backend, unsaved);
     let status = failed_status.map_or(Ok(()), |s| backend.status(s));
     if status.is_ok() {
         *failed_status = None;
     }
     saved.and(status)
 }
+/// Takes the queued commands of `c`'s kind right behind it, keeping the
+/// newest, for the kinds a newer one replaces.
 fn coalesce(mut c: Command, rx: &mpsc::Receiver<Command>, pending: &mut Option<Command>) -> Command {
-    while matches!(c, Command::Save(_)) {
+    while matches!(c, Command::Save(_) | Command::Audio(_) | Command::AudioSpeed(_) | Command::ReadaloudMode(_)) {
         match rx.try_recv() {
-            // A dropped save's pruned Contents list goes with the one kept.
-            Ok(Command::Save(mut next)) => {
-                if let Command::Save(dropped) = &mut c
+            Ok(mut next) if discriminant(&next) == discriminant(&c) => {
+                // A dropped save's pruned Contents list goes with the one kept.
+                if let (Command::Save(dropped), Command::Save(next)) = (&mut c, &mut next)
                     && next.hidden_sections.is_none()
                 {
                     next.hidden_sections = dropped.hidden_sections.take();
                 }
-                c = Command::Save(next);
+                c = next;
             }
             Ok(next) => {
                 *pending = Some(next);
@@ -412,7 +467,7 @@ impl Writer {
         let join = std::thread::Builder::new()
             .name("verso-position".into())
             .spawn(move || {
-                let mut failed = None;
+                let mut unsaved = Vec::new();
                 let mut failed_status = None;
                 let mut failed_stats = Vec::new();
                 let mut was_error = false;
@@ -451,18 +506,27 @@ impl Writer {
                     };
                     match coalesce(command, &commands, &mut pending) {
                         Command::Save(p) => {
-                            let result = backend.save(&p);
-                            failed = result.is_err().then_some(p);
+                            let result = save_place(&mut backend, &mut unsaved, Place::Page(p));
                             report(result, &mut was_error, failed_status.is_none());
+                        }
+                        Command::Audio(p) => {
+                            let result = save_place(&mut backend, &mut unsaved, Place::Audio(p));
+                            report(result, &mut was_error, failed_status.is_none());
+                        }
+                        // Best effort: without it the book plays at its previous speed.
+                        Command::AudioSpeed(speed) => best_effort("the playback speed", backend.audio_speed(speed)),
+                        // Best effort: without it the book opens as it was used before.
+                        Command::ReadaloudMode(mode) => {
+                            best_effort("the readaloud mode", backend.readaloud_mode(mode));
                         }
                         Command::Status(status) => {
                             let result = backend.status(status);
                             failed_status = result.is_err().then_some(status);
-                            report(result, &mut was_error, failed.is_none());
+                            report(result, &mut was_error, unsaved.is_empty());
                         }
                         Command::Flush(done) => {
                             write_stats(&mut backend, &mut failed_stats, Vec::new());
-                            let result = retry(&mut backend, &mut failed, &mut failed_status);
+                            let result = retry(&mut backend, &mut unsaved, &mut failed_status);
                             if result.is_ok() {
                                 was_error = false;
                                 backend.flush_home();
@@ -506,8 +570,10 @@ impl Writer {
                         Command::HiddenSections(sections) => {
                             // A failed save's pruned list is older: its retry
                             // must not write it over this one.
-                            if let Some(p) = &mut failed {
-                                p.hidden_sections = None;
+                            for place in &mut unsaved {
+                                if let Place::Page(p) = place {
+                                    p.hidden_sections = None;
+                                }
                             }
                             best_effort("the sections left out of progress", backend.hidden_sections(&sections));
                         }
@@ -517,10 +583,10 @@ impl Writer {
                         }
                         Command::Stop => {
                             write_stats(&mut backend, &mut failed_stats, Vec::new());
-                            if let Err(e) = retry(&mut backend, &mut failed, &mut failed_status) {
+                            if let Err(e) = retry(&mut backend, &mut unsaved, &mut failed_status) {
                                 log::error!("saving position: {e:#}");
                             }
-                            if failed.is_none() {
+                            if unsaved.is_empty() {
                                 backend.flush_home();
                             }
                             break;
@@ -534,6 +600,23 @@ impl Writer {
     }
     pub fn save(&self, position: Presented) -> Result<()> {
         self.tx.send(Command::Save(position)).context("position worker stopped")
+    }
+    /// Queues a place in the audio, like a page's: only one that was really
+    /// played, never a seek still loading. It leaves the reading status alone
+    /// (`ReadStatus::played`). An app without a reader open makes its own
+    /// writer, after `Store::select_home_book` so Home can show the book; a
+    /// book must never have two.
+    pub fn save_audio(&self, position: AudioPosition) -> Result<()> {
+        self.tx.send(Command::Audio(position)).context("position worker stopped")
+    }
+    /// Queues the book's playback speed, None for the app's; nothing waits for it.
+    pub fn save_audio_speed(&self, speed: Option<f32>) {
+        let _ = self.tx.send(Command::AudioSpeed(speed));
+    }
+    /// Queues how a readaloud is used. Goes before the first place saved in
+    /// that mode, which decides whose progress the book shows.
+    pub fn save_readaloud_mode(&self, mode: ReadaloudMode) {
+        let _ = self.tx.send(Command::ReadaloudMode(mode));
     }
     /// Queues the global reading speed; nothing waits for it.
     pub fn seed(&self, speed: ReadingSpeed) {
@@ -1123,6 +1206,69 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn a_readaloud_keeps_both_places_and_playing_puts_a_book_on_home() -> Result<()> {
+        use crate::{library::groups::ReadingStatus, store::audio::AudioPlace};
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        // An audiobook, played without a reader: near its end is not finished.
+        let book = crate::library::selection_tests::book(5);
+        store.select_home_book(&book);
+        let writer = Writer::new(store.clone(), book.id.clone(), Waker::new(|| {}));
+        writer.save_audio_speed(Some(9.0));
+        writer.flush()?;
+        assert_eq!(ReadingStatus::of(&store.book(&book.id)), ReadingStatus::Unread, "a speed starts nothing");
+        writer.save_audio(heard(9_999))?;
+        writer.flush()?;
+        let state = store.book(&book.id);
+        let place = AudioPlace { track_index: 0, track: "a.mp3".into(), position_ms: 9_999 };
+        assert_eq!(state.audio.as_ref().map(|a| (a.place.clone(), a.speed)), Some((Some(place.clone()), Some(3.0))));
+        assert_eq!((state.progress, state.last_opened, state.position.0.as_str()), (9_999, 50, ""));
+        assert_eq!(ReadingStatus::of(&state), ReadingStatus::Reading);
+        let home = store.home_summary().unwrap();
+        let shown = home.resume().expect("Continue reading");
+        assert!(shown.status.has_position && ReadingStatus::of_home(&shown.status) == ReadingStatus::Reading);
+        assert_eq!((shown.book.id.as_str(), shown.status.progress), (book.id.as_str(), 9_999));
+        assert_eq!(store.opened().unwrap().leader(), Some(book.id.as_str()));
+        // Its status changes on its own, and keeps the place.
+        writer.status(Status::Finished(60));
+        writer.save_audio(heard(10_000))?;
+        writer.status(Status::Unfinished(70));
+        writer.flush()?;
+        let state = store.book(&book.id);
+        assert!(!state.finished && state.status_at == 70);
+        assert_eq!(state.audio.unwrap().place.unwrap().position_ms, 10_000);
+        drop(writer);
+
+        // A readaloud, read and heard in turn, then only heard.
+        let writer = Writer::new(store.clone(), "readaloud".into(), Waker::new(|| {}));
+        writer.save(presented(1))?;
+        writer.save_audio(heard(1_000))?;
+        writer.save(presented(2))?;
+        writer.save_audio(heard(2_000))?;
+        writer.flush()?;
+        let state = store.book("readaloud");
+        assert_eq!((state.page, state.progress, state.last_opened, state.text_at()), (2, 1234, 50, 42));
+        assert_eq!(state.audio.unwrap().place.unwrap().position_ms, 2_000);
+        writer.save_readaloud_mode(ReadaloudMode::Listen);
+        writer.save_audio(heard(6_000))?;
+        writer.flush()?;
+        let state = store.book("readaloud");
+        assert_eq!((state.page, state.progress, state.raw_progress()), (2, 6_000, 1234));
+        // Back to the page: its progress again, and the audio stays.
+        writer.save_readaloud_mode(ReadaloudMode::Read);
+        writer.save(presented(3))?;
+        writer.flush()?;
+        let state = store.book("readaloud");
+        assert_eq!((state.page, state.progress, state.raw_progress, state.text_at()), (3, 1234, None, 42));
+        assert_eq!(state.audio.unwrap().place.unwrap().position_ms, 6_000);
+        // Deleted while open: a checkpoint doesn't bring it back.
+        store.remove_book("readaloud")?;
+        writer.save_audio(heard(7_000))?;
+        writer.flush()?;
+        assert!(!store.book_path("readaloud").exists());
+        Ok(())
+    }
+    #[test]
     fn the_guide_keeps_its_place_and_changes_nothing_else() -> Result<()> {
         use crate::stats::{Dated, Day, Totals};
         let dir = tempfile::tempdir()?;
@@ -1178,7 +1324,7 @@ mod tests {
     //
     // A trace is a generated `Vec<Shape>` driven through the real `Writer`
     // against a fake `Backend` that fails attempt k (`fail_at[k]`). A pure
-    // simulation of the writer loop (coalesce / pending / failed /
+    // simulation of the writer loop (coalesce / pending / unsaved /
     // failed_status / write_stats / retry) predicts the backend event
     // sequence and every Flush/Choice acknowledgement (result and the
     // attempt count it was observed at). Determinism: a blocker Save is
@@ -1192,6 +1338,9 @@ mod tests {
     enum Shape {
         Blocker,
         Save { page: usize, sections: Option<Vec<HiddenSection>>, raw: Option<u32> },
+        Audio(u64),
+        AudioSpeed(Option<f32>),
+        Mode(ReadaloudMode),
         Status(Status),
         Language(DetectedLanguage),
         Seen(crate::koreader::Seen),
@@ -1242,6 +1391,11 @@ mod tests {
         }
     }
 
+    fn heard(position_ms: u64) -> AudioPosition {
+        let track = crate::store::audio::Track { name: "a.mp3", duration_ms: 10_000 };
+        AudioPosition::new(&[track], 0, position_ms, 0, 50)
+    }
+
     fn fmt_sections(ss: &[HiddenSection]) -> String {
         ss.iter().map(|s| format!("{}:{}", s.position, s.level)).collect::<Vec<_>>().join(",")
     }
@@ -1254,6 +1408,15 @@ mod tests {
                 Some(ss) => fmt_sections(ss),
             }
         )
+    }
+    fn fmt_audio(p: &AudioPosition) -> String {
+        format!("audio:{}", p.place.position_ms)
+    }
+    fn fmt_speed(speed: Option<f32>) -> String {
+        format!("speed:{speed:?}")
+    }
+    fn fmt_mode(mode: ReadaloudMode) -> String {
+        format!("mode:{mode:?}")
     }
     fn fmt_status(s: Status) -> String {
         format!("status:{s:?}")
@@ -1361,6 +1524,15 @@ mod tests {
         fn save(&mut self, p: &Presented) -> Result<()> {
             self.gated(fmt_save(p))
         }
+        fn audio(&mut self, p: &AudioPosition) -> Result<()> {
+            self.gated(fmt_audio(p))
+        }
+        fn audio_speed(&mut self, speed: Option<f32>) -> Result<()> {
+            self.gated(fmt_speed(speed))
+        }
+        fn readaloud_mode(&mut self, mode: ReadaloudMode) -> Result<()> {
+            self.gated(fmt_mode(mode))
+        }
         fn status(&mut self, s: Status) -> Result<()> {
             self.gated(fmt_status(s))
         }
@@ -1425,22 +1597,28 @@ mod tests {
                 failed.clear();
             }
         }
+        /// Writes the unsaved places, oldest first, up to a failure.
+        fn m_places(events: &mut Vec<String>, unsaved: &mut Vec<Place>, attempt: &mut usize, fail_at: &[bool]) -> bool {
+            while !unsaved.is_empty() {
+                events.push(match &unsaved[0] {
+                    Place::Page(p) => fmt_save(p),
+                    Place::Audio(p) => fmt_audio(p),
+                });
+                if fail_at_get(fail_at, attempt) {
+                    return false;
+                }
+                unsaved.remove(0);
+            }
+            true
+        }
         fn m_retry(
             events: &mut Vec<String>,
-            failed: &mut Option<Presented>,
+            unsaved: &mut Vec<Place>,
             failed_status: &mut Option<Status>,
             attempt: &mut usize,
             fail_at: &[bool],
         ) -> bool {
-            let mut ok = true;
-            if let Some(p) = failed.clone() {
-                events.push(fmt_save(&p));
-                if fail_at_get(fail_at, attempt) {
-                    ok = false;
-                } else {
-                    *failed = None;
-                }
-            }
+            let mut ok = m_places(events, unsaved, attempt, fail_at);
             if let Some(s) = *failed_status {
                 events.push(fmt_status(s));
                 if fail_at_get(fail_at, attempt) {
@@ -1458,16 +1636,15 @@ mod tests {
         let mut events: Vec<String> = Vec::new();
         let mut acks: Vec<(usize, bool, usize)> = Vec::new();
         let mut attempt = 0usize;
-        let mut failed: Option<Presented> = None;
+        let mut unsaved: Vec<Place> = Vec::new();
         let mut failed_status: Option<Status> = None;
         let mut failed_stats: Vec<Sitting> = Vec::new();
         let mut pending: Option<(usize, Shape)> = None;
         let mut stopped = false;
         // The blocker: attempt 0, never coalesced into the trace.
         if let Some(p) = presented_of(&stream[0]) {
-            events.push(fmt_save(&p));
-            let f = fail_at_get(fail_at, &mut attempt);
-            failed = f.then_some(p);
+            unsaved.push(Place::Page(p));
+            m_places(&mut events, &mut unsaved, &mut attempt, fail_at);
         }
         let mut cursor = 1usize;
         while !stopped {
@@ -1511,15 +1688,35 @@ mod tests {
                     }
                     cur
                 }
-                None => MCmd::Other(idx, shape),
+                // Audio places, speeds and modes keep the last of a run.
+                None => {
+                    let mut last = (idx, shape);
+                    while matches!(last.1, Shape::Audio(_) | Shape::AudioSpeed(_) | Shape::Mode(_))
+                        && let Some(next) = stream.get(cursor)
+                    {
+                        let next = (cursor, next.clone());
+                        cursor += 1;
+                        if discriminant(&next.1) != discriminant(&last.1) {
+                            pending = Some(next);
+                            break;
+                        }
+                        last = next;
+                    }
+                    MCmd::Other(last.0, last.1)
+                }
             };
             match cmd {
                 MCmd::Save(p) => {
-                    events.push(fmt_save(&p));
-                    let f = fail_at_get(fail_at, &mut attempt);
-                    failed = f.then_some(p);
+                    unsaved.retain(|u| matches!(u, Place::Audio(_)));
+                    unsaved.push(Place::Page(p));
+                    m_places(&mut events, &mut unsaved, &mut attempt, fail_at);
                 }
                 MCmd::Other(idx, shape) => match shape {
+                    Shape::Audio(ms) => {
+                        unsaved.retain(|u| matches!(u, Place::Page(_)));
+                        unsaved.push(Place::Audio(heard(ms)));
+                        m_places(&mut events, &mut unsaved, &mut attempt, fail_at);
+                    }
                     Shape::Status(s) => {
                         events.push(fmt_status(s));
                         let f = fail_at_get(fail_at, &mut attempt);
@@ -1527,7 +1724,7 @@ mod tests {
                     }
                     Shape::Flush => {
                         m_write_stats(&mut events, &mut failed_stats, Vec::new(), &mut attempt, fail_at);
-                        let ok = m_retry(&mut events, &mut failed, &mut failed_status, &mut attempt, fail_at);
+                        let ok = m_retry(&mut events, &mut unsaved, &mut failed_status, &mut attempt, fail_at);
                         acks.push((idx, ok, attempt));
                         if ok {
                             events.push("flush_home".into());
@@ -1540,16 +1737,18 @@ mod tests {
                     Shape::Stats(s) => m_write_stats(&mut events, &mut failed_stats, vec![s], &mut attempt, fail_at),
                     Shape::Title(t) => events.push(fmt_title(&t)),
                     Shape::HiddenSections(ss) => {
-                        if let Some(p) = &mut failed {
-                            p.hidden_sections = None;
+                        for place in &mut unsaved {
+                            if let Place::Page(p) = place {
+                                p.hidden_sections = None;
+                            }
                         }
                         events.push(fmt_sections_cmd(&ss));
                         let _ = fail_at_get(fail_at, &mut attempt);
                     }
                     Shape::Stop => {
                         m_write_stats(&mut events, &mut failed_stats, Vec::new(), &mut attempt, fail_at);
-                        let _ = m_retry(&mut events, &mut failed, &mut failed_status, &mut attempt, fail_at);
-                        if failed.is_none() {
+                        let _ = m_retry(&mut events, &mut unsaved, &mut failed_status, &mut attempt, fail_at);
+                        if unsaved.is_empty() {
                             events.push("flush_home".into());
                         }
                         stopped = true;
@@ -1563,6 +1762,8 @@ mod tests {
                             Shape::HideNotes(h) => fmt_hide(*h),
                             Shape::ReadingMark(m) => fmt_mark(m.as_ref()),
                             Shape::Seed(s) => fmt_seed(s),
+                            Shape::AudioSpeed(speed) => fmt_speed(*speed),
+                            Shape::Mode(mode) => fmt_mode(*mode),
                             _ => unreachable!("non-save non-special shape {other:?}"),
                         };
                         events.push(ev);
@@ -1574,8 +1775,8 @@ mod tests {
         if !stopped {
             // The harness drops the Writer: its Stop runs the same arm.
             m_write_stats(&mut events, &mut failed_stats, Vec::new(), &mut attempt, fail_at);
-            let _ = m_retry(&mut events, &mut failed, &mut failed_status, &mut attempt, fail_at);
-            if failed.is_none() {
+            let _ = m_retry(&mut events, &mut unsaved, &mut failed_status, &mut attempt, fail_at);
+            if unsaved.is_empty() {
                 events.push("flush_home".into());
             }
         }
@@ -1608,6 +1809,9 @@ mod tests {
                 writer.save(to_presented(*page, sections.clone(), *raw)).unwrap();
             }
             Shape::Blocker => unreachable!("blocker is submitted separately"),
+            Shape::Audio(ms) => writer.save_audio(heard(*ms)).unwrap(),
+            Shape::AudioSpeed(speed) => writer.save_audio_speed(*speed),
+            Shape::Mode(mode) => writer.save_readaloud_mode(*mode),
             Shape::Status(s) => writer.status(*s),
             Shape::Language(d) => writer.save_language(d.clone()),
             Shape::Seen(s) => writer.save_seen(s.clone()),
@@ -1768,6 +1972,9 @@ mod tests {
             r#gen::constant_from([None, Some(0u32), Some(500), Some(1234)]),
         ))
         .map(|(page, sections, raw)| Shape::Save { page, sections, raw });
+        let audio = r#gen::usize_range(0..=7usize).map(|n| Shape::Audio(n as u64 * 1000));
+        let speed = r#gen::constant_from([None, Some(1.5f32), Some(2.0)]).map(Shape::AudioSpeed);
+        let mode = r#gen::constant_from([ReadaloudMode::Read, ReadaloudMode::Listen]).map(Shape::Mode);
         let status = r#gen::constant_from([
             Status::Finished(500),
             Status::Finished(600),
@@ -1855,6 +2062,9 @@ mod tests {
         .map(Shape::Choice);
         r#gen::frequency([
             (3, save),
+            (3, audio),
+            (1, speed),
+            (1, mode),
             (1, status),
             (1, language),
             (1, seen),
@@ -1889,7 +2099,7 @@ mod tests {
     /// backend failing attempt k: backend events and Flush/Choice acks
     /// must match the simulated FIFO exactly (coalescing keeps only the
     /// newest save of a run and inherits its hidden_sections iff its own
-    /// is None; non-save commands run exactly once in submission order;
+    /// is None; audio places coalesce alike and share the saves' order; non-save commands run exactly once in submission order;
     /// Flush acks only after pre-barrier retries and errs iff the latest
     /// failed save/status still fails; stats never fail a Flush).
     #[tear_pbt::test]
@@ -1935,6 +2145,21 @@ mod tests {
                 Shape::Flush,
             ],
             vec![false, true, true, false],
+        ))
+        // A readaloud's page and audio place that failed are written in order,
+        // the newest of each, and never past a status change or Flush.
+        .example((
+            vec![
+                save(1, None, None),
+                Shape::Audio(1000),
+                Shape::Audio(2000),
+                save(2, None, None),
+                Shape::Status(Status::Finished(500)),
+                Shape::Audio(3000),
+                Shape::Flush,
+                Shape::Audio(4000),
+            ],
+            vec![false, true, true, true, false, false, true],
         ))
         .check();
     }
@@ -1988,6 +2213,9 @@ mod tests {
                     Shape::Save { page, sections, raw } => {
                         writer.save(to_presented(*page, sections.clone(), *raw)).unwrap();
                     }
+                    Shape::Audio(ms) => writer.save_audio(heard(*ms)).unwrap(),
+                    Shape::AudioSpeed(speed) => writer.save_audio_speed(*speed),
+                    Shape::Mode(mode) => writer.save_readaloud_mode(*mode),
                     Shape::Status(s) => writer.status(*s),
                     Shape::Language(d) => writer.save_language(d.clone()),
                     Shape::Seen(s) => writer.save_seen(s.clone()),

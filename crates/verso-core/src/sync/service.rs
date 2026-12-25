@@ -868,7 +868,7 @@ pub(crate) fn opened_books(store: &crate::store::Store) -> Option<Vec<OpenedBook
     let mut seen_ids = HashSet::new();
     let mut opened = Vec::new();
     for book in library.books {
-        if !book.available || book.id.is_empty() || !crate::sync::config::syncable(&book.path) {
+        if !book.available || book.audio.is_some() || book.id.is_empty() || !crate::sync::config::syncable(&book.path) {
             continue;
         }
         if !seen_ids.insert(book.id.clone()) {
@@ -888,7 +888,7 @@ pub(crate) fn opened_books(store: &crate::store::Store) -> Option<Vec<OpenedBook
             reading: !state.done() && !state.did_not_finish,
             // The percentage of the whole text, as the reader pushes it, not
             // the main-text one Home shows.
-            local: Local { progress: state.raw_progress(), position: state.position, at: state.last_opened },
+            local: Local { progress: state.raw_progress(), at: state.text_at(), position: state.position },
         });
     }
     Some(opened)

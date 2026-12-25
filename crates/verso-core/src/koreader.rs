@@ -271,7 +271,7 @@ pub fn history(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<HashMap<Path
 /// after the KOReader position Verso last dealt with. Decides, from a `stat`
 /// alone, whether the file is worth reading.
 pub fn newer(state: &BookState, modified: u64) -> bool {
-    modified > state.last_opened && state.koreader_seen.as_ref().is_none_or(|s| modified > s.modified)
+    modified > state.text_at() && state.koreader_seen.as_ref().is_none_or(|s| modified > s.modified)
 }
 
 /// What opening a book does with KOReader's position (§3). The setting (rule
@@ -412,7 +412,7 @@ pub fn import(state: &BookState, sidecar: &Sidecar, opened: Option<u64>) -> Impo
         next.reading_info = None;
         // Unknown until the first open lays the book out.
         next.page = 0;
-        next.last_opened = opened.unwrap_or(progress.modified);
+        next.text_read(opened.unwrap_or(progress.modified));
         // Read since in KOReader, like a fresh open in Verso.
         next.hidden_from_continue = false;
         next.koreader_seen = Some(progress.seen());
@@ -659,6 +659,14 @@ mod tests {
         assert_eq!((s.progress, s.raw_progress), (6200, None), "KOReader's percentage is the whole text's");
         assert_eq!(s.reading_info, None, "Home's details were the old place's");
         assert!(s.reading_speed.is_some(), "the rest of the state is kept");
+        // Listened to since: KOReader's page is still the newer one, and the
+        // book stays opened when it was last heard.
+        let mut heard = state("/v", 50);
+        let place = crate::store::audio::AudioPosition { place: Default::default(), progress: 0, at: 150 };
+        heard.listened(&place, false);
+        let s = imp(&heard, &p, Some(90)).state.unwrap();
+        assert_eq!((s.position.0.as_str(), s.last_opened, s.text_at()), ("/k", 150, 90));
+        assert_eq!(s.audio.unwrap().place, Some(place.place));
         // Newer in Verso: kept, nothing written.
         let i = imp(&state("/v", 150), &p, Some(90));
         assert_eq!((i.found, i.state.is_none()), (Found::NewerInVerso, true));

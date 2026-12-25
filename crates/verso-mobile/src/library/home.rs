@@ -46,7 +46,7 @@ fn start_book(store: &Store, index: &LibraryIndex) -> Option<(Book, BookState)> 
     for book in books {
         let state = saved.book(store, &book.id);
         if state.last_opened == 0
-            && state.position.0.is_empty()
+            && !state.has_place()
             && !state.finished
             && !state.did_not_finish
             && !state.hidden_from_continue
@@ -68,7 +68,7 @@ pub(super) fn home_book_of_start(book: &Book, state: &BookState) -> HomeBook {
         last_opened: state.last_opened,
         pinned,
         finished: status == BookStatus::Finished,
-        started: !state.position.0.is_empty() || state.last_opened > 0,
+        started: state.has_place() || state.last_opened > 0,
     }
 }
 

@@ -10,6 +10,7 @@
 //! services, so threads never hold `Arc` cycles. `Store::freeze` silences all
 //! writes before `EXIT_RESTART` after developer live-data edits.
 pub mod atomic;
+pub mod audio;
 mod catalogs;
 pub mod collections;
 mod dictionary_folders;
@@ -149,6 +150,9 @@ pub struct BookState {
     /// persisted so resize/reopen lands at the same spot. Older builds ignore it.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_fixed_offset")]
     pub fixed_offset: Option<FixedOffset>,
+    /// The place in the audio of an audiobook or readaloud, with its speed.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "audio::lenient")]
+    pub audio: Option<audio::AudioState>,
 }
 /// The status and Home-visibility fields of a [`BookState`], without its place
 /// in the book. Menu actions edit these fields and Undo restores them without
@@ -1318,6 +1322,9 @@ impl BookState {
             self.hidden_sections = sections.clone();
         }
         self.last_opened = p.at;
+        if let Some(audio) = &mut self.audio {
+            audio.text_at = None;
+        }
         if p.speed.is_some() {
             self.reading_speed = p.speed;
         }
@@ -1385,10 +1392,7 @@ impl BookState {
     /// Whether the book belongs in Continue reading: it has a place, isn't
     /// hidden or did-not-finish, and is unfinished or being re-read.
     pub fn continues(&self) -> bool {
-        !self.position.0.is_empty()
-            && !self.hidden_from_continue
-            && !self.did_not_finish
-            && (!self.finished || self.rereading)
+        self.has_place() && !self.hidden_from_continue && !self.did_not_finish && (!self.finished || self.rereading)
     }
     /// Finished and not being re-read: the solid 100% bar.
     pub fn done(&self) -> bool {

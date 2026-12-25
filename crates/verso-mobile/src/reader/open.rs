@@ -547,7 +547,7 @@ impl Session {
         self.annotations.service =
             Some(AnnotationWorker::new(self.store.clone(), self.book.clone(), bridge_waker(&self.bridge), None));
         self.status = ReadStatus::opened(&saved);
-        let (seen, last_read) = (saved.sync_seen.clone(), saved.last_opened);
+        let (seen, last_read) = (saved.sync_seen.clone(), saved.text_at());
         self.speed = ReadingSpeed::start(saved.reading_speed, seed);
         self.global_speed = seed.filter(ReadingSpeed::valid).unwrap_or_default();
         // Read again: a finished book opens at its beginning rather than the

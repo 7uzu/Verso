@@ -121,7 +121,7 @@ impl ReadingStatus {
         [ReadingStatus::Reading, ReadingStatus::Unread, ReadingStatus::Finished, ReadingStatus::DidNotFinish];
     /// Reading: opened and not finished or did-not-finish, or re-read; Unread: never opened.
     pub fn of(state: &crate::store::BookState) -> Self {
-        let started = !state.position.0.is_empty() || state.last_opened > 0;
+        let started = state.has_place() || state.last_opened > 0;
         Self::classify(state.finished, state.rereading, state.did_not_finish, started)
     }
     /// Like [`Self::of`], from a book's Home summary.

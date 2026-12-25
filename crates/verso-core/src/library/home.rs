@@ -32,7 +32,7 @@ impl From<&BookState> for Status {
     fn from(state: &BookState) -> Self {
         Self {
             reading_info: state.reading_info.clone(),
-            has_position: !state.position.0.is_empty(),
+            has_position: state.has_place(),
             progress: state.progress.min(10000),
             last_opened: state.last_opened,
             finished: state.finished,
@@ -126,7 +126,11 @@ fn stripped(book: &Book) -> Book {
         // The track or picture with the cover is part of the cover key; the
         // rest could fill Home's file by themselves.
         audio: book.audio.as_ref().map(|audio| {
-            let cover = audio.cover_track().map(|t| AudioTrack { title: String::new(), ..t.clone() });
+            let cover = audio.cover_track().map(|t| AudioTrack {
+                file: t.file.clone(),
+                has_cover: true,
+                ..AudioTrack::default()
+            });
             let tracks = cover.into_iter().collect();
             Box::new(AudioBookMeta { tracks, cover: audio.cover.clone(), ..AudioBookMeta::default() })
         }),

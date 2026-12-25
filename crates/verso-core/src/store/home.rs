@@ -589,6 +589,7 @@ mod tests {
 
     #[test]
     fn the_longest_multibyte_details_fit_and_survive_a_rebuild() -> Result<()> {
+        use crate::library::audiobook::{AudioBookMeta, AudioTrack, TrackFile};
         use crate::reader::reading_info::ReadingInfo;
         let dir = tempfile::tempdir()?;
         let store = Store::at(dir.path().to_path_buf());
@@ -606,6 +607,17 @@ mod tests {
                     book.metadata.title = long(600);
                     book.metadata.authors = long(600);
                     book.metadata.series = long(200);
+                    book.metadata.narrator = long(200);
+                    // A folder audiobook of many long names, one with the cover.
+                    let track = |n| AudioTrack {
+                        file: TrackFile { name: format!("{n}{}.mp3", long(80)), ..Default::default() },
+                        title: long(300),
+                        album: long(300),
+                        has_cover: n == 1,
+                        ..Default::default()
+                    };
+                    let tracks = (0..100).map(track).collect();
+                    book.audio = Some(Box::new(AudioBookMeta { tracks, ..Default::default() }));
                     book
                 })
                 .collect(),

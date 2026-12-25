@@ -141,7 +141,7 @@ pub fn scan(
     let books: Vec<_> = index
         .books
         .iter()
-        .filter(|b| b.available && seen.insert(b.id.as_str()))
+        .filter(|b| b.available && b.audio.is_none() && seen.insert(b.id.as_str()))
         .filter_map(|b| Some((b, super::metadata_path(&b.path)?)))
         .collect();
     let times: HashMap<PathBuf, u64> = match super::history(history, cancelled) {

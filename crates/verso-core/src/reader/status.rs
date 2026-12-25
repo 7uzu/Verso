@@ -116,6 +116,13 @@ impl ReadStatus {
             None
         }
     }
+    /// The audio played on by itself, as a forward turn does for pages: the
+    /// session's first time starts a re-read or resumes a did-not-finish book,
+    /// and playing to the book's end (`ended`) finishes it. Seeks, and
+    /// checkpoints near the end, are not this.
+    pub fn played(&mut self, ended: bool, id: &str, now: u64) -> Option<Status> {
+        self.turned_forward_onto(usize::from(ended), true, 1, id, now)
+    }
     /// Finishes the book, unless it already is (and isn't being re-read)
     /// or is the user guide.
     fn mark_finished(&mut self, id: &str, now: u64) -> Option<Status> {
@@ -177,6 +184,16 @@ mod tests {
         assert!(!status.finished());
         assert_eq!(status.turned_forward_onto(4, true, 4, "book", 7), Some(Status::Finished(7)));
         assert!(status.finished());
+    }
+
+    #[test]
+    fn playing_on_rereads_or_resumes_and_only_the_end_finishes() {
+        let mut status = ReadStatus::opened(&BookState { did_not_finish: true, ..Default::default() });
+        assert_eq!(status.played(false, "book", 5), Some(Status::Resumed(5)));
+        assert_eq!(status.played(false, "book", 6), None);
+        assert_eq!(status.played(true, "book", 7), Some(Status::Finished(7)));
+        let mut status = ReadStatus::opened(&BookState { finished: true, ..Default::default() });
+        assert_eq!(status.played(false, "book", 8), Some(Status::Rereading));
     }
 
     #[test]
