@@ -534,25 +534,25 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         if (core.reader.value != null) return
         val current = _state.value
         if (current.searchActive || current.path.isNotEmpty()) return
-        val maxDistance = if (libraryVisited) LibraryBrowse.entries.lastIndex else 1
-        val targets = preloadTabs(current.browse, maxDistance).filter { needsLoad(current, it) }
-        if (targets.isEmpty()) return
+        val initialLimit = if (libraryVisited) LibraryBrowse.entries.lastIndex else 1
+        if (preloadTabs(current.browse, initialLimit).none { needsLoad(current, it) }) return
         preloadJob = viewModelScope.launch {
-            for (target in targets) {
+            val attempted = mutableSetOf<LibraryBrowse>()
+            while (true) {
                 if (sequence != listingSequence || core.reader.value != null) return@launch
                 val snapshot = _state.value
-                if (snapshot.searchActive || snapshot.path.isNotEmpty() || !needsLoad(snapshot, target)) continue
+                if (snapshot.searchActive || snapshot.path.isNotEmpty()) return@launch
+                val maxDistance = if (libraryVisited) LibraryBrowse.entries.lastIndex else 1
+                val target = preloadTabs(snapshot.browse, maxDistance)
+                    .firstOrNull { it !in attempted && needsLoad(snapshot, it) }
+                    ?: return@launch
+                attempted += target
                 val sort = snapshot.sort
                 val groupSort = snapshot.groupSortFor(target)
                 val query = queryForTab(target, emptyList(), sort, groupSort)
                 val listing = core.library.libraryListing(query, LibraryQuerySource.Library) ?: return@launch
                 if (sequence != listingSequence || core.reader.value != null) return@launch
                 applyTabListing(target, sort, groupSort, listing)
-            }
-            if (libraryVisited && maxDistance < LibraryBrowse.entries.lastIndex &&
-                sequence == listingSequence && core.reader.value == null
-            ) {
-                startPreload(sequence)
             }
         }
     }

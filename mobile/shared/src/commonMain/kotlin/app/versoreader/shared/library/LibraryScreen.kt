@@ -65,6 +65,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -355,6 +356,9 @@ fun LibraryScreen(
                             sortRevision = state.sortRevision,
                             bulkRevision = state.bulkRevision,
                             hasGroups = { tab -> state.tabListing(tab).groups.isNotEmpty() },
+                            isLoaded = { tab ->
+                                (if (tab == state.browse && inPager) state.books else state.tabListing(tab).books) != null
+                            },
                             covered = !inPager,
                             coverSettled = coverSettled,
                             // Search fades the tabs out; a group hides them at once.
@@ -364,8 +368,8 @@ fun LibraryScreen(
                             modifier = Modifier.underCover(state.searchActive, state.path.isNotEmpty()),
                         ) { pageBrowse, fill, sortResets ->
                             val page = state.pageState(pageBrowse)
-                            // Nobody sees a covered page's spinner, and it would ask for every frame.
-                            if (inPager || page.books != null) {
+                            // Nobody sees a covered or off-screen page's spinner, and it would ask for every frame.
+                            if ((inPager && fill.visible) || page.books != null) {
                                 pageContent(page, inPager && pageBrowse == state.browse, fill, sortResets)
                             }
                         }
@@ -418,11 +422,40 @@ private class OffscreenResetState(
     var bulkRevision: Long,
 )
 
-/** Per-tab sort-reset progress preserved across off-screen pager page resets. */
+/** Per-tab sort-reset progress preserved across off-screen pager page resets and configuration changes. */
 private class SortResetState(
     var seenSortRevision: Long,
     var seenListing: Long,
     var pending: Boolean = false,
+)
+
+private val SortResetsSaver = listSaver<MutableMap<LibraryBrowse, SortResetState>, Any>(
+    save = { map ->
+        buildList(map.size * 4) {
+            for ((tab, reset) in map) {
+                add(tab.ordinal)
+                add(reset.seenSortRevision)
+                add(reset.seenListing)
+                add(reset.pending)
+            }
+        }
+    },
+    restore = { saved ->
+        val map = mutableMapOf<LibraryBrowse, SortResetState>()
+        var i = 0
+        while (i + 3 < saved.size) {
+            val tab = LibraryBrowse.entries.getOrNull(saved[i] as Int)
+            if (tab != null) {
+                map[tab] = SortResetState(
+                    seenSortRevision = saved[i + 1] as Long,
+                    seenListing = saved[i + 2] as Long,
+                    pending = saved[i + 3] as Boolean,
+                )
+            }
+            i += 4
+        }
+        map
+    },
 )
 
 /** Measures the child so lazy lists keep their viewport and scroll place, but skips placement when off-screen. */
@@ -448,6 +481,7 @@ private fun LibraryTabPager(
     sortRevision: Long,
     bulkRevision: Long,
     hasGroups: (LibraryBrowse) -> Boolean,
+    isLoaded: (LibraryBrowse) -> Boolean,
     covered: Boolean,
     coverSettled: Boolean,
     hidden: Boolean,
@@ -490,7 +524,7 @@ private fun LibraryTabPager(
     val latestPageShown by rememberUpdatedState(pageShown)
     val hiddenNow = rememberUpdatedState(hidden)
     val fill = remember(state) { LibraryFill(state, browseNow, hiddenNow) }
-    val sortResets = remember(state) { mutableMapOf<LibraryBrowse, SortResetState>() }
+    val sortResets = rememberSaveable(saver = SortResetsSaver) { mutableMapOf() }
     val resetTracker = remember(state) {
         OffscreenResetState(browse, groupLayout, bookLayout, sortRevision, bulkRevision)
     }
@@ -513,7 +547,10 @@ private fun LibraryTabPager(
         }
     }
     // Pause warming while on Home/Notes, during navigation transitions, during tab slides, or while a cover arrives.
-    fill.Run { latestPageShown && !surfaceMoving() && !slide.running && (!latestCovered || latestCoverSettled) }
+    fill.Run(
+        resting = { latestPageShown && !surfaceMoving() && !slide.running && (!latestCovered || latestCoverSettled) },
+        canWarm = isLoaded,
+    )
     val wasCovered = remember(state) { booleanArrayOf(covered) }
 
     SideEffect {
@@ -619,7 +656,7 @@ private fun LibraryTabPager(
                 .placeWhen { pageFill.visible }
                 .pagerPageActive(active),
         ) {
-            if (pageFill.builds()) pageContent(item, pageFill, sortResets)
+            if (pageFill.builds(loaded = isLoaded(item))) pageContent(item, pageFill, sortResets)
         }
     }
 }
@@ -812,8 +849,10 @@ private fun LibraryContent(
                             LibraryPosition(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)
                         }.distinctUntilChanged().collect { onPositionChange(viewKey, it) }
                     }
-                    ResetScrollAfterSort(state, sortResets) {
-                        if (animateMotion) gridState.animateScrollToItem(0) else gridState.scrollToItem(0)
+                    if (current) {
+                        ResetScrollAfterSort(state, sortResets) {
+                            if (onScreen && animateMotion) gridState.animateScrollToItem(0) else gridState.scrollToItem(0)
+                        }
                     }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),
@@ -895,8 +934,10 @@ private fun LibraryContent(
                         LibraryPosition(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
                     }.distinctUntilChanged().collect { onPositionChange(viewKey, it) }
                 }
-                ResetScrollAfterSort(state, sortResets) {
-                    if (animateMotion) listState.animateScrollToItem(0) else listState.scrollToItem(0)
+                if (current) {
+                    ResetScrollAfterSort(state, sortResets) {
+                        if (onScreen && animateMotion) listState.animateScrollToItem(0) else listState.scrollToItem(0)
+                    }
                 }
                 LazyColumn(
                     state = listState,

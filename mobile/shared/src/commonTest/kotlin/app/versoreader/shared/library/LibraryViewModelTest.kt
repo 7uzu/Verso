@@ -1560,6 +1560,48 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun visitingLibraryMidNeighbourPreloadContinuesToDistantTabs() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val foldersGate = CompletableDeferred<LibraryListing>()
+        var inFlight = 0
+        var maxInFlight = 0
+        val order = mutableListOf<LibraryBrowse>()
+        core.library.onLibraryListing = { query, _ ->
+            inFlight++
+            if (inFlight > maxInFlight) maxInFlight = inFlight
+            order += query.browse
+            try {
+                if (query.browse == LibraryBrowse.Folders) {
+                    foldersGate.await()
+                } else {
+                    LibraryListing(listOf(book(query.browse.name, query.browse.name)), emptyList())
+                }
+            } finally {
+                inFlight--
+            }
+        }
+        core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(book("a", "A")))
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+
+        // AllBooks loaded; Folders (distance 1) is in flight when the user visits Library.
+        assertEquals(listOf(LibraryBrowse.AllBooks, LibraryBrowse.Folders), order)
+        model.onLibraryVisited()
+        runCurrent()
+        assertEquals(listOf(LibraryBrowse.AllBooks, LibraryBrowse.Folders), order)
+
+        // Finishing Folders continues seamlessly through all distant tabs without re-querying Folders.
+        foldersGate.complete(LibraryListing(listOf(book("Folders", "Folders")), emptyList()))
+        advanceUntilIdle()
+        assertEquals(LibraryBrowse.entries.toList(), order)
+        assertEquals(1, maxInFlight)
+        for (tab in LibraryBrowse.entries) {
+            assertEquals(listOf(tab.name), model.state.value.tabListing(tab).books?.map { it.id }, "tab $tab preloaded")
+        }
+        model.viewModelScope.cancel()
+    }
+
+    @Test
     fun distantPreloadCancelsOnOpenBookAndUserAction() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val sample = book("a", "Alpha")

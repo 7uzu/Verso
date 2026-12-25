@@ -89,29 +89,40 @@ internal class LibraryFill(
 
     /**
      * Warms unbuilt pages in distance order from the active tab (one page shell per frame, then
-     * one tile per frame) while [resting] says that nothing moves.
+     * one tile per frame) while [resting] says that nothing moves and [canWarm] says the page's
+     * listing is ready.
      */
     @Composable
-    fun Run(resting: () -> Boolean) {
+    fun Run(resting: () -> Boolean, canWarm: (LibraryBrowse) -> Boolean = { true }) {
         val latestResting by rememberUpdatedState(resting)
+        val latestCanWarm by rememberUpdatedState(canWarm)
         LaunchedEffect(this) {
             snapshotFlow {
-                pages.any { it.held || it.hasWaiting } && !pager.isScrollInProgress && !dragging && latestResting()
+                val warmable = latestCanWarm
+                val active = browse.value.ordinal
+                val settled = pager.currentPage == active &&
+                    pager.settledPage == active &&
+                    abs(pager.currentPageOffsetFraction) <= 0.001f
+                pages.any { (it.held && warmable(LibraryBrowse.entries[it.index])) || it.hasWaiting } &&
+                    settled && !pager.isScrollInProgress && !dragging && latestResting()
             }.collectLatest { go ->
                 while (go) {
                     withFrameNanos { }
-                    if (!step()) break
+                    if (!step(latestCanWarm)) break
                 }
             }
         }
     }
 
-    private fun step(): Boolean {
+    private fun step(canWarm: (LibraryBrowse) -> Boolean): Boolean {
         for (index in warmOrder(browse.value.ordinal)) {
             val page = pages[index]
             if (page.held) {
-                page.held = false
-                return true
+                if (canWarm(LibraryBrowse.entries[index])) {
+                    page.held = false
+                    return true
+                }
+                continue
             }
             if (page.fillNext()) return true
         }
@@ -161,14 +172,19 @@ internal class LibraryFill(
             waiting.clear()
         }
 
-        /** Whether the pager's page shows its content yet. Once it does, it keeps it. */
+        /**
+         * Whether the pager's page shows its content yet. Once it shows a [loaded] listing, it
+         * keeps it; an unloaded page shown on screen does not mark itself built or clear [held].
+         */
         @Composable
-        fun builds(): Boolean {
+        fun builds(loaded: Boolean = true): Boolean {
             if (held && !atOnce) return false
-            SideEffect { held = false }
-            DisposableEffect(this) {
-                built = true
-                onDispose { built = false }
+            if (loaded) {
+                SideEffect { held = false }
+                DisposableEffect(this) {
+                    built = true
+                    onDispose { built = false }
+                }
             }
             return true
         }

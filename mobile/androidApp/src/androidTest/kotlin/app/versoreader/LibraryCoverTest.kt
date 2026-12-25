@@ -346,8 +346,9 @@ class LibraryCoverTest {
                 // Held, the pager never rests, so nothing fills bit by bit and distant tabs stay cold.
                 SystemClock.sleep(SETTLE_MS)
                 val held = coversOf(LibraryBrowse.Authors)
-                val distantWhileHeld = listOf(LibraryBrowse.Genres, LibraryBrowse.Status, LibraryBrowse.Collections)
-                    .sumOf(::coversOf)
+                val distantWhileHeld = listOf(
+                    LibraryBrowse.Series, LibraryBrowse.Genres, LibraryBrowse.Status, LibraryBrowse.Collections,
+                ).sumOf(::coversOf)
                 touch(MotionEvent.ACTION_UP, down, metrics.widthPixels * 0.55f, y)
                 SystemClock.sleep(SETTLE_MS)
                 assertEquals("covers while held, then after", held, coversOf(LibraryBrowse.Authors))
@@ -382,6 +383,42 @@ class LibraryCoverTest {
             instrumentation.runOnMainSync { surfaceMoving = false }
             val warmed = await("warming resumes once shown and resting") {
                 framesAfter(root, state, count = 1) { items(it, "Folders", includeUnplaced = true).isNotEmpty() }.single()
+            }
+            assertTrue(warmed)
+        }
+    }
+
+    @Test
+    fun unloadedOffscreenTabsWaitUntilListingArrivesAndNeverSpin() {
+        val initialListings = mapOf(
+            LibraryBrowse.AllBooks to listings.getValue(LibraryBrowse.AllBooks),
+            LibraryBrowse.Folders to listings.getValue(LibraryBrowse.Folders),
+        )
+        state = top(LibraryBrowse.AllBooks).copy(tabListings = initialListings)
+        library { root ->
+            await("Folders warms while distant tabs remain unloaded") {
+                framesAfter(root, state, count = 1) { items(it, "Folders", includeUnplaced = true).isNotEmpty() }.single()
+            }
+            SystemClock.sleep(300)
+            // No off-screen unloaded tab may compose a CircularProgressIndicator.
+            val spinners = framesAfter(root, state, count = 1, read = ::progressBarCount).single()
+            assertEquals("no off-screen spinners while distant tabs wait to load", 0, spinners)
+
+            // Delivering Authors' listing while surface is moving must keep Authors held (not pre-built).
+            instrumentation.runOnMainSync {
+                surfaceMoving = true
+                state = state.copy(tabListings = initialListings + (LibraryBrowse.Authors to listings.getValue(LibraryBrowse.Authors)))
+            }
+            SystemClock.sleep(200)
+            val builtWhileMoving = framesAfter(root, state, count = 1) {
+                items(it, "Authors", includeUnplaced = true)
+            }.single()
+            assertEquals("Authors stays held while moving", emptyList<Pair<String, Boolean>>(), builtWhileMoving)
+
+            // Once resting, Authors warms lazily.
+            instrumentation.runOnMainSync { surfaceMoving = false }
+            val warmed = await("Authors warms once loaded and resting") {
+                framesAfter(root, state, count = 1) { items(it, "Authors", includeUnplaced = true).isNotEmpty() }.single()
             }
             assertTrue(warmed)
         }
@@ -682,6 +719,12 @@ class LibraryCoverTest {
         } else {
             node.children.firstNotNullOfOrNull { left(it, text) }
         }
+
+    /** Counts any progress indicators (placed or unplaced) in the semantics tree. */
+    private fun progressBarCount(node: SemanticsNode): Int {
+        val self = if (node.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null) 1 else 0
+        return self + node.children.sumOf(::progressBarCount)
+    }
 
     /** The titles of [tab]'s items, each with whether its cover is there. */
     private fun items(root: SemanticsNode, tab: String, includeUnplaced: Boolean = false): List<Pair<String, Boolean>> {
