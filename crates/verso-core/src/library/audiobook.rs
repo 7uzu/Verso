@@ -1,9 +1,9 @@
 //! An audiobook that is a folder of tracks: the `audio` part of its `Book`.
 //!
 //! A folder with two or more tracks directly in it, and no audio in its
-//! subfolders, is one book whose path is the folder, unless every track names a
-//! different album: those are books of their own, such as an author's. Tracks are
-//! kept by file name, so moving or renaming the folder needs no change here. An
+//! subfolders, is one book whose path is the folder. When tracks name albums,
+//! more than half of those must name the same one, part numbers aside, or the
+//! files are books of their own, such as an author's. Tracks are kept by file name, so moving or renaming the folder needs no change here. An
 //! `.m4b` is a book of its own and never a track, and other books in the folder
 //! stay listed. `worker/audio_folders` decides what a folder is, and `audio/folder`
 //! reads its tracks.
@@ -85,12 +85,16 @@ pub struct TrackFile {
 }
 
 impl AudioBookMeta {
-    /// Whether the tracks make one book: two or more of them, not each with an
-    /// album no other has.
+    /// Whether the tracks make one book: two or more of them, with no album
+    /// named or more than half of the named ones alike ([`album_key`]).
     pub fn is_one_book(&self) -> bool {
-        let mut albums = HashSet::new();
-        let unrelated = self.tracks.iter().all(|t| !t.album.is_empty() && albums.insert(album_key(&t.album)));
-        self.tracks.len() >= 2 && !unrelated
+        let mut albums: HashMap<String, usize> = HashMap::new();
+        let mut named = 0;
+        for track in self.tracks.iter().filter(|t| !t.album.is_empty()) {
+            *albums.entry(album_key(&track.album)).or_default() += 1;
+            named += 1;
+        }
+        self.tracks.len() >= 2 && (named == 0 || albums.values().any(|&count| count * 2 > named))
     }
 
     /// Whether it is about exactly `files`, all unchanged.
@@ -138,11 +142,63 @@ impl AudioBookMeta {
     }
 }
 
-/// What two albums are compared by: their letters, so "Dune Part 1" and
-/// "Dune: part 2" agree. An album without any, such as "1984", stays whole.
+/// What two albums are compared by: their words without part numbers, so
+/// "Dune Part 1" and "Dune, Part Two" agree. An album with nothing else, such
+/// as "1984", stays whole.
 fn album_key(album: &str) -> String {
-    let letters: String = album.chars().filter(|c| c.is_alphabetic()).flat_map(char::to_lowercase).collect();
-    if letters.is_empty() { album.to_lowercase() } else { letters }
+    // A Chinese or Japanese numeral is a part number only after 第: 三体 is a title.
+    let mut counting = false;
+    let text: String = album
+        .chars()
+        .filter(|&c| {
+            counting = c == '第' || (counting && (c.is_whitespace() || c.is_numeric() || CJK_NUMERALS.contains(c)));
+            c == '第' || !counting
+        })
+        .flat_map(char::to_lowercase)
+        .collect();
+    let words = text.split(|c: char| {
+        c.is_whitespace()
+            || c.is_ascii_punctuation()
+            || matches!(c, '·' | '\u{2010}'..='\u{206f}' | '\u{3000}'..='\u{303f}' | '\u{ff00}'..='\u{ff0f}' | '\u{ff1a}'..='\u{ff20}')
+    });
+    let key: String = words
+        .filter(|word| !NUMBER_WORDS.contains(word) && !is_roman(word))
+        .flat_map(|word| word.chars().filter(|c| c.is_alphabetic() && !c.is_numeric()))
+        .collect();
+    if key.is_empty() { album.to_lowercase() } else { key }
+}
+
+const CJK_NUMERALS: &str = "〇零一二三四五六七八九十百千两兩";
+
+const NUMBER_WORDS: [&str; 20] = [
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+    "twenty",
+];
+
+/// Whether `word` is a Roman numeral up to XXXIX. Larger ones would take words
+/// such as "mix" and "civic" for numbers.
+fn is_roman(word: &str) -> bool {
+    let units = word.trim_start_matches('x');
+    let units_ok = matches!(units, "" | "i" | "ii" | "iii" | "iv" | "v" | "vi" | "vii" | "viii" | "ix");
+    !word.is_empty() && word.len() - units.len() <= 3 && units_ok
 }
 
 pub fn total_stamp<'a>(stamps: impl Iterator<Item = &'a Stamp>) -> Stamp {
@@ -186,6 +242,31 @@ mod tests {
             ("repeated", &[("2.mp3", None, one), ("1.mp3", None, one), ("3.mp3", None, two)], "1.mp3 2.mp3 3.mp3"),
         ] {
             assert_eq!(order(tracks), expected, "{what}");
+        }
+    }
+
+    #[test]
+    fn tracks_are_one_book_when_most_of_their_albums_agree_apart_from_part_numbers() {
+        let one_book = |albums: &[&str]| {
+            let mut meta = AudioBookMeta::default();
+            let track = |album: &&str| AudioTrack { album: (*album).into(), ..Default::default() };
+            meta.tracks.extend(albums.iter().map(track));
+            meta.is_one_book()
+        };
+        let mut strays = vec!["Ulysses"; 8];
+        strays.extend(["Emma", "Persuasion"]);
+        for (albums, expected) in [
+            (&["", ""][..], true),
+            (&["Dune Part 1", "Dune Part 2"], true),
+            (&["Dune, Part One", "Dune, Part Two"], true),
+            (&["Part I", "Part II", "Part III"], true),
+            (&["三体 第一部", "三体 第二部"], true),
+            (&strays, true),
+            (&["Emma", "Persuasion", "Mansfield Park", ""], false),
+            (&["Emma", "Persuasion", "Dune Part 1", "Dune Part 2"], false),
+            (&["1984", "2001"], false),
+        ] {
+            assert_eq!(one_book(albums), expected, "{albums:?}");
         }
     }
 

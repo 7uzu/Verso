@@ -165,7 +165,7 @@ fn a_folder_book_is_described_by_its_tracks() {
 }
 
 #[test]
-fn tracks_that_all_name_different_albums_are_separate_books() {
+fn tracks_of_different_albums_are_separate_books() {
     let mut library = Library::new();
     let album = |library: &Library, name: &str, frames, album| library.mp3(name, frames, &[("TALB", album)]);
     // One file is listed on its own before the second arrives; another folder
@@ -193,11 +193,22 @@ fn tracks_that_all_name_different_albums_are_separate_books() {
     assert_eq!(library.shown(), separate);
     assert_eq!(library.book("Author/a.mp3").id, dune);
 
-    // An added track without an album, or with one of theirs, groups them.
+    // Most of the albums named must agree: a track without one decides
+    // nothing, and a second of one album does.
     library.mp3("Author/c.mp3", LONG, &[]);
     album(&library, "Years/c.mp3", LONG, "1984");
     library.scan();
-    assert_eq!(library.shown(), ["Author", "Years"]);
+    assert_eq!(library.shown(), ["Author/a.mp3", "Author/b.mp3", "Author/c.mp3", "Years"]);
+
+    // A folder an earlier rule listed as separate files is judged again from
+    // what was read then.
+    for book in &mut library.index.books {
+        if book.path.starts_with(library.root.join("Years")) {
+            book.available = book.audio.is_none();
+        }
+    }
+    assert_eq!(library.scan().metadata_reads, 0);
+    assert_eq!(library.shown(), ["Author/a.mp3", "Author/b.mp3", "Author/c.mp3", "Years"]);
 }
 
 /// The index once a library worker has scanned, read and fingerprinted.
