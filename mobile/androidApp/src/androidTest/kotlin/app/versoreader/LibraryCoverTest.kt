@@ -223,6 +223,72 @@ class LibraryCoverTest {
     }
 
     @Test
+    fun aJumpBuildsThePagesBesideItLaterAndOneAFrame() {
+        val beside = listOf(LibraryBrowse.Series, LibraryBrowse.Status)
+        for (reduced in listOf(false, true)) {
+            state = top(LibraryBrowse.AllBooks)
+            library(reduced) { root ->
+                SystemClock.sleep(SETTLE_MS)
+                var live = 0L
+                val frames = framesAfter(root, top(LibraryBrowse.Genres), count = 80) {
+                    val shown = items(it, "Genres")
+                    if (live == 0L && shown.isNotEmpty()) live = SystemClock.uptimeMillis()
+                    val built = beside.count { tab -> items(it, tab.name).isNotEmpty() }
+                    Triple(SystemClock.uptimeMillis() - live, shown.all { item -> item.second }, built)
+                }.filter { it.first < SETTLE_MS * 10 }
+                assertTrue("reduced $reduced: the page jumped to is whole: $frames", frames.all { it.second })
+                assertEquals("reduced $reduced: pages built beside it: $frames", listOf(0, 1, 2), frames.map { it.third }.distinct())
+                val first = frames.first { it.third > 0 }.first
+                if (!reduced) assertTrue("built during the slide, at $first ms", first >= SLIDE_MS)
+            }
+        }
+    }
+
+    @Test
+    fun aPageBuiltAlreadyStaysWhenAJumpEndsBesideIt() {
+        saved = LibraryPosition(index = 24, offset = 37)
+        state = top(LibraryBrowse.Folders)
+        library { root ->
+            SystemClock.sleep(SETTLE_MS)
+            fun read(node: SemanticsNode) = items(node, "Authors") to left(node, "Authors 26")
+            val before = framesAfter(root, state, count = 1, ::read).single()
+            assertTrue("whole and in its place: $before", before.second != null && before.first.all { it.second })
+            val after = framesAfter(root, top(LibraryBrowse.Series), count = 60) { read(it).first }
+            assertEquals(setOf(before.first), after.toSet())
+        }
+    }
+
+    @Test
+    fun aDragRightAfterAJumpUncoversAWholePage() {
+        for ((beside, step) in listOf(LibraryBrowse.Series to 0.06f, LibraryBrowse.Status to -0.06f)) {
+            state = top(LibraryBrowse.AllBooks)
+            library { root ->
+                SystemClock.sleep(SETTLE_MS)
+                val down = SystemClock.uptimeMillis()
+                var touches = 0
+                var start = 0f
+                val frames = framesAfter(root, top(LibraryBrowse.Genres), count = 14) {
+                    val at = left(it, "Genres 4") ?: return@framesAfter null
+                    if (touches == 0) start = at
+                    // Still within the slide, a step each frame.
+                    val action = if (touches == 0) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_MOVE
+                    val x = root.width * ((if (step > 0) 0.2f else 0.8f) + step * minOf(touches++, 9))
+                    val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, root.height * 0.6f, 0)
+                    event.source = InputDevice.SOURCE_TOUCHSCREEN
+                    root.dispatchTouchEvent(event)
+                    event.recycle()
+                    val page = items(it, beside.name)
+                    (at != start) to (page.isNotEmpty() && page.all { item -> item.second })
+                }.filterNotNull()
+                assertTrue("$beside waits at first: $frames", !frames.first().second)
+                val moved = frames.filter { it.first }
+                assertTrue("the finger moves the page: $frames", moved.isNotEmpty())
+                assertTrue("$beside is empty or has shells in view: $frames", moved.all { it.second })
+            }
+        }
+    }
+
+    @Test
     fun aSlideOrAnArrivingCoverHoldsTheFillUp() {
         for (next in listOf(top(LibraryBrowse.AllBooks), group(LibraryBrowse.Folders))) {
             state = top(LibraryBrowse.AllBooks)

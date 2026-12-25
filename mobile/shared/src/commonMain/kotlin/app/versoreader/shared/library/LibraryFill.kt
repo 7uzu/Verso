@@ -17,6 +17,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import app.versoreader.shared.core.LibraryBrowse
+import kotlin.math.abs
 import kotlinx.coroutines.flow.collectLatest
 
 /**
@@ -42,7 +43,8 @@ internal fun fillsAtOnce(
 /**
  * Fills the Library pages beside the one in view. Their items start as shells, with their text but
  * no covers or buttons, and get the rest one a frame while the pager rests. A shell has its item's
- * final size, so the page's scroll place holds.
+ * final size, so the page's scroll place holds. Beside a page jumped to, they are only built once
+ * the slide is over; see [jump].
  */
 internal class LibraryFill(
     private val pager: PagerState,
@@ -56,16 +58,30 @@ internal class LibraryFill(
 
     fun page(tab: LibraryBrowse): Page = pages[tab.ordinal]
 
-    /** Fills what waits, a little each frame, while [resting] says that nothing moves. */
+    /**
+     * Call it right before the pager jumps to [tab], which builds that page in one frame. The pager
+     * would build both pages beside it in the same frame, so one not there yet stays empty until
+     * nothing moves, or until it may be seen.
+     */
+    fun jump(tab: LibraryBrowse) {
+        for (page in pages) page.held = abs(page.index - tab.ordinal) == 1 && !page.built
+    }
+
+    /** Builds a page that [jump] held or else fills an item, one each frame, while [resting] says that nothing moves. */
     @Composable
     fun Run(resting: () -> Boolean) {
         val latestResting by rememberUpdatedState(resting)
         LaunchedEffect(this) {
-            snapshotFlow { waiting.isNotEmpty() && !pager.isScrollInProgress && latestResting() }
+            snapshotFlow { (waiting.isNotEmpty() || pages.any { it.held }) && !pager.isScrollInProgress && latestResting() }
                 .collectLatest { go ->
                     while (go) {
                         withFrameNanos { }
-                        if (waiting.isNotEmpty()) waiting.removeAt(0).filled = true
+                        val held = pages.firstOrNull { it.held }
+                        if (held != null) {
+                            held.held = false
+                        } else if (waiting.isNotEmpty()) {
+                            waiting.removeAt(0).filled = true
+                        }
                     }
                 }
         }
@@ -76,7 +92,13 @@ internal class LibraryFill(
         var filled by mutableStateOf(filled)
     }
 
-    inner class Page(index: Int) {
+    inner class Page(val index: Int) {
+        /** Its content waits to be built. */
+        var held by mutableStateOf(false)
+
+        /** Its content is there. */
+        var built = false
+            private set
         private val atOnce by derivedStateOf {
             fillsAtOnce(
                 page = index,
@@ -87,6 +109,18 @@ internal class LibraryFill(
                 dragging = dragging,
                 hidden = hidden.value,
             )
+        }
+
+        /** Whether the pager's page shows its content yet. Once it does, it keeps it. */
+        @Composable
+        fun builds(): Boolean {
+            if (held && !atOnce) return false
+            SideEffect { held = false }
+            DisposableEffect(this) {
+                built = true
+                onDispose { built = false }
+            }
+            return true
         }
 
         /** Whether the list item that calls this shows everything, or is still a shell. */

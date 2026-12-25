@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import app.versoreader.shared.STANDARD_MS
+import app.versoreader.shared.traced
 import kotlin.math.min
 import kotlinx.coroutines.currentCoroutineContext
 
@@ -77,7 +78,9 @@ internal class LibraryTabSlide(private val layer: GraphicsLayer) {
      */
     suspend fun start(forward: Boolean) {
         if (layer.size == IntSize.Zero) return
-        leaving = Leaving(layer.toImageBitmap(), forward)
+        // Taken without suspending, except on Android 8, where the section may end up misplaced.
+        val picture = traced("verso.tab.picture") { layer.toImageBitmap() }
+        leaving = Leaving(picture, forward)
     }
 
     /** Runs the slides that [start] begins. */

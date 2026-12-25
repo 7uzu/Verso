@@ -480,6 +480,7 @@ private fun LibraryTabPager(
             val scrollJob = launch {
                 if (shouldSnapPagerJump(firstSync, reduced, state.currentPage, browse.ordinal)) {
                     if (!firstSync && !reduced) slide.start(forward = browse.ordinal > state.currentPage)
+                    if (!firstSync && abs(browse.ordinal - state.currentPage) > 1) fill.jump(browse)
                     state.scrollToPage(browse.ordinal)
                 } else {
                     state.animateScrollToPage(browse.ordinal, animationSpec = tween(STANDARD_MS))
@@ -540,7 +541,7 @@ private fun LibraryTabPager(
         val item = LibraryBrowse.entries[page]
         val active = isPagerIndexActive(page, browse.ordinal, state.settledPage)
         Box(Modifier.fillMaxSize().pagerPageActive(active)) {
-            pageContent(item, fill.page(item))
+            if (fill.page(item).builds()) pageContent(item, fill.page(item))
         }
     }
 }
