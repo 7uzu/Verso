@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Recomposer
@@ -26,6 +27,8 @@ import app.versoreader.shared.core.Theme
 import app.versoreader.shared.design.InterfaceMode
 import app.versoreader.shared.design.VersoSwap
 import app.versoreader.shared.design.VersoTheme
+import app.versoreader.shared.library.LibraryLayoutSwitch
+import app.versoreader.shared.library.LibraryViewMode
 import app.versoreader.shared.navTarget
 import app.versoreader.shared.reader.ReadingPaper
 import kotlin.math.abs
@@ -39,6 +42,7 @@ import org.junit.runner.RunWith
 class SwapFadeTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val target = mutableStateOf(RED)
+    private val layoutMode = mutableStateOf(LibraryViewMode.Grid)
     private val screen = mutableStateOf(navTarget(Destination.Home))
 
     /** Where a frame is looked at, from the left edge (0) to the right one. */
@@ -134,6 +138,78 @@ class SwapFadeTest {
         val color = screenshot.getPixel(place[0] + view.width / 2, place[1] + view.height / 2)
         val red = (android.graphics.Color.red(color) - android.graphics.Color.blue(color)) / 255f
         assertTrue("red shows: $red", red > 0.3f)
+    }
+
+    @Test
+    fun gridListSwitchFadesOverBackgroundWithoutRecomposing() = layoutSwitch { view ->
+        val frames = framesUntil(view, { layoutMode.value = LibraryViewMode.List }) { it.live == setOf(BLUE) }
+        assertTrue("one after the other: $frames", frames.none { it.red > 0f && it.blue > 0f })
+        assertTrue("fades over background: $frames", frames.all { it.overWhite })
+        val leaving = frames.filter { it.red > 0f }
+        val arriving = frames.filter { it.blue > 0f }
+        assertTrue("grid fades out: $leaving", leaving.map { it.red }.distinct().size > 3)
+        assertEquals("grid only fades out", leaving.map { it.red }.sortedDescending(), leaving.map { it.red })
+        assertTrue("list fades in: $arriving", arriving.map { it.blue }.distinct().size > 3)
+        assertEquals("list only fades in", arriving.map { it.blue }.sorted(), arriving.map { it.blue })
+        val fading = frames.filter { it.red in 0.01f..0.9f || it.blue in 0.01f..0.95f }
+        assertTrue("leaving copy stays until the fade ends", fading.all { RED in it.live })
+        assertEquals("compositions while fading: $fading", 1, fading.map { it.compositions }.distinct().size)
+        assertEquals("list is whole at the end", 1f, frames.last().blue, 0.02f)
+    }
+
+    @Test
+    fun gridListSwitchReversesMidFadeFromShownAlpha() = layoutSwitch { view ->
+        val frames = framesUntil(view, { layoutMode.value = LibraryViewMode.List }) { frame ->
+            if (frame.red < 0.6f) layoutMode.value = LibraryViewMode.Grid
+            layoutMode.value == LibraryViewMode.Grid && frame.live == setOf(RED)
+        }
+        val shown = frames.map { it.red }
+        assertTrue("no jump: $shown", shown.zipWithNext().all { (a, b) -> abs(b - a) < 0.25f })
+        assertTrue("grid was half gone: $shown", shown.min() in 0.1f..0.6f)
+        assertTrue("list never showed", frames.all { it.blue == 0f })
+        assertEquals("grid is whole again", 1f, shown.last(), 0.02f)
+    }
+
+    @Test
+    fun gridListSwitchSwapsAtOnceUnderReducedMotion() = layoutSwitch(reduced = true) { view ->
+        val frames = framesUntil(view, { layoutMode.value = LibraryViewMode.List }) { it.live == setOf(BLUE) }
+        assertTrue("no half-shown surface: $frames", frames.all { it.red == 0f || it.red > 0.98f } && frames.all { it.blue == 0f || it.blue > 0.98f })
+        assertTrue("at once: $frames", frames.size <= 4)
+        assertEquals("list is whole", 1f, frames.last().blue, 0.02f)
+    }
+
+    private fun layoutSwitch(reduced: Boolean = false, durationMs: Int = 2000, test: (View) -> Unit) {
+        layoutMode.value = LibraryViewMode.Grid
+        ActivityScenario.launch(GalleryActivity::class.java).use { scenario ->
+            lateinit var view: View
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    VersoTheme(mode = InterfaceMode.Light) {
+                        CompositionLocalProvider(LocalReducedMotion provides reduced) {
+                            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                                LibraryLayoutSwitch(
+                                    mode = layoutMode.value,
+                                    animate = true,
+                                    onSwitch = { _, _ -> },
+                                    durationMs = durationMs,
+                                ) { mode, _ ->
+                                    val color = if (mode == LibraryViewMode.Grid) RED else BLUE
+                                    DisposableEffect(mode) {
+                                        live += color
+                                        onDispose { live -= color }
+                                    }
+                                    Box(Modifier.fillMaxSize().background(color))
+                                }
+                            }
+                        }
+                    }
+                }
+                view = activity.findViewById<ViewGroup>(android.R.id.content)
+            }
+            instrumentation.waitForIdleSync()
+            SystemClock.sleep(500)
+            test(view)
+        }
     }
 
     private fun swap(reduced: Boolean = false, durationMs: Int = 2000, test: (View) -> Unit) {

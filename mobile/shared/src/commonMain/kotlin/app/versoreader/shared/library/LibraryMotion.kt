@@ -9,12 +9,12 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Transition
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,7 +50,7 @@ private enum class LayoutMotion {
     /** Covers on screen move and resize into their new places. */
     Covers,
 
-    /** A slower fade with a slight change of size, for phones that can't hold the covers' frame time. */
+    /** A fade over the page background, for phones that can't hold the covers' frame time. */
     Fade,
 }
 
@@ -90,27 +90,30 @@ internal fun Modifier.movingCover(key: String): Modifier {
 }
 
 /**
- * A layout on screen. Turning back makes a new one rather than reviving the one
- * that is leaving: a revived layout's covers jump to their places in it, while
- * new ones start from where the covers are.
+ * A layout on screen. For [LayoutMotion.Covers], turning back makes a new one
+ * rather than reviving the one that is leaving: a revived layout's covers jump
+ * to their places in it, while new ones start from where the covers are.
+ * [LayoutMotion.Fade] keeps [turn] at 0 so a reversal mid-fade revives the
+ * leaving layout from its shown alpha.
  */
 private data class ShownLayout(val mode: LibraryViewMode, val turn: Int)
 
 /**
- * Grid or list. A change to [mode] moves the covers both layouts show; a change
- * back halfway returns them from where they are.
+ * Grid or list. A change to [mode] fades over the page background (or moves the
+ * covers both layouts show); a change back halfway returns from what is shown.
  *
- * The new layout arrives a frame late: the covers on screen first have to take
- * [movingCover] and be placed, or there is nowhere to move from. [onSwitch] runs
- * just before, to hand the scroll place over.
+ * For [LayoutMotion.Covers], the new layout arrives a frame late: the covers on
+ * screen first have to take [movingCover] and be placed, or there is nowhere to
+ * move from. [onSwitch] runs just before, to hand the scroll place over.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-internal fun LibraryLayoutSwitch(
+fun LibraryLayoutSwitch(
     mode: LibraryViewMode,
     /** False for a page nobody sees. */
     animate: Boolean,
     onSwitch: (from: LibraryViewMode, to: LibraryViewMode) -> Unit,
+    durationMs: Int = LONG_MS,
     /** [current] is false for a layout on its way out. */
     content: @Composable (mode: LibraryViewMode, current: Boolean) -> Unit,
 ) {
@@ -129,7 +132,8 @@ internal fun LibraryLayoutSwitch(
             // Only moving covers need a frame to take their places first.
             if (moves && LAYOUT_MOTION == LayoutMotion.Covers) withFrameNanos { }
             latestOnSwitch(shown.mode, mode)
-            shown = ShownLayout(mode, shown.turn + 1)
+            val turn = if (LAYOUT_MOTION == LayoutMotion.Fade) 0 else shown.turn + 1
+            shown = ShownLayout(mode, turn)
         }
         if (inFlight) {
             // Two frames for the transition to start.
@@ -140,7 +144,7 @@ internal fun LibraryLayoutSwitch(
     }
     val millis = when {
         !moves && !inFlight -> 0
-        LAYOUT_MOTION == LayoutMotion.Fade -> LONG_MS
+        LAYOUT_MOTION == LayoutMotion.Fade -> durationMs
         else -> motionMillis(reducedMotion = false)
     }
     // The covers draw in this layout's overlay, which must not spill over the header.
@@ -158,31 +162,43 @@ internal fun LibraryLayoutSwitch(
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun LayoutSwitchContent(
-    transition: Transition<ShownLayout>,
+    layoutTransition: Transition<ShownLayout>,
     shown: ShownLayout,
     moving: Boolean,
     millis: Int,
     shared: SharedTransitionScope?,
     content: @Composable (mode: LibraryViewMode, current: Boolean) -> Unit,
 ) {
-    transition.AnimatedContent(
+    val behind = MaterialTheme.colorScheme.background
+    layoutTransition.AnimatedContent(
         transitionSpec = {
-            val enter = fadeIn(tween(millis))
             if (LAYOUT_MOTION == LayoutMotion.Fade) {
-                (enter + scaleIn(tween(millis), initialScale = 0.96f)) togetherWith fadeOut(tween(millis))
+                (EnterTransition.None togetherWith ExitTransition.KeepUntilTransitionsFinished).using(null)
             } else {
                 // The old titles leave early, so the two sets of text barely overlap.
-                enter togetherWith fadeOut(tween(millis / 2))
-            }.using(null)
+                (fadeIn(tween(millis)) togetherWith fadeOut(tween(millis / 2))).using(null)
+            }
         },
     ) { layout ->
+        val fade = if (LAYOUT_MOTION == LayoutMotion.Fade) {
+            // On the content's own transition, which keeps the leaving copy until the fade ends.
+            transition.animateFloat({ tween(millis) }, label = "library-layout-fade") {
+                if (it == EnterExitState.Visible) 1f else 0f
+            }
+        } else {
+            null
+        }
         val cover = if (moving && LAYOUT_MOTION == LayoutMotion.Covers && shared != null) {
             remember(millis) { CoverMotion(shared, this, millis) }
         } else {
             null
         }
         CompositionLocalProvider(LocalCoverMotion provides cover) {
-            Box(Modifier.fillMaxSize().swapSurface(active = layout == shown)) {
+            val surface = Modifier
+                .fillMaxSize()
+                .let { if (fade != null) it.fadeOver(behind) { inTurn(fade.value) } else it }
+                .swapSurface(active = layout == shown)
+            Box(surface) {
                 content(layout.mode, layout == shown)
             }
         }
