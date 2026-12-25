@@ -1,9 +1,14 @@
 //! Fixed-size cover cache (8-bit grayscale in `Gray8`, 24-bit RGB in `Color32`).
 //! All source decoding happens on the library thread.
+//!
+//! With the `audio` feature, audiobooks and readalouds with near-square art
+//! get square thumbnails ([`square`]), and both those kinds a color pair for
+//! a player theme ([`CoverSeed`]).
 use super::{Book, Cover, LibraryIndex, Stamp, epub, fb2};
 use crate::geom::Rect;
 use crate::gfx::Canvas;
 use crate::gfx::{ColorMode, luma};
+use crate::library::audiobook::{cover_rank, is_file_name};
 use crate::library::format::BookFormat;
 use crate::store::{Store, atomic_batch, atomic_bytes};
 use anyhow::{Context, Result, ensure};
@@ -18,6 +23,29 @@ pub const HEIGHT: u32 = 432;
 /// The small thumbnail for folder preview slots: half of each side.
 pub const SMALL_WIDTH: u32 = WIDTH / 2;
 pub const SMALL_HEIGHT: u32 = HEIGHT / 2;
+
+/// Two colors of a cover, RGB: the dominant one, then a muted one.
+pub type CoverSeed = [[u8; 3]; 2];
+
+/// Whether art of `width × height` is near enough to square to be shown so:
+/// its sides differ by at most 15% of the longer one.
+pub fn near_square(width: u32, height: u32) -> bool {
+    let (long, short) = (width.max(height) as u64, width.min(height) as u64);
+    short > 0 && (long - short) * 20 <= long * 3
+}
+
+/// Whether `book`'s thumbnails are square, their height the width of the
+/// usual ones: an audiobook's, and a readaloud's with near-square art. Only
+/// with the `audio` feature; without it every cover is `288 × 432`.
+pub fn square(book: &Book) -> bool {
+    cfg!(feature = "audio")
+        && (book.format() == Some(BookFormat::Audio) || book.metadata.has_readaloud && book.metadata.square_cover)
+}
+
+/// The size of `book`'s thumbnail; the small one is half of each side.
+pub fn size(book: &Book) -> (u32, u32) {
+    (WIDTH, if square(book) { WIDTH } else { HEIGHT })
+}
 const VERSION: u8 = 1;
 const CACHE_LIMIT: u64 = 1024 * 1024;
 const HERO_CACHE_LIMIT: u64 = 4 * 1024 * 1024;
@@ -100,10 +128,12 @@ impl CoverImage {
 
 /// Stamp of the file a book's cover is in when that isn't the book itself, so
 /// replacing or removing it invalidates the cache key: a Markdown book's
-/// `cover:` image, or the track a folder audiobook's cover is from.
+/// `cover:` image, or the track or picture a folder audiobook's cover is
+/// from.
 fn external_cover_stamp(book: &Book) -> Option<Stamp> {
     if let Some(audio) = &book.audio {
-        return audio.cover_track().map(|track| track.file.stamp.clone());
+        let file = audio.cover_track().map(|track| &track.file).or(audio.external_cover());
+        return file.map(|file| file.stamp.clone());
     }
     if BookFormat::from_path(&book.path) != Some(BookFormat::Markdown) {
         return None;
@@ -117,7 +147,8 @@ fn external_cover_stamp(book: &Book) -> Option<Stamp> {
 /// Cache key for `book` in `color` mode and `stretch` framing. `Gray8` with
 /// `stretch == false` keeps the original hash so existing monochrome caches
 /// stay valid; `Color32` and `stretch` hash distinct keys so switching presets
-/// or cover framing never mixes thumbnails.
+/// or cover framing never mixes thumbnails. [`square`] thumbnails are tagged
+/// too, so one cached in the other shape is made again.
 pub fn key(book: &Book, color: ColorMode, stretch: bool) -> String {
     let external = external_cover_stamp(book);
     let value = match (color, stretch, external) {
@@ -139,7 +170,11 @@ pub fn key(book: &Book, color: ColorMode, stretch: bool) -> String {
         }
     }
     .expect("serializable cover key");
-    format!("{:x}", Sha256::digest(value))
+    let mut hash = Sha256::new_with_prefix(value);
+    if square(book) {
+        hash.update(b"square");
+    }
+    format!("{:x}", hash.finalize())
 }
 fn limits(width: u32, height: u32, alloc: u64) -> image::Limits {
     let mut limits = image::Limits::default();
@@ -170,7 +205,11 @@ fn decode(bytes: Vec<u8>, width: u32, height: u32, color: ColorMode) -> Result<C
     let alloc = (width as u64 * height as u64 * bpp * 2).max(min_alloc);
     reader.limits(limits(width, height, alloc));
     let image = reader.decode()?;
-    ensure!(image.width() == width && image.height() == height, "invalid thumbnail size");
+    // A thumbnail asked for by key alone may be a square one.
+    let square = cfg!(feature = "audio")
+        && matches!((width, height), (WIDTH, HEIGHT) | (SMALL_WIDTH, SMALL_HEIGHT))
+        && image.height() == width;
+    ensure!(image.width() == width && (image.height() == height || square), "invalid thumbnail size");
     Ok(match color {
         ColorMode::Gray8 => CoverImage::Gray(image.into_luma8()),
         ColorMode::Color32 => CoverImage::Rgb(image.into_rgb8()),
@@ -411,7 +450,9 @@ pub fn resample_gray_alpha(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Ve
 /// The small thumbnail: half of each side, each pixel the rounded mean of
 /// the 2 × 2 it covers.
 fn shrink(full: &CoverImage) -> CoverImage {
-    debug_assert_eq!(full.dimensions(), (WIDTH, HEIGHT));
+    let (width, height) = full.dimensions();
+    debug_assert!(width == WIDTH && (height == HEIGHT || height == WIDTH));
+    let (small_width, small_height) = (width / 2, height / 2);
     fn halve<const C: usize>(src: &[u8]) -> Vec<u8> {
         let stride = WIDTH as usize * C;
         let mut out = Vec::with_capacity(src.len() / 4);
@@ -428,10 +469,10 @@ fn shrink(full: &CoverImage) -> CoverImage {
     }
     match full {
         CoverImage::Gray(img) => {
-            CoverImage::Gray(GrayImage::from_raw(SMALL_WIDTH, SMALL_HEIGHT, halve::<1>(img.as_raw())).expect("sized"))
+            CoverImage::Gray(GrayImage::from_raw(small_width, small_height, halve::<1>(img.as_raw())).expect("sized"))
         }
         CoverImage::Rgb(img) => {
-            CoverImage::Rgb(RgbImage::from_raw(SMALL_WIDTH, SMALL_HEIGHT, halve::<3>(img.as_raw())).expect("sized"))
+            CoverImage::Rgb(RgbImage::from_raw(small_width, small_height, halve::<3>(img.as_raw())).expect("sized"))
         }
     }
 }
@@ -691,17 +732,20 @@ fn thumbnail_part(image: &DynamicImage, (x, y, w, h): (u32, u32, u32, u32), (tw,
         ImageRgba32F
     )
 }
-fn svg(bytes: &[u8], width: u32, height: u32, frame: Frame) -> Result<RgbaImage> {
-    ensure!(bytes.len() as u64 <= epub::XML_LIMIT, "SVG cover too large");
-    epub::validate_svg(bytes)?;
-    let options = resvg::usvg::Options {
+/// Nothing an SVG refers to is read.
+fn svg_options() -> resvg::usvg::Options<'static> {
+    resvg::usvg::Options {
         image_href_resolver: resvg::usvg::ImageHrefResolver {
             resolve_data: Box::new(|_, _, _| None),
             resolve_string: Box::new(|_, _| None),
         },
         ..Default::default()
-    };
-    let tree = resvg::usvg::Tree::from_data(bytes, &options)?;
+    }
+}
+fn svg(bytes: &[u8], width: u32, height: u32, frame: Frame) -> Result<RgbaImage> {
+    ensure!(bytes.len() as u64 <= epub::XML_LIMIT, "SVG cover too large");
+    epub::validate_svg(bytes)?;
+    let tree = resvg::usvg::Tree::from_data(bytes, &svg_options())?;
     let size = tree.size();
     ensure!(size.width() <= 4096.0 && size.height() <= 4096.0, "SVG dimensions too large");
     let (sx, sy) = (width as f32 / size.width(), height as f32 / size.height());
@@ -739,6 +783,103 @@ fn read_bounded_image(path: &Path, limit: u64) -> Result<Vec<u8>> {
     file.take(limit + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= limit, "cover image exceeds {limit} bytes");
     Ok(bytes)
+}
+
+/// The picture `name` of a folder audiobook: a regular file in the folder
+/// itself, never one a link there leads to.
+fn folder_cover(folder: &Path, name: &str) -> Result<Vec<u8>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    ensure!(is_file_name(name) && cover_rank(name).is_some(), "not a folder's cover: {name}");
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        // Without blocking on a pipe by that name.
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(folder.join(name))?;
+    ensure!(file.metadata()?.is_file(), "cover is not a file");
+    let mut bytes = Vec::new();
+    file.take(epub::IMAGE_LIMIT + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= epub::IMAGE_LIMIT, "cover image exceeds {} bytes", epub::IMAGE_LIMIT);
+    Ok(bytes)
+}
+
+/// Whether the cover picture `bytes`, named `name`, is [`near_square`],
+/// from its header (an SVG's declared size) alone.
+#[cfg(feature = "audio")]
+pub(super) fn square_art(name: &str, bytes: &[u8]) -> bool {
+    let size = if is_svg(name) {
+        epub::validate_svg(bytes)
+            .ok()
+            .and_then(|()| resvg::usvg::Tree::from_data(bytes, &svg_options()).ok())
+            .map(|tree| (tree.size().width().round() as u32, tree.size().height().round() as u32))
+    } else {
+        ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok())
+    };
+    size.is_some_and(|(width, height)| near_square(width, height))
+}
+
+fn is_svg(name: &str) -> bool {
+    name.rsplit('.').next().is_some_and(|s| s.eq_ignore_ascii_case("svg"))
+}
+
+/// The dominant and a muted color of a thumbnail in color; None for a gray
+/// one. White and black, which margins and lettering are, count only when
+/// there is nothing else.
+pub fn seed(image: &CoverImage) -> Option<CoverSeed> {
+    let CoverImage::Rgb(image) = image else { return None };
+    // 16 levels a channel: pixel count and channel sums for each.
+    let mut bins = vec![[0u32; 4]; 4096];
+    for plain in [false, true] {
+        for p in image.pixels().map(|p| p.0) {
+            if !plain && (p.iter().all(|&c| c >= 240) || p.iter().all(|&c| c <= 15)) {
+                continue;
+            }
+            let bin = &mut bins[p.iter().fold(0, |bin, &c| bin << 4 | usize::from(c >> 4))];
+            bin[0] += 1;
+            for c in 0..3 {
+                bin[c + 1] += u32::from(p[c]);
+            }
+        }
+        if bins.iter().any(|b| b[0] > 0) {
+            break;
+        }
+    }
+    let mean = |b: &[u32; 4]| [1, 2, 3].map(|c| ((b[c] + b[0] / 2) / b[0].max(1)) as u8);
+    let chroma = |c: [u8; 3]| c.iter().max().unwrap_or(&0) - c.iter().min().unwrap_or(&0);
+    let (dominant_bin, dominant) = bins.iter().enumerate().max_by_key(|(_, b)| b[0])?;
+    let dominant = mean(dominant);
+    let muted = bins
+        .iter()
+        .enumerate()
+        .filter(|(i, b)| *i != dominant_bin && b[0] > 0 && chroma(mean(b)) <= 64)
+        .max_by_key(|(_, b)| b[0]);
+    // With no second quiet color, the dominant one halfway to its gray.
+    let muted = muted.map_or_else(
+        || {
+            let gray = u16::from(luma(dominant[0], dominant[1], dominant[2]));
+            dominant.map(|c| ((u16::from(c) + gray) / 2) as u8)
+        },
+        |(_, b)| mean(b),
+    );
+    Some([dominant, muted])
+}
+
+/// Brings `book.cover_seed` up to date with its cover, reading the cached
+/// thumbnail when it has none or the cover was just made (`redrawn`). Only
+/// audiobooks and readalouds, which have a player, get one. Returns whether it
+/// changed.
+pub fn refresh_seed(book: &mut Book, store: &Store, redrawn: bool) -> bool {
+    let wanted = cfg!(feature = "audio")
+        && store.color_mode() == ColorMode::Color32
+        && (book.format() == Some(BookFormat::Audio) || book.metadata.has_readaloud);
+    if wanted && !redrawn && book.cover_seed.is_some() {
+        return false;
+    }
+    let cached = match &book.cover {
+        Cover::Ready(key) if wanted => load(&store.cover_path(key), ColorMode::Color32).ok(),
+        _ => None,
+    };
+    let next = cached.as_ref().and_then(seed);
+    std::mem::replace(&mut book.cover_seed, next) != next
 }
 
 /// How a cover meets its box's shape.
@@ -802,10 +943,13 @@ fn render_cover(
         Some(BookFormat::Pdf | BookFormat::Comic) => None,
         Some(BookFormat::Audio) => Some(match &book.audio {
             None => super::audio::cover(&book.path)?,
-            Some(audio) => {
-                let track = audio.cover_track().filter(|t| super::audiobook::is_file_name(&t.file.name));
-                super::audio::cover(&book.path.join(&track.context("no cover")?.file.name))?
-            }
+            Some(audio) => match audio.cover_track() {
+                Some(track) => {
+                    ensure!(is_file_name(&track.file.name), "no cover");
+                    super::audio::cover(&book.path.join(&track.file.name))?
+                }
+                None => folder_cover(&book.path, &audio.external_cover().context("no cover")?.name)?,
+            },
         }),
         Some(BookFormat::Text) | None => anyhow::bail!("unsupported book format"),
     };
@@ -820,9 +964,7 @@ fn render_cover(
                 RgbaImage::from_raw(w, h, px).context("page cover size")?
             }
         }
-        Some(bytes) if cover.rsplit('.').next().is_some_and(|s| s.eq_ignore_ascii_case("svg")) => {
-            svg(&bytes, width, height, frame)?
-        }
+        Some(bytes) if is_svg(cover) => svg(&bytes, width, height, frame)?,
         Some(bytes) => raster(&bytes, width, height, frame)?,
     };
     // Fill's overflow, cut off centred.
@@ -965,7 +1107,8 @@ fn repair_with_key(
         write_png_batch(store, &shard, &batch)?;
         return Ok(Cover::Ready(key));
     }
-    let image = match render_cover(book, WIDTH, HEIGHT, 255, color, Frame::stretch(stretch)) {
+    let (width, height) = size(book);
+    let image = match render_cover(book, width, height, 255, color, Frame::stretch(stretch)) {
         Ok(image) => image,
         // A read that may pass (an EIO from a reconnecting share) stays
         // pending for the next pass rather than being remembered as no art.
@@ -1828,6 +1971,36 @@ mod tests {
             assert!(stretched.get_pixel(WIDTH - 1, HEIGHT - 1)[0] < 100, "{name}: stretched cover fills bottom-right");
         }
         Ok(())
+    }
+
+    #[test]
+    fn square_shapes_are_tagged_in_the_key_and_the_seed_skips_margins() {
+        for (size, square) in
+            [((100, 100), true), ((85, 100), true), ((100, 85), true), ((84, 100), false), ((0, 0), false)]
+        {
+            assert_eq!(near_square(size.0, size.1), square, "{size:?}");
+        }
+        let mut book = crate::library::intake::unread_book(Path::new("/books/a.epub"), Stamp::default());
+        let plain = serde_json::to_vec(&(VERSION, &book.id, &book.stamp)).unwrap();
+        (book.metadata.has_readaloud, book.metadata.square_cover) = (true, false);
+        assert_eq!(key(&book, ColorMode::Gray8, false), format!("{:x}", Sha256::digest(&plain)), "the key of before");
+        book.metadata.square_cover = true;
+        let shape = if cfg!(feature = "audio") { &b"square"[..] } else { b"" };
+        let tagged = format!("{:x}", Sha256::digest([&plain[..], shape].concat()));
+        assert_eq!(key(&book, ColorMode::Gray8, false), tagged);
+
+        // A red cover with a gray stripe and more white margin than either.
+        let image = RgbImage::from_fn(100, 100, |x, _| {
+            image::Rgb(match x {
+                0..50 => [255; 3],
+                50..80 => [200, 30, 40],
+                _ => [100, 105, 110],
+            })
+        });
+        assert_eq!(seed(&CoverImage::Rgb(image)), Some([[200, 30, 40], [100, 105, 110]]));
+        let white = CoverImage::Rgb(RgbImage::from_pixel(4, 4, image::Rgb([255; 3])));
+        assert_eq!(seed(&white), Some([[255; 3]; 2]));
+        assert_eq!(seed(&CoverImage::Gray(GrayImage::new(4, 4))), None);
     }
 
     #[test]

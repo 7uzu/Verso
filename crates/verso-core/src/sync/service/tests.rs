@@ -1442,6 +1442,7 @@ fn opened_books_filters_real_store_entries() -> anyhow::Result<()> {
         metadata: Metadata::default(),
         error: None,
         cover: Cover::default(),
+        cover_seed: None,
         available,
         metadata_pending: false,
         drm_protected: false,

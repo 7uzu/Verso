@@ -882,6 +882,7 @@ pub fn unread_book(target: &Path, stamp: super::Stamp) -> Book {
         metadata: Metadata { title, ..Metadata::default() },
         error: None,
         cover: Cover::Pending,
+        cover_seed: None,
         available: true,
         metadata_pending: true,
         drm_protected: false,

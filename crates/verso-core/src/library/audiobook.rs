@@ -27,6 +27,15 @@ pub const MIN_TRACK_MS: u64 = 1_000;
 /// aren't books.
 pub const MIN_BOOK_MS: u64 = 5_000;
 
+/// The pictures that are a folder's cover when no track has art, the first
+/// there is, in any case.
+const COVER_FILES: [&str; 2] = ["cover.jpg", "folder.jpg"];
+
+/// Where `name` stands among [`COVER_FILES`], if it is one.
+pub fn cover_rank(name: &str) -> Option<usize> {
+    COVER_FILES.iter().position(|cover| name.eq_ignore_ascii_case(cover))
+}
+
 /// What makes a `Book` a folder audiobook. Home's copy has
 /// only the track with the cover.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +48,10 @@ pub struct AudioBookMeta {
     pub ignored: Vec<TrackFile>,
     /// The title is the folder's name, not from the tags.
     pub named_by_folder: bool,
+    /// The folder's cover picture ([`cover_rank`]), as the last scan found
+    /// it. Not a track, and no part of `stamp` or the book's identity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<TrackFile>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +115,11 @@ impl AudioBookMeta {
     /// The first track with a cover picture.
     pub fn cover_track(&self) -> Option<&AudioTrack> {
         self.tracks.iter().find(|t| t.has_cover)
+    }
+
+    /// The folder's picture, when it is the cover: no track has one.
+    pub fn external_cover(&self) -> Option<&TrackFile> {
+        self.cover.as_ref().filter(|_| self.cover_track().is_none())
     }
 
     pub fn duration_ms(&self) -> u64 {

@@ -34,7 +34,7 @@ use super::{Creator, Metadata};
 /// scan re-reads older audio records, and no other format's.
 pub const VERSION: u32 = 2;
 /// [`Metadata::cover`] of an audiobook with embedded art.
-const COVER: &str = "embedded";
+pub(crate) const COVER: &str = "embedded";
 /// The longest title, name or chapter title kept, in bytes.
 const MAX_TEXT: usize = 1024;
 /// The most bytes read of one text field: [`MAX_TEXT`] in UTF-16, and more.

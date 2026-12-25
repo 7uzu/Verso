@@ -21,6 +21,7 @@ mod audio {
     use std::path::Path;
 
     pub const VERSION: u32 = 1;
+    pub(crate) const COVER: &str = "embedded";
 
     pub fn magic(_name: &str, _first: &[u8]) -> bool {
         false
@@ -154,6 +155,10 @@ pub struct Metadata {
     /// Whether an EPUB has Media Overlays (narration timed to its text).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub has_readaloud: bool,
+    /// Whether a readaloud's cover picture is near square
+    /// ([`covers::near_square`]); false for other books.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub square_cover: bool,
     /// An EPUB's narration time, as its package states it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_duration_secs: Option<u32>,
@@ -288,6 +293,10 @@ pub struct Book {
     pub metadata: Metadata,
     pub error: Option<String>,
     pub cover: Cover,
+    /// The cover's colors for a player theme (`covers::refresh_seed`): an
+    /// audiobook's or a readaloud's, on a color screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_seed: Option<covers::CoverSeed>,
     pub available: bool,
     #[serde(default)]
     pub metadata_pending: bool,
@@ -903,6 +912,7 @@ pub mod selection_tests {
             metadata: Metadata { title: format!("Title {id}"), authors: String::new(), ..Default::default() },
             error: None,
             cover: Cover::Pending,
+            cover_seed: None,
             available: true,
             metadata_pending: false,
             drm_protected: false,
@@ -985,6 +995,7 @@ mod identity_tests {
             metadata: Metadata { identifier: "same-edition".into(), ..Default::default() },
             error: None,
             cover: Cover::Pending,
+            cover_seed: None,
             available: true,
             metadata_pending: false,
             drm_protected: false,
@@ -1298,6 +1309,7 @@ mod identity_tests {
                 metadata: Metadata { identifier: identifier.into(), ..Default::default() },
                 error: None,
                 cover: Cover::Pending,
+                cover_seed: None,
                 available,
                 metadata_pending: false,
                 drm_protected: false,

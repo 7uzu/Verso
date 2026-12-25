@@ -307,6 +307,7 @@ fn home_book_populates_status_progress_pinned_and_hidden_on_book_item() {
         metadata: verso_core::library::Metadata { title: "Dune".into(), ..Default::default() },
         error: None,
         cover: Cover::Pending,
+        cover_seed: None,
         available: true,
         metadata_pending: false,
         drm_protected: false,

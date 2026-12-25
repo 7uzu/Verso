@@ -128,6 +128,10 @@ impl Background {
                 }
                 metadata.audio_version = epub::READALOUD_VERSION;
             }
+            // Its cover may change shape, and it gets its colors.
+            if metadata.has_readaloud {
+                self.pending_covers.push_back(book.id.clone());
+            }
             self.index.books[i].metadata = metadata;
             self.changed();
             found += 1;
@@ -195,6 +199,12 @@ impl Background {
                     covers::remove(&self.store, old, &self.tile_sizes);
                 }
                 self.index.books[index].cover = cover;
+                covers::refresh_seed(&mut self.index.books[index], &self.store, true);
+                self.changed();
+                Some(true)
+            }
+            // A cover cached before it had its colors.
+            Ok(_) if covers::refresh_seed(&mut self.index.books[index], &self.store, false) => {
                 self.changed();
                 Some(true)
             }
@@ -432,11 +442,11 @@ fn repair_covers(
             continue;
         }
         match covers::repair(&index.books[i], store, tile_sizes, stretch) {
-            Ok(cover) if cover != index.books[i].cover => {
+            Ok(cover) => {
+                let redrawn = cover != index.books[i].cover;
                 index.books[i].cover = cover;
-                changed = true;
+                changed |= covers::refresh_seed(&mut index.books[i], store, redrawn) || redrawn;
             }
-            Ok(_) => {}
             Err(e) => push_error(errors, format!("Couldn't cache cover: {e}")),
         }
         repaired.push(i);

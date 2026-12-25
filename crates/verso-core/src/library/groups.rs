@@ -570,6 +570,7 @@ fn generated(books: usize) -> LibraryIndex {
             metadata: super::Metadata { title: format!("Title {i}"), ..Default::default() },
             error: None,
             cover: super::Cover::Pending,
+            cover_seed: None,
             available: true,
             metadata_pending: false,
             drm_protected: false,

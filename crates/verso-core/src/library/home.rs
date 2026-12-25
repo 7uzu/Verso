@@ -109,6 +109,7 @@ fn stripped(book: &Book) -> Book {
             duration_ms: m.duration_ms,
             audio_version: m.audio_version,
             has_readaloud: m.has_readaloud,
+            square_cover: m.square_cover,
             audio_duration_secs: m.audio_duration_secs,
             page_progression: m.page_progression,
             // Read by the metadata read, persisted on the book below.
@@ -118,14 +119,16 @@ fn stripped(book: &Book) -> Book {
         // Only whether there is one.
         error: book.error.as_ref().map(|_| String::new()),
         cover: book.cover.clone(),
+        cover_seed: book.cover_seed,
         available: book.available,
         metadata_pending: book.metadata_pending,
         drm_protected: book.drm_protected,
-        // The track with the cover is part of the cover key; the rest could
-        // fill Home's file by themselves.
+        // The track or picture with the cover is part of the cover key; the
+        // rest could fill Home's file by themselves.
         audio: book.audio.as_ref().map(|audio| {
             let cover = audio.cover_track().map(|t| AudioTrack { title: String::new(), ..t.clone() });
-            Box::new(AudioBookMeta { tracks: cover.into_iter().collect(), ..AudioBookMeta::default() })
+            let tracks = cover.into_iter().collect();
+            Box::new(AudioBookMeta { tracks, cover: audio.cover.clone(), ..AudioBookMeta::default() })
         }),
     }
 }

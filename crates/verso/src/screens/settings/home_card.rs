@@ -186,6 +186,7 @@ impl PreviewBook {
             },
             error: None,
             cover: verso_core::library::Cover::Pending,
+            cover_seed: None,
             available: false,
             metadata_pending: false,
             drm_protected: false,

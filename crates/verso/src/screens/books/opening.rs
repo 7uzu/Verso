@@ -159,6 +159,7 @@ impl Books {
                 metadata,
                 error: None,
                 cover: Cover::Pending,
+                cover_seed: None,
                 available: true,
                 metadata_pending: false,
                 drm_protected: false,

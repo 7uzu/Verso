@@ -19,6 +19,8 @@ pub(super) struct AudioFolder {
     pub nested: bool,
     /// Whether all of it could be listed.
     pub certain: bool,
+    /// The picture that would be its cover.
+    pub cover: Option<String>,
 }
 
 pub(super) enum Settled {
@@ -72,11 +74,16 @@ pub(super) fn settle<'a>(
     if files.len() < 2 || total_stamp(files.iter().map(|f| &f.stamp)).size > MAX_BYTES {
         return Some(Settled::Files(None));
     }
+    let cover = folder_cover(folder, cached);
+    let with_cover = |mut book: Book| {
+        set_cover(&mut book, cover.clone());
+        book
+    };
     if let Some(book) = cached.filter(|b| !b.metadata_pending) {
         let meta = book.audio.as_ref().expect("filtered above");
         if book.metadata.audio_version < audio::VERSION {
             if book.available {
-                return Some(Settled::Later(book.clone(), files));
+                return Some(Settled::Later(with_cover(book.clone()), files));
             }
         } else if meta.describes(&files) {
             if !meta.is_one_book() {
@@ -88,7 +95,7 @@ pub(super) fn settle<'a>(
                 // Renamed in the app, which moves the entry as it is.
                 book.metadata.title = collections::name(&folder.path);
             }
-            return Some(Settled::Book(book));
+            return Some(Settled::Book(with_cover(book)));
         }
     } else if files.iter().all(|f| old(&folder.path.join(&f.name)).is_none()) {
         let mut book = crate::library::intake::unread_book(&folder.path, total_stamp(files.iter().map(|f| &f.stamp)));
@@ -96,10 +103,30 @@ pub(super) fn settle<'a>(
         book.fingerprint_attempted = false;
         book.metadata.title = collections::name(&folder.path);
         book.audio = Some(Box::default());
-        return Some(Settled::Later(book, files));
+        return Some(Settled::Later(with_cover(book), files));
     }
-    let book = read(&folder.path, &files, cached, reads, errors, cancelled)?;
+    let book = with_cover(read(&folder.path, &files, cached, reads, errors, cancelled)?);
     Some(if book.available { Settled::Book(book) } else { Settled::Files(Some(book)) })
+}
+
+/// The stamp of `folder`'s cover picture, with the one stat it takes. A
+/// passing failure keeps what `cached` had.
+fn folder_cover(folder: &AudioFolder, cached: Option<&Book>) -> Option<TrackFile> {
+    let name = folder.cover.as_ref()?;
+    match std::fs::symlink_metadata(folder.path.join(name)) {
+        Ok(meta) if meta.is_file() => stamp(&meta).ok().map(|stamp| TrackFile { name: name.clone(), stamp }),
+        Ok(_) => None,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => cached.and_then(|b| b.audio.as_ref()?.cover.clone()),
+    }
+}
+
+/// Gives a folder's book its cover picture, and says whether it has art.
+fn set_cover(book: &mut Book, cover: Option<TrackFile>) {
+    let Some(audio) = &mut book.audio else { return };
+    audio.cover = cover;
+    let art = audio.cover_track().is_some() || audio.cover.is_some();
+    book.metadata.cover = art.then(|| audio::COVER.to_owned());
 }
 
 /// The folder's book with its new and changed files read, keeping `cached`'s
@@ -144,6 +171,8 @@ pub(super) fn read(
     book.error = None;
     book.stamp = stamp;
     book.metadata = metadata;
+    let cover = cached.and_then(|b| b.audio.as_ref()?.cover.clone());
     book.audio = Some(Box::new(meta));
+    set_cover(&mut book, cover);
     Some(book)
 }

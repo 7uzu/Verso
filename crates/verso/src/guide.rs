@@ -37,6 +37,7 @@ pub fn book() -> Book {
         },
         error: None,
         cover: Cover::Pending,
+        cover_seed: None,
         available: true,
         metadata_pending: false,
         drm_protected: false,

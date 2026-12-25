@@ -145,6 +145,13 @@ fn a_folder_book_is_described_by_its_tracks() {
     assert_eq!(kept.audio.as_ref().unwrap().tracks.len(), 1);
     assert_eq!(covers::key(&kept, store.color_mode(), false), covers::key(&book, store.color_mode(), false));
 
+    // A picture in the folder never replaces a track's own.
+    library.write("Book/cover.jpg", &lofty_tags::png());
+    library.scan();
+    let pictured = library.book("Book").clone();
+    assert_eq!(pictured.audio.as_ref().unwrap().external_cover(), None);
+    assert_eq!(covers::key(&pictured, store.color_mode(), false), covers::key(&book, store.color_mode(), false));
+
     // Only a new track is read, and the album still names the book. A track
     // of another album leaves the folder's name.
     library.mp3("Book/b.mp3", LONG, &[("TRCK", "3"), ("TALB", "The Book")]);
@@ -415,4 +422,78 @@ fn deleting_a_folder_book_removes_only_its_tracks() {
     assert_eq!((summary.library_folders, summary.library_books), (1, 2));
     assert_eq!((store.book(&book.id).progress, store.book(&text).progress), (0, 50));
     assert!(matches!(&deletion.changes[..], [PathChange::RemoveAudiobook { .. }]));
+}
+
+/// A `width × height` JPEG of one color.
+fn picture(width: u32, height: u32, color: [u8; 3]) -> Vec<u8> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    let art = image::RgbImage::from_pixel(width, height, image::Rgb(color));
+    art.write_to(&mut bytes, image::ImageFormat::Jpeg).unwrap();
+    bytes.into_inner()
+}
+
+#[test]
+fn a_folders_picture_is_its_square_cover_and_no_part_of_the_book() {
+    use crate::gfx::ColorMode;
+    use crate::library::Cover;
+
+    let library = Library::new();
+    library.mp3("Book/1.mp3", LONG, &[]);
+    library.mp3("Book/2.mp3", LONG + 1, &[]);
+    let store = Store::at(library.dir.path().join("state")).with_color(ColorMode::Color32);
+    let scanned = || {
+        let index = worked(&store, &library.root);
+        let shown: Vec<_> = index.books.iter().filter(|b| b.available).collect();
+        assert_eq!(shown.len(), 1, "a picture is no book");
+        shown[0].clone()
+    };
+    let bare = scanned();
+    assert!(matches!(bare.cover, Cover::Unavailable(_)) && bare.cover_seed.is_none(), "{:?}", bare.cover);
+
+    // `cover.jpg` comes before `folder.jpg`, in any case.
+    library.write("Book/FOLDER.JPG", &picture(300, 300, [20, 200, 30]));
+    library.write("Book/Cover.jpg", &picture(600, 400, [200, 30, 40]));
+    // The thumbnail's key, what is in its middle, and the seed.
+    let drawn = |book: &Book| {
+        let Cover::Ready(key) = &book.cover else { panic!("no cover: {:?}", book.cover) };
+        assert_eq!(*key, covers::key(book, ColorMode::Color32, false));
+        let full = covers::load(&store.cover_path(key), ColorMode::Color32).unwrap();
+        assert_eq!(full.dimensions(), (288, 288));
+        assert_eq!(covers::load_small(&store, key).unwrap().dimensions(), (144, 144));
+        let covers::CoverImage::Rgb(full) = full else { panic!("a gray thumbnail") };
+        (key.clone(), full.get_pixel(144, 144).0, book.cover_seed.expect("a seed"))
+    };
+    let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 4);
+    let book = scanned();
+    let (key, middle, seed) = drawn(&book);
+    assert!(near(middle, [200, 30, 40]) && near(seed[0], [200, 30, 40]), "{middle:?} {seed:?}");
+    assert_eq!((&book.id, &book.fingerprint, &book.stamp), (&bare.id, &bare.fingerprint, &bare.stamp));
+    let kept = home::Entry::new(&book, &BookState::default()).book;
+    assert_eq!((covers::key(&kept, ColorMode::Color32, false), kept.cover_seed), (key.clone(), Some(seed)));
+
+    // A cached cover gets its colors without being drawn again.
+    let written = || std::fs::metadata(store.cover_path(&key)).unwrap().modified().unwrap();
+    let before = written();
+    let mut index = (*worked(&store, &library.root)).clone();
+    index.books.iter_mut().for_each(|b| b.cover_seed = None);
+    store.save_library(&index).unwrap();
+    assert_eq!(scanned().cover_seed, Some(seed));
+    assert_eq!(written(), before);
+
+    // Replaced, then removed: `folder.jpg` takes over.
+    library.write("Book/Cover.jpg", &picture(400, 400, [30, 40, 210]));
+    let (replaced, middle, seed) = drawn(&scanned());
+    assert!(replaced != key && near(middle, [30, 40, 210]) && near(seed[0], [30, 40, 210]), "{middle:?} {seed:?}");
+    assert!(!store.cover_path(&key).exists(), "the old thumbnail goes");
+    std::fs::remove_file(library.root.join("Book/Cover.jpg")).unwrap();
+    assert!(near(drawn(&scanned()).1, [20, 200, 30]));
+
+    // A link is never followed out of the folder.
+    std::fs::remove_file(library.root.join("Book/FOLDER.JPG")).unwrap();
+    let outside = library.dir.path().join("outside.jpg");
+    std::fs::write(&outside, picture(300, 300, [9, 9, 9])).unwrap();
+    std::os::unix::fs::symlink(&outside, library.root.join("Book/cover.jpg")).unwrap();
+    let gone = scanned();
+    assert!(matches!(gone.cover, Cover::Unavailable(_)) && gone.cover_seed.is_none(), "{:?}", gone.cover);
+    assert_eq!((&gone.id, &gone.fingerprint), (&bare.id, &bare.fingerprint));
 }

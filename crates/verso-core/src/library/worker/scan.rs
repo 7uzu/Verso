@@ -7,7 +7,7 @@
 use super::audio_folders::{self, AudioFolder, Settled};
 use super::types::{push_error, working_time};
 use super::*;
-use crate::library::audiobook::{AudioBookMeta, MIN_BOOK_MS, TrackFile, total_stamp};
+use crate::library::audiobook::{AudioBookMeta, MIN_BOOK_MS, TrackFile, cover_rank, total_stamp};
 use crate::library::{epub, fingerprint, format};
 pub(super) use fingerprint::Cancelled;
 
@@ -100,6 +100,7 @@ fn enumerate(
     let uncertain_before = found.uncertain.len();
     let mut empty = true;
     let (mut tracks, mut audio, mut nested) = (Vec::new(), false, false);
+    let mut cover: Option<String> = None;
     for item in read {
         if cancelled() {
             return false;
@@ -119,6 +120,12 @@ fn enumerate(
         }
         empty = false;
         match item.file_type() {
+            Ok(kind) if kind.is_file() && name.to_str().and_then(cover_rank).is_some() => {
+                let name = name.to_string_lossy().into_owned();
+                if cover.as_ref().is_none_or(|best| (cover_rank(&name), &name) < (cover_rank(best), best)) {
+                    cover = Some(name);
+                }
+            }
             Ok(kind) if kind.is_dir() && !name.to_string_lossy().ends_with(".sdr") => {
                 if !skip.iter().any(|skipped| name.eq_ignore_ascii_case(skipped)) {
                     nested |= enumerate(&item.path(), &[], rules, cancelled, found, errors)
@@ -150,7 +157,7 @@ fn enumerate(
         found.files.extend(tracks.iter().map(|name| root.join(name)));
     } else {
         let certain = found.uncertain.len() == uncertain_before;
-        found.audio.push(AudioFolder { path: root.to_owned(), tracks, nested, certain });
+        found.audio.push(AudioFolder { path: root.to_owned(), tracks, nested, certain, cover });
     }
     audio
 }
@@ -496,6 +503,7 @@ fn scan_once(
             stamp: file_stamp,
             error,
             cover: Cover::Pending,
+            cover_seed: None,
             available: true,
             metadata_pending,
             drm_protected,

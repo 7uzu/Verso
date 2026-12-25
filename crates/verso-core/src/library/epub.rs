@@ -377,7 +377,7 @@ pub fn read_metadata_from_reader<R: Read + Seek>(reader: R) -> Result<Metadata> 
     }
     result.drm_protected = drm_protected;
     #[cfg(feature = "audio")]
-    readaloud(&package, &mut result);
+    readaloud(&mut zip, &package, &mut result);
     if let Some(spine) = package.find("spine") {
         let dir = spine.attr("page-progression-direction").trim();
         result.page_progression = if dir.eq_ignore_ascii_case("rtl") {
@@ -394,17 +394,22 @@ pub fn read_metadata_from_reader<R: Read + Seek>(reader: R) -> Result<Metadata> 
 /// Bumped when [`readaloud`] learns something: the library looks again at EPUBs
 /// an older one saw.
 #[cfg(feature = "audio")]
-pub const READALOUD_VERSION: u32 = 1;
+pub const READALOUD_VERSION: u32 = 2;
 
 /// Records the package's Media Overlays: whether any manifest item has one,
-/// and the narration time from the book's `media:duration`, or else the sum of
-/// the ones that refine single overlays.
+/// whether such a book's cover (`result.cover`) is near square, and the
+/// narration time from the book's `media:duration`, or else the sum of the
+/// ones that refine single overlays.
 #[cfg(feature = "audio")]
-fn readaloud(package: &Node, result: &mut Metadata) {
+fn readaloud<R: Read + Seek>(zip: &mut ZipArchive<R>, package: &Node, result: &mut Metadata) {
     result.audio_version = READALOUD_VERSION;
     result.has_readaloud = package
         .find("manifest")
         .is_some_and(|m| m.all("item").any(|item| !item.attr("media-overlay").trim().is_empty()));
+    result.square_cover = result.has_readaloud
+        && result.cover.as_deref().is_some_and(|name| {
+            entry(zip, name, IMAGE_LIMIT).is_ok_and(|bytes| super::covers::square_art(name, &bytes))
+        });
     let durations = |refined: bool| {
         package
             .find("metadata")
@@ -421,11 +426,12 @@ fn readaloud(package: &Node, result: &mut Metadata) {
 }
 
 /// [`readaloud`] alone, for a book whose other metadata is already read: the
-/// package is all it reads.
+/// package, and a readaloud's cover picture, are all it reads.
 #[cfg(feature = "audio")]
 pub(super) fn read_readaloud<R: Read + Seek>(reader: R, result: &mut Metadata) -> Result<()> {
-    let (_, package) = package(&mut open_reader(reader)?)?;
-    readaloud(&package, result);
+    let mut zip = open_reader(reader)?;
+    let (_, package) = package(&mut zip)?;
+    readaloud(&mut zip, &package, result);
     Ok(())
 }
 
@@ -1405,16 +1411,63 @@ pub mod tests {
         Ok(())
     }
 
+    /// A PNG of `width × height`.
+    #[cfg(all(test, feature = "audio"))]
+    fn art(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        let image = image::RgbImage::from_pixel(width, height, image::Rgb([200, 30, 40]));
+        image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        bytes.into_inner()
+    }
+
+    #[cfg(all(test, feature = "audio"))]
+    const NARRATED: &str = r#"<package><manifest><item media-overlay="s"/><item href="c.png" properties="cover-image"/></manifest></package>"#;
+
+    #[cfg(feature = "audio")]
+    #[test]
+    fn only_a_readaloud_with_near_square_art_has_square_thumbnails() -> Result<()> {
+        use crate::gfx::ColorMode;
+        use crate::library::{covers, worker::scan};
+        let dir = tempfile::tempdir()?;
+        let books = dir.path().join("books");
+        std::fs::create_dir_all(&books)?;
+        let plain = NARRATED.replace(r#" media-overlay="s""#, "");
+        let cases = [
+            ("square", NARRATED, art(300, 300), true),
+            ("near", NARRATED, art(340, 400), true),
+            ("portrait", NARRATED, art(336, 400), false),
+            ("ebook", plain.as_str(), art(300, 300), false),
+        ];
+        for (name, opf, cover, _) in &cases {
+            fixture(&books.join(format!("{name}.epub")), opf, &[("OPS/c.png", cover)])?;
+        }
+        let store = crate::store::Store::at(dir.path().join("state")).with_color(ColorMode::Color32);
+        let scanned = scan(&books, &Default::default(), false, &|| false, |_| {}).unwrap().index;
+        for (name, _, _, square) in &cases {
+            let book = scanned.books.iter().find(|b| b.path.ends_with(format!("{name}.epub"))).unwrap();
+            let mut book = book.clone();
+            assert_eq!(covers::square(&book), *square, "{name}");
+            book.cover = covers::generate(&book, &store, &[], &covers::Listing::default(), false)?;
+            let crate::library::Cover::Ready(key) = &book.cover else { panic!("{name}: no cover") };
+            let size = covers::load(&store.cover_path(key), ColorMode::Color32)?.dimensions();
+            assert_eq!(size, (288, if *square { 288 } else { 432 }), "{name}");
+            // Readalouds of either shape get colors; other ebooks none.
+            covers::refresh_seed(&mut book, &store, true);
+            assert_eq!(book.cover_seed.is_some(), *name != "ebook", "{name}");
+        }
+        Ok(())
+    }
+
     /// A library read before overlays were looked for gets them once, and
     /// keeps the rest of each record.
     #[cfg(feature = "audio")]
     #[test]
     fn epubs_already_in_the_library_are_looked_at_once() -> Result<()> {
-        use crate::library::worker::Worker;
+        use crate::library::{covers, worker::Worker};
         let dir = tempfile::tempdir()?;
         let books = dir.path().join("books");
         std::fs::create_dir_all(&books)?;
-        fixture(&books.join("a.epub"), r#"<package><manifest><item media-overlay="s"/></manifest></package>"#, &[])?;
+        fixture(&books.join("a.epub"), NARRATED, &[("OPS/c.png", &art(300, 300))])?;
         let store = crate::store::Store::at(dir.path().join("state"));
         let scanned = || {
             let worker = Worker::new(store.clone(), vec![books.clone()], crate::device::Waker::new(|| {}));
@@ -1423,18 +1476,33 @@ pub mod tests {
                 assert!(started.elapsed().as_secs() < 20, "worker timed out");
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
-            worker.current()
+            worker
         };
-        let mut old = (*scanned()).clone();
+        let mut old = (*scanned().current()).clone();
         let metadata = &mut old.books[0].metadata;
-        (metadata.has_readaloud, metadata.audio_version) = (false, 0);
+        (metadata.has_readaloud, metadata.square_cover, metadata.audio_version) = (false, false, 0);
         metadata.title = "As it was".into();
+        // With the portrait thumbnail of then.
+        old.books[0].cover = covers::generate(&old.books[0], &store, &[], &covers::Listing::default(), false)?;
         store.save_library(&old)?;
-        let looked = scanned().books[0].metadata.clone();
+        let worker = scanned();
+        let looked = worker.current().books[0].metadata.clone();
         assert_eq!(
             (looked.has_readaloud, looked.audio_version, looked.title.as_str()),
             (true, READALOUD_VERSION, "As it was")
         );
+        // Its cover is made again, square, without another scan.
+        let started = std::time::Instant::now();
+        loop {
+            let index = store.library_to_edit()?;
+            let square = covers::key(&index.books[0], store.color_mode(), false);
+            if index.books[0].cover == crate::library::Cover::Ready(square) {
+                break;
+            }
+            assert!(started.elapsed().as_secs() < 20, "cover not made again");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        drop(worker);
         Ok(())
     }
 

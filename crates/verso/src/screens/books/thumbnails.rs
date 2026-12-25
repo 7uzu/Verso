@@ -731,6 +731,7 @@ mod tests {
             metadata: Default::default(),
             error: None,
             cover: Cover::Ready(id.into()),
+            cover_seed: None,
             available: true,
             metadata_pending: false,
             drm_protected: false,

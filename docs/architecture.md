@@ -219,7 +219,7 @@ support are checked once per run).
   stats/YYYY.json              Reading sessions of one local year: the source of truth
   stats/books.json, stats/summary.json  Finished-book names/dates (kept after deletion); derived today/week time, so Home never parses a year
                                (stats files newer than the build are ignored and never rewritten)
-  covers/<k2>/<key>[-s|-WxH].png, home-covers/  Cover thumbnails sharded by the key's first 2 hex digits (FAT32 limit; sizes in covers/sizes.json); the Continue cover, at most two sizes
+  covers/<k2>/<key>[-s|-WxH].png, home-covers/  Cover thumbnails sharded by the key's first 2 hex digits (FAT32 limit; sizes in covers/sizes.json), 288×432 except the square ones of `audio` builds (`covers::square`, so read a book's size from `covers::size`); the Continue cover, at most two sizes
   annotations/book-<id>.json, annotations/<rec-id>.json  Atomic per-book manifest (v1, record ids + import tombstones + the book's name, kept after deletion) and immutable highlight/bookmark records (never edited in place); exports/ holds exported Markdown highlights
   dictionaries/                Native StarDict folders
   hunspell/                    User-installed Hunspell .aff/.dic pairs
