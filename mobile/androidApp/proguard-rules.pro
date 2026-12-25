@@ -6,8 +6,8 @@
 # Keep generated UniFFI bindings and native bridge entry points.
 -keep class uniffi.** { *; }
 
-# Keep annotations, generic signatures and enclosing class metadata.
--keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+# Keep annotations, generic signatures, enclosing class metadata, and source lines for crash reports.
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,SourceFile,LineNumberTable
 
 # JNA references java.awt types that are absent on Android.
 -dontwarn java.awt.**

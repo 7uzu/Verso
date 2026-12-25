@@ -1053,7 +1053,7 @@ private fun rememberStatsActions(
 }
 
 @Composable
-private fun rememberReaderActions(
+internal fun rememberReaderActions(
     readerViewModel: ReaderViewModel,
     dictionariesViewModel: DictionariesViewModel,
     settingsViewModel: SettingsViewModel,
@@ -1328,7 +1328,7 @@ private fun rememberNotesActions(
 }
 
 @Composable
-private fun AppNoticeEffects(
+internal fun AppNoticeEffects(
     core: VersoCore,
     currentStrings: Strings,
     actionSnackbar: SnackbarHostState,
