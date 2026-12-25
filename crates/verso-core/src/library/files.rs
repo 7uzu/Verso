@@ -7,6 +7,7 @@ use crate::library::format::{self, BookFormat, TextFiles, store_folders};
 use crate::store::Store;
 use anyhow::{Context, Result, bail, ensure};
 use caseless::Caseless;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
@@ -154,12 +155,13 @@ pub struct Contents {
 /// deleted with the folder but not counted: sidecars are the books' reading
 /// progress, and "other files" should point at PDFs and Kindle books. A text
 /// file the library doesn't list (`text_files`) is an other file. The tracks of
-/// a folder are one book, by the scan's first rule; without reading them, a
-/// folder it lists as separate files counts as one too.
-pub fn count_contents(path: &Path, text_files: &TextFiles) -> Result<Contents> {
+/// a folder that `index` lists as an audiobook are one book.
+pub fn count_contents(path: &Path, text_files: &TextFiles, index: &LibraryIndex) -> Result<Contents> {
     let mut result = Contents::default();
-    fn walk(path: &Path, text_files: &TextFiles, result: &mut Contents) -> Result<bool> {
-        let (mut tracks, mut audio, mut nested) = (0, false, false);
+    let audiobooks: HashSet<&Path> =
+        index.books.iter().filter(|b| b.audio.is_some() && b.available).map(|b| b.path.as_path()).collect();
+    fn walk(path: &Path, text_files: &TextFiles, audiobooks: &HashSet<&Path>, result: &mut Contents) -> Result<()> {
+        let mut tracks = 0;
         for entry in std::fs::read_dir(path)? {
             let entry = entry?;
             let name = entry.file_name();
@@ -172,24 +174,23 @@ pub fn count_contents(path: &Path, text_files: &TextFiles) -> Result<Contents> {
                     continue;
                 }
                 result.folders += 1;
-                nested |= walk(&entry.path(), text_files, result)?;
+                walk(&entry.path(), text_files, audiobooks, result)?;
             } else if entry.file_type()?.is_file()
                 && BookFormat::listed(&entry.path(), text_files, || entry.metadata().ok().map(|m| m.len()))
             {
                 if format::is_track_name(&name) {
                     tracks += 1;
                 } else {
-                    audio |= format::is_audio_name(&name);
                     result.books += 1;
                 }
             } else {
                 result.other_files += 1;
             }
         }
-        result.books += if nested { tracks } else { tracks.min(1) };
-        Ok(audio || nested || tracks > 0)
+        result.books += if audiobooks.contains(path) { tracks.min(1) } else { tracks };
+        Ok(())
     }
-    walk(path, text_files, &mut result).context("Couldn't count folder contents")?;
+    walk(path, text_files, &audiobooks, &mut result).context("Couldn't count folder contents")?;
     Ok(result)
 }
 
@@ -339,13 +340,13 @@ impl DeleteItem {
     }
 }
 
-pub fn selection_contents(items: &[DeleteItem], text_files: &TextFiles) -> Result<Contents> {
+pub fn selection_contents(items: &[DeleteItem], text_files: &TextFiles, index: &LibraryIndex) -> Result<Contents> {
     let mut total = Contents::default();
     for item in items {
         match item {
             DeleteItem::Book { .. } => total.books += 1,
             DeleteItem::Folder(path) => {
-                let contents = count_contents(path, text_files)?;
+                let contents = count_contents(path, text_files, index)?;
                 total.books += contents.books;
                 total.folders += contents.folders + 1;
                 total.other_files += contents.other_files;
@@ -921,7 +922,7 @@ mod tests {
             DeleteItem::book(&kept),
         ];
         assert_eq!(
-            selection_contents(&items, &TextFiles::default())?,
+            selection_contents(&items, &TextFiles::default(), &LibraryIndex::default())?,
             Contents { books: 4, folders: 1, other_files: 0 }
         );
         let remove_calls = crate::store::remove_books_calls();
@@ -977,7 +978,7 @@ mod tests {
         std::fs::write(folder.join(".DS_Store"), b"hidden")?;
         std::fs::create_dir(folder.join(".git"))?;
         std::fs::write(folder.join(".git/config"), b"hidden")?;
-        let contents = count_contents(&folder, &TextFiles::default())?;
+        let contents = count_contents(&folder, &TextFiles::default(), &LibraryIndex::default())?;
         // Sidecars and hidden entries are deleted but not named in the message,
         // and a text file the library doesn't list is an other file.
         assert_eq!(contents, Contents { books: 3, folders: 1, other_files: 2 });

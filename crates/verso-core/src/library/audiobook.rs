@@ -2,10 +2,10 @@
 //!
 //! A folder with two or more tracks directly in it, and no audio in its
 //! subfolders, is one book whose path is the folder, unless every track names a
-//! different album: those are books of their own, such as an author's. Tracks are kept by file
-//! name, so moving or renaming the folder needs no change here. An `.m4b` is a
-//! book of its own and never a track, and other books in the folder stay
-//! listed. `worker/audio_folders` decides what a folder is, and `audio/folder`
+//! different album: those are books of their own, such as an author's. Tracks are
+//! kept by file name, so moving or renaming the folder needs no change here. An
+//! `.m4b` is a book of its own and never a track, and other books in the folder
+//! stay listed. `worker/audio_folders` decides what a folder is, and `audio/folder`
 //! reads its tracks.
 //!
 //! A folder that turned out not to be a book keeps a hidden record with what

@@ -307,8 +307,11 @@ fn a_folder_book_is_shown_in_its_parent_or_with_the_books_beside_its_tracks() {
     assert_eq!(tree.folder_of(library.book("Shelf/Mixed")), Some(mixed.clone()));
     assert_eq!(tree.folders[&mixed].indices.len(), 2);
     assert_eq!(tree.book_count(None), 3);
-    let contents = files::count_contents(&library.root, &TextFiles::default()).unwrap();
-    assert_eq!((contents.books, contents.other_files), (3, 0));
+    // Files the scan lists apart count apart.
+    library.mp3("Split/1.mp3", LONG, &[]);
+    library.mp3("Split/2.mp3", LONG, &[]);
+    let contents = files::count_contents(&library.root, &TextFiles::default(), &library.index).unwrap();
+    assert_eq!((contents.books, contents.other_files), (5, 0));
     assert!(files::move_book(&alone, &mixed, None).is_err());
 }
 

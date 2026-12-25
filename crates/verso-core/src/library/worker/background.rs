@@ -268,10 +268,10 @@ impl Background {
         let seq = request.seq;
         let result = match request.operation {
             DeleteOperation::CountFolder { path, text_files } => {
-                DeleteResult::Contents { seq, result: files::count_contents(&path, &text_files) }
+                DeleteResult::Contents { seq, result: files::count_contents(&path, &text_files, &self.index) }
             }
             DeleteOperation::CountSelection { items, text_files } => {
-                DeleteResult::Contents { seq, result: files::selection_contents(&items, &text_files) }
+                DeleteResult::Contents { seq, result: files::selection_contents(&items, &text_files, &self.index) }
             }
             DeleteOperation::Folder(path) => {
                 let deletion = files::delete_folder(&path, &self.index, &self.store);
