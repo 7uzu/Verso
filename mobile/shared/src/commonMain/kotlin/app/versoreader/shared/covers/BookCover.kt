@@ -256,6 +256,7 @@ private class TitleCoverPainter(private val look: State<TitleCoverLook>) : Paint
             look.initial, look.style,
             constraints = Constraints(maxWidth = ceil(size.width).toInt(), maxHeight = ceil(size.height).toInt()),
             layoutDirection = layoutDirection,
+            density = this,
         )
         drawText(
             letter, look.ink,

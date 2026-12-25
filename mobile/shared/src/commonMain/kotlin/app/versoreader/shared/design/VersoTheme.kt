@@ -170,7 +170,8 @@ fun VersoTheme(
 ) {
     val dark = isSystemInDarkTheme()
     val font = interfaceFont()
-    val coverTextMeasurer = rememberTextMeasurer()
+    // Larger than the default 8 so a screen of coverless books or group slots doesn't thrash the cache.
+    val coverTextMeasurer = rememberTextMeasurer(cacheSize = 64)
     MaterialTheme(
         colorScheme = remember(palette, mode, dark) { interfaceScheme(palette, mode, dark) },
         typography = remember(font) { typography(font) },

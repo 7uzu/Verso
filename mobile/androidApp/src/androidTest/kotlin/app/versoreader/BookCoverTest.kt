@@ -75,7 +75,7 @@ class BookCoverTest {
     fun shutDown() = loader.shutdown()
 
     @Test
-    fun aCoverInMemoryNeverShowsItsLetter() {
+    fun aCoverInMemoryNeverFlashesAPlaceholder() {
         var visit by mutableStateOf(0)
         show({ key(visit) { Cover("art") } }) {
             await("the first load") { lastFrame()?.background() == RED }
