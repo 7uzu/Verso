@@ -73,8 +73,11 @@ import kotlin.math.sin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
-/** Standard 2:3 book cover aspect ratio used for stacks and mosaic placeholder slots. */
+/** Standard 2:3 book cover aspect ratio, which stacked covers take. */
 internal const val DEFAULT_COVER_ASPECT = 2f / 3f
+
+/** The most covers a group tile draws. The core sends as many (`PREVIEW_COVERS`). */
+private const val MAX_COVERS = 3
 
 /** One cover slot inside [GroupCoverArt], in tile coordinates before [rotation] around [rect].center. */
 internal data class GroupCoverSlot(
@@ -96,15 +99,15 @@ internal fun groupCoverSmall(previews: CollectionPreviews, count: Int, coverInde
     }
 
 /**
- * Pure Mosaic (1–4) slot geometry from [size] and [layoutDirection].
- * Each returned rect is the slot frame; covers are fitted inside it via [fitAspectInSlot].
+ * Pure Mosaic (1–3) slot geometry from [size] and [layoutDirection].
+ * A cover fills its slot, cropped evenly on the sides that stick out.
  */
 internal fun mosaicSlots(
     count: Int,
     size: Size,
     layoutDirection: LayoutDirection,
 ): List<GroupCoverSlot> {
-    val shown = count.coerceAtMost(4)
+    val shown = count.coerceAtMost(MAX_COVERS)
     if (shown <= 0 || size.width <= 0f || size.height <= 0f) return emptyList()
     val gap = size.width * 0.03f
     val padding = size.width * 0.04f
@@ -124,7 +127,7 @@ internal fun mosaicSlots(
                 Rect(padding + slotW + gap, padding, padding + innerWidth, padding + innerHeight),
             )
         }
-        3 -> {
+        else -> {
             val availW = innerWidth - gap
             val leftW = availW * (0.56f / (0.56f + 0.41f))
             val rightLeft = padding + leftW + gap
@@ -133,16 +136,6 @@ internal fun mosaicSlots(
                 Rect(padding, padding, padding + leftW, padding + innerHeight),
                 Rect(rightLeft, padding, padding + innerWidth, padding + subH),
                 Rect(rightLeft, padding + subH + gap, padding + innerWidth, padding + innerHeight),
-            )
-        }
-        else -> {
-            val cellW = (innerWidth - gap) / 2f
-            val cellH = (innerHeight - gap) / 2f
-            listOf(
-                Rect(padding, padding, padding + cellW, padding + cellH),
-                Rect(padding + cellW + gap, padding, padding + innerWidth, padding + cellH),
-                Rect(padding, padding + cellH + gap, padding + cellW, padding + innerHeight),
-                Rect(padding + cellW + gap, padding + cellH + gap, padding + innerWidth, padding + innerHeight),
             )
         }
     }
@@ -154,32 +147,6 @@ internal fun mosaicSlots(
         }
         GroupCoverSlot(coverIndex = index, rect = placed, rotation = 0f, small = small)
     }
-}
-
-/**
- * Fits a cover with [intrinsicSize] (or [DEFAULT_COVER_ASPECT] when unspecified/non-positive)
- * centered inside [slot] without cropping.
- */
-internal fun fitAspectInSlot(slot: Rect, intrinsicSize: Size = Size.Unspecified): Rect {
-    if (slot.width <= 0f || slot.height <= 0f) return slot
-    val aspect = if (intrinsicSize.isSpecified && intrinsicSize.width > 0f && intrinsicSize.height > 0f) {
-        intrinsicSize.width / intrinsicSize.height
-    } else {
-        DEFAULT_COVER_ASPECT
-    }
-    val slotAspect = slot.width / slot.height
-    val w: Float
-    val h: Float
-    if (aspect > slotAspect) {
-        w = slot.width
-        h = slot.width / aspect
-    } else {
-        h = slot.height
-        w = slot.height * aspect
-    }
-    val left = slot.left + (slot.width - w) / 2f
-    val top = slot.top + (slot.height - h) / 2f
-    return Rect(left, top, left + w, top + h)
 }
 
 /** A stacked cover's place, in fractions of the tile, and its lean in degrees. */
@@ -203,7 +170,7 @@ internal fun stackSlots(
     size: Size,
     layoutDirection: LayoutDirection,
 ): List<GroupCoverSlot> {
-    val shown = count.coerceAtMost(3)
+    val shown = count.coerceAtMost(MAX_COVERS)
     if (shown <= 0 || size.width <= 0f || size.height <= 0f) return emptyList()
     val places = stackPlaces(shown)
     val rtl = layoutDirection == LayoutDirection.Rtl
@@ -290,8 +257,8 @@ private fun createEntries(
 }
 
 /**
- * Single-node group cover preview for both [CollectionPreviews.Mosaics] (1–4 covers) and
- * [CollectionPreviews.Stacks] (1–3 covers). Memory-cache hits render on the first draw;
+ * Single-node group cover preview for both [CollectionPreviews.Mosaics] and
+ * [CollectionPreviews.Stacks], of 1–3 covers. Memory-cache hits render on the first draw;
  * misses load in one coroutine per tile and crossfade in draw scope without recomposing.
  */
 @Composable
@@ -309,9 +276,7 @@ fun GroupCoverArt(
     val reducedMotion by rememberUpdatedState(LocalReducedMotion.current)
     val textMeasurer = LocalCoverTextMeasurer.current ?: rememberTextMeasurer(cacheSize = 1)
 
-    val visibleCovers = remember(covers, previews) {
-        covers.take(if (previews == CollectionPreviews.Stacks) 3 else 4)
-    }
+    val visibleCovers = remember(covers) { covers.take(MAX_COVERS) }
     val emptyPainter = if (visibleCovers.isEmpty()) {
         rememberVectorPainter(if (browse == LibraryBrowse.Folders) DesignIcons.Folder else UiIcons.Library)
     } else {
@@ -371,8 +336,11 @@ fun GroupCoverArt(
             } else {
                 mosaicSlots(visibleCovers.size, size, layoutDirection)
             }
-            val clipPath = Path()
             val maxCornerPx = 8.dp.toPx()
+            val corners = slots.map { minOf(maxCornerPx, minOf(it.rect.width, it.rect.height) / 2f) }
+            val clipPaths = slots.mapIndexed { index, slot ->
+                Path().apply { addRoundRect(RoundRect(slot.rect, CornerRadius(corners[index]))) }
+            }
             val borderStrokePx = ceil(1.dp.toPx())
             val smallStyleThresholdPx = 44.dp.toPx()
 
@@ -388,23 +356,15 @@ fun GroupCoverArt(
                     return@onDrawBehind
                 }
 
-                for (slot in slots) {
+                for ((index, slot) in slots.withIndex()) {
                     val cover = visibleCovers[slot.coverIndex]
                     val entry = entries[slot.coverIndex]
                     val art = entry.art
-                    val drawRect = if (previews == CollectionPreviews.Mosaics) {
-                        val intrinsic = (art as? SlotArt.Loaded)?.painter?.intrinsicSize ?: Size.Unspecified
-                        fitAspectInSlot(slot.rect, intrinsic)
-                    } else {
-                        slot.rect
-                    }
-                    val cornerPx = minOf(maxCornerPx, minOf(drawRect.width, drawRect.height) / 2f)
-                    val corner = CornerRadius(cornerPx)
+                    val drawRect = slot.rect
+                    val cornerPx = corners[index]
 
                     fun drawSlotContent() {
-                        clipPath.reset()
-                        clipPath.addRoundRect(RoundRect(drawRect, corner))
-                        clipPath(clipPath) {
+                        clipPath(clipPaths[index]) {
                             when (art) {
                                 SlotArt.Loading -> {
                                     drawRect(loadingColor, topLeft = drawRect.topLeft, size = drawRect.size)
@@ -417,14 +377,13 @@ fun GroupCoverArt(
                                     drawCoverPainter(
                                         painter = art.painter,
                                         rect = drawRect,
-                                        crop = previews == CollectionPreviews.Stacks,
                                         alpha = alpha,
                                     )
                                 }
                                 SlotArt.Missing, SlotArt.Failed -> {
                                     drawPlaceholderSlot(
                                         rect = drawRect,
-                                        corner = corner,
+                                        corner = CornerRadius(cornerPx),
                                         title = cover.title,
                                         card = placeholderCard,
                                         ink = placeholderInk,
@@ -467,14 +426,14 @@ fun GroupCoverArt(
     )
 }
 
+/** Draws a cover over the whole of [rect], centered; the caller clips what sticks out. */
 private fun DrawScope.drawCoverPainter(
     painter: Painter,
     rect: Rect,
-    crop: Boolean,
     alpha: Float,
 ) {
     val intrinsic = painter.intrinsicSize
-    if (crop && intrinsic.isSpecified && intrinsic.width > 0f && intrinsic.height > 0f) {
+    if (intrinsic.isSpecified && intrinsic.width > 0f && intrinsic.height > 0f) {
         val scale = ContentScale.Crop.computeScaleFactor(intrinsic, rect.size)
         val w = intrinsic.width * scale.scaleX
         val h = intrinsic.height * scale.scaleY

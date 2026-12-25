@@ -15,11 +15,11 @@ class GroupCoverArtTest {
     private val tileSize = Size(240f, 200f)
 
     @Test
-    fun mosaicGeometryLtrAndRtlCoversOneToFourSlots() {
+    fun mosaicGeometryLtrAndRtlCoversOneToThreeSlots() {
         assertEquals(emptyList(), mosaicSlots(0, tileSize, LayoutDirection.Ltr))
-        assertEquals(4, mosaicSlots(6, tileSize, LayoutDirection.Ltr).size)
+        assertEquals(3, mosaicSlots(6, tileSize, LayoutDirection.Ltr).size)
 
-        for (count in 1..4) {
+        for (count in 1..3) {
             val ltr = mosaicSlots(count, tileSize, LayoutDirection.Ltr)
             val rtl = mosaicSlots(count, tileSize, LayoutDirection.Rtl)
             assertEquals(count, ltr.size)
@@ -93,50 +93,15 @@ class GroupCoverArtTest {
     }
 
     @Test
-    fun fitAspectInSlotPreservesPortraitLandscapeAndFallbackTwoToThree() {
-        // 2x2 Mosaic slot is landscape (wider than 2:3): a portrait 2:3 cover touches top/bottom without cropping.
-        val wideSlot = mosaicSlots(4, tileSize, LayoutDirection.Ltr)[0].rect
-        assertTrue(wideSlot.width > wideSlot.height)
-        val fittedPortrait = fitAspectInSlot(wideSlot, Size(200f, 300f))
-        assertNear(wideSlot.top, fittedPortrait.top)
-        assertNear(wideSlot.bottom, fittedPortrait.bottom)
-        assertTrue(fittedPortrait.left > wideSlot.left)
-        assertTrue(fittedPortrait.right < wideSlot.right)
-        assertNear(wideSlot.center.x, fittedPortrait.center.x)
-        assertNear(2f / 3f, fittedPortrait.width / fittedPortrait.height)
-
-        // Landscape cover inside a portrait slot (1-cover Mosaic) touches left/right without cropping.
-        val tallSlot = mosaicSlots(1, tileSize, LayoutDirection.Ltr)[0].rect
-        assertTrue(tallSlot.height > tallSlot.width)
-        val fittedLandscape = fitAspectInSlot(tallSlot, Size(300f, 200f))
-        assertNear(tallSlot.left, fittedLandscape.left)
-        assertNear(tallSlot.right, fittedLandscape.right)
-        assertTrue(fittedLandscape.top > tallSlot.top)
-        assertTrue(fittedLandscape.bottom < tallSlot.bottom)
-        assertNear(tallSlot.center.y, fittedLandscape.center.y)
-        assertNear(3f / 2f, fittedLandscape.width / fittedLandscape.height)
-
-        // Unspecified or non-positive intrinsic size falls back to a centered 2:3 rect.
-        for (missing in listOf(Size.Unspecified, Size.Zero, Size(-10f, 20f))) {
-            val fallback = fitAspectInSlot(wideSlot, missing)
-            assertNear(wideSlot.top, fallback.top)
-            assertNear(wideSlot.bottom, fallback.bottom)
-            assertNear(wideSlot.center.x, fallback.center.x)
-            assertNear(DEFAULT_COVER_ASPECT, fallback.width / fallback.height)
-        }
-    }
-
-    @Test
     fun cacheKeyAndSmallFlagParityWithBookCover() {
         assertEquals("verso-cover:false:book-1", coverCacheKey("book-1", small = false))
         assertEquals("verso-cover:true:book-1", coverCacheKey("book-1", small = true))
 
-        // Mosaic: 1–2 covers use small=false; 3–4 covers use small=true.
+        // Mosaic: 1–2 covers use small=false; 3 covers use small=true.
         assertFalse(groupCoverSmall(CollectionPreviews.Mosaics, count = 1, coverIndex = 0))
         assertFalse(groupCoverSmall(CollectionPreviews.Mosaics, count = 2, coverIndex = 0))
         assertFalse(groupCoverSmall(CollectionPreviews.Mosaics, count = 2, coverIndex = 1))
         assertTrue(groupCoverSmall(CollectionPreviews.Mosaics, count = 3, coverIndex = 0))
-        assertTrue(groupCoverSmall(CollectionPreviews.Mosaics, count = 4, coverIndex = 0))
 
         // Stack: front cover (index 0) uses small=false; back covers use small=true.
         assertFalse(groupCoverSmall(CollectionPreviews.Stacks, count = 1, coverIndex = 0))

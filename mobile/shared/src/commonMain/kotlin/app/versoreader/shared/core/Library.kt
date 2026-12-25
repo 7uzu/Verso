@@ -51,7 +51,7 @@ data class LibraryGroup(
     /** Empty for Unknown author and Standalones, which the UI words. */
     val name: String,
     val bookCount: Int,
-    /** Up to four sample books for mosaic and stack previews, those whose file has cover art first. */
+    /** Up to three sample books for mosaic and stack previews, those whose file has cover art first. */
     val covers: List<LibraryGroupCover> = emptyList(),
     /** Folders: true for an original folder in a chosen folder; false for a copy or other group. */
     val linked: Boolean = false,

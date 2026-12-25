@@ -78,7 +78,7 @@ pub struct GroupSummary {
     /// screen words those.
     pub name: String,
     pub book_count: usize,
-    /// Up to four sample books for mosaic and stack previews, those whose
+    /// Up to three sample books for mosaic and stack previews, those whose
     /// file has cover art first.
     pub covers: Vec<GroupCover>,
 }
@@ -178,9 +178,8 @@ fn recent_info(
     (count, added, read)
 }
 
-/// How many sample books a group's preview draws; the screen uses three for
-/// stacks and four for mosaics.
-const PREVIEW_COVERS: usize = 4;
+/// How many sample books a group's preview draws.
+const PREVIEW_COVERS: usize = 3;
 
 /// A group's preview books: those whose file has cover art first, then the
 /// rest, each part in group order. The pick reads only the book's metadata,
@@ -1176,7 +1175,7 @@ mod tests {
     }
 
     #[test]
-    fn groups_carry_at_most_four_sample_books_for_previews() {
+    fn groups_carry_at_most_three_sample_books_for_previews() {
         let mut books = Vec::new();
         for i in 0..6 {
             let mut item = book(
@@ -1204,18 +1203,15 @@ mod tests {
             run(&index, &[], &ranks, &statuses, Tab::Folders, None, None, None, "", Sort::Title, GroupSort::Name);
         let fiction = &folders.groups[0];
         assert_eq!(fiction.book_count, 6);
-        assert_eq!(fiction.covers.len(), 4, "previews sample four books, not the whole group");
-        assert_eq!(
-            fiction.covers.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(),
-            ["Book 0", "Book 1", "Book 2", "Book 3"]
-        );
+        assert_eq!(fiction.covers.len(), 3, "previews sample three books, not the whole group");
+        assert_eq!(fiction.covers.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["Book 0", "Book 1", "Book 2"]);
         assert_eq!(fiction.covers[0].cover_key.as_deref(), Some("cover-0"));
         assert_eq!(fiction.covers[1].cover_key, None, "pending art keeps the shared placeholder");
         assert_eq!(fiction.covers[2].cover_key.as_deref(), Some("cover-2"));
 
         let authors =
             run(&index, &[], &ranks, &statuses, Tab::Authors, None, None, None, "", Sort::Title, GroupSort::Name);
-        assert_eq!(authors.groups[0].covers.len(), 4);
+        assert_eq!(authors.groups[0].covers.len(), 3);
         assert_eq!(authors.groups[0].covers[0].title, "Book 0");
     }
 
@@ -1225,9 +1221,9 @@ mod tests {
         // file, and the books a tile picks from that group.
         let cases: &[(&[bool], &[&str])] = &[
             (&[false, true], &["Book 1", "Book 0"]),
-            (&[true; 6], &["Book 0", "Book 1", "Book 2", "Book 3"]),
-            (&[false, true, false, true, false], &["Book 1", "Book 3", "Book 0", "Book 2"]),
-            (&[false, false, false, false], &["Book 0", "Book 1", "Book 2", "Book 3"]),
+            (&[true; 6], &["Book 0", "Book 1", "Book 2"]),
+            (&[false, true, false, true, false], &["Book 1", "Book 3", "Book 0"]),
+            (&[false, false, false, false], &["Book 0", "Book 1", "Book 2"]),
         ];
         for (art, picked) in cases {
             let mut books = Vec::new();

@@ -106,7 +106,7 @@ class GroupCoverArtTest {
 
     @Test
     fun memoryCacheHitsFromBookCoverRenderOnFirstDrawWithZeroRefetches() {
-        // Warm BookCover cache for both small=false (1-2 Mosaic / front Stack) and small=true (3-4 Mosaic / back Stack).
+        // Warm BookCover cache for both small=false (1-2 Mosaic / front Stack) and small=true (3 Mosaic / back Stack).
         var stage by mutableStateOf("warm")
         show({
             when (stage) {
@@ -209,9 +209,9 @@ class GroupCoverArtTest {
                 return other
             }
         }
-        val covers = List(4) { LibraryGroupCover("red-$it", "Book $it") }
+        val covers = List(3) { LibraryGroupCover("red-$it", "Book $it") }
         show({ Tile(covers = covers, previews = CollectionPreviews.Mosaics, modifier = counting) }) {
-            await("all covers loading") { fetches.get() == 4 && lastFrame() != null }
+            await("all covers loading") { fetches.get() == 3 && lastFrame() != null }
             var before = 0
             instrumentation.runOnMainSync { before = compositions }
             gate.complete(Unit)
@@ -272,32 +272,28 @@ class GroupCoverArtTest {
     }
 
     @Test
-    fun mosaicFitsPortraitCoverWithoutCroppingTopOrBottom() {
+    fun mosaicCropsACoverToFillItsSlotAndDrawsThreeAtMost() {
         val covers = List(4) { LibraryGroupCover("striped-$it", "Book $it") }
         show({ Tile(covers = covers, previews = CollectionPreviews.Mosaics) }) {
             await("mosaic frame") { lastFrame() != null }
             val size = lastFrame()!!
             val w = size.width.toFloat()
             val h = size.height.toFloat()
+            // The upper right slot: about square, so a portrait cover loses its top and bottom bands.
             val pad = w * 0.04f
             val gap = w * 0.03f
-            val cellW = (w - pad * 2f - gap) / 2f
-            val cellH = (h - pad * 2f - gap) / 2f
-            val fittedW = cellH * (2f / 3f)
-            val fittedLeft = pad + (cellW - fittedW) / 2f
-            val cx = (fittedLeft + fittedW / 2f).toInt()
-            val topY = (pad + 2f).toInt()
-            val bottomY = (pad + cellH - 2f).toInt()
-            val midY = (pad + cellH / 2f).toInt()
-            // The first cover itself, as the others can finish fading in before it.
-            await("first cover drawn") { lastFrame()?.getPixel(cx, midY) == RED }
+            val left = pad + (w - pad * 2f - gap) * (0.56f / 0.97f) + gap
+            val right = w - pad
+            val bottom = pad + (h - pad * 2f - gap) / 2f
+            val midX = ((left + right) / 2f).toInt()
+            val midY = ((pad + bottom) / 2f).toInt()
+            await("second cover drawn") { lastFrame()?.getPixel(midX, midY) == RED }
             val frame = lastFrame()!!
-            assertEquals("top strip preserved", GREEN, frame.getPixel(cx, topY))
-            assertEquals("bottom strip preserved", GREEN, frame.getPixel(cx, bottomY))
-            // Outside the fitted portrait cover (still inside the wide slot), tile background shows, not cover art.
-            val marginX = ((pad + fittedLeft) / 2f).toInt()
-            val marginPixel = frame.getPixel(marginX, midY)
-            assertTrue("tile gradient shows beside fitted cover", marginPixel != RED && marginPixel != GREEN)
+            assertEquals("top edge", RED, frame.getPixel(midX, (pad + 2f).toInt()))
+            assertEquals("bottom edge", RED, frame.getPixel(midX, (bottom - 2f).toInt()))
+            assertEquals("left edge", RED, frame.getPixel((left + 2f).toInt(), midY))
+            assertEquals("right edge", RED, frame.getPixel((right - 2f).toInt(), midY))
+            assertEquals("fetches", 3, fetches.get())
         }
     }
 
