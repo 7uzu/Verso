@@ -13,9 +13,9 @@
 //! All-time. Pace comes only from timed forward turns: `chars / timed_secs`.
 //!
 //! Every figure here is reading's alone, except `listening_secs` in the
-//! totals of [`History::summary`] and [`History::weekly`], the other half of
-//! the Reading and Listening breakdown. Listening makes no day read, session,
-//! streak or book line.
+//! totals of [`History::summary`], [`History::weekly`] and the calendars, and
+//! whether a time goal was met when it counts listening ([`Goal`], also in
+//! its streak). Listening makes no day read, session, bar, shade or book line.
 //!
 //! Every view counts minutes the same way, with [`mins`]: rounded to the
 //! nearest, so 29 min 50 s is 30 min in the totals, the goal line, the bars,
@@ -42,7 +42,7 @@ use super::store::{self, Books, ReadingSession};
 use super::{Day, Totals};
 use crate::clock::{LocalTime, civil_from_days, days_from_civil};
 use crate::stats::goal::GoalKind;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 /// Minutes a day needs to keep a streak going when no goal is set.
@@ -97,12 +97,14 @@ impl Measure {
 pub struct Goal {
     pub measure: Measure,
     pub target: u64,
+    /// Listening counts toward a time goal (`counting_listening`).
+    pub listening: bool,
 }
 impl Goal {
     /// The goal of one measure at one target: a target of 0 is no goal, in
     /// time. One derivation for settings and for the goal picker's choice.
     pub fn from_kind(measure: Measure, target: u64) -> Self {
-        if target > 0 { Goal { measure, target } } else { Goal::default() }
+        if target > 0 { Goal { measure, target, listening: false } } else { Goal::default() }
     }
 
     /// The goal of the chosen kind, of the minutes and pages saved for each;
@@ -115,19 +117,24 @@ impl Goal {
         Self::from_kind(Measure::from(kind), u64::from(target))
     }
 
-    /// `totals` as this goal counts them: a time goal takes listening in when
-    /// `count_listening` (the setting) is on. A page goal, or none, never does.
-    pub fn with_listening(self, totals: Totals, count_listening: bool) -> Totals {
-        if count_listening && self.measure == Measure::Time && self.target > 0 {
-            Totals { secs: totals.secs + totals.listening_secs, ..totals }
+    /// This goal with `listening` (the setting) counted toward it. Only a
+    /// time goal takes it in: a page goal, or none, stays reading's.
+    pub fn counting_listening(self, listening: bool) -> Self {
+        Self { listening, ..self }
+    }
+
+    /// What `totals` amount to toward this goal, in its measure.
+    pub fn amount(self, totals: &Totals) -> u64 {
+        if self.listening && self.measure == Measure::Time && self.target > 0 {
+            mins(totals.secs + totals.listening_secs)
         } else {
-            totals
+            self.measure.amount(totals)
         }
     }
 
-    /// Whether `totals` reached this goal's target in its measure.
+    /// Whether `totals` reached this goal's target.
     pub fn met(self, totals: &Totals) -> bool {
-        self.target > 0 && self.measure.amount(totals) >= self.target
+        self.target > 0 && self.amount(totals) >= self.target
     }
 }
 
@@ -233,9 +240,9 @@ impl Calendar {
     }
 }
 
-/// How dark a calendar day is: 0 (not read) to 3. With a goal, 2 means it
-/// was met, in the goal's measure; without one (target 0, whatever its
-/// measure), half an hour of time. A day with time but no pages is shade 1
+/// How dark a calendar day is: 0 (not read) to 3, by reading alone. With a
+/// goal, 2 means reading met it, in the goal's measure; without one (target
+/// 0, whatever its measure), half an hour of time. A day with time but no pages is shade 1
 /// under a page goal: it was read.
 pub fn shade(totals: &Totals, goal: Goal) -> u8 {
     if totals.secs == 0 {
@@ -442,8 +449,8 @@ pub struct History {
     /// Oldest first.
     sessions: Vec<(Day, ReadingSession)>,
     days: BTreeMap<Day, Totals>,
-    /// Seconds listened each day.
-    listening: BTreeMap<Day, u64>,
+    /// Seconds listened each day, by book.
+    listening: BTreeMap<Day, BTreeMap<String, u64>>,
     books: BTreeMap<String, Record>,
     /// The first and the last day read or finished; today without either.
     earliest: Day,
@@ -470,10 +477,10 @@ impl History {
     pub fn new(sessions: Vec<ReadingSession>, books: Books, today: Option<Day>) -> Self {
         // A session with no whole second read (an older build split one at
         // midnight that way) reads as nothing: no day read, no untimed book.
-        let mut listening: BTreeMap<Day, u64> = BTreeMap::new();
+        let mut listening: BTreeMap<Day, BTreeMap<String, u64>> = BTreeMap::new();
         for s in sessions.iter().filter(|s| s.listening_secs > 0) {
             if let Some(day) = Day::parse(&s.date) {
-                *listening.entry(day).or_default() += s.listening_secs;
+                *listening.entry(day).or_default().entry(s.book_id.clone()).or_default() += s.listening_secs;
             }
         }
         let sessions = sessions.into_iter().filter(|s| s.secs > 0);
@@ -518,6 +525,10 @@ impl History {
     /// What `day` read, all books together.
     pub fn totals_on(&self, day: Day) -> Totals {
         self.days.get(&day).copied().unwrap_or_default()
+    }
+
+    fn listened_on(&self, day: Day) -> u64 {
+        self.listening.get(&day).map_or(0, |books| books.values().sum())
     }
 
     /// Nothing read and nothing finished.
@@ -594,8 +605,8 @@ impl History {
         summary.books_finished = self.books.values().filter(finished).count() as u32;
         // All-time's bounds are reading's; listening may lie outside them.
         summary.totals.listening_secs = match period.span {
-            Span::AllTime => self.listening.values().sum(),
-            _ => self.listening.range(period.first..=period.last).map(|(_, secs)| secs).sum(),
+            Span::AllTime => self.listening.values().flat_map(BTreeMap::values).sum(),
+            _ => self.listening.range(period.first..=period.last).flat_map(|(_, books)| books.values()).sum(),
         };
         summary
     }
@@ -605,8 +616,7 @@ impl History {
     pub fn weekly(&self, goal: Goal) -> Weekly {
         let period = self.period(Span::Week);
         let summary = self.summary(period);
-        let mut today = self.totals_on(self.today);
-        today.listening_secs = self.listening.get(&self.today).copied().unwrap_or(0);
+        let today = Totals { listening_secs: self.listened_on(self.today), ..self.totals_on(self.today) };
         Weekly {
             goal,
             today,
@@ -688,12 +698,20 @@ impl History {
         self.calendar_of(None, period)
     }
 
-    /// Like `calendar`, with the totals limited to one book's reading.
+    /// Like `calendar`, with the totals limited to one book's. They carry the
+    /// listening too, for `Goal::met`.
     pub fn calendar_of(&self, book: Option<&str>, period: Period) -> Calendar {
         let days = (period.first.0..=period.last.0)
             .map(|d| {
                 let day = Day(d);
-                (day, book.map_or_else(|| self.totals(day, day), |id| self.book_totals(id, day)))
+                let totals = match book {
+                    Some(id) => Totals {
+                        listening_secs: self.listening.get(&day).and_then(|books| books.get(id)).copied().unwrap_or(0),
+                        ..self.book_totals(id, day)
+                    },
+                    None => Totals { listening_secs: self.listened_on(day), ..self.totals_on(day) },
+                };
+                (day, totals)
             })
             .collect();
         Calendar { lead: (period.first.0 - period.first.monday().0) as usize, days }
@@ -723,26 +741,26 @@ impl History {
             .fold(Totals::default(), |total, (_, s)| total.plus(s.totals()))
     }
 
-    /// Consecutive days with at least the goal read in its measure, or
-    /// `STREAK_MIN_MINS` of time without one.
+    /// Consecutive days that met the goal, or with `STREAK_MIN_MINS` of
+    /// reading without one. Under a goal that counts listening, a day can
+    /// meet it by listening alone.
     pub fn streaks(&self, goal: Goal) -> Streaks {
-        let threshold = match goal.target {
-            0 => (Measure::Time, STREAK_MIN_MINS),
-            _ => (goal.measure, goal.target),
+        let met = |day: Day| {
+            let totals = Totals { listening_secs: self.listened_on(day), ..self.totals_on(day) };
+            match goal.target {
+                0 => mins(totals.secs) >= STREAK_MIN_MINS,
+                _ => goal.met(&totals),
+            }
         };
-        let met = |total: &Totals| threshold.0.amount(total) >= threshold.1;
-        let read = |day: Day| self.days.get(&day).is_some_and(met);
-        let mut day = if read(self.today) { self.today } else { Day(self.today.0 - 1) };
+        let mut day = if met(self.today) { self.today } else { Day(self.today.0 - 1) };
         let mut current = 0;
-        while read(day) {
+        while met(day) {
             current += 1;
             day = Day(day.0 - 1);
         }
+        let days: BTreeSet<Day> = self.days.keys().chain(self.listening.keys()).copied().collect();
         let (mut longest, mut run, mut previous) = (0, 0, None);
-        for (&day, total) in &self.days {
-            if !met(total) {
-                continue;
-            }
+        for day in days.into_iter().filter(|&day| met(day)) {
             run = if previous == Some(Day(day.0 - 1)) { run + 1 } else { 1 };
             previous = Some(day);
             longest = longest.max(run);
@@ -981,7 +999,7 @@ mod tests {
         bars.iter().map(|b| b.totals.secs / 60).collect()
     }
     fn goal(measure: Measure, target: u64) -> Goal {
-        Goal { measure, target }
+        Goal { measure, target, ..Default::default() }
     }
     fn time_goal(target: u64) -> Goal {
         goal(Measure::Time, target)
@@ -1458,7 +1476,7 @@ mod tests {
             vec![
                 listened("2026-10-05", 60),
                 session("a", "2026-11-24", 9, 20),
-                listened("2026-11-24", 5),
+                listened("2026-11-24", 10),
                 listened("2026-11-25", 15),
                 session("a", "2026-11-25", 9, 20),
             ],
@@ -1467,19 +1485,33 @@ mod tests {
         );
         let weekly = h.weekly(time_goal(30));
         assert_eq!((weekly.today.secs / 60, weekly.today.listening_secs / 60), (20, 15));
-        assert_eq!((weekly.week.secs / 60, weekly.week.listening_secs / 60), (40, 20));
+        assert_eq!((weekly.week.secs / 60, weekly.week.listening_secs / 60), (40, 25));
         // Listening alone, before any reading, is still in All-time.
-        assert_eq!(h.summary(h.period(Span::AllTime)).totals.listening_secs / 60, 80);
+        assert_eq!(h.summary(h.period(Span::AllTime)).totals.listening_secs / 60, 85);
         // Reading's figures don't see it.
         assert_eq!(h.summary(h.period(Span::AllTime)).days_read, 2);
         assert_eq!(h.books(Filter::All).len(), 1);
         assert_eq!(h.habits(h.period(Span::Week)).sessions, 2);
-        assert_eq!(h.streaks(time_goal(30)).longest, 0);
+        assert_eq!(h.streaks(time_goal(30)), Streaks::default());
+        assert!(!weekly.goal_met_today);
 
-        let met = |goal: Goal, count| goal.met(&goal.with_listening(weekly.today, count));
-        assert!(met(time_goal(30), true) && !met(time_goal(30), false));
-        assert!(!met(pages_goal(30), true));
-        assert_eq!(Goal::default().with_listening(weekly.today, true), weekly.today, "no goal, reading time");
+        // Counted toward a time goal, every answer takes it in, listening
+        // alone too; a page goal and no goal stay reading's.
+        let counting = time_goal(30).counting_listening(true);
+        assert!(h.weekly(counting).goal_met_today);
+        assert_eq!(h.streaks(counting), Streaks { current: 2, longest: 2 });
+        let met = |book, date: &str| {
+            let calendar = h.calendar_of(book, h.around(Span::Month, day(date)));
+            let days = calendar.days.iter().filter(|(_, t)| counting.met(t));
+            days.map(|(d, _)| d.to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(met(None, "2026-11-01"), ["2026-11-24", "2026-11-25"]);
+        assert_eq!(met(None, "2026-10-01"), ["2026-10-05"]);
+        assert_eq!(met(Some("b"), "2026-11-01"), Vec::<String>::new(), "a book's calendar has only its own");
+        assert_eq!(met(Some("b"), "2026-10-01"), ["2026-10-05"]);
+        assert!(!h.weekly(pages_goal(30).counting_listening(true)).goal_met_today);
+        let none = Goal::default().counting_listening(true);
+        assert_eq!(h.streaks(none), h.streaks(Goal::default()));
     }
 
     #[test]

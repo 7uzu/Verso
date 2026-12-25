@@ -282,8 +282,8 @@ fn the_stats_card_rolls_over_to_the_week_and_reads_again_on_waking() -> anyhow::
     assert_eq!(stats_subtitle(None, Day::parse("2026-12-01"), l10n), "No reading yet");
     // With a goal: today against it, met, or this week in its measure.
     use verso_core::stats::aggregate::{Goal, Measure};
-    let time_goal = Goal { measure: Measure::Time, target: 30 };
-    let pages_goal = Goal { measure: Measure::Pages, target: 50 };
+    let time_goal = Goal { measure: Measure::Time, target: 30, ..Default::default() };
+    let pages_goal = Goal { measure: Measure::Pages, target: 50, ..Default::default() };
     let goal_text = |s: &StatsSummary, date: &str, goal: Goal| stats_subtitles(Some(s), Day::parse(date), goal, l10n);
     assert_eq!(goal_text(&summary, "2026-12-01", time_goal).0, "Goal met · 38 min today", "met in minutes");
     assert_eq!(goal_text(&summary, "2026-12-01", time_goal).1, "Goal met today", "its short form");

@@ -12,8 +12,8 @@
 //!
 //! Listening time (`tracker::listening`, the `audio` feature) takes the same
 //! path, in sittings, sessions and totals of its own: `secs` is reading only
-//! and `listening_secs` listening only, so pages, pace, streaks and session
-//! counts never see it.
+//! and `listening_secs` listening only, so pages, pace and session counts
+//! never see it; a time goal and its streak do when the goal counts it.
 pub mod aggregate;
 pub mod goal;
 #[cfg(test)]

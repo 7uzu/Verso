@@ -128,7 +128,7 @@ pub struct StatsSummary {
     pub week_listening_secs: u64,
 }
 impl StatsSummary {
-    /// Today's time and pages, for the goal (`Goal::with_listening`), as of
+    /// Today's time and pages, for the goal (`Goal::counting_listening`), as of
     /// `date`.
     pub fn today(&self) -> Totals {
         Totals {

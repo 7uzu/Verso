@@ -309,7 +309,12 @@ fn switching_the_goal_kind_saves_it_and_shows_that_kinds_kept_value() {
     tap(&mut s, pages, &t, PORTRAIT);
     assert_eq!(
         (s.overview.kind(), s.overview.goals.value.as_str(), s.overview.goal(), saved()),
-        (GoalKind::Pages, "50 pages", Goal { measure: Measure::Pages, target: 50 }, (GoalKind::Pages, 45, 50))
+        (
+            GoalKind::Pages,
+            "50 pages",
+            Goal { measure: Measure::Pages, target: 50, ..Default::default() },
+            (GoalKind::Pages, 45, 50)
+        )
     );
     // Stepping pages saves only the page goal.
     tap(&mut s, more, &t, PORTRAIT);
@@ -322,7 +327,12 @@ fn switching_the_goal_kind_saves_it_and_shows_that_kinds_kept_value() {
     tap(&mut s, time, &t, PORTRAIT);
     assert_eq!(
         (s.overview.kind(), s.overview.goals.value.as_str(), s.overview.goal(), saved()),
-        (GoalKind::Time, "45 min", Goal { measure: Measure::Time, target: 45 }, (GoalKind::Time, 45, 60))
+        (
+            GoalKind::Time,
+            "45 min",
+            Goal { measure: Measure::Time, target: 45, ..Default::default() },
+            (GoalKind::Time, 45, 60)
+        )
     );
     // Holding + on minutes saves minutes only, on lift.
     let p = more(&s);
@@ -543,7 +553,11 @@ fn returning_over_the_screen_reads_the_files_again() {
         (
             3600,
             verso_core::stats::goal::GoalKind::Pages,
-            verso_core::stats::aggregate::Goal { measure: verso_core::stats::aggregate::Measure::Pages, target: 25 },
+            verso_core::stats::aggregate::Goal {
+                measure: verso_core::stats::aggregate::Measure::Pages,
+                target: 25,
+                ..Default::default()
+            },
             "25 pages"
         ),
         "the kind changed under the screen shows on return"
@@ -714,7 +728,7 @@ fn the_chart_and_calendar_follow_a_page_goal_and_stay_in_time_without_one() {
     // A week: a day read in pages, one read with time but no pages, one
     // unread. Under a page goal the bars count pages.
     let bars = vec![bar("2026-11-30", 30 * 60, 25), bar("2026-12-01", 60 * 60, 0), bar("2026-12-02", 0, 0)];
-    let page_goal = Goal { measure: Measure::Pages, target: 50 };
+    let page_goal = Goal { measure: Measure::Pages, target: 50, ..Default::default() };
     let c = chart(page_goal, bars.clone());
     assert_eq!(c.measure(), Measure::Pages);
     assert_eq!(c.goal_line(), Some(50));
@@ -724,11 +738,11 @@ fn the_chart_and_calendar_follow_a_page_goal_and_stay_in_time_without_one() {
     assert_eq!(c.measure(), Measure::Time);
     assert_eq!(c.goal_line(), None, "no goal, no line");
     assert_eq!(c.value(&bars[0].totals, l10n).as_str(), "30m");
-    let c = chart(Goal { measure: Measure::Time, target: 30 }, bars.clone());
+    let c = chart(Goal { measure: Measure::Time, target: 30, ..Default::default() }, bars.clone());
     assert_eq!((c.measure(), c.goal_line()), (Measure::Time, Some(30)));
     assert_eq!(c.value(&bars[1].totals, l10n).as_str(), "1h");
     // A page kind worth 0 is no goal: time, no line.
-    let c = chart(Goal { measure: Measure::Pages, target: 0 }, bars.clone());
+    let c = chart(Goal { measure: Measure::Pages, target: 0, ..Default::default() }, bars.clone());
     assert_eq!((c.measure(), c.goal_line()), (Measure::Time, None));
     // The line shows only on a week.
     let mut c = chart(page_goal, bars.clone());
