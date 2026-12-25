@@ -13,6 +13,7 @@ val repoRoot: File = rootProject.projectDir.parentFile
 val engineAssetsDir = layout.buildDirectory.dir("generated/engineAssets")
 val appVersion = Regex("(?m)^version\\s*=\\s*\"([^\"]+)\"")
     .find(repoRoot.resolve("Cargo.toml").readText())?.groupValues?.get(1) ?: "0"
+val minifyEnabled = providers.gradleProperty("verso.minify").map(String::toBoolean).getOrElse(false)
 
 // The source is committed, so this needs no network beyond what cargo already does.
 val buildWordForms = tasks.register<Exec>("buildWordForms") {
@@ -103,11 +104,17 @@ android {
     }
 
     buildTypes {
+        getByName("release") {
+            isMinifyEnabled = minifyEnabled
+            isShrinkResources = minifyEnabled
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
         create("optimized") {
             initWith(getByName("release"))
             isDebuggable = false
-            isMinifyEnabled = false
-            isShrinkResources = false
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
         }
