@@ -13,7 +13,13 @@ val repoRoot: File = rootProject.projectDir.parentFile
 val engineAssetsDir = layout.buildDirectory.dir("generated/engineAssets")
 val appVersion = Regex("(?m)^version\\s*=\\s*\"([^\"]+)\"")
     .find(repoRoot.resolve("Cargo.toml").readText())?.groupValues?.get(1) ?: "0"
-val minifyEnabled = providers.gradleProperty("verso.minify").map(String::toBoolean).getOrElse(false)
+val minifyEnabled = providers.gradleProperty("verso.minify").map { raw ->
+    when (raw.lowercase()) {
+        "true" -> true
+        "false" -> false
+        else -> error("verso.minify must be 'true' or 'false' (got '$raw')")
+    }
+}.getOrElse(false)
 
 // The source is committed, so this needs no network beyond what cargo already does.
 val buildWordForms = tasks.register<Exec>("buildWordForms") {
@@ -195,7 +201,26 @@ tasks.register("verifyReleaseHygiene") {
             "verso.debug.scenario",
             "debug-fixtures",
         )
+        val requiredXmlResources = listOf(
+            "backup_rules",
+            "data_extraction_rules",
+            "file_paths",
+            "locales_config",
+        )
         for (buildType in buildTypes) {
+            if (minifyEnabled) {
+                val resourcesLog = layout.buildDirectory.file("outputs/mapping/$buildType/resources.txt").get().asFile
+                if (!resourcesLog.isFile) {
+                    error("expected resource-shrinking log at $resourcesLog")
+                }
+                val report = resourcesLog.readText()
+                for (name in requiredXmlResources) {
+                    val reachable = Regex("^xml:$name:\\d+ reachable from ", RegexOption.MULTILINE)
+                    if (!reachable.containsMatchIn(report)) {
+                        error("$buildType APK must keep xml/$name.xml (not reachable in $resourcesLog)")
+                    }
+                }
+            }
             val apkDir = layout.buildDirectory.dir("outputs/apk/$buildType").get().asFile
             val apk = apkDir.listFiles()?.firstOrNull { it.extension == "apk" }
                 ?: error("no $buildType APK found in $apkDir")
