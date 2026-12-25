@@ -80,10 +80,10 @@ data class LibraryGroup(
     val linked: Boolean = false,
 )
 
-/** A library query: search text, sort orders, tab and current path. */
 /** Which kind of book the Library shows. A readaloud is both, so every filter shows it. */
 enum class LibraryMediaFilter { All, Books, Audiobooks }
 
+/** A library query: search text, sort orders, tab and current path. */
 data class LibraryQuery(
     val query: String = "",
     val sort: LibrarySort = LibrarySort.Title,
