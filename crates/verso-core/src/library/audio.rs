@@ -68,14 +68,53 @@ pub struct Chapter {
 /// without chapters.
 pub fn bookmark_chapter(book: &Book, chapters: &[Chapter], track: usize, position_ms: u64) -> String {
     let playing = chapters.iter().rposition(|c| c.start_ms <= position_ms);
-    let (title, number) = match (playing, &book.audio) {
-        (Some(i), _) => (chapters[i].title.as_str(), i + 1),
+    match (playing, &book.audio) {
+        (Some(i), _) => chapter_name(&chapters[i].title, i + 1),
         (None, Some(folder)) if chapters.is_empty() => {
-            (folder.tracks.get(track).map_or("", |t| t.title.as_str()), track + 1)
+            chapter_name(folder.tracks.get(track).map_or("", |t| &t.title), track + 1)
         }
-        (None, _) => return String::new(),
-    };
+        (None, _) => String::new(),
+    }
+}
+
+fn chapter_name(title: &str, number: usize) -> String {
     if title.is_empty() { format!("Ch. {number}") } else { title.to_owned() }
+}
+
+/// One entry of a book's chapter list, named as [`bookmark_chapter`] names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BookChapter {
+    pub track: usize,
+    pub start_ms: u64,
+    /// Up to the next chapter or the track's end; 0 when unknown.
+    pub duration_ms: u64,
+    pub title: String,
+}
+
+/// Every chapter of `book` in playing order. `files` are each track's own;
+/// a folder's file without any, or not read yet, is one chapter. Empty for a
+/// single file without chapters. Past [`MAX_CHAPTERS`], files count as one each.
+pub fn book_chapters(book: &Book, files: &[Option<Vec<Chapter>>]) -> Vec<BookChapter> {
+    let mut all = Vec::new();
+    let mut room = MAX_CHAPTERS;
+    for (track, length) in crate::store::audio::tracks(book).iter().map(|t| t.duration_ms).enumerate() {
+        let own = files.get(track).and_then(Option::as_deref).filter(|own| own.len() <= room).unwrap_or_default();
+        room -= own.len();
+        if own.is_empty() && book.audio.is_some() {
+            let title = bookmark_chapter(book, &[], track, 0);
+            all.push(BookChapter { track, start_ms: 0, duration_ms: length, title });
+        }
+        for (i, chapter) in own.iter().enumerate() {
+            let end = own.get(i + 1).map_or(length, |next| next.start_ms);
+            all.push(BookChapter {
+                track,
+                start_ms: chapter.start_ms,
+                duration_ms: end.saturating_sub(chapter.start_ms),
+                title: chapter_name(&chapter.title, i + 1),
+            });
+        }
+    }
+    all
 }
 
 /// What one audio file says about itself. Text is on one line and capped.

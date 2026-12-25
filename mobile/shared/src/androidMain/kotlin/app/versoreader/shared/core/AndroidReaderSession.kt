@@ -651,7 +651,7 @@ private fun RustReaderPage.toModel() = ReaderPage(
     atEnd = atEnd,
 )
 
-private fun RustFinishUndo.toModel() = FinishUndo(
+internal fun RustFinishUndo.toModel() = FinishUndo(
     bookId = bookId,
     finishedAt = finishedAt.toLong(),
     rereadSince = rereadSince?.toLong(),

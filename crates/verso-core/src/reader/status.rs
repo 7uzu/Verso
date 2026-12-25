@@ -52,6 +52,16 @@ impl ReadStatus {
             ..Self::default()
         }
     }
+    /// Takes the record's status when it was changed elsewhere, as the phone's
+    /// library can while a book plays: `saved` is the record once this
+    /// session's own changes are in it.
+    pub fn changed_elsewhere(&mut self, saved: &BookState) {
+        let now = Self::opened(saved);
+        let parts = |s: &Self| (s.finished, s.rereading, s.did_not_finish);
+        if parts(&now) != parts(self) {
+            *self = Self { turned_forward: self.turned_forward, ..now };
+        }
+    }
     pub fn finished(&self) -> bool {
         self.finished
     }
@@ -192,6 +202,14 @@ mod tests {
         assert_eq!(status.played(false, "book", 5), Some(Status::Resumed(5)));
         assert_eq!(status.played(false, "book", 6), None);
         assert_eq!(status.played(true, "book", 7), Some(Status::Finished(7)));
+        // Marked unfinished in the library meanwhile: the end counts again.
+        let mut same = BookState { finished: true, status_at: 7, ..Default::default() };
+        status.changed_elsewhere(&same);
+        assert!(status.finish().is_some(), "nothing changed");
+        same.finished = false;
+        status.changed_elsewhere(&same);
+        assert_eq!(status.played(false, "book", 8), None);
+        assert_eq!(status.played(true, "book", 9), Some(Status::Finished(9)));
         let mut status = ReadStatus::opened(&BookState { finished: true, ..Default::default() });
         assert_eq!(status.played(false, "book", 8), Some(Status::Rereading));
     }

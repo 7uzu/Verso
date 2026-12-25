@@ -136,34 +136,89 @@ pub enum Toggled {
 /// holds the book. `chapter` names a new bookmark's chapter. Reads and writes
 /// files: not for a thread that mustn't block.
 pub fn toggle(store: &Store, book: &Book, place: &AudioPlace, chapter: String, confirmed: bool) -> Result<Toggled> {
-    let key = if book.annotation_id.is_empty() { &book.id } else { &book.annotation_id };
-    // Before the edit, which holds up every reader that is opening.
-    let fingerprint = if book.fingerprint.is_empty() {
-        fingerprint::of_library_book(store, book, &store.library().books, &|| false)?
-    } else {
-        book.fingerprint.clone()
-    };
-    let owners = store.annotation_owners().clone();
-    let result = owners.edit(key, || -> Result<Toggled> {
-        let mut c = Collection::load(store, key)?;
+    let fingerprint = known_fingerprint(store, book)?;
+    let toggled = edit(store, book, |c, key| {
         let there = at(&c.records, place);
-        let toggled = if there.is_empty() {
-            let new = Annotation::audio_bookmark(key, &fingerprint, place, chapter);
-            let id = new.id.clone();
-            c.add(new);
-            Toggled::Added(id)
-        } else {
-            if !confirmed && c.records.iter().any(|a| there.contains(&a.id) && a.note.is_some()) {
-                return Ok(Toggled::Confirm);
-            }
-            there.iter().for_each(|id| c.remove(id));
-            Toggled::Removed
-        };
-        c.manifest.book = Some(Attribution::of(book));
-        c.commit(store, key)?;
-        Ok(toggled)
+        if there.is_empty() {
+            return (Toggled::Added(add_to(c, key, &fingerprint, place, chapter)), true);
+        }
+        if !confirmed && c.records.iter().any(|a| there.contains(&a.id) && a.note.is_some()) {
+            return (Toggled::Confirm, false);
+        }
+        there.iter().for_each(|id| c.remove(id));
+        (Toggled::Removed, true)
+    })?;
+    Ok(toggled.unwrap_or(Toggled::Held))
+}
+
+/// The id of the bookmark at `place`, added like [`toggle`]'s unless one is
+/// there. None when a reader holds the book.
+pub fn add(store: &Store, book: &Book, place: &AudioPlace, chapter: String) -> Result<Option<String>> {
+    let fingerprint = known_fingerprint(store, book)?;
+    edit(store, book, |c, key| match at(&c.records, place).into_iter().next() {
+        Some(id) => (id, false),
+        None => (add_to(c, key, &fingerprint, place, chapter), true),
+    })
+}
+
+/// Removes the audio bookmark `id`, also one with a note; one already gone is
+/// fine. None when a reader holds the book.
+pub fn remove(store: &Store, book: &Book, id: &str) -> Result<Option<()>> {
+    edit(store, book, |c, _| {
+        let there = c.records.iter().any(|a| a.id == id && a.is_audio());
+        if there {
+            c.remove(id);
+        }
+        ((), there)
+    })
+}
+
+/// `book`'s audio bookmarks in playing order, each with its track and time
+/// (`Annotation::audio_position`).
+pub fn list(store: &Store, book: &Book) -> Result<Vec<(Annotation, usize, u64)>> {
+    let tracks = known_tracks(book);
+    let records = Collection::load(store, key(book))?.records;
+    let mut marks: Vec<_> =
+        records.into_iter().filter_map(|a| a.audio_position(&tracks).map(|(track, ms)| (a, track, ms))).collect();
+    marks.sort_by_key(|&(_, track, ms)| (track, ms));
+    Ok(marks)
+}
+
+fn key(book: &Book) -> &str {
+    if book.annotation_id.is_empty() { &book.id } else { &book.annotation_id }
+}
+
+/// Needed before `edit`, which holds up every reader that is opening.
+fn known_fingerprint(store: &Store, book: &Book) -> Result<String> {
+    if book.fingerprint.is_empty() {
+        fingerprint::of_library_book(store, book, &store.library().books, &|| false)
+    } else {
+        Ok(book.fingerprint.clone())
+    }
+}
+
+fn add_to(c: &mut Collection, key: &str, fingerprint: &str, place: &AudioPlace, chapter: String) -> String {
+    let new = Annotation::audio_bookmark(key, fingerprint, place, chapter);
+    let id = new.id.clone();
+    c.add(new);
+    id
+}
+
+/// Runs `change` on `book`'s collection and commits it when that returns true.
+/// None when a reader holds the book.
+fn edit<T>(store: &Store, book: &Book, change: impl FnOnce(&mut Collection, &str) -> (T, bool)) -> Result<Option<T>> {
+    let key = key(book);
+    let owners = store.annotation_owners().clone();
+    let edited = owners.edit(key, || -> Result<T> {
+        let mut c = Collection::load(store, key)?;
+        let (result, changed) = change(&mut c, key);
+        if changed {
+            c.manifest.book = Some(Attribution::of(book));
+            c.commit(store, key)?;
+        }
+        Ok(result)
     });
-    result.unwrap_or(Ok(Toggled::Held))
+    edited.transpose()
 }
 
 #[cfg(test)]

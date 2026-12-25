@@ -1,0 +1,258 @@
+//! Saving while listening: places, the reading status, the time listened, the
+//! speed, and flushes.
+//!
+//! Home and the library show a book's new place after its first one, a pause,
+//! the end, `flush` and the close, not after each checkpoint or jump.
+
+use verso_core::stats::tracker::Moment;
+use verso_core::store::audio::{AudioPlace, AudioPosition, ReadaloudMode};
+use verso_core::store::position::Status;
+
+use super::bookmarks::Reply;
+use super::open::{Note, named};
+use super::{AudioEvent, Phase, SAVE_EVERY, Session};
+use crate::library::AudioKind;
+use crate::reader::FinishUndo;
+
+/// A place as the player says it, brought within the book.
+#[derive(Clone, Copy)]
+struct Heard {
+    track: usize,
+    position_ms: u64,
+    duration_ms: u64,
+}
+
+impl Session {
+    /// None without tracks, and while the book isn't open.
+    fn at(&self, track: u32, position_ms: u64, duration_ms: u64) -> Option<Heard> {
+        let last = self.tracks.len().checked_sub(1).filter(|_| self.phase == Phase::Open)?;
+        if track as usize > last {
+            // As `AudioPlace::find` does with a track that is gone.
+            return Some(Heard { track: last, position_ms: 0, duration_ms: 0 });
+        }
+        let end = if duration_ms == 0 { u64::MAX } else { duration_ms };
+        Some(Heard { track: track as usize, position_ms: position_ms.min(end), duration_ms })
+    }
+
+    pub(super) fn place(&self, track: u32, position_ms: u64) -> Option<AudioPlace> {
+        let Heard { track, position_ms, .. } = self.at(track, position_ms, 0)?;
+        Some(AudioPlace { track_index: track as u32, track: self.tracks[track].name.clone(), position_ms })
+    }
+
+    fn hear(&mut self, at: Heard, now: u64) {
+        self.last_heard = (at.track, at.position_ms);
+        self.heard = Some(AudioPosition::new(&named(&self.tracks), at.track, at.position_ms, at.duration_ms, now));
+    }
+
+    pub(super) fn playing(&mut self, track: u32, position_ms: u64, duration_ms: u64, now: Moment) {
+        let Some(heard) = self.at(track, position_ms, duration_ms) else { return };
+        self.follow_record();
+        self.stats.play(now);
+        self.playing = true;
+        self.hear(heard, now.unix);
+        let due = self.last_save.is_none_or(|(when, track)| {
+            track as usize != heard.track || now.mono.saturating_duration_since(when) >= SAVE_EVERY
+        });
+        if due {
+            self.save(now);
+        }
+        if std::mem::replace(&mut self.went_on, true) {
+            let status = self.status.played(false, &self.book.id, now.unix);
+            self.change_status(status);
+        }
+        if self.stats.checkpoint_due(now.mono) {
+            self.write_stats(now);
+        }
+    }
+
+    pub(super) fn paused(&mut self, request_id: u64, track: u32, position_ms: u64, duration_ms: u64, now: Moment) {
+        if let Some(heard) = self.at(track, position_ms, duration_ms)
+            && self.playing
+        {
+            self.hear(heard, now.unix);
+        }
+        self.stopped(now);
+        self.flush(request_id, true);
+    }
+
+    pub(super) fn seeked(&mut self, request_id: u64, track: u32, position_ms: u64, duration_ms: u64, now: Moment) {
+        self.went_on = false;
+        if let Some(heard) = self.at(track, position_ms, duration_ms)
+            && self.started
+        {
+            self.hear(heard, now.unix);
+            self.save(now);
+        }
+        self.flush(request_id, false);
+    }
+
+    pub(super) fn ended(&mut self, request_id: u64, duration_ms: u64, now: Moment) {
+        if self.playing
+            && let Some(last) = self.tracks.len().checked_sub(1)
+        {
+            let length = if duration_ms > 0 { duration_ms } else { self.tracks[last].duration_ms };
+            let position_ms = match self.last_heard {
+                _ if length > 0 => length,
+                (track, ms) if track == last => ms,
+                _ => 0,
+            };
+            self.hear(Heard { track: last, position_ms, duration_ms: length }, now.unix);
+            if let Some(heard) = &mut self.heard {
+                heard.progress = 10_000;
+            }
+            self.stopped(now);
+            let status = self.status.played(true, &self.book.id, now.unix);
+            self.change_status(status);
+        }
+        self.flush(request_id, true);
+    }
+
+    pub(super) fn flush_now(&mut self, request_id: u64, now: Moment) {
+        if self.playing {
+            self.stats.play(now);
+        }
+        self.save(now);
+        self.write_stats(now);
+        self.flush(request_id, true);
+    }
+
+    /// Everything still owed goes to the writer, at the end.
+    pub(super) fn settle(&mut self, now: Moment) {
+        self.stats.stop(now);
+        self.stopped(now);
+    }
+
+    fn stopped(&mut self, now: Moment) {
+        self.playing = false;
+        self.went_on = false;
+        self.stats.pause(now);
+        self.save(now);
+        self.write_stats(now);
+    }
+
+    /// Queues the place heard last, when it isn't yet.
+    fn save(&mut self, now: Moment) {
+        let (Some(heard), Some(writer)) = (self.heard.take(), &self.writer) else { return };
+        let first = self.last_save.is_none();
+        if first {
+            // Again, as other books may have opened since this one did.
+            self.store.select_home_book(&self.book);
+            // Right before the place, which then moves the book's progress.
+            if self.kind == AudioKind::Readaloud {
+                writer.save_readaloud_mode(ReadaloudMode::Listen);
+            }
+        }
+        self.started = true;
+        self.last_save = Some((now.mono, heard.place.track_index));
+        if writer.save_audio(heard).is_err() {
+            return self.lost();
+        }
+        if first && self.phase == Phase::Open {
+            let library = self.library.clone();
+            let _ = writer.flush_then(move |_| {
+                if let Some(library) = library.upgrade() {
+                    let _ = library.reload_home();
+                }
+            });
+        }
+    }
+
+    fn write_stats(&mut self, now: Moment) {
+        let sittings = self.stats.take(now.mono);
+        if let Some(writer) = &self.writer
+            && !sittings.is_empty()
+        {
+            writer.stats(sittings);
+        }
+    }
+
+    /// Answers `request_id` once everything queued is written; `home` shows it
+    /// there too.
+    fn flush(&mut self, request_id: u64, home: bool) {
+        let Some(writer) = &self.writer else {
+            match (self.phase, self.closed) {
+                // The close is still writing: its result answers this too.
+                (Phase::Ended, None) => self.flushes_at_close.push(request_id),
+                // Nothing was heard yet, or the close has said.
+                (_, saved) => {
+                    self.events.push(AudioEvent::Flushed { request_id, saved: saved.unwrap_or(true) });
+                }
+            }
+            return;
+        };
+        let answer = move |saved| Note::Event(AudioEvent::Flushed { request_id, saved });
+        let reply = Reply::new(&self.bridge, answer(false));
+        let library = home.then(|| self.library.clone());
+        let queued = writer.flush_then(move |result| {
+            if let Err(e) = &result {
+                log::error!("saving the audio place: {e:#}");
+            } else if let Some(library) = library.and_then(|library| library.upgrade()) {
+                let _ = library.reload_home();
+            }
+            reply.answer(answer(result.is_ok()));
+        });
+        if queued.is_err() {
+            self.lost();
+        }
+    }
+
+    /// Failed and recovered saves since the last drain.
+    pub(super) fn receive_saves(&mut self) {
+        let Some(writer) = &self.writer else { return };
+        for result in writer.drain() {
+            self.events.push(match result {
+                Ok(()) => AudioEvent::SaveRecovered,
+                Err(e) => AudioEvent::SaveFailed { detail: format!("{e:#}") },
+            });
+        }
+    }
+
+    pub(super) fn set_speed(&mut self, speed: Option<f32>) -> bool {
+        let usable = speed.is_none_or(|speed| speed.is_finite() && speed > 0.0);
+        let Some(writer) = self.writer.as_ref().filter(|_| usable) else { return false };
+        writer.save_audio_speed(speed);
+        true
+    }
+
+    /// Unlike in the reader, the library stays in reach while audio plays:
+    /// when books were saved elsewhere, asks for this one's status after the
+    /// session's own changes.
+    fn follow_record(&mut self) {
+        let saves = self.store.book_saves();
+        let Some(writer) = self.writer.as_ref().filter(|_| saves != self.book_saves) else { return };
+        self.book_saves = saves;
+        let (store, id, bridge) = (self.store.worker_clone(), self.book.id.clone(), self.bridge.clone());
+        let status_changes = self.status_changes;
+        let _ = writer.flush_then(move |_| {
+            if let Ok(Some(saved)) = store.book_state_to_edit(&id) {
+                bridge.post_always(Note::Record { saved: Box::new(saved), status_changes });
+            }
+        });
+    }
+
+    /// Hands a status change to the writer, and tells Kotlin of a finish.
+    fn change_status(&mut self, status: Option<Status>) {
+        let (Some(status), Some(writer)) = (status, &self.writer) else { return };
+        writer.status(status);
+        self.status_changes += 1;
+        if matches!(status, Status::Finished(_))
+            && let Some(finish) = self.status.finish()
+        {
+            let undo = FinishUndo {
+                book_id: self.book.id.clone(),
+                finished_at: finish.finished_at,
+                reread_since: finish.reread_since,
+            };
+            self.events.push(AudioEvent::Finished { undo });
+        }
+    }
+
+    pub(super) fn undo_finish(&mut self, now: u64) -> bool {
+        if self.writer.is_none() {
+            return false;
+        }
+        let status = self.status.take_back(now);
+        self.change_status(status);
+        status.is_some()
+    }
+}

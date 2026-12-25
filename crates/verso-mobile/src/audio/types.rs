@@ -1,0 +1,147 @@
+//! What of an audio session crosses the bridge.
+
+use crate::library::AudioKind;
+use crate::reader::FinishUndo;
+
+/// How a readaloud was last used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ReadaloudMode {
+    /// In the reader, with or without the narration.
+    Read,
+    /// In the player, without the pages.
+    Listen,
+}
+
+/// Where the player finds a track. Linked books will add a document's URI.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum AudioSource {
+    File { path: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AudioTrack {
+    pub source: AudioSource,
+    /// The file's name in a folder audiobook, unique in the book; empty for a
+    /// single file.
+    pub name: String,
+    /// From the file's tags; may be empty.
+    pub title: String,
+    /// 0 when unknown.
+    pub duration_ms: u64,
+}
+
+/// A place in the audio: a track (an index in `AudioOpened::tracks`) and the
+/// time into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AudioPoint {
+    pub track: u32,
+    pub position_ms: u64,
+}
+
+/// What the book opens with.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct AudioOpened {
+    pub kind: AudioKind,
+    /// In playing order. Empty for a readaloud, whose narration can't be
+    /// listed yet.
+    pub tracks: Vec<AudioTrack>,
+    /// Of the whole book; 0 when unknown.
+    pub duration_ms: u64,
+    /// The saved place, in today's tracks. None plays from the beginning: never
+    /// played, or finished at its end, where playing starts it again.
+    pub place: Option<AudioPoint>,
+    /// The book's own speed; None follows the phone's setting.
+    pub speed: Option<f32>,
+    /// None for an audiobook, and a readaloud never listened to.
+    pub last_mode: Option<ReadaloudMode>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AudioChapter {
+    pub track: u32,
+    pub start_ms: u64,
+    /// 0 when unknown.
+    pub duration_ms: u64,
+    /// Never empty: "Ch. 3" when the file has no name for it.
+    pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AudioBookmark {
+    pub id: String,
+    pub track: u32,
+    pub position_ms: u64,
+    /// As it was called when the bookmark was made; empty without chapters.
+    pub chapter: String,
+    pub note: Option<String>,
+    /// Local time, to the minute.
+    pub created: String,
+}
+
+/// What became of a bookmark request.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum AudioBookmarkChange {
+    Added {
+        id: String,
+    },
+    Removed,
+    /// One there has a note: ask, then toggle `confirmed`.
+    Confirm,
+    /// Nothing was changed: it couldn't be saved, or the book is closed or gone.
+    Failed,
+}
+
+/// Why a book didn't open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum AudioFailure {
+    Missing,
+    /// Its saved place can't be read; opening it anyway would lose it.
+    StateUnreadable,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum AudioEvent {
+    Opened {
+        book: AudioOpened,
+    },
+    /// `Closed` follows.
+    OpenFailed {
+        reason: AudioFailure,
+        detail: String,
+    },
+    /// The book's chapters; empty for a single file without any. A track not
+    /// read yet counts as one chapter until the list is `complete`.
+    Chapters {
+        chapters: Vec<AudioChapter>,
+        complete: bool,
+    },
+    /// The answer to `paused`, `seeked`, `ended` or `flush`: whether what was
+    /// heard before it is on disk.
+    Flushed {
+        request_id: u64,
+        saved: bool,
+    },
+    /// The answer to `bookmarks`, in playing order; None when they can't be read.
+    Bookmarks {
+        request_id: u64,
+        bookmarks: Option<Vec<AudioBookmark>>,
+    },
+    BookmarkChanged {
+        request_id: u64,
+        change: AudioBookmarkChange,
+    },
+    /// The book was finished just now.
+    Finished {
+        undo: FinishUndo,
+    },
+    SaveFailed {
+        detail: String,
+    },
+    SaveRecovered,
+    /// A thread died; `Closed` follows.
+    WorkerGone,
+    /// The last event, once: nothing holds the book any more.
+    Closed {
+        saved: bool,
+    },
+}

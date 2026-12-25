@@ -161,3 +161,29 @@ fn an_audio_bookmark_saves_the_chapter_playing_or_its_number() {
     assert_eq!(file(&book, &[], 1, 0), "Ch. 2");
     assert_eq!(file(&book, &chapters, 1, 2_000), "Arrakis");
 }
+
+#[test]
+fn a_books_chapters_run_through_its_files() {
+    use crate::library::audiobook::{AudioBookMeta, AudioTrack};
+    let own = |title: &str, start_ms| Chapter { title: title.into(), start_ms };
+    let list = |book: &Book, files: &[Option<Vec<Chapter>>]| -> Vec<(usize, u64, u64, String)> {
+        book_chapters(book, files).into_iter().map(|c| (c.track, c.start_ms, c.duration_ms, c.title)).collect()
+    };
+    let mut book = crate::library::selection_tests::book(1);
+    book.metadata.duration_ms = 9_000;
+    assert_eq!(list(&book, &[Some(vec![])]), []);
+    let named = Some(vec![own("", 0), own("Arrakis", 2_000)]);
+    let single = [(0, 0, 2_000, "Ch. 1".into()), (0, 2_000, 7_000, "Arrakis".into())];
+    assert_eq!(list(&book, std::slice::from_ref(&named)), single);
+    let tracks = ["One", "", "Three"].map(|title| AudioTrack { title: title.into(), ..Default::default() });
+    book.audio = Some(Box::new(AudioBookMeta { tracks: tracks.into(), ..Default::default() }));
+    let folder = [
+        (0, 0, 0, "One".into()),
+        (1, 0, 2_000, "Ch. 1".into()),
+        (1, 2_000, 0, "Arrakis".into()),
+        (2, 0, 0, "Three".into()),
+    ];
+    assert_eq!(list(&book, &[None, named.clone()]), folder);
+    let full = Some(vec![own("x", 0); MAX_CHAPTERS]);
+    assert_eq!(list(&book, &[full, named]).len(), MAX_CHAPTERS + 2);
+}

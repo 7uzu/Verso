@@ -401,7 +401,7 @@ pub struct Store {
     /// (`library::intake::Space`): neither can spend the 50 MB reserve the
     /// other is holding. Made on first use.
     space: std::sync::Arc<std::sync::OnceLock<crate::library::intake::Space>>,
-    selected_home: std::sync::Arc<std::sync::Mutex<Option<crate::library::Book>>>,
+    selected_home: std::sync::Arc<std::sync::Mutex<Vec<crate::library::Book>>>,
     /// The book known to lead `opened.json`, so its saves (page turns) skip
     /// reading the file. None when unknown.
     opened_leader: std::sync::Arc<std::sync::Mutex<Option<String>>>,

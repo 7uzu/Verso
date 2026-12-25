@@ -21,6 +21,7 @@ use super::{Phase, Session};
 use crate::bridge::{self, Bridge};
 use verso_core::document::thread::{Command, Page, PageTextRequest};
 use verso_core::lock::MutexExt;
+use verso_core::store::audio::ReadaloudMode;
 use verso_core::sync::service::Trigger;
 
 /// Answers a background flush when every pending writer has dropped its handle,
@@ -245,6 +246,10 @@ impl Session {
         let mut place = verso_core::reader::presented(page, &self.hidden, text, pruned, self.speed, at.unix);
         let saved_offset = self.is_fixed_continuous().then(|| self.continuous.presented_offset()).flatten();
         place.fixed_offset = saved_offset;
+        // Right before the page, whose save then takes the progress back.
+        if std::mem::take(&mut self.was_listened) {
+            writer.save_readaloud_mode(ReadaloudMode::Read);
+        }
         match writer.save(place) {
             Ok(()) => {
                 self.save_pending = false;
@@ -386,6 +391,9 @@ impl Session {
         self.unsettled = settled.is_err();
         if self.phase == Phase::Open {
             self.send(Command::Close);
+        } else if let Some(hold) = &mut self.hold {
+            // Nothing was written, and `Job::Load` may still wait for its turn.
+            hold.claim = None;
         }
         self.phase = Phase::Ended;
         self.preview.clear();

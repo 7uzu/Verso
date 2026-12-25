@@ -52,6 +52,17 @@ pub enum AudioKind {
     Readaloud,
 }
 
+impl AudioKind {
+    /// None for a book without audio.
+    pub(crate) fn of(book: &Book) -> Option<Self> {
+        if book.format() == Some(BookFormat::Audio) {
+            Some(Self::Audiobook)
+        } else {
+            book.metadata.has_readaloud.then_some(Self::Readaloud)
+        }
+    }
+}
+
 /// Two colors of a cover (`0xRRGGBB`), for a player themed by it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct CoverColors {
@@ -80,13 +91,7 @@ pub struct BookAudio {
 
 impl BookAudio {
     fn of(book: &Book) -> Option<Self> {
-        let kind = if book.format() == Some(BookFormat::Audio) {
-            AudioKind::Audiobook
-        } else if book.metadata.has_readaloud {
-            AudioKind::Readaloud
-        } else {
-            return None;
-        };
+        let kind = AudioKind::of(book)?;
         let rgb = |[r, g, b]: [u8; 3]| u32::from_be_bytes([0, r, g, b]);
         Some(Self {
             kind,

@@ -48,11 +48,13 @@ internal fun RustBookItem.toModel() = BookItem(
     audio = audio?.toModel(),
 )
 
+internal fun RustAudioKind.toModel() = when (this) {
+    RustAudioKind.AUDIOBOOK -> AudioKind.Audiobook
+    RustAudioKind.READALOUD -> AudioKind.Readaloud
+}
+
 private fun RustBookAudio.toModel() = BookAudio(
-    kind = when (kind) {
-        RustAudioKind.AUDIOBOOK -> AudioKind.Audiobook
-        RustAudioKind.READALOUD -> AudioKind.Readaloud
-    },
+    kind = kind.toModel(),
     narrator = narrator,
     durationMs = durationMs.toLong(),
     squareCover = squareCover,

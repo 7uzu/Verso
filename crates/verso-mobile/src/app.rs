@@ -4,11 +4,12 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use verso_core::device::KeepAwake;
 use verso_core::download::SPACE_MARGIN;
 use verso_core::host::Host;
+use verso_core::library::Book;
 use verso_core::library::collections::normalize;
 use verso_core::lock::MutexExt;
 use verso_core::network::{Hold, Link, Network};
@@ -17,12 +18,13 @@ use verso_core::store::Store;
 use verso_core::sync::config::ReadestLogin;
 use verso_core::sync::service::{Job as SyncJob, Trigger};
 
+use crate::audio::AudioSession;
 use crate::bridge::{self, Waker};
 use crate::credentials::{Credentials, SecretCipher, SecretStore};
 use crate::dictionary::{Dictionary, DictionarySlot};
 use crate::error::MobileError;
 use crate::fonts::BookFont;
-use crate::library::Library;
+use crate::library::{AudioKind, Library};
 use crate::notes::{Notes, OpenReader};
 use crate::online::Online;
 use crate::reader::{BookThread, OpenBook, ReaderScreen, ReaderSession};
@@ -31,6 +33,7 @@ use crate::source::{BookSource, Links};
 use crate::stats::Stats;
 use crate::strings::Strings;
 use crate::sync::ProgressSync;
+use crate::turns::Turns;
 
 /// The folders the Android app hands over on first open.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -225,6 +228,10 @@ pub struct App {
     low_ram: AtomicBool,
     /// The id of the book open in a reader session.
     open_book: Arc<Mutex<Option<String>>>,
+    /// Whose turn it is to write each open book.
+    turns: Arc<Turns>,
+    /// The audio session last opened. Held locked while a session opens.
+    audio: Mutex<Weak<AudioSession>>,
     closed: AtomicBool,
 }
 
@@ -466,6 +473,9 @@ impl App {
     /// events. One book is open at a time (`ReaderOpen`): its place and
     /// highlights have one writer each, and the engine holds one book.
     /// After `close_book`, the next book can open once `Closed` arrived.
+    ///
+    /// An audio session of this book ends; its place is saved before the pages
+    /// come. One of another book plays on.
     pub fn open_reader(
         &self,
         book_id: String,
@@ -474,11 +484,13 @@ impl App {
     ) -> Result<Arc<ReaderSession>, MobileError> {
         self.guarded("App::open_reader", || {
             screen.check()?;
-            let library = self.library.lock_unpoisoned().clone().ok_or(MobileError::NotReady)?;
-            let index = library.worker().current_nowait().ok_or(MobileError::NotReady)?;
-            let book = index.books.iter().find(|book| book.id == book_id && book.available).cloned();
-            let book = book.ok_or(MobileError::UnknownBook { id: book_id })?;
-            let hold = OpenBook::take(&self.open_book, library, &book.id)?;
+            let (library, book) = self.available_book(book_id)?;
+            let audio = self.audio.lock_unpoisoned();
+            let hold = OpenBook::take(&self.open_book, library, &self.turns, &book.id)?;
+            if let Some(playing) = audio.upgrade().filter(|audio| audio.book_id() == book.id) {
+                // A panic in there has ended it too.
+                let _ = playing.close_book();
+            }
             let thread = self.book_thread(screen);
             let session = ReaderSession::open(
                 self.store.clone(),
@@ -492,6 +504,33 @@ impl App {
                 self.dictionary.clone(),
             )?;
             *self.reader.lock_unpoisoned() = Arc::downgrade(&session);
+            Ok(session)
+        })
+    }
+
+    /// Opens an audiobook, or a readaloud without its pages, for listening;
+    /// `Opened` follows as the session's event. `InvalidInput` for a book
+    /// without audio.
+    ///
+    /// The audio session before it ends, whatever its book, and so does a
+    /// reader of this book, as after its `close_book`: keep draining each until
+    /// its `Closed`. What they save is read before this one opens.
+    pub fn open_audio(&self, book_id: String) -> Result<Arc<AudioSession>, MobileError> {
+        self.guarded("App::open_audio", || {
+            let (library, book) = self.available_book(book_id)?;
+            let kind = AudioKind::of(&book)
+                .ok_or_else(|| MobileError::InvalidInput { message: format!("{} has no audio", book.id) })?;
+            let mut audio = self.audio.lock_unpoisoned();
+            if let Some(playing) = audio.upgrade() {
+                let _ = playing.close_book();
+            }
+            let reader = self.reader.lock_unpoisoned().upgrade();
+            if let Some(reader) = reader.filter(|reader| reader.book_id() == book.id) {
+                let _ = reader.close_book();
+            }
+            let claim = self.turns.claim(&book.id);
+            let session = AudioSession::open(self.store.clone(), &library, claim, book, kind, self.waker.clone())?;
+            *audio = Arc::downgrade(&session);
             Ok(session)
         })
     }
@@ -526,8 +565,18 @@ impl App {
             book_thread: Mutex::new(None),
             low_ram: AtomicBool::new(false),
             open_book: Arc::default(),
+            turns: Arc::default(),
+            audio: Mutex::new(Weak::new()),
             closed: AtomicBool::new(false),
         }))
+    }
+
+    /// A book of the library whose file was there at the last scan.
+    fn available_book(&self, id: String) -> Result<(Arc<Library>, Book), MobileError> {
+        let library = self.library.lock_unpoisoned().clone().ok_or(MobileError::NotReady)?;
+        let index = library.worker().current_nowait().ok_or(MobileError::NotReady)?;
+        let book = index.books.iter().find(|book| book.id == id && book.available).cloned();
+        Ok((library, book.ok_or(MobileError::UnknownBook { id })?))
     }
 
     /// The running book thread, or a new one when there is none or it died.
@@ -565,6 +614,11 @@ impl App {
             self.closed.store(true, Ordering::SeqCst);
         }
         result
+    }
+
+    #[cfg(test)]
+    pub(crate) fn turns(&self) -> &Arc<Turns> {
+        &self.turns
     }
 
     #[cfg(test)]

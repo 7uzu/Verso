@@ -89,6 +89,19 @@ fn toggling_a_folder_audiobook_adds_at_another_time_and_removes_at_the_same() ->
     drop(hold);
     assert_eq!(flip(place(1, "2.mp3", 6_000), true), Toggled::Removed);
     assert_eq!(Collection::load(&store, "dune")?.records.len(), 1);
+
+    // Added and removed by themselves, in playing order.
+    let mark = |ms| add(&store, &book, &place(0, "1.mp3", ms), String::new()).unwrap().unwrap();
+    let early = mark(2_000);
+    assert_eq!(mark(2_900), early, "already there");
+    let listed =
+        || list(&store, &book).unwrap().into_iter().map(|(a, track, ms)| (a.id, track, ms)).collect::<Vec<_>>();
+    let all = listed();
+    assert_eq!(all.iter().map(|m| (m.1, m.2)).collect::<Vec<_>>(), [(0, 2_000), (0, 5_000)]);
+    for _ in 0..2 {
+        assert_eq!(remove(&store, &book, &early)?, Some(()));
+    }
+    assert_eq!(listed(), all[1..]);
     Ok(())
 }
 

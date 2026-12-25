@@ -41,13 +41,19 @@ impl Store {
 
     /// Stage display metadata without changing recency. Failed opens therefore
     /// never enter Home. The first successful presented-position save adds it.
+    /// Two books stay staged: the phone reads one while another plays.
     pub fn select_home_book(&self, book: &Book) {
-        self.selected_home.lock_unpoisoned().replace(book.clone());
+        let mut selected = self.selected_home.lock_unpoisoned();
+        selected.retain(|staged| staged.id != book.id);
+        selected.push(book.clone());
+        if selected.len() > 2 {
+            selected.remove(0);
+        }
     }
 
-    /// The book staged by an opening reader, before its first position save.
+    /// The book staged last, before its first position save.
     pub fn selected_home_book(&self) -> Option<Book> {
-        self.selected_home.lock_unpoisoned().clone()
+        self.selected_home.lock_unpoisoned().last().cloned()
     }
 
     /// Only reads the small opened-order file; None when missing or invalid.
@@ -305,7 +311,7 @@ impl Store {
         *guard += 1;
         self.update_opened_after_saves([(id, state)]);
         let selected = self.selected_home.lock_unpoisoned();
-        self.update_home_locked(std::iter::once((id, state, selected.as_ref().filter(|book| book.id == id))))
+        self.update_home_locked(std::iter::once((id, state, selected.iter().find(|book| book.id == id))))
     }
 
     /// Many books' saved states (marking a folder finished): the entries of
@@ -425,6 +431,22 @@ mod tests {
         store.select_home_book(&book(1));
         store.save_book("1", &BookState { last_opened: 5, ..Default::default() })?;
         assert!(store.home_summary().is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn a_book_opened_beside_another_leaves_both_for_home() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let state = |at| BookState { position: Position("p".into()), last_opened: at, ..Default::default() };
+        for n in [1, 2, 1] {
+            store.select_home_book(&book(n));
+        }
+        assert_eq!(store.selected_home_book().unwrap().id, "1");
+        store.save_book("2", &state(5))?;
+        store.save_book("1", &state(6))?;
+        let home = store.home_summary().unwrap();
+        assert_eq!(home.books.iter().map(|b| b.book.id.as_str()).collect::<Vec<_>>(), ["1", "2"]);
         Ok(())
     }
 

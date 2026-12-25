@@ -72,7 +72,7 @@ mod sync;
 #[cfg(test)]
 mod sync_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod turns;
 mod types;
 
@@ -269,6 +269,9 @@ struct Session {
     page_text_sent: Option<(u64, usize, usize)>,
     save_pending: bool,
     status: ReadStatus,
+    /// The readaloud was last used in the player, so its progress is the
+    /// audio's until a page is saved.
+    was_listened: bool,
     speed: ReadingSpeed,
     global_speed: ReadingSpeed,
     unsaved_seed: bool,

@@ -45,8 +45,8 @@ fn engine_root() -> &'static Path {
 
 /// An app with fixtures as its library and a running book thread, holding the
 /// engine until that thread has ended.
-pub(super) struct Shelf {
-    pub(super) app: Arc<App>,
+pub(crate) struct Shelf {
+    pub(crate) app: Arc<App>,
     pub(super) dir: tempfile::TempDir,
     _engine: MutexGuard<'static, ()>,
 }
@@ -72,7 +72,7 @@ impl Shelf {
         })
     }
 
-    pub(super) fn with_books(count: usize, populate: impl FnOnce(&Path)) -> Self {
+    pub(crate) fn with_books(count: usize, populate: impl FnOnce(&Path)) -> Self {
         let engine = ENGINE.lock_unpoisoned();
         let (dir, app) = test_app(TestWaker::new());
         let mut paths = verso_core::store::test_paths(engine_root().to_path_buf());
@@ -117,12 +117,12 @@ impl Shelf {
         Self { app, dir, _engine: engine }
     }
 
-    pub(super) fn id(&self, fixture: &str) -> String {
+    pub(crate) fn id(&self, fixture: &str) -> String {
         let index = self.app.library().unwrap().worker().current_nowait().unwrap();
         index.books.iter().find(|book| book.path.ends_with(fixture)).unwrap().id.clone()
     }
 
-    pub(super) fn open(&self, fixture: &str) -> Arc<ReaderSession> {
+    pub(crate) fn open(&self, fixture: &str) -> Arc<ReaderSession> {
         self.open_mode(fixture, false)
     }
 
@@ -136,7 +136,7 @@ impl Shelf {
     }
 }
 
-pub(super) fn wait(session: &ReaderSession, mut found: impl FnMut(&ReaderEvent) -> bool) -> Vec<ReaderEvent> {
+pub(crate) fn wait(session: &ReaderSession, mut found: impl FnMut(&ReaderEvent) -> bool) -> Vec<ReaderEvent> {
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut all = Vec::new();
     loop {
@@ -150,7 +150,7 @@ pub(super) fn wait(session: &ReaderSession, mut found: impl FnMut(&ReaderEvent) 
 }
 
 /// The next layout and its first page.
-pub(super) fn laid_out(session: &ReaderSession) -> (ReaderLayout, ReaderPage) {
+pub(crate) fn laid_out(session: &ReaderSession) -> (ReaderLayout, ReaderPage) {
     let mut generation = None;
     let events = wait(session, |event| match event {
         ReaderEvent::Layout { layout } => {
@@ -181,7 +181,7 @@ pub(super) fn page_shown(session: &ReaderSession, number: u32) -> ReaderPage {
     page.unwrap()
 }
 
-pub(super) fn present(session: &ReaderSession, page: &ReaderPage) -> bool {
+pub(crate) fn present(session: &ReaderSession, page: &ReaderPage) -> bool {
     session.presented(page.generation, page.page, page.part).unwrap()
 }
 
@@ -193,7 +193,7 @@ pub(super) fn flushed(session: &ReaderSession) -> bool {
     events.contains(&ReaderEvent::Flushed { request_id: request, saved: true })
 }
 
-pub(super) fn closed(session: &ReaderSession) -> Vec<ReaderEvent> {
+pub(crate) fn closed(session: &ReaderSession) -> Vec<ReaderEvent> {
     wait(session, |event| matches!(event, ReaderEvent::Closed { .. }))
 }
 

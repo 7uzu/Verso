@@ -60,10 +60,19 @@ class AndroidVersoCore(
     private var app: App? = null
 
     private val activeReader = MutableStateFlow<AndroidReaderSession?>(null)
+    private val activeAudio = MutableStateFlow<AndroidAudioSession?>(null)
+
+    /**
+     * Sessions another one replaced before their `Closed` was drained, which answers whoever waits.
+     * Opening for listening can end both kinds.
+     */
+    private val leavingReaders = mutableListOf<AndroidReaderSession>()
+    private val leavingAudio = mutableListOf<AndroidAudioSession>()
     private var rustStrings: RustStrings? = null
     private var currentLanguageCode: String? = null
     private val retiredStrings = mutableListOf<RustStrings>()
     override val reader: StateFlow<ReaderSession?> = activeReader.asStateFlow()
+    override val audio: StateFlow<AudioSession?> = activeAudio.asStateFlow()
     private val closed = AtomicBoolean(false)
 
     private val waker = object : Waker {
@@ -189,11 +198,14 @@ class AndroidVersoCore(
             val session = AndroidReaderSession(bookId, app.openReader(bookId, screen.toRust(), appDark), dispatcher, {
                 books.linkedFolders.scanAgain(bookId)
             }) { ended ->
-                if (activeReader.value === ended) activeReader.value = null
-                // Frees Hunspell and the lookup's memory; the next lookup loads them again.
-                androidDictionaries.readerClosed()
-                if (books.deferringSnapshot) dispatcher.post { books.drain() }
+                if (!leavingReaders.remove(ended)) {
+                    if (activeReader.value === ended) activeReader.value = null
+                    // Frees Hunspell and the lookup's memory; the next lookup loads them again.
+                    androidDictionaries.readerClosed()
+                    if (books.deferringSnapshot) dispatcher.post { books.drain() }
+                }
             }
+            activeReader.value?.let { leavingReaders += it }
             activeReader.value = session
             OpenReaderResult.Opened(session)
         } catch (e: MobileException) {
@@ -203,6 +215,39 @@ class AndroidVersoCore(
                 is MobileException.UnknownBook -> OpenReaderResult.UnknownBook
                 is MobileException.NotReady, is MobileException.Closed -> OpenReaderResult.NotReady
                 else -> OpenReaderResult.Failed(e.toString())
+            }
+        }
+    }
+
+    override suspend fun openAudio(bookId: String): OpenAudioResult =
+        suspendCancellableCoroutine { continuation ->
+            val posted = dispatcher.post {
+                if (!continuation.isActive) return@post
+                val result = openAudioNow(bookId)
+                continuation.resume(result) { _, _, _ ->
+                    // Nobody took the session, so nobody would close it.
+                    val session = (result as? OpenAudioResult.Opened)?.session as? AndroidAudioSession
+                    if (session != null) dispatcher.post { session.end(saved = true) }
+                }
+            }
+            if (!posted && continuation.isActive) continuation.resume(OpenAudioResult.NotReady)
+        }
+
+    private fun openAudioNow(bookId: String): OpenAudioResult {
+        val app = app ?: return OpenAudioResult.NotReady
+        return try {
+            val session = AndroidAudioSession(bookId, app.openAudio(bookId), dispatcher) { ended ->
+                if (!leavingAudio.remove(ended) && activeAudio.value === ended) activeAudio.value = null
+            }
+            activeAudio.value?.let { leavingAudio += it }
+            activeAudio.value = session
+            OpenAudioResult.Opened(session)
+        } catch (e: MobileException) {
+            VersoLog.w("VersoCore", "open_audio failed: $e")
+            when (e) {
+                is MobileException.UnknownBook -> OpenAudioResult.UnknownBook
+                is MobileException.NotReady, is MobileException.Closed -> OpenAudioResult.NotReady
+                else -> OpenAudioResult.Failed(e.toString())
             }
         }
     }
@@ -219,9 +264,11 @@ class AndroidVersoCore(
             books.settle()
             androidCredentials.settle()
             try {
-                // Saves the open book, if any.
-                activeReader.value?.end(saved = true)
+                // Saves the open books, if any.
+                (leavingReaders + listOfNotNull(activeReader.value)).forEach { it.end(saved = true) }
+                (leavingAudio + listOfNotNull(activeAudio.value)).forEach { it.end(saved = true) }
                 activeReader.value = null
+                activeAudio.value = null
                 books.close()
                 androidDictionaries.close()
                 androidStats.close()
@@ -348,11 +395,9 @@ class AndroidVersoCore(
         } catch (t: Throwable) {
             VersoLog.e("VersoCore", "library drain failed: $t")
         }
-        try {
-            activeReader.value?.drain()
-        } catch (t: Throwable) {
-            VersoLog.e("VersoCore", "reader drain failed: $t")
-        }
+        // Neither throws: each settles its own failure.
+        (leavingReaders + listOfNotNull(activeReader.value)).forEach { it.drain() }
+        (leavingAudio + listOfNotNull(activeAudio.value)).forEach { it.drain() }
         if (activeReader.value == null && books.deferringSnapshot) {
             try {
                 books.drain()

@@ -1,9 +1,11 @@
 package app.versoreader.shared.test
 
+import app.versoreader.shared.core.AudioSession
 import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LocaleInfo
 import app.versoreader.shared.core.LanguageResolution
+import app.versoreader.shared.core.OpenAudioResult
 import app.versoreader.shared.core.OpenReaderResult
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSession
@@ -87,8 +89,29 @@ class FakeVersoCore : VersoCore {
         }.apply {
             openedAppDark = appDark
         }
+        (audio.value as? FakeAudioSession)?.takeIf { it.bookId == bookId }?.close()
         opened = session
         reader.value = session
         return OpenReaderResult.Opened(session)
+    }
+
+    /** The session [openAudio] opened last; null once it ended. */
+    override val audio = MutableStateFlow<AudioSession?>(null)
+
+    /** When set, [openAudio] answers this instead of opening a session. */
+    var openAudioResult: OpenAudioResult? = null
+
+    /** Ends the sessions in the way, as the real one does. */
+    override suspend fun openAudio(bookId: String): OpenAudioResult {
+        openAudioResult?.let { return it }
+        audio.value?.close()
+        reader.value?.takeIf { it.bookId == bookId }?.close()
+        var opened: FakeAudioSession? = null
+        val session = FakeAudioSession(bookId) {
+            if (audio.value === opened) audio.value = null
+        }
+        opened = session
+        audio.value = session
+        return OpenAudioResult.Opened(session)
     }
 }

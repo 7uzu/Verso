@@ -6,6 +6,7 @@
 //! `drain()` events; panics in calls become typed errors and close the object.
 
 mod app;
+mod audio;
 mod bridge;
 mod credentials;
 mod dictionary;
@@ -25,8 +26,13 @@ mod source;
 mod stats;
 mod strings;
 mod sync;
+mod turns;
 
 pub use app::{App, AppConfig, NetworkLink};
+pub use audio::{
+    AudioBookmark, AudioBookmarkChange, AudioChapter, AudioEvent, AudioFailure, AudioOpened, AudioPoint, AudioSession,
+    AudioSource, AudioTrack, ReadaloudMode,
+};
 pub use bridge::Waker;
 pub use credentials::{Credentials, CredentialsEvent, DeepLKeyError, DeepLTier, SecretCipher, Unsealed};
 pub use dictionary::{

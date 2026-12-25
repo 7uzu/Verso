@@ -23,6 +23,7 @@ use verso_core::reader::language::BookLanguage;
 use verso_core::reader::speed::{ReadingSpeed, Turn};
 use verso_core::reader::status::ReadStatus;
 use verso_core::stats::Title;
+use verso_core::store::audio::ReadaloudMode;
 use verso_core::store::position::Writer;
 use verso_core::store::{BookState, Store};
 use verso_core::sync::service::{Job as SyncJob, Trigger};
@@ -37,6 +38,7 @@ use crate::error::MobileError;
 use crate::jobs::JobWorker;
 use crate::library::Library;
 use crate::settings::SavedSettings;
+use crate::turns::{Claim, Ticket, Turns};
 
 /// The phone lays nothing out ahead of opening.
 struct NoPrelayout;
@@ -194,12 +196,16 @@ pub(crate) struct OpenBook {
     pub(super) library: Arc<Library>,
     /// A linked book's descriptor.
     source: Option<Held>,
+    /// The book's turn (`turns`): `Job::Close` drops it after the writer. None
+    /// once a session that never got to writing has ended.
+    pub(super) claim: Option<Claim>,
 }
 
 impl OpenBook {
     pub(crate) fn take(
         open: &Arc<Mutex<Option<String>>>,
         library: Arc<Library>,
+        turns: &Arc<Turns>,
         id: &str,
     ) -> Result<Self, MobileError> {
         let mut slot = open.lock_unpoisoned();
@@ -208,7 +214,7 @@ impl OpenBook {
         }
         *slot = Some(id.to_owned());
         library.worker().pause(true);
-        Ok(Self { open: open.clone(), library, source: None })
+        Ok(Self { open: open.clone(), library, source: None, claim: Some(turns.claim(id)) })
     }
 }
 
@@ -225,8 +231,8 @@ impl Drop for OpenBook {
 
 /// Work for the session's own thread.
 pub(super) enum Job {
-    /// Reads what the book opens with.
-    Load,
+    /// Reads what the book opens with, once it is this session's turn.
+    Load(Option<Ticket>),
     /// Waits for a background annotation flush and notifies sync if needed.
     FlushAnnotations { rx: mpsc::Receiver<Result<(), String>>, ack: Arc<FlushAck>, changed: bool },
     /// Writes everything queued, then lets the next book open.
@@ -420,7 +426,11 @@ impl ReaderSession {
             let library = hold.library.clone();
             let (store, book, bridge, stop) = (store.clone(), book.clone(), bridge.clone(), stop.clone());
             JobWorker::spawn("verso-mobile-reader", bridge.clone(), Note::WorkerGone, move |job| match job {
-                Job::Load => {
+                Job::Load(turn) => {
+                    // The session ended before its turn came.
+                    if !turn.is_some_and(|turn| turn.wait()) {
+                        return;
+                    }
                     let note = load(&store, &library, &book, &stop);
                     // The file is held until the session has the note.
                     let look = matches!(note, Note::Loaded(_))
@@ -439,7 +449,7 @@ impl ReaderSession {
             })
             .map_err(|e| MobileError::Io { message: format!("starting the reader's thread: {e}") })?
         };
-        jobs.send(Job::Load)?;
+        jobs.send(Job::Load(hold.claim.as_ref().map(Claim::ticket)))?;
         let book_id = book.id.clone();
         let fixed = matches!(BookFormat::from_path(&book.path), Some(BookFormat::Pdf | BookFormat::Comic));
         let language = BookLanguage::new(book.metadata.language.clone(), book.metadata.title.clone());
@@ -522,6 +532,7 @@ impl ReaderSession {
             page_text_sent: None,
             save_pending: false,
             status: ReadStatus::default(),
+            was_listened: false,
             speed: ReadingSpeed::default(),
             global_speed: ReadingSpeed::default(),
             unsaved_seed: false,
@@ -574,6 +585,7 @@ impl Session {
         self.annotations.service =
             Some(AnnotationWorker::new(self.store.clone(), self.book.clone(), bridge_waker(&self.bridge), None));
         self.status = ReadStatus::opened(&saved);
+        self.was_listened = saved.audio.as_ref().is_some_and(|a| a.last_mode == Some(ReadaloudMode::Listen));
         let (seen, last_read) = (saved.sync_seen.clone(), saved.text_at());
         self.speed = ReadingSpeed::start(saved.reading_speed, seed);
         self.global_speed = seed.filter(ReadingSpeed::valid).unwrap_or_default();
