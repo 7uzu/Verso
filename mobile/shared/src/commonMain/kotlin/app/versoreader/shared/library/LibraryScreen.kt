@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -95,6 +96,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.versoreader.shared.LibrarySwipeHandover
 import app.versoreader.shared.LocalOuterPagerFling
+import app.versoreader.shared.LocalPageShown
+import app.versoreader.shared.LocalSurfaceMoving
 import app.versoreader.shared.TracedComposition
 import app.versoreader.shared.tracedMeasure
 import app.versoreader.shared.LocalReducedMotion
@@ -181,7 +184,11 @@ fun LibraryScreen(
     canSwipe: Boolean = true,
     /** A swipe from one tab came to rest on another. */
     onBrowseSwipe: (from: LibraryBrowse, to: LibraryBrowse) -> Unit = { _, to -> onBrowseChange(to) },
+    /** Called when the Library tab becomes visible to the user. */
+    onShown: () -> Unit = {},
 ) {
+    val pageShown = LocalPageShown.current
+    LaunchedEffect(pageShown) { if (pageShown) onShown() }
     Scaffold(
         modifier = Modifier.imePadding(),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -308,39 +315,46 @@ fun LibraryScreen(
                     onDismissUnreadable = onDismissUnreadable,
                     modifier = Modifier.padding(horizontal = gutter),
                 )
-                val pageContent: @Composable (LibraryUiState, Boolean, LibraryFill.Page?) -> Unit = { pageState, onScreen, fill ->
-                    val trace = pageTrace(pageState)
-                    Box(Modifier.tracedMeasure(trace.measure), propagateMinConstraints = true) {
-                        TracedComposition(trace.compose) {
-                            LibraryContent(
-                                state = pageState,
-                                onScreen = onScreen,
-                                fill = fill,
-                                imageLoader = imageLoader,
-                                gutter = gutter,
-                                wide = wide,
-                                collectionPreviews = collectionPreviews,
-                                showSeriesBadges = showSeriesBadges,
-                                showFormatBadges = showFormatBadges,
-                                savedPosition = savedPosition,
-                                onPositionChange = onPositionChange,
-                                onOpenGroup = onOpenGroup,
-                                onOpenBook = onOpenBook,
-                                onBookActions = onBookActions,
-                                onGroupActions = onGroupActions,
-                                onToggleSelectBook = onToggleSelectBook,
-                                onToggleSelectGroup = onToggleSelectGroup,
-                                onImport = onImport,
-                            )
+                val pageContent: @Composable (LibraryUiState, Boolean, LibraryFill.Page?, MutableMap<LibraryBrowse, SortResetState>?) -> Unit =
+                    { pageState, onScreen, fill, sortResets ->
+                        val trace = pageTrace(pageState)
+                        Box(Modifier.tracedMeasure(trace.measure), propagateMinConstraints = true) {
+                            TracedComposition(trace.compose) {
+                                LibraryContent(
+                                    state = pageState,
+                                    onScreen = onScreen,
+                                    fill = fill,
+                                    sortResets = sortResets,
+                                    imageLoader = imageLoader,
+                                    gutter = gutter,
+                                    wide = wide,
+                                    collectionPreviews = collectionPreviews,
+                                    showSeriesBadges = showSeriesBadges,
+                                    showFormatBadges = showFormatBadges,
+                                    savedPosition = savedPosition,
+                                    onPositionChange = onPositionChange,
+                                    onOpenGroup = onOpenGroup,
+                                    onOpenBook = onOpenBook,
+                                    onBookActions = onBookActions,
+                                    onGroupActions = onGroupActions,
+                                    onToggleSelectBook = onToggleSelectBook,
+                                    onToggleSelectGroup = onToggleSelectGroup,
+                                    onImport = onImport,
+                                )
+                            }
                         }
                     }
-                }
                 val surface = librarySurface(state)
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (pagerState != null) {
                         LibraryTabPager(
                             state = pagerState,
                             browse = state.browse,
+                            groupLayout = state.groupLayout,
+                            bookLayout = state.bookLayout,
+                            sortRevision = state.sortRevision,
+                            bulkRevision = state.bulkRevision,
+                            hasGroups = { tab -> state.tabListing(tab).groups.isNotEmpty() },
                             covered = !inPager,
                             coverSettled = coverSettled,
                             // Search fades the tabs out; a group hides them at once.
@@ -348,11 +362,11 @@ fun LibraryScreen(
                             userScrollEnabled = canSwipe && !state.selectionActive,
                             onBrowseSettled = onBrowseSwipe,
                             modifier = Modifier.underCover(state.searchActive, state.path.isNotEmpty()),
-                        ) { pageBrowse, fill ->
+                        ) { pageBrowse, fill, sortResets ->
                             val page = state.pageState(pageBrowse)
                             // Nobody sees a covered page's spinner, and it would ask for every frame.
                             if (inPager || page.books != null) {
-                                pageContent(page, inPager && pageBrowse == state.browse, fill)
+                                pageContent(page, inPager && pageBrowse == state.browse, fill, sortResets)
                             }
                         }
                     }
@@ -360,7 +374,7 @@ fun LibraryScreen(
                         val shown = keptWhileLeaving(target == surface, state)
                         Box(Modifier.fillMaxSize()) {
                             if (shown.searchActive || shown.path.isNotEmpty()) {
-                                pageContent(shown.contentState(), true, null)
+                                pageContent(shown.contentState(), true, null, null)
                             }
                         }
                     }
@@ -395,27 +409,58 @@ private fun <T> keptWhileLeaving(current: Boolean, value: T): T {
     return kept[0]
 }
 
+/** Tracks the last layout and bulk-update revisions seen by [LibraryTabPager]. */
+private class OffscreenResetState(
+    var browse: LibraryBrowse,
+    var groupLayout: LibraryViewMode,
+    var bookLayout: LibraryViewMode,
+    var sortRevision: Long,
+    var bulkRevision: Long,
+)
+
+/** Per-tab sort-reset progress preserved across off-screen pager page resets. */
+private class SortResetState(
+    var seenSortRevision: Long,
+    var seenListing: Long,
+    var pending: Boolean = false,
+)
+
+/** Measures the child so lazy lists keep their viewport and scroll place, but skips placement when off-screen. */
+private fun Modifier.placeWhen(placed: () -> Boolean): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    layout(placeable.width, placeable.height) {
+        if (placed()) placeable.place(0, 0)
+    }
+}
+
 /**
  * Library's tabs side by side. While [covered] by a group or search it never reports a tab,
  * slides, or takes input, and it moves to a new [browse] once [coverSettled], or when uncovered.
- * The pages beside the one in view, and any new item once it is [hidden], fill once a slide is
- * over; see [LibraryFill].
+ * All seven pages stay alive and off-screen ones stay unplaced and warm lazily while resting;
+ * see [LibraryFill].
  */
 @Composable
 private fun LibraryTabPager(
     state: PagerState,
     browse: LibraryBrowse,
+    groupLayout: LibraryViewMode,
+    bookLayout: LibraryViewMode,
+    sortRevision: Long,
+    bulkRevision: Long,
+    hasGroups: (LibraryBrowse) -> Boolean,
     covered: Boolean,
     coverSettled: Boolean,
     hidden: Boolean,
     userScrollEnabled: Boolean,
     onBrowseSettled: (from: LibraryBrowse, to: LibraryBrowse) -> Unit,
     modifier: Modifier = Modifier,
-    pageContent: @Composable (LibraryBrowse, LibraryFill.Page) -> Unit,
+    pageContent: @Composable (LibraryBrowse, LibraryFill.Page, MutableMap<LibraryBrowse, SortResetState>) -> Unit,
 ) {
     val reduced = LocalReducedMotion.current
     val focusManager = LocalFocusManager.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val pageShown = LocalPageShown.current
+    val surfaceMoving = LocalSurfaceMoving.current
     val coordinator = remember(state) {
         PagerCoordinator(browse.ordinal, LibraryBrowse.entries.size).also {
             it.onModelIndex(browse.ordinal, state.settledPage)
@@ -441,10 +486,34 @@ private fun LibraryTabPager(
     val browseNow = rememberUpdatedState(browse)
     val latestBrowse by browseNow
     val latestCovered by rememberUpdatedState(covered)
+    val latestCoverSettled by rememberUpdatedState(coverSettled)
+    val latestPageShown by rememberUpdatedState(pageShown)
     val hiddenNow = rememberUpdatedState(hidden)
     val fill = remember(state) { LibraryFill(state, browseNow, hiddenNow) }
-    // Under a cover, not while that is still arriving.
-    fill.Run { !slide.running && (!covered || coverSettled) }
+    val sortResets = remember(state) { mutableMapOf<LibraryBrowse, SortResetState>() }
+    val resetTracker = remember(state) {
+        OffscreenResetState(browse, groupLayout, bookLayout, sortRevision, bulkRevision)
+    }
+    if (resetTracker.browse != browse) {
+        resetTracker.browse = browse
+        fill.holdUnbuilt(browse)
+    }
+    val groupsChanged = resetTracker.groupLayout != groupLayout
+    val booksChanged = resetTracker.bookLayout != bookLayout
+    val allChanged = resetTracker.sortRevision != sortRevision || resetTracker.bulkRevision != bulkRevision
+    if (groupsChanged || booksChanged || allChanged) {
+        resetTracker.groupLayout = groupLayout
+        resetTracker.bookLayout = bookLayout
+        resetTracker.sortRevision = sortRevision
+        resetTracker.bulkRevision = bulkRevision
+        fill.resetOffscreen(active = if (hidden) null else browse) { tab ->
+            allChanged ||
+                (groupsChanged && hasGroups(tab)) ||
+                (booksChanged && !hasGroups(tab))
+        }
+    }
+    // Pause warming while on Home/Notes, during navigation transitions, during tab slides, or while a cover arrives.
+    fill.Run { latestPageShown && !surfaceMoving() && !slide.running && (!latestCovered || latestCoverSettled) }
     val wasCovered = remember(state) { booleanArrayOf(covered) }
 
     SideEffect {
@@ -480,10 +549,11 @@ private fun LibraryTabPager(
             val scrollJob = launch {
                 if (shouldSnapPagerJump(firstSync, reduced, state.currentPage, browse.ordinal)) {
                     if (!firstSync && !reduced) slide.start(forward = browse.ordinal > state.currentPage)
-                    if (!firstSync && abs(browse.ordinal - state.currentPage) > 1) fill.jump(browse)
+                    if (!firstSync) fill.holdUnbuilt(browse)
                     state.scrollToPage(browse.ordinal)
                 } else {
                     slide.cancel()
+                    fill.holdUnbuilt(browse)
                     state.animateScrollToPage(browse.ordinal, animationSpec = tween(STANDARD_MS))
                 }
             }
@@ -536,14 +606,20 @@ private fun LibraryTabPager(
         modifier = modifier.fillMaxSize().swapSurface(active = !covered).then(slide.modifier())
             .nestedScroll(handoverConnection),
         userScrollEnabled = userScrollEnabled && !covered,
-        beyondViewportPageCount = 1,
+        beyondViewportPageCount = LibraryBrowse.entries.lastIndex,
         flingBehavior = flingBehavior,
         key = { LibraryBrowse.entries[it].name },
     ) { page ->
         val item = LibraryBrowse.entries[page]
         val active = isPagerIndexActive(page, browse.ordinal, state.settledPage)
-        Box(Modifier.fillMaxSize().pagerPageActive(active)) {
-            if (fill.page(item).builds()) pageContent(item, fill.page(item))
+        val pageFill = fill.page(item)
+        Box(
+            Modifier
+                .fillMaxSize()
+                .placeWhen { pageFill.visible }
+                .pagerPageActive(active),
+        ) {
+            if (pageFill.builds()) pageContent(item, pageFill, sortResets)
         }
     }
 }
@@ -660,6 +736,8 @@ private fun LibraryContent(
     onScreen: Boolean,
     /** Decides when a pager page's items are whole; null has them whole at once. */
     fill: LibraryFill.Page?,
+    /** Per-tab sort-reset state preserved across off-screen pager resets; null outside the pager. */
+    sortResets: MutableMap<LibraryBrowse, SortResetState>? = null,
     imageLoader: ImageLoader,
     gutter: Dp,
     wide: Boolean,
@@ -734,7 +812,7 @@ private fun LibraryContent(
                             LibraryPosition(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)
                         }.distinctUntilChanged().collect { onPositionChange(viewKey, it) }
                     }
-                    ResetScrollAfterSort(state) {
+                    ResetScrollAfterSort(state, sortResets) {
                         if (animateMotion) gridState.animateScrollToItem(0) else gridState.scrollToItem(0)
                     }
                 LazyVerticalGrid(
@@ -817,7 +895,7 @@ private fun LibraryContent(
                         LibraryPosition(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
                     }.distinctUntilChanged().collect { onPositionChange(viewKey, it) }
                 }
-                ResetScrollAfterSort(state) {
+                ResetScrollAfterSort(state, sortResets) {
                     if (animateMotion) listState.animateScrollToItem(0) else listState.scrollToItem(0)
                 }
                 LazyColumn(
@@ -888,13 +966,39 @@ private fun LibraryContent(
 }
 
 /**
- * Goes to the top when the list in a new order arrives. What was seen is saved with the scroll
- * place, as a sort may come while the pager has dropped this page.
+ * Goes to the top when the list in a new order arrives. Pager tabs keep their tracker in
+ * [sortResets] so an off-screen page reset never drops a pending sort scroll.
  */
 @Composable
-private fun ResetScrollAfterSort(state: LibraryUiState, scrollToTop: suspend () -> Unit) {
+private fun ResetScrollAfterSort(
+    state: LibraryUiState,
+    sortResets: MutableMap<LibraryBrowse, SortResetState>? = null,
+    scrollToTop: suspend () -> Unit,
+) {
     val latestScrollToTop by rememberUpdatedState(scrollToTop)
     val sortRevision = state.sortRevisionFor(state.browse)
+    if (sortResets != null) {
+        val tracker = remember(sortResets, state.browse) {
+            sortResets.getOrPut(state.browse) {
+                SortResetState(seenSortRevision = sortRevision, seenListing = state.listingRevision)
+            }
+        }
+        LaunchedEffect(tracker, sortRevision, state.listingRevision) {
+            if (sortRevision != tracker.seenSortRevision) {
+                // Lower after the app was restarted, which counts from zero again.
+                tracker.pending = sortRevision > tracker.seenSortRevision
+                tracker.seenSortRevision = sortRevision
+            }
+            if (state.listingRevision != tracker.seenListing) {
+                tracker.seenListing = state.listingRevision
+                if (tracker.pending) {
+                    tracker.pending = false
+                    latestScrollToTop()
+                }
+            }
+        }
+        return
+    }
     var seenSortRevision by rememberSaveable { mutableStateOf(sortRevision) }
     var seenListing by rememberSaveable { mutableStateOf(state.listingRevision) }
     var pending by rememberSaveable { mutableStateOf(false) }

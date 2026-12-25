@@ -1505,6 +1505,103 @@ class LibraryViewModelTest {
         model.viewModelScope.cancel()
     }
 
+    @Test
+    fun allSevenTabsPreloadSequentiallyInDistanceOrderAfterLibraryVisited() = runTest(dispatcher) {
+        assertEquals(
+            listOf(
+                LibraryBrowse.Genres, LibraryBrowse.Authors,
+                LibraryBrowse.Status, LibraryBrowse.Folders,
+                LibraryBrowse.Collections, LibraryBrowse.AllBooks,
+            ),
+            preloadTabs(LibraryBrowse.Series),
+        )
+        assertEquals(listOf(LibraryBrowse.Genres, LibraryBrowse.Authors), preloadTabs(LibraryBrowse.Series, maxDistance = 1))
+
+        val core = FakeVersoCore()
+        var inFlight = 0
+        var maxInFlight = 0
+        val order = mutableListOf<LibraryBrowse>()
+        core.library.onLibraryListing = { query, _ ->
+            inFlight++
+            if (inFlight > maxInFlight) maxInFlight = inFlight
+            order += query.browse
+            try {
+                LibraryListing(listOf(book(query.browse.name, query.browse.name)), emptyList())
+            } finally {
+                inFlight--
+            }
+        }
+        core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(book("a", "A")))
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+
+        // Before Library is visited, only the active tab and its distance-1 neighbour preload.
+        assertEquals(listOf(LibraryBrowse.AllBooks, LibraryBrowse.Folders), order)
+        assertNull(model.state.value.tabListing(LibraryBrowse.Authors).books)
+
+        // Switching to Series before visit preloads only Series's immediate neighbours.
+        order.clear()
+        model.setBrowse(LibraryBrowse.Series)
+        advanceUntilIdle()
+        assertEquals(listOf(LibraryBrowse.Series, LibraryBrowse.Genres, LibraryBrowse.Authors), order)
+        assertNull(model.state.value.tabListing(LibraryBrowse.Status).books)
+        assertNull(model.state.value.tabListing(LibraryBrowse.Collections).books)
+
+        // Visiting Library preloads the remaining distant tabs sequentially in distance order.
+        order.clear()
+        model.onLibraryVisited()
+        advanceUntilIdle()
+        assertEquals(listOf(LibraryBrowse.Status, LibraryBrowse.Collections), order)
+        assertEquals(1, maxInFlight)
+        for (tab in LibraryBrowse.entries) {
+            assertEquals(listOf(tab.name), model.state.value.tabListing(tab).books?.map { it.id }, "tab $tab preloaded")
+        }
+        model.viewModelScope.cancel()
+    }
+
+    @Test
+    fun distantPreloadCancelsOnOpenBookAndUserAction() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val sample = book("a", "Alpha")
+        var authorsGate = CompletableDeferred<LibraryListing>()
+        var seriesCalls = 0
+        core.library.onLibraryListing = { query, _ ->
+            when (query.browse) {
+                LibraryBrowse.Authors -> authorsGate.await()
+                LibraryBrowse.Series -> {
+                    seriesCalls++
+                    LibraryListing(listOf(sample), emptyList())
+                }
+                else -> LibraryListing(listOf(sample), emptyList())
+            }
+        }
+        core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(sample))
+        val model = LibraryViewModel(core)
+        advanceUntilIdle()
+
+        // Visit Library -> Authors (distance 2) starts and stalls on authorsGate.
+        model.onLibraryVisited()
+        runCurrent()
+
+        // Opening a book cancels the distant preload; stale reply is ignored and Series never starts.
+        core.reader.value = FakeReaderSession("a")
+        authorsGate.complete(LibraryListing(listOf(book("stale", "Stale")), emptyList()))
+        advanceUntilIdle()
+        assertNull(model.state.value.tabListing(LibraryBrowse.Authors).books)
+        assertEquals(0, seriesCalls)
+
+        // Closing the book resumes distant preloading; opening search cancels it again.
+        authorsGate = CompletableDeferred()
+        core.reader.value = null
+        runCurrent()
+        model.openSearch()
+        authorsGate.complete(LibraryListing(listOf(book("stale-2", "Stale 2")), emptyList()))
+        advanceUntilIdle()
+        assertNull(model.state.value.tabListing(LibraryBrowse.Authors).books)
+        assertEquals(0, seriesCalls)
+        model.viewModelScope.cancel()
+    }
+
     private fun book(
         id: String,
         title: String,

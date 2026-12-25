@@ -431,7 +431,7 @@ internal class TabPagerCoordinator(initialTab: Tab) {
  * Whether the screen that reads it is the one the user has come to: false for a tab page that is
  * built beside it. What should run once per visit waits for this.
  */
-internal val LocalPageShown = compositionLocalOf { true }
+val LocalPageShown = compositionLocalOf { true }
 
 /** How long the page in view has to itself, with nothing moving, before each other one is built. */
 private const val PAGES_IDLE_MS = 500L

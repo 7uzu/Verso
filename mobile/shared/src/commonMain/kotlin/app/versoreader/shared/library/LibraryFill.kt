@@ -35,16 +35,26 @@ internal fun fillsAtOnce(
 ): Boolean = when {
     // Nobody sees it, and what was in view before keeps what it had.
     hidden -> false
-    dragging || page == selected || page == current || page == target -> true
+    page == selected || page == current || page == target -> true
+    dragging -> abs(page - current) <= 1
     // Less than a pixel is only rounding.
     else -> page == current + 1 && offset > 0.001f || page == current - 1 && offset < -0.001f
 }
 
+/** Page indices ordered by distance from [from] (`from, +1, -1, +2, -2, …`). */
+internal fun warmOrder(from: Int, count: Int = LibraryBrowse.entries.size): List<Int> = buildList {
+    add(from)
+    for (distance in 1 until count) {
+        if (from + distance < count) add(from + distance)
+        if (from - distance >= 0) add(from - distance)
+    }
+}
+
 /**
- * Fills the Library pages beside the one in view. Their items start as shells, with their text but
- * no covers or buttons, and get the rest one a frame while the pager rests. A shell has its item's
- * final size, so the page's scroll place holds. Beside a page jumped to, they are only built once
- * the slide is over; see [jump].
+ * Keeps all seven Library tab pages alive and warms off-screen ones lazily in distance order from
+ * the active tab. Unbuilt off-screen pages stay held until nothing moves; once unheld, their items
+ * start as shells with their final size (preserving scroll place) and fill one a frame while
+ * resting. See [holdUnbuilt] and [resetOffscreen].
  */
 internal class LibraryFill(
     private val pager: PagerState,
@@ -53,38 +63,59 @@ internal class LibraryFill(
 ) {
     /** A finger holds the pager. */
     var dragging by mutableStateOf(false)
-    private val waiting = mutableStateListOf<Item>()
     private val pages = LibraryBrowse.entries.map { Page(it.ordinal) }
 
     fun page(tab: LibraryBrowse): Page = pages[tab.ordinal]
 
     /**
-     * Call it right before the pager jumps to [tab], which builds that page in one frame. The pager
-     * would build both pages beside it in the same frame, so one not there yet stays empty until
-     * nothing moves, or until it may be seen.
+     * Holds every unbuilt page other than [target] until nothing moves, so neither neighbour
+     * slides nor distant jumps build an off-screen page during the motion.
      */
-    fun jump(tab: LibraryBrowse) {
-        for (page in pages) page.held = abs(page.index - tab.ordinal) == 1 && !page.built
+    fun holdUnbuilt(target: LibraryBrowse) {
+        for (page in pages) {
+            if (page.index != target.ordinal && !page.built) page.held = true
+        }
     }
 
-    /** Builds a page that [jump] held or else fills an item, one each frame, while [resting] says that nothing moves. */
+    /**
+     * Resets affected off-screen pages back to held so a layout toggle or bulk change rebuilds
+     * only the visible page immediately and re-warms hidden tabs lazily during idle.
+     */
+    fun resetOffscreen(active: LibraryBrowse?, affected: (LibraryBrowse) -> Boolean) {
+        for (tab in LibraryBrowse.entries) {
+            if (tab != active && affected(tab)) pages[tab.ordinal].reset()
+        }
+    }
+
+    /**
+     * Warms unbuilt pages in distance order from the active tab (one page shell per frame, then
+     * one tile per frame) while [resting] says that nothing moves.
+     */
     @Composable
     fun Run(resting: () -> Boolean) {
         val latestResting by rememberUpdatedState(resting)
         LaunchedEffect(this) {
-            snapshotFlow { (waiting.isNotEmpty() || pages.any { it.held }) && !pager.isScrollInProgress && latestResting() }
-                .collectLatest { go ->
-                    while (go) {
-                        withFrameNanos { }
-                        val held = pages.firstOrNull { it.held }
-                        if (held != null) {
-                            held.held = false
-                        } else if (waiting.isNotEmpty()) {
-                            waiting.removeAt(0).filled = true
-                        }
-                    }
+            snapshotFlow {
+                pages.any { it.held || it.hasWaiting } && !pager.isScrollInProgress && !dragging && latestResting()
+            }.collectLatest { go ->
+                while (go) {
+                    withFrameNanos { }
+                    if (!step()) break
                 }
+            }
         }
+    }
+
+    private fun step(): Boolean {
+        for (index in warmOrder(browse.value.ordinal)) {
+            val page = pages[index]
+            if (page.held) {
+                page.held = false
+                return true
+            }
+            if (page.fillNext()) return true
+        }
+        return false
     }
 
     private class Item(filled: Boolean) {
@@ -94,12 +125,18 @@ internal class LibraryFill(
 
     inner class Page(val index: Int) {
         /** Its content waits to be built. */
-        var held by mutableStateOf(false)
+        var held by mutableStateOf(true)
 
         /** Its content is there. */
         var built = false
             private set
-        private val atOnce by derivedStateOf {
+
+        private val waiting = mutableStateListOf<Item>()
+
+        val hasWaiting: Boolean get() = waiting.isNotEmpty()
+
+        /** Whether this page is currently visible or sliding into view and should be placed. */
+        val visible by derivedStateOf {
             fillsAtOnce(
                 page = index,
                 selected = browse.value.ordinal,
@@ -107,8 +144,21 @@ internal class LibraryFill(
                 target = pager.targetPage,
                 offset = pager.currentPageOffsetFraction,
                 dragging = dragging,
-                hidden = hidden.value,
+                hidden = false,
             )
+        }
+
+        private val atOnce by derivedStateOf { !hidden.value && visible }
+
+        fun fillNext(): Boolean {
+            if (waiting.isEmpty()) return false
+            waiting.removeAt(0).filled = true
+            return true
+        }
+
+        fun reset() {
+            held = true
+            waiting.clear()
         }
 
         /** Whether the pager's page shows its content yet. Once it does, it keeps it. */

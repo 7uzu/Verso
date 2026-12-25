@@ -23,7 +23,9 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.versoreader.shared.LocalPageShown
 import app.versoreader.shared.LocalReducedMotion
+import app.versoreader.shared.LocalSurfaceMoving
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
@@ -58,6 +60,8 @@ class LibraryCoverTest {
     /** Each tab's books are named after it. */
     private val listings = LibraryBrowse.entries.associateWith { tab -> LibraryTabListing(books = books(tab.name, 60)) }
     private var state by mutableStateOf(top(LibraryBrowse.AllBooks))
+    private var pageShown by mutableStateOf(true)
+    private var surfaceMoving by mutableStateOf(false)
 
     /** What the screen asked for. */
     private val seen = mutableListOf<String>()
@@ -194,18 +198,18 @@ class LibraryCoverTest {
 
     @Test
     fun aPageBesideFillsBitByBitOnceTheSlideIsOver() {
-        // One tab on, where the page is live once the slide is over, and a jump, whose page is live
-        // before the slide that is drawn over it.
+        // Both a neighbour slide (Books -> Folders, holding Authors) and a distant jump
+        // (Books -> Genres, holding Series and Status) hold unbuilt pages until the slide ends.
         for ((to, beside, slide) in listOf(
-            Triple(LibraryBrowse.Folders, listOf(LibraryBrowse.Authors), 0L),
+            Triple(LibraryBrowse.Folders, listOf(LibraryBrowse.Authors), SLIDE_MS),
             Triple(LibraryBrowse.Genres, listOf(LibraryBrowse.Series, LibraryBrowse.Status), SLIDE_MS),
         )) {
             state = top(LibraryBrowse.AllBooks)
-            library { root ->
-                SystemClock.sleep(SETTLE_MS)
+            library(shown = false) { root ->
+                SystemClock.sleep(200)
                 covers.clear()
                 var live = 0L
-                val frames = framesAfter(root, top(to), count = 80) {
+                val frames = framesAfter(root, top(to), count = 80, showPage = true) {
                     if (live == 0L && items(it, to.name).isNotEmpty()) live = SystemClock.uptimeMillis()
                     // How long the page has been live, or -1.
                     (if (live == 0L) -1 else SystemClock.uptimeMillis() - live) to beside.map(::coversOf)
@@ -227,13 +231,13 @@ class LibraryCoverTest {
         val beside = listOf(LibraryBrowse.Series, LibraryBrowse.Status)
         for (reduced in listOf(false, true)) {
             state = top(LibraryBrowse.AllBooks)
-            library(reduced) { root ->
-                SystemClock.sleep(SETTLE_MS)
+            library(reduced, shown = false) { root ->
+                SystemClock.sleep(200)
                 var live = 0L
-                val frames = framesAfter(root, top(LibraryBrowse.Genres), count = 80) {
+                val frames = framesAfter(root, top(LibraryBrowse.Genres), count = 80, showPage = true) {
                     val shown = items(it, "Genres")
                     if (live == 0L && shown.isNotEmpty()) live = SystemClock.uptimeMillis()
-                    val built = beside.count { tab -> items(it, tab.name).isNotEmpty() }
+                    val built = beside.count { tab -> items(it, tab.name, includeUnplaced = true).isNotEmpty() }
                     Triple(SystemClock.uptimeMillis() - live, shown.all { item -> item.second }, built)
                 }.filter { it.first < SETTLE_MS * 10 }
                 assertTrue("reduced $reduced: the page jumped to is whole: $frames", frames.all { it.second })
@@ -249,10 +253,13 @@ class LibraryCoverTest {
         saved = LibraryPosition(index = 24, offset = 37)
         state = top(LibraryBrowse.Folders)
         library { root ->
-            SystemClock.sleep(SETTLE_MS)
-            fun read(node: SemanticsNode) = items(node, "Authors") to left(node, "Authors 26")
-            val before = framesAfter(root, state, count = 1, ::read).single()
-            assertTrue("whole and in its place: $before", before.second != null && before.first.all { it.second })
+            await("Authors warmed") {
+                val snap = framesAfter(root, state, count = 1) { items(it, "Authors", includeUnplaced = true) }.single()
+                snap.isNotEmpty() && snap.all { it.second }
+            }
+            fun read(node: SemanticsNode) = items(node, "Authors", includeUnplaced = true) to left(node, "Authors 26")
+            val before = framesAfter(root, state, count = 1, read = ::read).single()
+            assertTrue("whole and unplaced off-screen: $before", before.second == null && before.first.all { it.second })
             val after = framesAfter(root, top(LibraryBrowse.Series), count = 60) { read(it).first }
             assertEquals(setOf(before.first), after.toSet())
         }
@@ -262,13 +269,14 @@ class LibraryCoverTest {
     fun aDragRightAfterAJumpUncoversAWholePage() {
         for ((beside, step) in listOf(LibraryBrowse.Series to 0.06f, LibraryBrowse.Status to -0.06f)) {
             state = top(LibraryBrowse.AllBooks)
-            library { root ->
-                SystemClock.sleep(SETTLE_MS)
+            library(shown = false) { root ->
+                SystemClock.sleep(200)
                 val down = SystemClock.uptimeMillis()
                 var touches = 0
                 var start = 0f
-                val frames = framesAfter(root, top(LibraryBrowse.Genres), count = 14) {
-                    val at = left(it, "Genres 4") ?: return@framesAfter null
+                val frames = framesAfter(root, top(LibraryBrowse.Genres), count = 14, showPage = true) {
+                    val at = left(it, "Genres 4")?.takeIf { x -> x in 0f..root.width.toFloat() }
+                        ?: return@framesAfter null
                     if (touches == 0) start = at
                     // Still within the slide, a step each frame.
                     val action = if (touches == 0) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_MOVE
@@ -292,11 +300,11 @@ class LibraryCoverTest {
     fun aSlideOrAnArrivingCoverHoldsTheFillUp() {
         for (next in listOf(top(LibraryBrowse.AllBooks), group(LibraryBrowse.Folders))) {
             state = top(LibraryBrowse.AllBooks)
-            library { root ->
-                SystemClock.sleep(SETTLE_MS)
+            library(shown = false) { root ->
+                SystemClock.sleep(200)
                 covers.clear()
                 var since = 0L
-                val frames = framesAfter(root, top(LibraryBrowse.Folders), count = 80) {
+                val frames = framesAfter(root, top(LibraryBrowse.Folders), count = 80, showPage = true) {
                     val filled = coversOf(LibraryBrowse.Authors)
                     if (since == 0L && filled >= 2) {
                         since = SystemClock.uptimeMillis()
@@ -307,38 +315,181 @@ class LibraryCoverTest {
                 val during = frames.filter { it.first in 0..SLIDE_MS }.map { it.second }
                 // The frames until the motion begins may still fill two.
                 assertTrue("filled during the motion: $frames", during.last() <= during.first() + 2)
-                // A slide back drops the page; under a cover it goes on.
+                // Under a cover it goes on once the cover settles.
                 if (next.path.isNotEmpty()) assertTrue("goes on after: $frames", frames.last().second > during.last())
             }
         }
     }
 
     @Test
-    fun aDragFillsThePagesBesideAtOnce() = library { _ ->
-        // A page fills within a few frames, so some touches may come too late to tell.
+    fun aDragFillsThePagesBesideAtOnce() {
+        // A drag fills only the adjacent pages (current ± 1), never distant tabs.
         val early = List(5) {
-            show(top(LibraryBrowse.AllBooks))
-            SystemClock.sleep(SETTLE_MS)
-            covers.clear()
-            show(top(LibraryBrowse.Folders))
-            await("the page beside begins to fill") { coversOf(LibraryBrowse.Authors) > 0 }
-            val metrics = instrumentation.targetContext.resources.displayMetrics
-            val y = metrics.heightPixels * 0.6f
-            val down = SystemClock.uptimeMillis()
-            val before = coversOf(LibraryBrowse.Authors)
-            touch(MotionEvent.ACTION_DOWN, down, metrics.widthPixels * 0.4f, y)
-            // Toward the tab before, so that nothing brings this page into view.
-            touch(MotionEvent.ACTION_MOVE, down, metrics.widthPixels * 0.5f, y)
-            touch(MotionEvent.ACTION_MOVE, down, metrics.widthPixels * 0.55f, y)
-            // Held, the pager never rests, so nothing fills bit by bit.
-            SystemClock.sleep(SETTLE_MS)
-            val held = coversOf(LibraryBrowse.Authors)
-            touch(MotionEvent.ACTION_UP, down, metrics.widthPixels * 0.55f, y)
-            SystemClock.sleep(SETTLE_MS)
-            assertEquals("covers while held, then after", held, coversOf(LibraryBrowse.Authors))
-            before < held
+            state = top(LibraryBrowse.AllBooks)
+            var hit = false
+            library(shown = false) { _ ->
+                SystemClock.sleep(200)
+                covers.clear()
+                instrumentation.runOnMainSync {
+                    pageShown = true
+                    state = top(LibraryBrowse.Folders)
+                }
+                await("the page beside begins to fill") { coversOf(LibraryBrowse.Authors) > 0 }
+                val metrics = instrumentation.targetContext.resources.displayMetrics
+                val y = metrics.heightPixels * 0.6f
+                val down = SystemClock.uptimeMillis()
+                val before = coversOf(LibraryBrowse.Authors)
+                touch(MotionEvent.ACTION_DOWN, down, metrics.widthPixels * 0.4f, y)
+                // Toward the tab before, so that nothing brings this page into view.
+                touch(MotionEvent.ACTION_MOVE, down, metrics.widthPixels * 0.5f, y)
+                touch(MotionEvent.ACTION_MOVE, down, metrics.widthPixels * 0.55f, y)
+                // Held, the pager never rests, so nothing fills bit by bit and distant tabs stay cold.
+                SystemClock.sleep(SETTLE_MS)
+                val held = coversOf(LibraryBrowse.Authors)
+                val distantWhileHeld = listOf(LibraryBrowse.Genres, LibraryBrowse.Status, LibraryBrowse.Collections)
+                    .sumOf(::coversOf)
+                touch(MotionEvent.ACTION_UP, down, metrics.widthPixels * 0.55f, y)
+                SystemClock.sleep(SETTLE_MS)
+                assertEquals("covers while held, then after", held, coversOf(LibraryBrowse.Authors))
+                assertEquals("distant tabs stay cold during drag", 0, distantWhileHeld)
+                hit = before < held
+            }
+            hit
         }
         assertTrue("a touch came before the page was full", early.any { it })
+    }
+
+    @Test
+    fun warmingPausesWhileOnOtherTabsOrDuringNavigationTransitions() {
+        state = top(LibraryBrowse.AllBooks)
+        library(shown = false) { root ->
+            SystemClock.sleep(500)
+            val whileHidden = framesAfter(root, state, count = 1) { node ->
+                LibraryBrowse.entries.drop(1).count { items(node, it.name, includeUnplaced = true).isNotEmpty() }
+            }.single()
+            assertEquals("nothing warms while on Home/Notes", 0, whileHidden)
+
+            instrumentation.runOnMainSync {
+                pageShown = true
+                surfaceMoving = true
+            }
+            SystemClock.sleep(500)
+            val whileMoving = framesAfter(root, state, count = 1) { node ->
+                LibraryBrowse.entries.drop(1).count { items(node, it.name, includeUnplaced = true).isNotEmpty() }
+            }.single()
+            assertEquals("nothing warms while navigation surface moves", 0, whileMoving)
+
+            instrumentation.runOnMainSync { surfaceMoving = false }
+            val warmed = await("warming resumes once shown and resting") {
+                framesAfter(root, state, count = 1) { items(it, "Folders", includeUnplaced = true).isNotEmpty() }.single()
+            }
+            assertTrue(warmed)
+        }
+    }
+
+    @Test
+    fun allSevenTabsWarmLazilyAndStayBuiltPreservingScrollPlace() {
+        saved = LibraryPosition(index = 24, offset = 37)
+        state = top(LibraryBrowse.AllBooks)
+        library { root ->
+            await("all seven tabs warm lazily") {
+                framesAfter(root, state, count = 1) { node ->
+                    LibraryBrowse.entries.all { items(node, it.name, includeUnplaced = true).isNotEmpty() }
+                }.single()
+            }
+            val placedOffscreen = framesAfter(root, state, count = 1) { node ->
+                LibraryBrowse.entries.drop(1).count { items(node, it.name, includeUnplaced = false).isNotEmpty() }
+            }.single()
+            assertEquals("off-screen warmed tabs stay unplaced", 0, placedOffscreen)
+
+            // Jump to Genres (at saved index 24), clear saved, jump away and back: scroll place holds.
+            show(top(LibraryBrowse.Genres))
+            await("Genres at saved place") { find("Genres 26") != null }
+            saved = LibraryPosition()
+            show(top(LibraryBrowse.AllBooks))
+            await("back on AllBooks") { find("AllBooks 26") != null }
+            show(top(LibraryBrowse.Genres))
+            await("Genres kept its scroll place") { find("Genres 26") != null }
+            assertEquals(LibraryPosition(index = 24, offset = 37), positions["Genres||List|books"])
+        }
+    }
+
+    @Test
+    fun layoutToggleAndSortResetHiddenTabsAndPreserveSortScrollReset() {
+        saved = LibraryPosition(index = 24)
+        state = top(LibraryBrowse.AllBooks)
+        library { root ->
+            await("AllBooks at index 24") { find("AllBooks 26") != null }
+            show(top(LibraryBrowse.Status))
+            await("Status shown") { find("Status 26") != null }
+
+            // Toggling bookLayout resets hidden AllBooks in the same frame instead of rebuilding it.
+            val afterLayout = framesAfter(root, top(LibraryBrowse.Status).copy(bookLayout = LibraryViewMode.Grid), count = 1) { node ->
+                items(node, "AllBooks", includeUnplaced = true)
+            }.single()
+            assertEquals("hidden tab is held on layout toggle", emptyList<Pair<String, Boolean>>(), afterLayout)
+
+            // Wait for AllBooks to re-warm in Grid mode, then sort while on Status.
+            await("AllBooks re-warms in Grid") {
+                framesAfter(root, state, count = 1) { items(it, "AllBooks", includeUnplaced = true).isNotEmpty() }.single()
+            }
+            val afterSort = framesAfter(root, state.copy(sortRevision = 1), count = 1) { node ->
+                items(node, "AllBooks", includeUnplaced = true)
+            }.single()
+            assertEquals("hidden tab is held on sort", emptyList<Pair<String, Boolean>>(), afterSort)
+
+            // Return to AllBooks with saved still at 24 (old order), then deliver the new sorted listing:
+            // preserved SortResetState must still scroll AllBooks to the top.
+            show(top(LibraryBrowse.AllBooks).copy(bookLayout = LibraryViewMode.Grid, sortRevision = 1))
+            await("AllBooks shows old order") { find("AllBooks 26") != null }
+            val reversed = listings.getValue(LibraryBrowse.AllBooks).books!!.reversed()
+            show(
+                top(LibraryBrowse.AllBooks).copy(
+                    bookLayout = LibraryViewMode.Grid,
+                    sortRevision = 1,
+                    books = reversed,
+                    tabListings = listings + (LibraryBrowse.AllBooks to LibraryTabListing(books = reversed)),
+                    tabRevisions = mapOf(LibraryBrowse.AllBooks to 1L),
+                ),
+            )
+            val reset = await("hidden tab scrolls to top when new order arrives") {
+                positions["AllBooks||Grid|books"] == LibraryPosition()
+            }
+            assertTrue(reset)
+        }
+    }
+
+    @Test
+    fun hiddenWarmedTabsTakeNoFocusTouchOrTalkBack() {
+        state = top(LibraryBrowse.AllBooks)
+        library { root ->
+            await("all seven tabs warm") {
+                framesAfter(root, state, count = 1) { node ->
+                    LibraryBrowse.entries.all { items(node, it.name, includeUnplaced = true).isNotEmpty() }
+                }.single()
+            }
+            // TalkBack cannot see any hidden warmed tab's items.
+            assertTrue("active tab visible to TalkBack", find("AllBooks 0") != null)
+            for (tab in LibraryBrowse.entries.drop(1)) {
+                assertEquals("$tab hidden from TalkBack", null, find("${tab.name} 0"))
+            }
+            // Keyboard focus and Enter only reach AllBooks.
+            seen.clear()
+            var tabs = 0
+            while (seen.none { it.startsWith("open") }) {
+                check(tabs++ < 40) { "no book took focus" }
+                key(KeyEvent.KEYCODE_TAB)
+                if (focusedBook()) key(KeyEvent.KEYCODE_ENTER)
+            }
+            assertTrue("only AllBooks took focus: $seen", seen.isNotEmpty() && seen.all { " AllBooks-" in it })
+
+            // Touch hits only AllBooks.
+            seen.clear()
+            val place = await("AllBooks row") { find("AllBooks 2") }
+            tap(place)
+            await("AllBooks opened") { seen.isNotEmpty() }
+            assertTrue("only AllBooks took touch: $seen", seen.all { it.startsWith("open AllBooks-") })
+        }
     }
 
     @Test
@@ -446,15 +597,22 @@ class LibraryCoverTest {
 
     private fun search(tab: LibraryBrowse) = top(tab).copy(searchActive = true, books = books("Covering", 1))
 
-    private fun library(reduced: Boolean = false, test: (root: View) -> Unit) {
+    private fun library(reduced: Boolean = false, shown: Boolean = true, test: (root: View) -> Unit) {
         positions.clear()
+        pageShown = shown
+        surfaceMoving = false
         ActivityScenario.launch(GalleryActivity::class.java).use { scenario ->
             lateinit var root: View
             scenario.onActivity { activity ->
                 val app = activity.application as VersoApplication
                 val strings = runBlocking { app.core.strings.filterNotNull().first() }
                 activity.setContent {
-                    CompositionLocalProvider(LocalStrings provides strings, LocalReducedMotion provides reduced) {
+                    CompositionLocalProvider(
+                        LocalStrings provides strings,
+                        LocalReducedMotion provides reduced,
+                        LocalPageShown provides pageShown,
+                        LocalSurfaceMoving provides { surfaceMoving },
+                    ) {
                         VersoTheme {
                             LibraryScreen(
                                 state = state,
@@ -487,7 +645,13 @@ class LibraryCoverTest {
     private fun show(next: LibraryUiState) = instrumentation.runOnMainSync { state = next }
 
     /** Shows [next], then what [read] finds on screen after each of the next frames. */
-    private fun <T> framesAfter(root: View, next: LibraryUiState, count: Int = 40, read: (SemanticsNode) -> T): List<T> {
+    private fun <T> framesAfter(
+        root: View,
+        next: LibraryUiState,
+        count: Int = 40,
+        showPage: Boolean? = null,
+        read: (SemanticsNode) -> T,
+    ): List<T> {
         val frames = mutableListOf<T>()
         val done = CountDownLatch(1)
         val handler = Handler(Looper.getMainLooper())
@@ -499,6 +663,7 @@ class LibraryCoverTest {
             }
         }
         instrumentation.runOnMainSync {
+            if (showPage != null) pageShown = showPage
             state = next
             sample()
         }
@@ -518,12 +683,12 @@ class LibraryCoverTest {
             node.children.firstNotNullOfOrNull { left(it, text) }
         }
 
-    /** The titles of [tab]'s placed items, each with whether its cover is there. */
-    private fun items(root: SemanticsNode, tab: String): List<Pair<String, Boolean>> {
+    /** The titles of [tab]'s items, each with whether its cover is there. */
+    private fun items(root: SemanticsNode, tab: String, includeUnplaced: Boolean = false): List<Pair<String, Boolean>> {
         val titles = mutableListOf<String>()
         val covers = mutableSetOf<String>()
         fun read(node: SemanticsNode) {
-            if (!node.layoutInfo.isPlaced) return
+            if (!includeUnplaced && !node.layoutInfo.isPlaced) return
             node.config.getOrNull(SemanticsProperties.Text)?.forEach { if (it.text.startsWith("$tab ")) titles += it.text }
             node.config.getOrNull(SemanticsProperties.ContentDescription)?.forEach { covers += it.removePrefix("Cover of ") }
             node.children.forEach(::read)

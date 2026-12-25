@@ -1888,6 +1888,7 @@ private fun TabContent(
                 },
                 onImport = onImport,
                 onOpenSettings = onOpenSettings,
+                onShown = library::onLibraryVisited,
                 onOpenUnreadable = onOpenDiscovery,
                 onDismissUnreadable = onDismissUnreadable,
                 collectionPreviews = collectionPreviews,

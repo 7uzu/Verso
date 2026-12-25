@@ -58,8 +58,14 @@ class LibraryMotionTest {
 
     @Test
     fun onlyAPageThatMayBeSeenFillsAtOnce() {
-        fun atOnce(current: Int, target: Int = current, offset: Float = 0f, dragging: Boolean = false, hidden: Boolean = false) =
-            (0..6).filter { fillsAtOnce(it, selected = 1, current, target, offset, dragging, hidden) }
+        fun atOnce(
+            current: Int,
+            selected: Int = 1,
+            target: Int = current,
+            offset: Float = 0f,
+            dragging: Boolean = false,
+            hidden: Boolean = false,
+        ) = (0..6).filter { fillsAtOnce(it, selected, current, target, offset, dragging, hidden) }
         assertEquals(listOf(1), atOnce(current = 1))
         // Both pages of a slide, at either end of it, but not the one beyond.
         assertEquals(listOf(0, 1), atOnce(current = 0, offset = 0.2f))
@@ -67,8 +73,18 @@ class LibraryMotionTest {
         assertEquals(listOf(1), atOnce(current = 1, offset = 0.0001f))
         // TalkBack scrolls the pager before the tab changes.
         assertEquals(listOf(1, 2), atOnce(current = 1, target = 2))
-        assertEquals((0..6).toList(), atOnce(current = 1, dragging = true))
+        // A drag fills only the adjacent pages (current ± 1), never distant tabs.
+        assertEquals(listOf(0, 1, 2), atOnce(current = 1, dragging = true))
+        assertEquals(listOf(2, 3, 4), atOnce(current = 3, selected = 3, dragging = true))
+        assertEquals(listOf(0, 1), atOnce(current = 0, selected = 0, dragging = true))
         assertEquals(emptyList(), atOnce(current = 1, dragging = true, hidden = true))
+    }
+
+    @Test
+    fun warmOrderStartsAtActiveAndStepsOutward() {
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 6), warmOrder(0))
+        assertEquals(listOf(3, 4, 2, 5, 1, 6, 0), warmOrder(3))
+        assertEquals(listOf(6, 5, 4, 3, 2, 1, 0), warmOrder(6))
     }
 
     @Test

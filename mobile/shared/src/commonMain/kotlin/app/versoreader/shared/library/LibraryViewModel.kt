@@ -113,6 +113,8 @@ data class LibraryUiState(
     val sortRevision: Long = 0,
     /** Counts per-tab group-sort changes so sorting one tab doesn't scroll neighbouring pager tabs. */
     val groupSortRevisions: Map<LibraryBrowse, Long> = emptyMap(),
+    /** Counts bulk book deletions across tabs so off-screen pager pages can reset lazily. */
+    val bulkRevision: Long = 0,
     /** Each tab's cached top-level listing, keyed by tab, for instant switching and the Library pager. */
     val tabListings: Map<LibraryBrowse, LibraryTabListing> = emptyMap(),
     /** Layout for views that contain groups; independent from [bookLayout]. */
@@ -199,6 +201,7 @@ data class LibraryUiState(
         paths = emptyMap(),
         groupSorts = emptyMap(),
         groupSortRevisions = groupSortRevisions.filterKeys { it == browse },
+        bulkRevision = 0,
         detailsBook = null,
         details = null,
         detailsLoading = false,
@@ -225,13 +228,18 @@ internal fun libraryUsesGroupSort(browse: LibraryBrowse, path: List<LibrarySegme
         (browse == LibraryBrowse.Authors || browse == LibraryBrowse.Series ||
             browse == LibraryBrowse.Genres || browse == LibraryBrowse.Collections)
 
-/** The adjacent tabs to preload after the current tab's listing arrives. */
-internal fun neighbourTabs(browse: LibraryBrowse): List<LibraryBrowse> {
+/** Other top-level tabs ordered by distance from [browse] (`+1, -1, +2, -2, …`), up to [maxDistance] away. */
+internal fun preloadTabs(
+    browse: LibraryBrowse,
+    maxDistance: Int = LibraryBrowse.entries.lastIndex,
+): List<LibraryBrowse> {
     val tabs = LibraryBrowse.entries
     val index = tabs.indexOf(browse)
     return buildList {
-        if (index + 1 < tabs.size) add(tabs[index + 1])
-        if (index - 1 >= 0) add(tabs[index - 1])
+        for (distance in 1..maxDistance) {
+            if (index + distance < tabs.size) add(tabs[index + distance])
+            if (index - distance >= 0) add(tabs[index - distance])
+        }
     }
 }
 
@@ -284,6 +292,8 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
 
     /** The library changed under an open book. */
     private var listingStale = false
+    /** Distant tabs (`> 1` away) wait to preload until the user visits Library. */
+    private var libraryVisited = false
     /** Tabs whose cached listing must be reloaded when shown or preloaded. */
     private val staleTabs = LibraryBrowse.entries.toMutableSet()
     /** Books being deleted, hidden until a snapshot leaves them out or their delete fails. */
@@ -497,18 +507,35 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         }
     }
 
+    /** Called once the user visits the Library tab, allowing distant tabs (`> 1` away) to preload. */
+    fun onLibraryVisited() {
+        if (libraryVisited) return
+        libraryVisited = true
+        if (core.reader.value == null &&
+            listingJob?.isActive != true &&
+            preloadJob?.isActive != true &&
+            !_state.value.searchActive &&
+            _state.value.path.isEmpty() &&
+            _state.value.books != null
+        ) {
+            startPreload(listingSequence)
+        }
+    }
+
     /**
-     * Preloads neighbouring tabs' top-level listings one at a time after the active tab replies,
-     * since the bridge keeps only one Library query in flight and swiping always opens a tab at
-     * its top level. Any cancelled preload stays stale/unloaded and is retried after the newer
-     * request completes.
+     * Preloads other top-level tabs' listings sequentially in distance order (`+1, -1, +2, -2, …`)
+     * after the active tab replies, since the bridge keeps only one Library query in flight and
+     * swiping always opens a tab at its top level. Tabs more than one away wait until Library is
+     * visited so cold start on Home is unaffected. Any cancelled preload stays stale/unloaded and
+     * is retried after the newer request completes.
      */
     private fun startPreload(sequence: Long) {
         cancelPreload()
         if (core.reader.value != null) return
         val current = _state.value
         if (current.searchActive || current.path.isNotEmpty()) return
-        val targets = neighbourTabs(current.browse).filter { needsLoad(current, it) }
+        val maxDistance = if (libraryVisited) LibraryBrowse.entries.lastIndex else 1
+        val targets = preloadTabs(current.browse, maxDistance).filter { needsLoad(current, it) }
         if (targets.isEmpty()) return
         preloadJob = viewModelScope.launch {
             for (target in targets) {
@@ -521,6 +548,11 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 val listing = core.library.libraryListing(query, LibraryQuerySource.Library) ?: return@launch
                 if (sequence != listingSequence || core.reader.value != null) return@launch
                 applyTabListing(target, sort, groupSort, listing)
+            }
+            if (libraryVisited && maxDistance < LibraryBrowse.entries.lastIndex &&
+                sequence == listingSequence && core.reader.value == null
+            ) {
+                startPreload(sequence)
             }
         }
     }
@@ -824,6 +856,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 current.copy(
                     books = current.books?.filterNot { it.id in deleted },
                     tabListings = current.tabListings.withoutBooks(deleted),
+                    bulkRevision = current.bulkRevision + 1,
                 )
             }
         }
@@ -1118,6 +1151,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             current.copy(
                 books = current.books?.filterNot { it.id in targetSet },
                 tabListings = current.tabListings.withoutBooks(targetSet),
+                bulkRevision = current.bulkRevision + 1,
                 selectionActive = false,
                 selectedBookIds = emptySet(),
                 selectedGroupKeys = emptySet(),
