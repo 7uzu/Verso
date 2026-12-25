@@ -15,6 +15,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -32,6 +33,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.i18n.tr
@@ -128,9 +130,42 @@ internal fun coverPlaceholderInitial(title: String): String = title.trim().take(
 internal fun titleCoverColors(colors: ColorScheme): Pair<Color, Color> =
     colors.inverseSurface to colors.inverseOnSurface
 
+/** Height of the progress bar drawn along the bottom edge of a grid cover. */
+internal val CoverProgressBarHeight = 3.dp
+
+/** Track behind a partial cover progress bar. */
+internal val CoverProgressTrackColor = Color.Black.copy(alpha = 0.35f)
+
+/**
+ * Draws a [CoverProgressBarHeight] progress bar along the bottom edge of the cover.
+ * Call inside [CoverShape]'s clip so the bar follows the cover's 8 dp bottom corners.
+ */
+internal fun DrawScope.drawCoverProgressBar(fraction: Float, fillColor: Color) {
+    val clamped = fraction.coerceIn(0f, 1f)
+    val barHeight = CoverProgressBarHeight.toPx().coerceAtMost(size.height)
+    val top = size.height - barHeight
+    if (clamped < 1f) {
+        drawRect(
+            color = CoverProgressTrackColor,
+            topLeft = Offset(0f, top),
+            size = Size(size.width, barHeight),
+        )
+    }
+    if (clamped > 0f) {
+        val fillWidth = size.width * clamped
+        val left = if (layoutDirection == LayoutDirection.Rtl) size.width - fillWidth else 0f
+        drawRect(
+            color = fillColor,
+            topLeft = Offset(left, top),
+            size = Size(fillWidth, barHeight),
+        )
+    }
+}
+
 /**
  * A book cover, or the shared placeholder when the art is absent or broken.
- * [elevation] 0 casts no shadow.
+ * [elevation] 0 casts no shadow. When [progress] is non-null, a 3 dp bar is drawn
+ * along the bottom edge inside [CoverShape]'s clip.
  */
 @Composable
 fun BookCover(
@@ -140,11 +175,22 @@ fun BookCover(
     modifier: Modifier = Modifier,
     small: Boolean = false,
     elevation: Dp = 2.dp,
+    progress: Float? = null,
 ) {
-    val jacket = if (elevation > 0.dp) {
+    val clipped = if (elevation > 0.dp) {
         modifier.shadow(elevation, CoverShape, clip = true)
     } else {
         modifier.clip(CoverShape)
+    }
+    val jacket = if (progress != null) {
+        val fillColor = MaterialTheme.colorScheme.primary
+        val clamped = progress.coerceIn(0f, 1f)
+        clipped.drawWithContent {
+            drawContent()
+            drawCoverProgressBar(clamped, fillColor)
+        }
+    } else {
+        clipped
     }
     if (coverKey.isNullOrBlank()) {
         CoverPlaceholder(title, jacket)

@@ -1,6 +1,7 @@
 package app.versoreader.shared.library
 
 import app.versoreader.shared.core.BookItem
+import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.SyncOffer
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -49,5 +50,18 @@ class LibraryBadgesTest {
         assertNull(bookSeriesBadge(book("EPUB", series = "Dune", seriesNumber = ""), enabled = true))
         assertNull(bookSeriesBadge(book("EPUB", series = "", seriesNumber = "2"), enabled = true))
         assertNull(bookSeriesBadge(book("EPUB", series = "Dune", seriesNumber = "2"), enabled = false))
+    }
+
+    @Test
+    fun coverProgressFollowsStatusAndClampsOutOfRangeValues() {
+        assertEquals(1f, bookCoverProgress(BookStatus.Finished, 0))
+        assertEquals(1f, bookCoverProgress(BookStatus.Finished, 15_000))
+        assertNull(bookCoverProgress(BookStatus.DidNotFinish, 5_000))
+        assertNull(bookCoverProgress(BookStatus.Unread, 0))
+        assertNull(bookCoverProgress(BookStatus.Unread, -500))
+        assertNull(bookCoverProgress(BookStatus.Reading, 0))
+        assertEquals(0.42f, bookCoverProgress(BookStatus.Reading, 4_200))
+        assertEquals(0.25f, bookCoverProgress(BookStatus.Unread, 2_500))
+        assertEquals(1f, bookCoverProgress(BookStatus.Reading, 25_000))
     }
 }

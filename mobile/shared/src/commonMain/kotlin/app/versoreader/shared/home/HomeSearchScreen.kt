@@ -37,6 +37,7 @@ import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.library.BookRow
+import app.versoreader.shared.library.rememberLibraryTileStyles
 import coil3.ImageLoader
 
 /** Home's global Library search screen. */
@@ -110,20 +111,24 @@ fun HomeSearchScreen(
                             textAlign = TextAlign.Center,
                         )
                     }
-                    else -> LazyColumn(
-                        state = rememberLazyListState(),
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = gutter, end = gutter, top = Space.xs, bottom = Space.xl),
-                    ) {
-                        items(search.books, key = { it.id }) { book ->
-                            BookRow(
-                                book = book,
-                                imageLoader = imageLoader,
-                                showFormatBadges = showFormatBadges,
-                                onClick = { onOpenBook(book) },
-                                onLongClick = { onShowDetails(book) },
-                                onMoreClick = { onShowDetails(book) },
-                            )
+                    else -> {
+                        val tileStyles = rememberLibraryTileStyles()
+                        LazyColumn(
+                            state = rememberLazyListState(),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = gutter, end = gutter, top = Space.xs, bottom = Space.xl),
+                        ) {
+                            items(search.books, key = { it.id }) { book ->
+                                BookRow(
+                                    book = book,
+                                    imageLoader = imageLoader,
+                                    showFormatBadges = showFormatBadges,
+                                    styles = tileStyles,
+                                    onClick = { onOpenBook(book) },
+                                    onLongClick = { onShowDetails(book) },
+                                    onMoreClick = { onShowDetails(book) },
+                                )
+                            }
                         }
                     }
                 }

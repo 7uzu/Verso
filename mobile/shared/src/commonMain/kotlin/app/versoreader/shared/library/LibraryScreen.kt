@@ -45,6 +45,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -55,6 +56,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -71,6 +73,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.layout
@@ -82,6 +86,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -794,6 +800,7 @@ private fun LibraryContent(
             val reducedMotion = LocalReducedMotion.current
             val motionMs = motionMillis(reducedMotion)
             val animateMotion = motionMs > 0
+            val tileStyles = rememberLibraryTileStyles()
             // A new listing is a new switch: only the reader's choice of layout moves covers.
             // Groups and books each have a layout, so losing the last group can change it too.
             key(state.browse, state.path, state.searchActive, state.groups.isEmpty()) {
@@ -856,6 +863,7 @@ private fun LibraryContent(
                             browse = browse,
                             imageLoader = imageLoader,
                             previews = collectionPreviews,
+                            styles = tileStyles,
                             selectionActive = selecting,
                             selected = group.key in state.selectedGroupKeys,
                             onClick = {
@@ -890,6 +898,7 @@ private fun LibraryContent(
                             } else {
                                 null
                             },
+                            styles = tileStyles,
                             selectionActive = selecting,
                             selected = book.id in state.selectedBookIds,
                             onClick = {
@@ -938,6 +947,7 @@ private fun LibraryContent(
                             browse = browse,
                             imageLoader = imageLoader,
                             previews = collectionPreviews,
+                            styles = tileStyles,
                             selectionActive = selecting,
                             selected = group.key in state.selectedGroupKeys,
                             onClick = {
@@ -970,6 +980,7 @@ private fun LibraryContent(
                             } else {
                                 null
                             },
+                            styles = tileStyles,
                             selectionActive = selecting,
                             selected = book.id in state.selectedBookIds,
                             onClick = {
@@ -1140,6 +1151,85 @@ private fun EmptyLibrary(state: LibraryUiState, onImport: () -> Unit) {
     }
 }
 
+/** Pre-merged [TextStyle]s with explicit theme colors for hot Library tiles rendered with [BasicText]. */
+@Immutable
+internal data class LibraryTileStyles(
+    val bookTitle: TextStyle,
+    val groupTitle: TextStyle,
+    val subtitle: TextStyle,
+    val status: TextStyle,
+    val badge: TextStyle,
+)
+
+@Composable
+internal fun rememberLibraryTileStyles(): LibraryTileStyles {
+    val colors = MaterialTheme.colorScheme
+    val typography = MaterialTheme.typography
+    val onSurface = colors.onSurface
+    val onSurfaceVariant = colors.onSurfaceVariant
+    val primary = colors.primary
+    return remember(onSurface, onSurfaceVariant, primary, typography) {
+        LibraryTileStyles(
+            bookTitle = typography.titleSmall.copy(
+                color = onSurface,
+                fontWeight = FontWeight.Bold,
+            ),
+            groupTitle = typography.titleSmall.copy(
+                color = onSurface,
+            ),
+            subtitle = typography.bodySmall.copy(
+                color = onSurfaceVariant,
+            ),
+            status = typography.labelSmall.copy(
+                color = primary,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            badge = typography.labelSmall.copy(
+                color = Color.White,
+                fontSize = 11.sp,
+                lineHeight = 11.sp,
+                fontWeight = FontWeight.Bold,
+            ),
+        )
+    }
+}
+
+/** Progress fraction for the cover bottom bar in Grid view, or null when no bar should be drawn. */
+internal fun bookCoverProgress(status: BookStatus, progress: Int): Float? = when (status) {
+    BookStatus.Finished -> 1f
+    BookStatus.DidNotFinish -> null
+    BookStatus.Reading, BookStatus.Unread -> if (progress > 0) {
+        (progress / 10_000f).coerceIn(0f, 1f)
+    } else {
+        null
+    }
+}
+
+@Composable
+private fun GroupMoreButton(
+    contentDescription: String,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    val source = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .size(Layout.touchTarget)
+            .semantics { this.contentDescription = contentDescription }
+            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+            .versoControlBounds(source)
+            .drawBehind {
+                val radius = 1.25.dp.toPx()
+                val step = 5.dp.toPx()
+                val cy = size.height / 2f
+                val cx = size.width / 2f
+                drawCircle(tint, radius, Offset(cx - step, cy))
+                drawCircle(tint, radius, Offset(cx, cy))
+                drawCircle(tint, radius, Offset(cx + step, cy))
+            },
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GroupGridItem(
@@ -1149,6 +1239,7 @@ private fun GroupGridItem(
     browse: LibraryBrowse,
     imageLoader: ImageLoader,
     previews: CollectionPreviews,
+    styles: LibraryTileStyles,
     selectionActive: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
@@ -1195,17 +1286,16 @@ private fun GroupGridItem(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f).padding(start = Space.xs)) {
-                Text(
+                BasicText(
                     text = name,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = styles.groupTitle,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(2.dp))
-                Text(
+                BasicText(
                     text = groupCountText(group, browse),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = styles.subtitle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1213,14 +1303,11 @@ private fun GroupGridItem(
             if (!filled) {
                 if (!selectionActive) Spacer(Modifier.size(Layout.touchTarget))
             } else if (!selectionActive) {
-                IconButton(onClick = onLongClick, modifier = Modifier.size(Layout.touchTarget)) {
-                    Icon(
-                        DesignIcons.More,
-                        contentDescription = tr("group-actions-for", mapOf("name" to name)),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+                GroupMoreButton(
+                    contentDescription = tr("group-actions-for", mapOf("name" to name)),
+                    tint = styles.subtitle.color,
+                    onClick = onLongClick,
+                )
             }
         }
     }
@@ -1234,6 +1321,7 @@ private fun GroupRow(
     browse: LibraryBrowse,
     imageLoader: ImageLoader,
     previews: CollectionPreviews,
+    styles: LibraryTileStyles,
     selectionActive: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
@@ -1279,17 +1367,16 @@ private fun GroupRow(
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(
+                BasicText(
                     text = name,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = styles.groupTitle,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(2.dp))
-                Text(
+                BasicText(
                     text = groupCountText(group, browse),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = styles.subtitle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1341,6 +1428,7 @@ private fun BookGridItem(
     showSeriesBadges: Boolean,
     showFormatBadges: Boolean,
     originLabel: String?,
+    styles: LibraryTileStyles,
     selectionActive: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
@@ -1349,6 +1437,9 @@ private fun BookGridItem(
 ) {
     val seriesBadge = bookSeriesBadge(book, showSeriesBadges)
     val formatBadge = bookFormatBadge(book, showFormatBadges)
+    val progress = if (filled) shownProgress(book.id, book.progress) else book.progress
+    val coverProgress = if (filled) bookCoverProgress(book.status, progress) else null
+    val statusDescription = if (filled && !selectionActive) bookStatusText(book, originLabel) else null
     Column(
         modifier = modifier.then(
             if (!filled) {
@@ -1357,7 +1448,13 @@ private fun BookGridItem(
                 Modifier.semantics { this.selected = selected }
                     .clickable(role = Role.Checkbox, onClick = onClick)
             } else {
-                Modifier.combinedClickable(
+                Modifier.then(
+                    if (statusDescription != null) {
+                        Modifier.semantics { stateDescription = statusDescription }
+                    } else {
+                        Modifier
+                    },
+                ).combinedClickable(
                     onClick = onClick,
                     onLongClick = onLongClick,
                     onLongClickLabel = tr("book-actions-for", mapOf("title" to book.title)),
@@ -1371,6 +1468,7 @@ private fun BookGridItem(
                     coverKey = book.coverKey,
                     title = book.title,
                     imageLoader = imageLoader,
+                    progress = coverProgress,
                     modifier = Modifier.movingCover("book:${book.id}").fillMaxSize(),
                 )
                 if (selectionActive) {
@@ -1381,6 +1479,7 @@ private fun BookGridItem(
                     Box(modifier = Modifier.align(Alignment.TopEnd).padding(Space.xs)) {
                         CoverBadge(
                             text = seriesBadge,
+                            style = styles.badge,
                             description = tr(
                                 "library-series-badge",
                                 mapOf("number" to seriesBadge, "series" to book.series),
@@ -1390,63 +1489,32 @@ private fun BookGridItem(
                 }
                 if (formatBadge != null) {
                     Box(modifier = Modifier.align(Alignment.BottomStart).padding(start = Space.s, bottom = Space.s)) {
-                        CoverBadge(text = formatBadge)
-                    }
-                }
-                if (!selectionActive) {
-                    val actionsLabel = tr("book-actions-for", mapOf("title" to book.title))
-                    Box(
-                        modifier = Modifier.align(Alignment.BottomEnd)
-                            .size(Layout.touchTarget)
-                            .clickable(
-                                role = Role.Button,
-                                onClickLabel = actionsLabel,
-                                onClick = onLongClick,
-                            ),
-                        contentAlignment = Alignment.BottomEnd,
-                    ) {
-                        Surface(
-                            modifier = Modifier.padding(Space.xs).size(28.dp),
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = DesignIcons.More,
-                                    contentDescription = actionsLabel,
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
+                        CoverBadge(text = formatBadge, style = styles.badge)
                     }
                 }
             }
         }
-        Text(
+        BasicText(
             text = book.title,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
+            style = styles.bookTitle,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = Space.s),
         )
         if (book.authors.isNotBlank()) {
-            Text(
+            BasicText(
                 text = book.authors,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = styles.subtitle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 2.dp),
             )
         }
-        BookStatusLine(book, originLabel)
     }
 }
 
 @Composable
-private fun CoverBadge(text: String, description: String? = null) {
+private fun CoverBadge(text: String, style: TextStyle, description: String? = null) {
     Box(
         modifier = Modifier
             .heightIn(min = 20.dp)
@@ -1462,14 +1530,9 @@ private fun CoverBadge(text: String, description: String? = null) {
             .padding(horizontal = Space.xs, vertical = 2.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
+        BasicText(
             text = text,
-            color = Color.White,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 11.sp,
-                lineHeight = 11.sp,
-                fontWeight = FontWeight.Bold,
-            ),
+            style = style,
             maxLines = 1,
         )
     }
@@ -1484,6 +1547,7 @@ internal fun BookRow(
     /** False for a shell of the same size: see [LibraryFill]. */
     filled: Boolean = true,
     originLabel: String? = null,
+    styles: LibraryTileStyles = rememberLibraryTileStyles(),
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     selectionActive: Boolean = false,
@@ -1530,18 +1594,16 @@ internal fun BookRow(
             }
             Spacer(Modifier.width(Space.l))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
+                BasicText(
                     text = book.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
+                    style = styles.bookTitle,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (authorLine.isNotEmpty()) {
-                    Text(
+                    BasicText(
                         text = authorLine,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = styles.subtitle,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp),
@@ -1553,16 +1615,15 @@ internal fun BookRow(
                     } else {
                         book.series
                     }
-                    Text(
+                    BasicText(
                         text = seriesLine,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = styles.subtitle,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp),
                     )
                 }
-                BookStatusLine(book, originLabel)
+                BookStatusLine(book, originLabel, styles.status)
             }
             if (selectionActive) {
                 Spacer(Modifier.width(Space.s))
@@ -1584,7 +1645,7 @@ internal fun BookRow(
 }
 
 @Composable
-private fun BookStatusLine(book: BookItem, originLabel: String? = null) {
+private fun bookStatusText(book: BookItem, originLabel: String? = null): String? {
     val progress = shownProgress(book.id, book.progress)
     val status = when (book.status) {
         BookStatus.Finished -> tr("book-status-finished")
@@ -1596,13 +1657,15 @@ private fun BookStatusLine(book: BookItem, originLabel: String? = null) {
             null
         }
     }
-    val text = listOfNotNull(status, originLabel).joinToString(" · ")
-    if (text.isEmpty()) return
-    Text(
+    return listOfNotNull(status, originLabel).joinToString(" · ").ifEmpty { null }
+}
+
+@Composable
+private fun BookStatusLine(book: BookItem, originLabel: String? = null, style: TextStyle) {
+    val text = bookStatusText(book, originLabel) ?: return
+    BasicText(
         text = text,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.primary,
-        fontWeight = FontWeight.SemiBold,
+        style = style,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.padding(top = 2.dp),
