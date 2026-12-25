@@ -1219,8 +1219,9 @@ private fun GroupMoreButton(
             .clickable(source, indication = null, role = Role.Button, onClick = onClick)
             .versoControlBounds(source)
             .drawBehind {
-                val radius = 1.25.dp.toPx()
-                val step = 5.dp.toPx()
+                // The dots of an 18 dp [DesignIcons.More].
+                val radius = 0.75.dp.toPx()
+                val step = 5.25.dp.toPx()
                 val cy = size.height / 2f
                 val cx = size.width / 2f
                 drawCircle(tint, radius, Offset(cx - step, cy))

@@ -260,19 +260,15 @@ private class SlotEntry(
     val alpha = Animatable(initialAlpha)
 }
 
-private class GroupCoverEntries(val entries: List<SlotEntry>) {
-    val hasLoading: Boolean = entries.any { it.art is SlotArt.Loading }
-}
-
 private fun createEntries(
     visibleCovers: List<LibraryGroupCover>,
     previews: CollectionPreviews,
     imageLoader: ImageLoader,
     context: PlatformContext,
-): GroupCoverEntries {
+): List<SlotEntry> {
     val count = visibleCovers.size
     val cache = imageLoader.memoryCache
-    val entries = visibleCovers.mapIndexed { index, cover ->
+    return visibleCovers.mapIndexed { index, cover ->
         val small = groupCoverSmall(previews, count, index)
         val key = cover.coverKey
         if (key.isNullOrBlank()) {
@@ -291,7 +287,6 @@ private fun createEntries(
             }
         }
     }
-    return GroupCoverEntries(entries)
 }
 
 /**
@@ -322,14 +317,14 @@ fun GroupCoverArt(
     } else {
         null
     }
-    val state = remember(visibleCovers, previews, imageLoader, context) {
+    // Its art is read only in the effect and while drawing: a read here would compose the tile again.
+    val entries = remember(visibleCovers, previews, imageLoader, context) {
         createEntries(visibleCovers, previews, imageLoader, context)
     }
 
-    LaunchedEffect(state) {
-        if (!state.hasLoading) return@LaunchedEffect
+    LaunchedEffect(entries) {
         coroutineScope {
-            for (entry in state.entries) {
+            for (entry in entries) {
                 val key = entry.coverKey ?: continue
                 if (entry.art !is SlotArt.Loading) continue
                 launch {
@@ -395,7 +390,7 @@ fun GroupCoverArt(
 
                 for (slot in slots) {
                     val cover = visibleCovers[slot.coverIndex]
-                    val entry = state.entries[slot.coverIndex]
+                    val entry = entries[slot.coverIndex]
                     val art = entry.art
                     val drawRect = if (previews == CollectionPreviews.Mosaics) {
                         val intrinsic = (art as? SlotArt.Loaded)?.painter?.intrinsicSize ?: Size.Unspecified

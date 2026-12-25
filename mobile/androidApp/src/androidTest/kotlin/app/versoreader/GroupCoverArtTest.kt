@@ -199,6 +199,29 @@ class GroupCoverArtTest {
     }
 
     @Test
+    fun coversThatArriveRedrawTheTileWithoutComposingItAgain() {
+        gate = CompletableDeferred()
+        var compositions = 0
+        // GroupCoverArt chains onto its modifier each time it composes; its Box can skip even then.
+        val counting = object : Modifier by Modifier {
+            override fun then(other: Modifier): Modifier {
+                compositions++
+                return other
+            }
+        }
+        val covers = List(4) { LibraryGroupCover("red-$it", "Book $it") }
+        show({ Tile(covers = covers, previews = CollectionPreviews.Mosaics, modifier = counting) }) {
+            await("all covers loading") { fetches.get() == 4 && lastFrame() != null }
+            var before = 0
+            instrumentation.runOnMainSync { before = compositions }
+            gate.complete(Unit)
+            await("art drawn") { lastFrame()?.hasColor(RED) == true }
+            SystemClock.sleep(SETTLE_MS)
+            instrumentation.runOnMainSync { assertEquals("compositions", before, compositions) }
+        }
+    }
+
+    @Test
     fun changingCoversCancelsInFlightFetchAndShowsNewCover() {
         slowGate = CompletableDeferred()
         var covers by mutableStateOf(listOf(LibraryGroupCover("slow-old", "Old")))
@@ -252,12 +275,10 @@ class GroupCoverArtTest {
     fun mosaicFitsPortraitCoverWithoutCroppingTopOrBottom() {
         val covers = List(4) { LibraryGroupCover("striped-$it", "Book $it") }
         show({ Tile(covers = covers, previews = CollectionPreviews.Mosaics) }) {
-            await("striped 2x2 mosaic drawn") {
-                lastFrame()?.let { it.hasColor(RED) && it.hasColor(GREEN) } == true
-            }
-            val frame = lastFrame()!!
-            val w = frame.width.toFloat()
-            val h = frame.height.toFloat()
+            await("mosaic frame") { lastFrame() != null }
+            val size = lastFrame()!!
+            val w = size.width.toFloat()
+            val h = size.height.toFloat()
             val pad = w * 0.04f
             val gap = w * 0.03f
             val cellW = (w - pad * 2f - gap) / 2f
@@ -268,9 +289,11 @@ class GroupCoverArtTest {
             val topY = (pad + 2f).toInt()
             val bottomY = (pad + cellH - 2f).toInt()
             val midY = (pad + cellH / 2f).toInt()
+            // The first cover itself, as the others can finish fading in before it.
+            await("first cover drawn") { lastFrame()?.getPixel(cx, midY) == RED }
+            val frame = lastFrame()!!
             assertEquals("top strip preserved", GREEN, frame.getPixel(cx, topY))
             assertEquals("bottom strip preserved", GREEN, frame.getPixel(cx, bottomY))
-            assertEquals("middle red preserved", RED, frame.getPixel(cx, midY))
             // Outside the fitted portrait cover (still inside the wide slot), tile background shows, not cover art.
             val marginX = ((pad + fittedLeft) / 2f).toInt()
             val marginPixel = frame.getPixel(marginX, midY)
@@ -283,6 +306,7 @@ class GroupCoverArtTest {
         covers: List<LibraryGroupCover>,
         previews: CollectionPreviews,
         browse: LibraryBrowse = LibraryBrowse.Series,
+        modifier: Modifier = Modifier,
     ) {
         Box(Modifier.size(TILE_W.dp, TILE_H.dp)) {
             GroupCoverArt(
@@ -290,6 +314,7 @@ class GroupCoverArtTest {
                 browse = browse,
                 imageLoader = loader,
                 previews = previews,
+                modifier = modifier,
             )
         }
     }

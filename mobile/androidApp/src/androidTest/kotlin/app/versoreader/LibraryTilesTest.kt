@@ -150,6 +150,13 @@ class LibraryTilesTest {
             assertTrue("LTR left filled", similar(ltrBmp.getPixel(coverW / 4, barY), primaryArgb))
             assertTrue("LTR right shows track, not white", !similar(ltrBmp.getPixel(3 * coverW / 4, barY), AndroidColor.WHITE))
 
+            // 1% bar: the fill still shows past the rounded corner.
+            instrumentation.runOnMainSync { progress = 0.01f }
+            val fillX = (4.5f * density).roundToInt()
+            val startedBmp = awaitBitmap(root) { bmp -> !similar(bmp.getPixel(coverW / 4, barY), primaryArgb) }
+            assertTrue("a book just started shows some fill", similar(startedBmp.getPixel(fillX, barY), primaryArgb))
+            instrumentation.runOnMainSync { progress = 0.5f }
+
             // 50% bar in RTL: right quarter is primary, left quarter is track.
             instrumentation.runOnMainSync { direction = LayoutDirection.Rtl }
             val rtlBmp = awaitBitmap(root) { bmp ->

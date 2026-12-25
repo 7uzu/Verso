@@ -133,6 +133,9 @@ internal fun titleCoverColors(colors: ColorScheme): Pair<Color, Color> =
 /** Height of the progress bar drawn along the bottom edge of a grid cover. */
 internal val CoverProgressBarHeight = 3.dp
 
+/** The least a bar fills, so a book just started shows past the cover's rounded corner. */
+private val CoverProgressMinFill = 6.dp
+
 /** Track behind a partial cover progress bar. */
 internal val CoverProgressTrackColor = Color.Black.copy(alpha = 0.35f)
 
@@ -152,7 +155,7 @@ internal fun DrawScope.drawCoverProgressBar(fraction: Float, fillColor: Color) {
         )
     }
     if (clamped > 0f) {
-        val fillWidth = size.width * clamped
+        val fillWidth = (size.width * clamped).coerceAtLeast(CoverProgressMinFill.toPx()).coerceAtMost(size.width)
         val left = if (layoutDirection == LayoutDirection.Rtl) size.width - fillWidth else 0f
         drawRect(
             color = fillColor,
