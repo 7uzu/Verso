@@ -137,9 +137,16 @@ pub(super) fn textless_bookmark_checks(engine: &CreEngine, layout: &Layout) {
         chapter: String::new(),
         note: None,
         provenance: None,
+        audio_ms: None,
+        audio_track: None,
+        audio_file: None,
     };
     assert!(thread::holds(&mut doc, &saved, "original"));
     assert!(!thread::holds(&mut doc, &saved, "changed"));
+    // An older build checks an audio bookmark's empty range as a text one:
+    // it must stay unresolved, never a mark on the first page.
+    let no_range = TextRange { start: Position::default(), end: Position::default() };
+    assert!(!thread::holds(&mut doc, &crate::annotations::Annotation { range: no_range, ..saved.clone() }, "original"));
     // A bulk-imported bookmark has only its start: placing it reads the
     // words there (none on a picture page, or the text's) and it holds.
     let mut awaiting = crate::annotations::Annotation {

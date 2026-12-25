@@ -39,10 +39,19 @@ pub fn markdown(export: &Export, exported: &str) -> String {
     out.push_str(&format!("*{} · exported from Verso on {exported}*\n", counts.join(" · ")));
     let mut chapter: Option<String> = None;
     for (i, a) in export.records.iter().enumerate() {
-        let c = one_line(&a.chapter);
-        if chapter.as_ref() != Some(&c) {
-            out.push_str(&format!("\n## {}\n", if c.is_empty() { "Untitled chapter" } else { &c }));
-            chapter = Some(c);
+        // An audio bookmark names its chapter on its own line, not as a
+        // heading; after text entries it mustn't read as under theirs.
+        let audio = a.audio_label(&[]);
+        if audio.is_some() {
+            if chapter.take().is_some() {
+                out.push_str("\n## Audio bookmarks\n");
+            }
+        } else {
+            let c = one_line(&a.chapter);
+            if chapter.as_ref() != Some(&c) {
+                out.push_str(&format!("\n## {}\n", if c.is_empty() { "Untitled chapter" } else { &c }));
+                chapter = Some(c);
+            }
         }
         out.push('\n');
         let page = export.pages.get(i).copied().flatten().map(|p| {
@@ -52,7 +61,9 @@ pub fn markdown(export: &Export, exported: &str) -> String {
                 format!("p. {} of {}", p + 1, export.total)
             }
         });
-        if a.kind == Kind::Bookmark {
+        if let Some(label) = &audio {
+            out.push_str(&format!("**Bookmark** · {label}\n"));
+        } else if a.kind == Kind::Bookmark {
             // One line: the page (none when unresolved) and the opening
             // words, or nothing more for a page without text.
             out.push_str("**Bookmark**");

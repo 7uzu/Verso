@@ -300,7 +300,11 @@ impl View {
                     state.collection.records.get(*i).map(|a| {
                         // A fresh resolution batch clears earlier results; until it
                         // finishes, no row is known to be unresolved.
-                        let status = if state.resolving {
+                        // An audio bookmark is its time and chapter: no page to find.
+                        let audio = a.audio_label(&[]);
+                        let status = if audio.is_some() {
+                            String::new()
+                        } else if state.resolving {
                             self.l10n.t("notes-locating").into_owned()
                         } else if let Some(page) = pages.get(*i).copied().flatten() {
                             let offset = offsets.get(*i).copied().flatten();
@@ -309,7 +313,7 @@ impl View {
                             self.l10n.t("notes-unresolved").into_owned()
                         };
                         let one_line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-                        let mut chapter = a.chapter.trim().to_string();
+                        let mut chapter = if audio.is_some() { String::new() } else { a.chapter.trim().to_string() };
                         if a.note.is_some() && chapter.chars().count() > 24 {
                             // Keep a long chapter title from hiding the note.
                             chapter = format!("{}…", chapter.chars().take(24).collect::<String>().trim_end());
@@ -327,7 +331,13 @@ impl View {
                         }
                         let (icon, label) = match a.kind {
                             Kind::Highlight => (style_icon(a.style), one_line(&a.quotation)),
-                            Kind::Bookmark => (Icon::BookmarkFilled, bookmark_label(&a.quotation, self.l10n)),
+                            Kind::Bookmark => (
+                                Icon::BookmarkFilled,
+                                audio.map_or_else(
+                                    || bookmark_label(&a.quotation, self.l10n),
+                                    |label| verso_core::gfx::isolate_bidi(&label).into_owned(),
+                                ),
+                            ),
                         };
                         let mut row = Row::new(label).icon(icon);
                         if !sub.is_empty() {

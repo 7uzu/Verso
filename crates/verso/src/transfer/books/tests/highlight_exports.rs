@@ -30,6 +30,9 @@ fn highlights_export_one_book_and_zip_in_saved_order() {
                 chapter: "Глава 1".into(),
                 note: (*id == "z").then(|| "a note".into()),
                 provenance: None,
+                audio_ms: None,
+                audio_track: None,
+                audio_file: None,
             });
         }
         col.commit(&env.store, ann).unwrap();

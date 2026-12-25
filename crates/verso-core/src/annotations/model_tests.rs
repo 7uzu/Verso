@@ -87,6 +87,9 @@ fn annotation_gen() -> tear_pbt::r#gen::Gen<Annotation> {
             chapter: chapter.to_owned(),
             note,
             provenance,
+            audio_ms: None,
+            audio_track: None,
+            audio_file: None,
         },
     )
 }

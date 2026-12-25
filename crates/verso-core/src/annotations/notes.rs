@@ -23,6 +23,7 @@ use super::mark::{Color, Style};
 use super::{Annotation, Attribution, Kind, Manifest, capped_note, valid_id};
 use crate::library::{Book, search::fold};
 use crate::store::Store;
+use crate::store::audio::Track;
 use anyhow::{Result, ensure};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -48,6 +49,15 @@ pub struct NoteBook {
     pub authors: String,
     folded_title: String,
     folded: String,
+    /// An audiobook's tracks, by name and length, which its bookmarks are
+    /// found in.
+    tracks: Vec<(String, u64)>,
+}
+
+impl NoteBook {
+    fn tracks(&self) -> Vec<Track<'_>> {
+        self.tracks.iter().map(|(name, duration_ms)| Track { name, duration_ms: *duration_ms }).collect()
+    }
 }
 
 /// One record as listed, with what searching and sorting compare.
@@ -77,6 +87,8 @@ pub struct Item {
     pub book: Arc<NoteBook>,
     pub entry: Arc<Entry>,
     pub saved: usize,
+    /// An audio bookmark's track and time into it (`Annotation::audio_position`).
+    pub audio: Option<(usize, u64)>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -122,7 +134,8 @@ pub enum Sort {
     Oldest,
     /// By book title, then reading order.
     Book,
-    /// Reading order: where in the book, then saved order.
+    /// Reading order: where in the book, then saved order. Audio bookmarks
+    /// follow the text entries, by track and time.
     Reading,
 }
 
@@ -378,6 +391,9 @@ impl Notes {
                     folded: fold(&format!("{title}\n{authors}")),
                     title,
                     authors,
+                    tracks: found.map_or_else(Vec::new, |b| {
+                        super::audio::known_tracks(b).iter().map(|t| (t.name.to_owned(), t.duration_ms)).collect()
+                    }),
                 })
             })
             .collect();
@@ -398,10 +414,14 @@ impl Notes {
         self.loaded.iter().zip(&self.books).filter(move |(l, _)| book.is_none_or(|k| k == l.key)).flat_map(
             move |(l, b)| {
                 let words = words.clone();
+                let tracks = b.tracks();
                 l.records.iter().enumerate().filter_map(move |(saved, entry)| {
                     let found =
                         words.iter().all(|w| entry.folded.contains(w.as_str()) || b.folded.contains(w.as_str()));
-                    found.then(|| Item { book: b.clone(), entry: entry.clone(), saved })
+                    found.then(|| {
+                        let audio = entry.record.audio_position(&tracks);
+                        Item { book: b.clone(), entry: entry.clone(), saved, audio }
+                    })
                 })
             },
         )
@@ -427,7 +447,11 @@ impl Notes {
             })
             .collect();
         let reading = |a: &Item, b: &Item| {
-            reading_order(&a.entry.record.range.start.0, &b.entry.record.range.start.0).then(a.saved.cmp(&b.saved))
+            // None, a text entry, comes first.
+            a.audio
+                .cmp(&b.audio)
+                .then_with(|| reading_order(&a.entry.record.range.start.0, &b.entry.record.range.start.0))
+                .then(a.saved.cmp(&b.saved))
         };
         let by_book = |a: &Item, b: &Item| {
             let title = |i: &Item| (i.book.folded_title.is_empty(), i.book.folded_title.clone());
@@ -498,16 +522,15 @@ impl Notes {
         for item in &found.items {
             let chunk = match format {
                 ExportFormat::Markdown => {
-                    markdown_entry(&item.book, &item.entry.record, scoped.is_some(), &mut last_book, &mut last_chapter)
+                    markdown_entry(item, &item.entry.record, scoped.is_some(), &mut last_book, &mut last_chapter)
                 }
-                ExportFormat::Text => text_entry(&item.book, &item.entry.record),
+                ExportFormat::Text => text_entry(item, &item.entry.record),
             };
             if chunks.is_empty() {
                 if chunk.len() > budget {
                     // The first entry alone is over the cap: keep it with its
                     // quotation and note cut so the text still fits.
-                    let (chunk, shortened) =
-                        cut_first_entry(&item.book, &item.entry.record, format, scoped.is_some(), budget);
+                    let (chunk, shortened) = cut_first_entry(item, format, scoped.is_some(), budget);
                     counts.add(&item.entry);
                     chunks.push(chunk);
                     cut = shortened;
@@ -543,19 +566,14 @@ impl Notes {
 /// own writing, so the quotation is cut first, then the note, then the
 /// chapter heading, all at char boundaries; `true` says the text holds less
 /// than the whole entry.
-fn cut_first_entry(
-    book: &NoteBook,
-    record: &Annotation,
-    format: ExportFormat,
-    scoped: bool,
-    budget: usize,
-) -> (String, bool) {
+fn cut_first_entry(item: &Item, format: ExportFormat, scoped: bool, budget: usize) -> (String, bool) {
+    let record = &item.entry.record;
     let render = |record: &Annotation| {
         let mut last_book = None;
         let mut last_chapter = None;
         match format {
-            ExportFormat::Markdown => markdown_entry(book, record, scoped, &mut last_book, &mut last_chapter),
-            ExportFormat::Text => text_entry(book, record),
+            ExportFormat::Markdown => markdown_entry(item, record, scoped, &mut last_book, &mut last_chapter),
+            ExportFormat::Text => text_entry(item, record),
         }
     };
     if let Some(quotation) = fit_prefix(&render, record, &record.quotation, |r, q| r.quotation = q, budget) {
@@ -673,25 +691,37 @@ fn markdown_header(scoped: Option<&NoteBook>, counts: &Counts, exported: &str) -
 /// `last_book` and `last_chapter` carry the previous entry's so consecutive
 /// ones share a heading; a one-book export has no book heading.
 fn markdown_entry(
-    book: &NoteBook,
+    item: &Item,
     record: &Annotation,
     scoped: bool,
     last_book: &mut Option<String>,
     last_chapter: &mut Option<String>,
 ) -> String {
     let mut out = String::new();
+    let book = &item.book;
     if !scoped && last_book.as_deref() != Some(book.key.as_str()) {
         out.push_str(&format!("\n## {}\n", book_name(book)));
         *last_book = Some(book.key.clone());
         *last_chapter = None;
     }
-    let chapter = super::export::one_line(&record.chapter);
-    if last_chapter.as_deref() != Some(chapter.as_str()) {
-        out.push_str(&format!("\n{} {}\n", if scoped { "##" } else { "###" }, chapter_name(&chapter)));
-        *last_chapter = Some(chapter);
+    // As `export::markdown` heads audio bookmarks.
+    let audio = item.audio.map(|(_, ms)| super::audio::label(ms, &record.chapter));
+    let level = if scoped { "##" } else { "###" };
+    if audio.is_some() {
+        if last_chapter.take().is_some() {
+            out.push_str(&format!("\n{level} Audio bookmarks\n"));
+        }
+    } else {
+        let chapter = super::export::one_line(&record.chapter);
+        if last_chapter.as_deref() != Some(chapter.as_str()) {
+            out.push_str(&format!("\n{level} {}\n", chapter_name(&chapter)));
+            *last_chapter = Some(chapter);
+        }
     }
     out.push('\n');
-    if record.kind == Kind::Bookmark {
+    if let Some(label) = audio {
+        out.push_str(&format!("**Bookmark** · {label}\n"));
+    } else if record.kind == Kind::Bookmark {
         out.push_str("**Bookmark**");
         let words = super::export::one_line(&record.quotation);
         if !words.is_empty() {
@@ -723,14 +753,16 @@ fn markdown_entry(
 
 /// One entry's plain text: the book and chapter, the words or bookmark, and
 /// the note, with a blank line between entries.
-fn text_entry(book: &NoteBook, record: &Annotation) -> String {
-    let mut out = book_name(book);
+fn text_entry(item: &Item, record: &Annotation) -> String {
+    let mut out = book_name(&item.book);
     let chapter = super::export::one_line(&record.chapter);
-    if !chapter.is_empty() {
+    if !chapter.is_empty() && item.audio.is_none() {
         out.push_str(&format!(" · {chapter}"));
     }
     out.push('\n');
-    if record.kind == Kind::Bookmark {
+    if let Some((_, ms)) = item.audio {
+        out.push_str(&format!("Bookmark · {}\n", super::audio::label(ms, &record.chapter)));
+    } else if record.kind == Kind::Bookmark {
         out.push_str("Bookmark");
         let words = super::export::one_line(&record.quotation);
         if !words.is_empty() {

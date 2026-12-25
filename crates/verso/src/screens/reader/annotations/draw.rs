@@ -76,7 +76,10 @@ impl View {
                             let offset = state.offset_of(index);
                             format_page_status(p, offset, numbering, cx.l10n)
                         });
-                        let place: Vec<String> = [Some(a.chapter.trim()), page.as_deref()]
+                        // An audio bookmark's label below has its chapter.
+                        let audio = a.audio_label(&[]);
+                        let chapter = a.chapter.trim();
+                        let place: Vec<String> = [audio.is_none().then_some(chapter), page.as_deref()]
                             .into_iter()
                             .flatten()
                             .filter(|s| !s.is_empty())
@@ -100,7 +103,9 @@ impl View {
                                     let bm_lbl = cx.l10n.t("notes-bookmark-label");
                                     format!(
                                         "{bm_lbl} · {}",
-                                        verso_core::gfx::isolate_bidi(&bookmark_label(&a.quotation, cx.l10n))
+                                        verso_core::gfx::isolate_bidi(
+                                            &audio.unwrap_or_else(|| bookmark_label(&a.quotation, cx.l10n))
+                                        )
                                     )
                                 }
                             },

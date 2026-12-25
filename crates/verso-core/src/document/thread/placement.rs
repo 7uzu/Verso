@@ -76,7 +76,8 @@ pub(super) fn resolve_pdf(
         .iter_mut()
         .enumerate()
         .map(|(index, a)| {
-            let page = (a.kind == Kind::Bookmark).then(|| d.locate(&a.range.start).map(|(page, _)| page)).flatten();
+            let marks_a_page = a.kind == Kind::Bookmark && !a.is_audio();
+            let page = marks_a_page.then(|| d.locate(&a.range.start).map(|(page, _)| page)).flatten();
             if let Some(page) = page
                 && (preview || a.awaits_opening())
                 && let Ok(o) = d.page_opening(page, OPENING_CHARS)

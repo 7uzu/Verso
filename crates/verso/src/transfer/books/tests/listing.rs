@@ -60,6 +60,9 @@ fn list_search_download_and_delete_parity_with_book_menu() {
         chapter: "Ch 1".into(),
         note: None,
         provenance: None,
+        audio_ms: None,
+        audio_track: None,
+        audio_file: None,
     });
     col.commit(&env.store, &ann_id).unwrap();
 
@@ -172,6 +175,9 @@ fn delete_parity_with_book_menu_preserves_shared_sidecar_and_annotations() {
             chapter: "Ch".into(),
             note: None,
             provenance: None,
+            audio_ms: None,
+            audio_track: None,
+            audio_file: None,
         });
         col.commit(&env.store, &book.annotation_id).unwrap();
         (cover_key.clone(), book.annotation_id.clone())

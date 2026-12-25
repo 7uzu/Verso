@@ -413,6 +413,9 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
         chapter: String::new(),
         note: None,
         provenance: None,
+        audio_ms: None,
+        audio_track: None,
+        audio_file: None,
     }];
     let on =
         |page, last| vec![verso_core::document::thread::Resolved { index: 0, page: Some(page), last, offset: None }];
@@ -478,6 +481,9 @@ fn hiding_a_highlight_takes_a_revision_and_evicts_highlighted_pages() {
         chapter: String::new(),
         note: None,
         provenance: None,
+        audio_ms: None,
+        audio_track: None,
+        audio_file: None,
     };
     r.annotations.collection.add(mark("h0"));
     r.annotations.collection.add(mark("h1"));

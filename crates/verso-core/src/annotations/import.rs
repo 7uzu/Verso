@@ -225,6 +225,9 @@ pub fn records(
             chapter: string("chapter"),
             note: (!note.is_empty()).then_some(note),
             provenance: Some(Provenance { source: source.to_owned(), entry: identity }),
+            audio_ms: None,
+            audio_track: None,
+            audio_file: None,
         });
     }
     Ok(result)

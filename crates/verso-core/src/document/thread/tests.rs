@@ -307,6 +307,9 @@ fn a_bookmark_on_a_scanned_page_holds_after_a_view_change() {
         chapter: String::new(),
         note: None,
         provenance: None,
+        audio_ms: None,
+        audio_track: None,
+        audio_file: None,
     };
     for view in [pdf::View::Width, pdf::View::Columns] {
         d.set_view(PdfView { view, crop: false, ..d.view().clone() });
@@ -330,6 +333,9 @@ fn a_reused_check_repaints_only_when_a_style_or_colour_changed() {
         chapter: String::new(),
         note: Some("a note isn't painted".into()),
         provenance: None,
+        audio_ms: None,
+        audio_track: None,
+        audio_file: None,
     };
     let (mut held, mut painted) = (Painted::new(vec![highlight.clone()]), 3);
     restyle(&[Annotation { note: None, ..highlight.clone() }], 7, &mut held, &mut painted);

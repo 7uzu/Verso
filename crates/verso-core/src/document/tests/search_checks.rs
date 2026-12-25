@@ -380,6 +380,9 @@ pub(super) fn selection_checks(engine: &CreEngine, layout: &Layout) {
         chapter: "Selection".into(),
         note: None,
         provenance: None,
+        audio_ms: None,
+        audio_track: None,
+        audio_file: None,
     });
     collection.commit(&store, "milestone").unwrap();
     drop(doc);

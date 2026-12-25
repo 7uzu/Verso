@@ -615,6 +615,9 @@ fn adjust_fixture(name: &str) -> (Reader, std::sync::mpsc::Receiver<Command>) {
         chapter: String::new(),
         note: Some("keep me".into()),
         provenance: None,
+        audio_ms: None,
+        audio_track: None,
+        audio_file: None,
     };
     r.annotations.collection.add(mark("h0", "a", "b", "two words"));
     r.annotations.collection.add(mark("h1", "c", "d", "more words"));
@@ -1190,6 +1193,9 @@ fn a_style_picked_in_the_details_is_saved_remembered_and_used_by_the_next_highli
         chapter: String::new(),
         note: None,
         provenance: None,
+        audio_ms: None,
+        audio_track: None,
+        audio_file: None,
     });
     let _: Vec<_> = commands.try_iter().collect();
     test_cx(&theme, |cx| r.annotation_event(annotations::Event::Style(0, Style::Underline, Color::Blue), cx));

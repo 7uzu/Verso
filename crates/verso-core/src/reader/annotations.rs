@@ -187,6 +187,9 @@ impl Annotations {
             chapter,
             note: None,
             provenance: None,
+            audio_ms: None,
+            audio_track: None,
+            audio_file: None,
         }
     }
 }
@@ -215,6 +218,9 @@ pub mod testing {
             chapter: "Chapter".into(),
             note: note.map(Into::into),
             provenance: Some(crate::annotations::Provenance { source: "s".into(), entry: id.into() }),
+            audio_ms: None,
+            audio_track: None,
+            audio_file: None,
         }
     }
 

@@ -7,7 +7,7 @@ use super::*;
 use crate::device::Waker;
 use crate::{
     koreader,
-    library::{Book, LibraryIndex, fingerprint},
+    library::{Book, LibraryIndex, audiobook::is_file_name, fingerprint, source},
 };
 use std::{
     sync::{
@@ -50,13 +50,19 @@ pub struct Worker {
     stop: Arc<AtomicBool>,
 }
 /// Reuses the library index's fingerprint when present and the file's stamp
-/// still matches it on disk.
+/// still matches it on disk, for a folder audiobook every file's, as a scan
+/// compares them.
 fn cached_fingerprint(book: &Book) -> Option<String> {
     if book.fingerprint.is_empty() {
         return None;
     }
-    let stamp = crate::library::source::stamp(&book.path).ok()?;
-    (stamp == book.stamp).then(|| book.fingerprint.clone())
+    let unchanged =
+        |path: &std::path::Path, known: &crate::library::Stamp| source::stamp(path).is_ok_and(|s| s == *known);
+    let same = match &book.audio {
+        Some(audio) => audio.files().all(|f| is_file_name(&f.name) && unchanged(&book.path.join(&f.name), &f.stamp)),
+        None => unchanged(&book.path, &book.stamp),
+    };
+    same.then(|| book.fingerprint.clone())
 }
 /// The fingerprint of `book`'s file, or `None` if `stop` is set. `stored` is
 /// the library index, read from disk when its worker has none to give.

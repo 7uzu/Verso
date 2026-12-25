@@ -855,6 +855,11 @@ impl EngineLoop {
         while !task.reuse && task.next < task.records.len() && started.elapsed() < Duration::from_millis(12) {
             let i = task.next;
             task.next += 1;
+            // No place in the text to check or mark.
+            if task.records[i].is_audio() {
+                task.found.push(Resolved { index: i, page: None, last: 0, offset: None });
+                continue;
+            }
             // A bulk-imported page bookmark takes its opening words now and
             // is then checked like any other.
             if !task.preview && task.records[i].awaits_opening() {
@@ -1667,7 +1672,7 @@ fn send_text_map(d: &mut Book, out: &Replies, generation: u64, contents: &[TocEn
     // (`annotations` are the painted records of the last full check; until
     // the first check finishes the batch is empty and their resolution
     // reply carries the offsets instead.)
-    positions.extend(annotations.iter().map(|a| a.range.start.clone()));
+    positions.extend(annotations.iter().filter(|a| !a.is_audio()).map(|a| a.range.start.clone()));
     if let Some((offsets, length)) = d.doc().text_offsets(&positions) {
         let mut offsets = offsets.into_iter();
         let starts =

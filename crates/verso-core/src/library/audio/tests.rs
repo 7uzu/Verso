@@ -144,3 +144,20 @@ fn audiobooks_are_titled_by_their_file_name() {
     std::fs::write(&path, mp4(b"aax ", &[sound()])).unwrap();
     assert!(intake::read_book_metadata(&path, BookFormat::Audio).is_err());
 }
+
+#[test]
+fn an_audio_bookmark_saves_the_chapter_playing_or_its_number() {
+    use crate::library::audiobook::{AudioBookMeta, AudioTrack};
+    let chapters = [("", 1_000), ("Arrakis", 2_000)].map(|(t, start_ms)| Chapter { title: t.into(), start_ms });
+    let mut book = crate::library::selection_tests::book(1);
+    let file = |book: &Book, chapters: &[Chapter], track, ms| bookmark_chapter(book, chapters, track, ms);
+    assert_eq!(file(&book, &chapters, 0, 500), "");
+    assert_eq!(file(&book, &chapters, 0, 1_500), "Ch. 1");
+    assert_eq!(file(&book, &chapters, 0, 2_000), "Arrakis");
+    assert_eq!(file(&book, &[], 0, 2_000), "");
+    let tracks = ["One", ""].map(|title| AudioTrack { title: title.into(), ..Default::default() });
+    book.audio = Some(Box::new(AudioBookMeta { tracks: tracks.into(), ..Default::default() }));
+    assert_eq!(file(&book, &[], 0, 0), "One");
+    assert_eq!(file(&book, &[], 1, 0), "Ch. 2");
+    assert_eq!(file(&book, &chapters, 1, 2_000), "Arrakis");
+}

@@ -561,6 +561,9 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
         chapter: "Chapter 1".into(),
         note: None,
         provenance: None,
+        audio_ms: None,
+        audio_track: None,
+        audio_file: None,
     });
     r.annotations.resolved =
         vec![verso_core::document::thread::Resolved { index: 0, page: Some(7), last: 7, offset: None }];

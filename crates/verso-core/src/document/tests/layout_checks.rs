@@ -328,6 +328,9 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         chapter: String::new(),
         note: None,
         provenance: None,
+        audio_ms: None,
+        audio_track: None,
+        audio_file: None,
     };
     let (h0, h1) = (highlight("h0", &picked[0]), highlight("h1", &picked[1]));
     let resolve = |revision, records: Vec<crate::annotations::Annotation>| {
@@ -379,6 +382,18 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     let shown_again = page0();
     assert_eq!(shown_again.annotation_revision, 4);
     assert_eq!(rects(&shown_again).len(), picked[0].rects.len() + picked[1].rects.len());
+
+    // An audio bookmark is on no page, in a full check and a reused one.
+    let place = crate::store::audio::AudioPlace { position_ms: 5_000, ..Default::default() };
+    let audio = crate::annotations::Annotation::audio_bookmark("book", "fp", &place, String::new());
+    for revision in [5, 6] {
+        let records = vec![audio.clone(), h0.clone()];
+        worker.send(Command::Resolve { generation: 8, revision, records, fingerprint: "fp".into(), preview: false });
+        let replies = until(&|r| matches!(r, Reply::Resolved { .. }));
+        let Some(Reply::Resolved { entries, .. }) = replies.last() else { unreachable!() };
+        let pages: Vec<_> = entries.iter().map(|e| (e.index, e.page)).collect();
+        assert_eq!(pages, [(1, Some(0)), (0, None)], "revision {revision}");
+    }
 
     // A PDF relayout in another view keeps its contents, shared rather
     // than copied.

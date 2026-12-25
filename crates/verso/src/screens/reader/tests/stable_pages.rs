@@ -310,6 +310,9 @@ fn notes_list_labels_use_the_saved_annotations_offsets() {
         chapter: "Chapter".into(),
         note: None,
         provenance: None,
+        audio_ms: None,
+        audio_track: None,
+        audio_file: None,
     };
     state.collection.add(ann("h0", "/a"));
     state.collection.add(ann("h1", "/b"));

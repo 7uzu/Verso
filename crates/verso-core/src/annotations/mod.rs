@@ -12,6 +12,7 @@
 //! A manifest also keeps the book's name as of its last commit
 //! (`Manifest::book`), so lists across books (`notes`) still name a book
 //! deleted from the library. Who may commit a book is `owners`'s rule.
+pub mod audio;
 pub mod export;
 pub mod import;
 pub mod lua;
@@ -60,10 +61,20 @@ pub struct Annotation {
     pub chapter: String,
     pub note: Option<String>,
     pub provenance: Option<Provenance>,
+    /// An audio bookmark's time into its track (`audio`). This and the two
+    /// below are left out of text entries, which keep their bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "audio::lenient_ms")]
+    pub audio_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "audio::lenient_track")]
+    pub audio_track: Option<u32>,
+    /// The track's file name in a folder audiobook, to find it by.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "audio::lenient_file")]
+    pub audio_file: Option<String>,
 }
 /// What an annotation marks. A page bookmark's range runs from the page start
 /// to the end of its opening words, which are its `quotation`; on a page with
-/// no text both the end and the quotation are empty.
+/// no text both the end and the quotation are empty. An audio bookmark
+/// (`audio`) is a `Bookmark` with no range at all.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -181,7 +192,7 @@ impl Annotation {
     /// next resolution reads its opening words there, and removes it when
     /// the position isn't in the book.
     pub fn awaits_opening(&self) -> bool {
-        self.kind == Kind::Bookmark && self.fingerprint.is_empty()
+        self.kind == Kind::Bookmark && self.fingerprint.is_empty() && !self.is_audio()
     }
     /// The same bookmark at its `opening` words, checked against the book
     /// with `fingerprint`. A new record (records are immutable); the import
@@ -458,6 +469,9 @@ mod tests {
             chapter: "Chapter".into(),
             note: Some("note".into()),
             provenance: Some(Provenance { source: "sample".into(), entry: id.into() }),
+            audio_ms: None,
+            audio_track: None,
+            audio_file: None,
         }
     }
 

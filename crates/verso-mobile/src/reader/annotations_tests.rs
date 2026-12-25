@@ -139,6 +139,9 @@ fn highlight_survives_reopen_with_exact_kindle_record_bytes_and_paints_page() {
         chapter: parsed.chapter.clone(),
         note: None,
         provenance: None,
+        audio_ms: None,
+        audio_track: None,
+        audio_file: None,
     };
     let kindle_bytes = serde_json::to_vec(&kindle_equivalent).unwrap();
     assert_eq!(disk_bytes, kindle_bytes, "phone record bytes must match Kindle record bytes exactly");

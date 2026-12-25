@@ -28,7 +28,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 
 use super::format::{BookFormat, split_name};
-use super::{Creator, Metadata};
+use super::{Book, Creator, Metadata};
 
 /// Bumped when reading an audio file learns a field or changes parsing: the
 /// scan re-reads older audio records, and no other format's.
@@ -59,6 +59,23 @@ pub struct Chapter {
     /// Empty when the file names none.
     pub title: String,
     pub start_ms: u64,
+}
+
+/// The chapter name an audio bookmark saves (`Annotation::chapter`): the
+/// title of the chapter playing at `position_ms` of track `track`, or
+/// "Ch. 3" when it has none. `chapters` are that file's. A folder's file
+/// without chapters is one, named by its tag title; empty for a single file
+/// without chapters.
+pub fn bookmark_chapter(book: &Book, chapters: &[Chapter], track: usize, position_ms: u64) -> String {
+    let playing = chapters.iter().rposition(|c| c.start_ms <= position_ms);
+    let (title, number) = match (playing, &book.audio) {
+        (Some(i), _) => (chapters[i].title.as_str(), i + 1),
+        (None, Some(folder)) if chapters.is_empty() => {
+            (folder.tracks.get(track).map_or("", |t| t.title.as_str()), track + 1)
+        }
+        (None, _) => return String::new(),
+    };
+    if title.is_empty() { format!("Ch. {number}") } else { title.to_owned() }
 }
 
 /// What one audio file says about itself. Text is on one line and capped.

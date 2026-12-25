@@ -23,6 +23,9 @@ pub(crate) fn record(start: &str) -> Annotation {
         chapter: "Chapter".into(),
         note: None,
         provenance: None,
+        audio_ms: None,
+        audio_track: None,
+        audio_file: None,
     }
 }
 
