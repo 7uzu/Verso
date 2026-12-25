@@ -2,6 +2,7 @@ package app.versoreader.shared.library
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -25,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -119,6 +121,7 @@ fun LibraryLayoutSwitch(
 ) {
     val moves = animate && !LocalReducedMotion.current
     var shown by remember { mutableStateOf(ShownLayout(mode, 0)) }
+    var switchCount by remember { mutableIntStateOf(0) }
     val transition = updateTransition(shown, label = "library-layout")
     // Held until the motion is over: the transition itself reads as settled for
     // a composition when it turns back, which would drop the covers in flight.
@@ -133,6 +136,7 @@ fun LibraryLayoutSwitch(
             if (moves && LAYOUT_MOTION == LayoutMotion.Covers) withFrameNanos { }
             latestOnSwitch(shown.mode, mode)
             val turn = if (LAYOUT_MOTION == LayoutMotion.Fade) 0 else shown.turn + 1
+            switchCount += 1
             shown = ShownLayout(mode, turn)
         }
         if (inFlight) {
@@ -152,10 +156,10 @@ fun LibraryLayoutSwitch(
     // while covers move; scrolling a layout has none of it.
     if (moving && LAYOUT_MOTION == LayoutMotion.Covers) {
         SharedTransitionLayout(Modifier.fillMaxSize().clipToBounds()) {
-            LayoutSwitchContent(transition, shown, moving, millis, this, content)
+            LayoutSwitchContent(transition, shown, switchCount.toFloat(), moving, millis, this, content)
         }
     } else {
-        LayoutSwitchContent(transition, shown, moving, millis, null, content)
+        LayoutSwitchContent(transition, shown, switchCount.toFloat(), moving, millis, null, content)
     }
 }
 
@@ -164,6 +168,7 @@ fun LibraryLayoutSwitch(
 private fun LayoutSwitchContent(
     layoutTransition: Transition<ShownLayout>,
     shown: ShownLayout,
+    targetZIndex: Float,
     moving: Boolean,
     millis: Int,
     shared: SharedTransitionScope?,
@@ -173,7 +178,12 @@ private fun LayoutSwitchContent(
     layoutTransition.AnimatedContent(
         transitionSpec = {
             if (LAYOUT_MOTION == LayoutMotion.Fade) {
-                (EnterTransition.None togetherWith ExitTransition.KeepUntilTransitionsFinished).using(null)
+                ContentTransform(
+                    targetContentEnter = EnterTransition.None,
+                    initialContentExit = ExitTransition.KeepUntilTransitionsFinished,
+                    targetContentZIndex = targetZIndex,
+                    sizeTransform = null,
+                )
             } else {
                 // The old titles leave early, so the two sets of text barely overlap.
                 (fadeIn(tween(millis)) togetherWith fadeOut(tween(millis / 2))).using(null)

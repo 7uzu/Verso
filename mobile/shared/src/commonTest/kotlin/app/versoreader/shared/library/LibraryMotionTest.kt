@@ -259,5 +259,11 @@ class LibraryMotionTest {
         slide.start(forward = true)
         assertTrue(slide.running)
         assertEquals(CompositingStrategy.Offscreen, second.compositingStrategy)
+
+        // Explicit cancel (e.g. adjacent tap or pager drag) ends the slide and resets compositing.
+        slide.cancel()
+        assertFalse(slide.running)
+        assertEquals(CompositingStrategy.Auto, second.compositingStrategy)
+        assertEquals(CompositingStrategy.Auto, first.compositingStrategy)
     }
 }

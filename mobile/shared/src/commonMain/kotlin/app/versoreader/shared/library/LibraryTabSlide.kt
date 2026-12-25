@@ -129,6 +129,11 @@ class LibraryTabSlide internal constructor(first: TabSlideLayer, second: TabSlid
         }
     }
 
+    /** Cancels any slide in flight and resets the leaving layer's compositing strategy. */
+    fun cancel() {
+        leaving?.let(::finish)
+    }
+
     /** Runs the slides that [start] begins. */
     @Composable
     fun Run() {

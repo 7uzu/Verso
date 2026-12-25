@@ -483,6 +483,7 @@ private fun LibraryTabPager(
                     if (!firstSync && abs(browse.ordinal - state.currentPage) > 1) fill.jump(browse)
                     state.scrollToPage(browse.ordinal)
                 } else {
+                    slide.cancel()
                     state.animateScrollToPage(browse.ordinal, animationSpec = tween(STANDARD_MS))
                 }
             }
@@ -505,6 +506,7 @@ private fun LibraryTabPager(
             state.interactionSource.interactions.collect { interaction ->
                 if (interaction is DragInteraction) fill.dragging = interaction is DragInteraction.Start
                 if (interaction is DragInteraction.Start) {
+                    slide.cancel()
                     coordinator.onUserDragStart()
                     if (!handover.isHandedOver) handover.onGestureStart()
                 } else if (interaction is DragInteraction.Cancel) {
