@@ -33,7 +33,7 @@ use std::sync::{Arc, Mutex};
 use verso_core::library::collections::Collections;
 use verso_core::library::groups::Groups;
 use verso_core::library::worker::Worker;
-use verso_core::library::{Book, LibraryIndex};
+use verso_core::library::{Book, Cover, LibraryIndex, covers, epub, source};
 use verso_core::lock::MutexExt;
 use verso_core::paths::CorePaths;
 use verso_core::store::Store;
@@ -194,6 +194,30 @@ impl Library {
             self.links.mark_changed(&book.path);
         }
         Ok(verified.cloned())
+    }
+
+    /// Looks for Media Overlays in the linked EPUB `book`, which the reader
+    /// just opened: the library's own look leaves alone a book that may have
+    /// to be downloaded. `reader` is the open file.
+    pub(crate) fn record_readaloud(&self, book: &Book, reader: source::Reader) -> Result<(), ImportError> {
+        let read = epub::look_for_readaloud(reader, &book.metadata)
+            .map_err(|e| ImportError::Io { detail: format!("{e:#}") })?;
+        let index = self.worker.current();
+        let same = |b: &&Book| b.available && b.id == book.id && b.path == book.path;
+        let Some(current) = index.books.iter().find(same).filter(|b| epub::readaloud_outdated(b)) else {
+            return Ok(());
+        };
+        let mut next = current.clone();
+        next.metadata.has_readaloud = read.has_readaloud;
+        next.metadata.square_cover = read.square_cover;
+        next.metadata.audio_duration_secs = read.audio_duration_secs;
+        next.metadata.audio_version = read.audio_version;
+        // A square cover has a file of its own.
+        let key = |book| covers::key(book, self.store.color_mode(), false);
+        if key(&next) != key(current) {
+            next.cover = Cover::Pending;
+        }
+        Discovery::save_books(&self.worker, vec![(None, next)], Vec::new())
     }
 
     /// Unlike the other objects, a panic doesn't close this one: another could

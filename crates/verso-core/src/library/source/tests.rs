@@ -226,7 +226,6 @@ fn a_streamed_book_is_staged_within_its_limits() {
     assert_eq!(std::fs::read_dir(&staging_dir).unwrap().count(), 0);
 }
 
-/// The one test that uses the process's provider.
 #[test]
 fn every_format_reads_the_same_through_a_descriptor() {
     struct Fixtures(PathBuf);
@@ -243,11 +242,13 @@ fn every_format_reads_the_same_through_a_descriptor() {
         }
     }
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures");
-    let _registered = register(ROOT.into(), Arc::new(Fixtures(fixtures.clone()))).unwrap();
+    // The providers are the process's: each test registers a prefix of its own.
+    let prefix = Path::new(ROOT).join("every-format-test");
+    let _registered = register(prefix.clone(), Arc::new(Fixtures(fixtures.clone()))).unwrap();
     for name in
         ["images.epub", "text.pdf", "comic.cbz", "comic.cbt", "tale.fb2", "tale.fbz", "russian.txt", "prose.markdown"]
     {
-        let (real, linked) = (fixtures.join(name), Path::new(ROOT).join("0").join(name));
+        let (real, linked) = (fixtures.join(name), prefix.join(name));
         let both = |read: fn(&Path) -> String| assert_eq!(read(&linked), read(&real), "{name}");
         both(|path| format!("{:?}", crate::library::read_metadata(path).unwrap()));
         both(|path| format!("{:?}", crate::library::read_synopsis(path).unwrap()));
@@ -266,6 +267,6 @@ fn every_format_reads_the_same_through_a_descriptor() {
     }
     for name in ["text.pdf", "comic.cbz"] {
         let draw = |path: &Path| crate::document::pdf::cover(path, 120, 180, false).unwrap();
-        assert!(draw(&Path::new(ROOT).join(name)) == draw(&fixtures.join(name)), "{name}");
+        assert!(draw(&prefix.join(name)) == draw(&fixtures.join(name)), "{name}");
     }
 }

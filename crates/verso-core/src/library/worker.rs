@@ -100,6 +100,9 @@ struct Background {
     /// Each cover key is repaired at most once per session; repeated failures
     /// keep the title cover instead of looping.
     attempted: HashSet<String>,
+    /// Books a read for overlays failed on, not read again this run.
+    #[cfg(feature = "audio")]
+    readaloud_failed: HashSet<String>,
     /// When the thread started, until the first finished identity work logs it.
     startup: Option<Instant>,
     revision: u64,
@@ -289,6 +292,8 @@ impl Worker {
                 last_errors: Vec::new(),
                 missing: Vec::new(),
                 attempted: HashSet::new(),
+                #[cfg(feature = "audio")]
+                readaloud_failed: HashSet::new(),
                 startup: Some(startup),
                 revision,
                 published: false,

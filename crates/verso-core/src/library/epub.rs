@@ -9,6 +9,8 @@
 //! DRM detection is here too: `META-INF/encryption.xml` when it names an
 //! algorithm, and the opening bytes of every non-empty HTML spine item
 //! (Kobo's DRM scrambles entries while leaving the OPF readable).
+#[cfg(feature = "audio")]
+use super::{Book, format::BookFormat};
 use super::{Metadata, source, squash};
 use anyhow::{Context, Result, ensure};
 use quick_xml::{Reader, events::Event};
@@ -425,14 +427,36 @@ fn readaloud<R: Read + Seek>(zip: &mut ZipArchive<R>, package: &Node, result: &m
         total.and_then(|ms| u32::try_from(ms.checked_add(500)? / 1000).ok()).filter(|&secs| secs > 0);
 }
 
-/// [`readaloud`] alone, for a book whose other metadata is already read: the
-/// package, and a readaloud's cover picture, are all it reads.
+/// Whether `book` is an EPUB read before overlays were looked for.
 #[cfg(feature = "audio")]
-pub(super) fn read_readaloud<R: Read + Seek>(reader: R, result: &mut Metadata) -> Result<()> {
-    let mut zip = open_reader(reader)?;
-    let (_, package) = package(&mut zip)?;
-    readaloud(&mut zip, &package, result);
-    Ok(())
+pub fn readaloud_outdated(book: &Book) -> bool {
+    book.available
+        && !book.metadata_pending
+        && !book.drm_protected
+        && book.error.is_none()
+        && book.metadata.audio_version < READALOUD_VERSION
+        && book.format() == Some(BookFormat::Epub)
+}
+
+/// [`readaloud`] alone, for a book whose other metadata is already read: the
+/// package, and a readaloud's cover picture, are all it reads. Gives
+/// `metadata` with what was found. A failed read is an error, to be tried
+/// again; a broken package has no overlays.
+#[cfg(feature = "audio")]
+pub fn look_for_readaloud<R: Read + Seek>(reader: R, metadata: &Metadata) -> Result<Metadata> {
+    let mut result = metadata.clone();
+    let read = open_reader(reader).and_then(|mut zip| {
+        let (_, package) = package(&mut zip)?;
+        readaloud(&mut zip, &package, &mut result);
+        Ok(())
+    });
+    if let Err(e) = read {
+        if e.chain().any(|e| e.is::<std::io::Error>()) {
+            return Err(e);
+        }
+        result.audio_version = READALOUD_VERSION;
+    }
+    Ok(result)
 }
 
 /// A SMIL clock value in milliseconds: `h:mm:ss.f`, `mm:ss.f`, or a count
@@ -1422,6 +1446,68 @@ pub mod tests {
 
     #[cfg(all(test, feature = "audio"))]
     const NARRATED: &str = r#"<package><manifest><item media-overlay="s"/><item href="c.png" properties="cover-image"/></manifest></package>"#;
+
+    /// A cloud book would be downloaded for its overlays, so it waits to be
+    /// opened, and one that fails to read is left until the next run.
+    #[cfg(feature = "audio")]
+    #[test]
+    fn the_scan_looks_only_at_local_linked_books_and_at_a_failing_one_once() -> Result<()> {
+        use crate::library::{Book, Cover, source, worker::Worker};
+        use std::sync::{Arc, Mutex};
+        struct Provider(std::path::PathBuf, Arc<Mutex<Vec<String>>>);
+        impl source::Opener for Provider {
+            fn open(&self, path: &Path) -> std::io::Result<std::fs::File> {
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                self.1.lock().unwrap().push(name.clone());
+                if name == "failing.epub" {
+                    return Err(std::io::ErrorKind::PermissionDenied.into());
+                }
+                std::fs::File::open(&self.0)
+            }
+            fn check(&self, _: &Path, _: &std::fs::File, _: u64, _: bool) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn is_local(&self, path: &Path) -> bool {
+                !path.ends_with("cloud.epub")
+            }
+            fn stamp(&self, _: &Path) -> std::io::Result<crate::library::Stamp> {
+                Ok(Default::default())
+            }
+        }
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("book.epub");
+        fixture(&file, NARRATED, &[])?;
+        let prefix = Path::new(source::ROOT).join("readaloud-scan-test");
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let _registered = source::register(prefix.clone(), Arc::new(Provider(file, asked.clone())))?;
+        let store = crate::store::Store::at(dir.path().join("state"));
+        let mut index = crate::library::LibraryIndex::default();
+        for name in ["local.epub", "cloud.epub", "failing.epub"] {
+            let mut book: Book =
+                crate::library::intake::unread_book(&prefix.join("1-t").join(name), Default::default());
+            (book.id, book.fingerprint, book.metadata_pending) = (name.into(), name.into(), false);
+            // Nothing but the look opens them.
+            book.cover = Cover::Unavailable("none".into());
+            index.books.push(book);
+        }
+        store.save_library(&index)?;
+        let worker = Worker::new(store, Vec::new(), crate::device::Waker::new(|| {}));
+        let settle = |rescan: u64| {
+            let started = std::time::Instant::now();
+            while !worker.take_status().is_some_and(|status| !status.working && status.rescan >= rescan) {
+                assert!(started.elapsed().as_secs() < 20, "worker timed out");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        settle(0);
+        settle(worker.rescan());
+        let mut asked = asked.lock().unwrap().clone();
+        asked.sort();
+        assert_eq!(asked, ["failing.epub", "local.epub"]);
+        let looked: Vec<_> = worker.current().books.iter().map(|b| b.metadata.has_readaloud).collect();
+        assert_eq!(looked, [true, false, false]);
+        Ok(())
+    }
 
     #[cfg(feature = "audio")]
     #[test]

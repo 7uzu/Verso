@@ -9,7 +9,7 @@ use super::tests::{Shelf, closed, flushed, laid_out, present, wait};
 use super::*;
 use crate::library::LibraryEvent;
 use crate::library::tests::wait_event;
-use crate::source::{BookSource, LinkedDocument, LinkedFolder, LinkedListing};
+use crate::source::{BookSource, Discovery, LinkedDocument, LinkedFolder, LinkedListing};
 
 #[derive(Default)]
 struct Folder {
@@ -277,6 +277,35 @@ fn a_linked_book_is_read_marked_and_reopened_through_its_provider() {
     }
     assert!(std::fs::read_dir(shelf.dir.path().join("files/books")).unwrap().next().is_none(), "nothing copied");
     shelf.app.set_book_source(None).unwrap();
+}
+
+/// The library's own look leaves such a book alone when reading it may
+/// download it.
+#[test]
+fn opening_a_linked_epub_not_yet_looked_at_records_its_overlays() {
+    let shelf = Shelf::new(&[]);
+    let dir = tempfile::tempdir().unwrap();
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures");
+    std::fs::copy(fixtures.join("reader.epub"), dir.path().join("reader.epub")).unwrap();
+    let folder = Arc::new(Folder { dir: dir.path().to_owned(), ..Default::default() });
+    shelf.app.set_book_source(Some(folder.clone())).unwrap();
+    let library = shelf.app.library().unwrap();
+    let id = link(&library, "reader.epub", "reader.epub", None);
+    let book = || library.worker().current().books.iter().find(|b| b.id == id).unwrap().clone();
+    // As a library read before overlays were looked for has it.
+    let mut old = book();
+    old.metadata.audio_version = 0;
+    Discovery::save_books(library.worker(), vec![(None, old)], Vec::new()).unwrap();
+
+    let session = shelf.app.open_reader(id.clone(), tests::SCREEN, false).unwrap();
+    laid_out(&session);
+    let started = std::time::Instant::now();
+    while book().metadata.audio_version == 0 {
+        assert!(started.elapsed().as_secs() < 20, "not recorded");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    session.close_book().unwrap();
+    closed(&session);
 }
 
 fn wait_ready(session: &ReaderSession) {

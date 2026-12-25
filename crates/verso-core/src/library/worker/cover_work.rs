@@ -6,9 +6,9 @@ use super::background::SAVE_EVERY;
 use super::scan::Cancelled;
 use super::types::{push_error, working_time};
 use super::*;
-use crate::library::fingerprint;
 #[cfg(feature = "audio")]
-use crate::library::{epub, format::BookFormat};
+use crate::library::epub;
+use crate::library::fingerprint;
 
 /// Real cover changes are batched into one index publication per interval.
 const PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
@@ -97,38 +97,33 @@ impl Background {
         let mut found = 0;
         for i in 0..self.index.books.len() {
             let book = &self.index.books[i];
-            if !book.available
-                || book.metadata_pending
-                || book.drm_protected
-                || book.error.is_some()
-                || book.metadata.audio_version >= epub::READALOUD_VERSION
-                || book.format() != Some(BookFormat::Epub)
-            {
+            if !epub::readaloud_outdated(book) || self.readaloud_failed.contains(&book.id) {
                 continue;
             }
+            // The others are looked at when opened.
             let linked = source::is_linked(&book.path);
-            if linked && self.provider_timeouts >= PROVIDER_TIMEOUTS {
+            if linked && (!source::is_local(&book.path) || self.provider_timeouts >= PROVIDER_TIMEOUTS) {
                 continue;
             }
             if self.channel.fingerprint_yield() {
                 return true;
             }
-            let mut metadata = book.metadata.clone();
             let result = source::open(&book.path)
                 .map_err(anyhow::Error::from)
-                .and_then(|reader| epub::read_readaloud(reader, &mut metadata));
+                .and_then(|reader| epub::look_for_readaloud(reader, &book.metadata));
             if linked {
                 let late = result.as_ref().is_err_and(source::timed_out);
                 self.provider_timeouts = if late { self.provider_timeouts + 1 } else { 0 };
             }
-            if let Err(e) = result {
-                // A failed read is tried again; a broken package has no overlays.
-                if e.chain().any(|e| e.is::<std::io::Error>()) {
+            let metadata = match result {
+                Ok(metadata) => metadata,
+                // Tried again by the next run, not by every scan of this one.
+                Err(e) => {
                     log::warn!("looking for a readaloud in {}: {e:#}", book.path.display());
+                    self.readaloud_failed.insert(book.id.clone());
                     continue;
                 }
-                metadata.audio_version = epub::READALOUD_VERSION;
-            }
+            };
             // Its cover may change shape, and it gets its colors.
             if metadata.has_readaloud {
                 self.pending_covers.push_back(book.id.clone());

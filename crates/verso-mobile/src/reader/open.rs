@@ -12,9 +12,9 @@ use verso_core::document::thread::{Command, Reply, Worker};
 use verso_core::document::typography::TextShaping;
 use verso_core::document::{CreEngine, FontFace, Layout, Metadata, PageMap, Paths, Position};
 use verso_core::gfx::ColorMode;
-use verso_core::library::Book;
 use verso_core::library::format::BookFormat;
 use verso_core::library::source::{self, Held, Staging};
+use verso_core::library::{Book, epub};
 use verso_core::lock::MutexExt;
 use verso_core::paths::CorePaths;
 use verso_core::reader::PageCache;
@@ -321,6 +321,22 @@ fn load(store: &Store, library: &Library, book: &Book, stop: &AtomicBool) -> Not
     }
 }
 
+/// [`Library::record_readaloud`] on a thread of its own, so a slow provider
+/// keeps neither the book from opening nor the session from closing.
+fn look_for_readaloud(library: Arc<Library>, book: Book, held: io::Result<source::Reader>) {
+    let look = move || {
+        let looked = held
+            .map_err(|e| e.to_string())
+            .and_then(|reader| library.record_readaloud(&book, reader).map_err(|e| e.to_string()));
+        if let Err(e) = looked {
+            log::warn!("looking for a readaloud in {}: {e}", book.path.display());
+        }
+    };
+    if let Err(e) = std::thread::Builder::new().name("verso-mobile-readaloud".into()).spawn(look) {
+        log::warn!("not looking for a readaloud: {e}");
+    }
+}
+
 /// Highlights are saved: they go now, as the page went before them.
 fn annotated(store: &Store, book_id: &str, trigger: Trigger) {
     store.sync().send(SyncJob::Annotated { book: book_id.to_owned() });
@@ -404,7 +420,18 @@ impl ReaderSession {
             let library = hold.library.clone();
             let (store, book, bridge, stop) = (store.clone(), book.clone(), bridge.clone(), stop.clone());
             JobWorker::spawn("verso-mobile-reader", bridge.clone(), Note::WorkerGone, move |job| match job {
-                Job::Load => bridge.post_always(load(&store, &library, &book, &stop)),
+                Job::Load => {
+                    let note = load(&store, &library, &book, &stop);
+                    // The file is held until the session has the note.
+                    let look = matches!(note, Note::Loaded(_))
+                        && source::is_linked(&book.path)
+                        && epub::readaloud_outdated(&book);
+                    let held = look.then(|| source::open(&book.path));
+                    bridge.post_always(note);
+                    if let Some(held) = held {
+                        look_for_readaloud(library.clone(), book.clone(), held);
+                    }
+                }
                 Job::FlushAnnotations { rx, ack, changed } => flush_annotations(&store, &book.id, rx, ack, changed),
                 Job::Close { writer, annotations, annotations_changed, hold } => {
                     bridge.post_always(close(&store, &book.id, writer, annotations, annotations_changed, hold))

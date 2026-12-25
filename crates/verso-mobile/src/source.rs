@@ -402,6 +402,11 @@ impl Opener for PhoneOpener {
         }
     }
 
+    fn is_local(&self, path: &Path) -> bool {
+        // Read here first if the import thread hasn't: only workers ask.
+        self.0.upgrade().is_some_and(|links| links.directory().is_ok() && links.opens_early(path))
+    }
+
     fn stamp(&self, path: &Path) -> io::Result<Stamp> {
         Ok(self.route(path)?.stamp())
     }

@@ -507,6 +507,8 @@ fn the_idle_cover_branch_finishes_the_startup_identity_work() -> Result<()> {
         last_errors: Vec::new(),
         missing: Vec::new(),
         attempted: HashSet::new(),
+        #[cfg(feature = "audio")]
+        readaloud_failed: HashSet::new(),
         startup: Some(Instant::now()),
         revision: 0,
         published: false,

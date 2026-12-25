@@ -62,6 +62,13 @@ pub trait Opener: Send + Sync {
     /// our copy of a stream, whose own date means nothing. A staged stream may
     /// have no listed size. May block, as `open`; leaves the offset alone.
     fn check(&self, path: &Path, file: &File, size: u64, staged: bool) -> io::Result<()>;
+    /// Whether the book at `path` is in the device's own storage, so reading
+    /// it fetches nothing. Asked without provider I/O. A cloud provider may
+    /// download a whole book to give a part of it, so work that can wait for
+    /// the book to be opened leaves other books alone.
+    fn is_local(&self, _path: &Path) -> bool {
+        false
+    }
     /// Remember a change detected on a held descriptor, without provider I/O.
     fn changed(&self, _path: &Path) {}
     /// The stamp the book was added with, without asking the provider.
@@ -356,6 +363,11 @@ impl Drop for Registration {
 
 pub fn is_linked(path: &Path) -> bool {
     path.starts_with(ROOT)
+}
+
+/// Whether reading the book at `path` fetches nothing ([`Opener::is_local`]).
+pub fn is_local(path: &Path) -> bool {
+    !is_linked(path) || SOURCES.provider(path).is_ok_and(|provider| provider.opener.is_local(path))
 }
 
 /// A book open for reading: a file with its own offset, or a held one read by
