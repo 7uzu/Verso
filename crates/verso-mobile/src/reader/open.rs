@@ -295,6 +295,9 @@ fn verify_link(store: &Store, library: &Library, book: &Book, stop: &AtomicBool)
 }
 
 fn load(store: &Store, library: &Library, book: &Book, stop: &AtomicBool) -> Note {
+    if book.format() == Some(BookFormat::Audio) {
+        return Note::LoadFailed(ReaderFailure::Audiobook, "an audiobook has no pages".into());
+    }
     let mut held = None;
     let mut verified = None;
     if source::is_linked(&book.path) {

@@ -5,6 +5,11 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- Audiobook playback and its notification. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:name=".VersoApplication"
         android:allowBackup="true"
@@ -45,6 +50,9 @@
                 <data android:scheme="content" android:mimeType="text/markdown" />
                 <data android:scheme="content" android:mimeType="text/x-markdown" />
                 <data android:scheme="content" android:mimeType="text/plain" />
+                <!-- Audiobooks only: Verso doesn't offer itself for music. -->
+                <data android:scheme="content" android:mimeType="audio/x-m4b" />
+                <data android:scheme="content" android:mimeType="audio/m4b" />
             </intent-filter>
 
             <!-- Share one book. -->
@@ -64,6 +72,19 @@
                 <data android:mimeType="text/markdown" />
                 <data android:mimeType="text/x-markdown" />
                 <data android:mimeType="text/plain" />
+                <data android:mimeType="audio/x-m4b" />
+                <data android:mimeType="audio/m4b" />
+                <data android:mimeType="audio/mp4" />
+                <data android:mimeType="audio/x-m4a" />
+                <data android:mimeType="audio/m4a" />
+                <data android:mimeType="audio/mpeg" />
+                <data android:mimeType="audio/mp3" />
+                <data android:mimeType="audio/ogg" />
+                <data android:mimeType="audio/x-ogg" />
+                <data android:mimeType="application/ogg" />
+                <data android:mimeType="audio/opus" />
+                <data android:mimeType="audio/flac" />
+                <data android:mimeType="audio/x-flac" />
             </intent-filter>
 
             <!-- Share several books. -->
@@ -83,6 +104,19 @@
                 <data android:mimeType="text/markdown" />
                 <data android:mimeType="text/x-markdown" />
                 <data android:mimeType="text/plain" />
+                <data android:mimeType="audio/x-m4b" />
+                <data android:mimeType="audio/m4b" />
+                <data android:mimeType="audio/mp4" />
+                <data android:mimeType="audio/x-m4a" />
+                <data android:mimeType="audio/m4a" />
+                <data android:mimeType="audio/mpeg" />
+                <data android:mimeType="audio/mp3" />
+                <data android:mimeType="audio/ogg" />
+                <data android:mimeType="audio/x-ogg" />
+                <data android:mimeType="application/ogg" />
+                <data android:mimeType="audio/opus" />
+                <data android:mimeType="audio/flac" />
+                <data android:mimeType="audio/x-flac" />
             </intent-filter>
         </activity>
 

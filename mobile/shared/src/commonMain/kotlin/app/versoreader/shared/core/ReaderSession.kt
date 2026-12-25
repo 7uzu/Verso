@@ -753,6 +753,8 @@ enum class BookmarkToggle {
 enum class ReaderFailure {
     Drm, Password, Missing, Damaged, StateUnreadable, Engine,
     LinkedMissing, LinkedAccess, LinkedChanged, LinkedUnavailable, LinkedNoSpace,
+    /** An audiobook, which has no pages. */
+    Audiobook,
 }
 
 /** Current viewport geometry and fractional pan for a fixed-page book. */

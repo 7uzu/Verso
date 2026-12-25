@@ -52,6 +52,8 @@ internal fun importErrorSpec(error: ImportError): MessageSpec = when (error) {
         ),
     )
     ImportError.HiddenText -> MessageSpec("import-error-hidden-text")
+    ImportError.Drm -> MessageSpec("import-error-drm")
+    ImportError.Video -> MessageSpec("import-error-video")
     is ImportError.Duplicate -> MessageSpec("import-error-duplicate")
     ImportError.NoSpace -> MessageSpec("import-error-no-space")
     is ImportError.Io -> MessageSpec("import-error-io")

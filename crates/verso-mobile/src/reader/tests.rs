@@ -929,7 +929,17 @@ fn a_second_book_thread_in_the_process_still_has_fonts() {
 
 #[test]
 fn a_book_that_does_not_open_says_why_and_lets_go() {
-    let shelf = Shelf::new(&["locked.pdf", "truncated.pdf", "reader.epub"]);
+    let shelf = Shelf::with_books(4, |books| {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures");
+        for name in ["locked.pdf", "truncated.pdf", "reader.epub"] {
+            std::fs::copy(from.join(name), books.join(name)).unwrap();
+        }
+        std::fs::write(
+            books.join("heard.mp3"),
+            [&b"ID3\x04\0\0\0\0\0\0"[..], &[0xff, 0xfb, 0x90, 0], &[0; 413]].concat(),
+        )
+        .unwrap();
+    });
     let open = |fixture: &str| {
         let events = closed(&shelf.open(fixture));
         events.into_iter().find_map(|event| match event {
@@ -939,6 +949,7 @@ fn a_book_that_does_not_open_says_why_and_lets_go() {
     };
     assert_eq!(open("locked.pdf"), Some(ReaderFailure::Password));
     assert_eq!(open("truncated.pdf"), Some(ReaderFailure::Damaged));
+    assert_eq!(open("heard.mp3"), Some(ReaderFailure::Audiobook));
     let book = shelf.dir.path().join("files/books/reader.epub");
     std::fs::rename(&book, book.with_extension("away")).unwrap();
     assert_eq!(open("reader.epub"), Some(ReaderFailure::Missing));

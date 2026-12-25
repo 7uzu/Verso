@@ -52,6 +52,10 @@ pub enum ImportError {
     TooLarge { limit: SizeLimit },
     #[error("hidden text file")]
     HiddenText,
+    #[error("DRM-protected audio")]
+    Drm,
+    #[error("video, not audio")]
+    Video,
     #[error("already in library: {book_id}")]
     Duplicate { book_id: String },
     #[error("not enough free space")]

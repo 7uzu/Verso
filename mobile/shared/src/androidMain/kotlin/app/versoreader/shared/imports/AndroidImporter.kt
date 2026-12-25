@@ -389,6 +389,19 @@ class AndroidImporter(context: Context) : Importer {
             "text/markdown",
             "text/x-markdown",
             "text/plain",
+            "audio/x-m4b",
+            "audio/m4b",
+            "audio/mp4",
+            "audio/x-m4a",
+            "audio/m4a",
+            "audio/mpeg",
+            "audio/mp3",
+            "audio/ogg",
+            "audio/x-ogg",
+            "application/ogg",
+            "audio/opus",
+            "audio/flac",
+            "audio/x-flac",
         )
     }
 }

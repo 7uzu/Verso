@@ -1,23 +1,30 @@
 //! Importing a book from Android's file descriptor through `library::intake`:
-//! name sanitizing, MIME-type extension fallback, a hidden part file, a size
-//! cap for every format, metadata reading, a SHA-256 duplicate check and the
-//! library worker's add.
+//! name sanitizing, an extension from the MIME type (audio: from the bytes)
+//! for a name without one, a hidden part file, a size cap for every format,
+//! metadata reading, a SHA-256 duplicate check and the library worker's add.
+//!
+//! Audio tracks imported together stay separate books: the scan never groups
+//! the books folder itself into a folder audiobook.
 
 use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
+use verso_core::library::audio::{self, Refused};
 use verso_core::library::fingerprint;
 use verso_core::library::format::{BookFormat, TextFiles};
 use verso_core::library::intake::{self, Error as IntakeError, Hasher, InvalidFormat, NameProblem};
 use verso_core::library::source;
 use verso_core::library::worker::Worker;
-use verso_core::library::{Book, LibraryIndex};
+use verso_core::library::{Book, LibraryIndex, Metadata};
 use verso_core::store::Store;
 
 use crate::error::{ImportError, SizeLimit};
 
 const CHUNK: usize = 64 * 1024;
+
+/// Enough of a file's start for [`audio::extension`].
+const HEAD: u64 = 36;
 
 /// The extension a MIME type supplies when a display name has none.
 pub(crate) fn mime_extension(mime: &str) -> Option<&'static str> {
@@ -30,14 +37,44 @@ pub(crate) fn mime_extension(mime: &str) -> Option<&'static str> {
         "application/x-cbt" | "application/vnd.comicbook+tar" => "cbt",
         "text/markdown" | "text/x-markdown" => "md",
         "text/plain" => "txt",
+        "audio/x-m4b" | "audio/m4b" => "m4b",
+        "audio/mp4" | "audio/x-m4a" | "audio/m4a" => "m4a",
+        "audio/mpeg" | "audio/mp3" => "mp3",
+        "audio/ogg" | "audio/x-ogg" | "application/ogg" => "ogg",
+        "audio/opus" => "opus",
+        "audio/flac" | "audio/x-flac" => "flac",
         _ => return None,
     })
 }
 
-/// Resolves the display name with the MIME type's extension when it has no
-/// book extension (`Vol. 2` has a dot but no extension),
-/// then sanitizes it the way the library names received books.
-pub(crate) fn resolved_name(display_name: &str, mime_type: Option<&str>) -> Result<String, ImportError> {
+/// The extension of an audio file from its first bytes, for a MIME type that
+/// is audio's or says nothing. Providers name audio loosely, so the type only
+/// settles what the bytes leave open.
+fn audio_extension(mime: Option<&str>, head: &[u8]) -> Option<&'static str> {
+    let named = mime.and_then(mime_extension);
+    let vague = mime.is_none_or(|mime| {
+        let mime = mime.trim().to_ascii_lowercase();
+        mime.starts_with("audio/")
+            || mime.starts_with("application/ogg")
+            || mime.starts_with("application/octet-stream")
+    });
+    if !vague {
+        return None;
+    }
+    Some(match (audio::extension(head)?, named) {
+        // An audiobook without the M4B brand.
+        ("m4a", Some("m4b")) => "m4b",
+        // Some taggers put ID3 before FLAC's own marker.
+        ("mp3", Some("flac")) if head.starts_with(b"ID3") => "flac",
+        (found, _) => found,
+    })
+}
+
+/// Resolves the display name with the MIME type's extension, or the one the
+/// file's `head` calls for, when it has no book extension (`Vol. 2` has a dot
+/// but no extension), then sanitizes it the way the library names received
+/// books.
+pub(crate) fn resolved_name(display_name: &str, mime_type: Option<&str>, head: &[u8]) -> Result<String, ImportError> {
     let trimmed = display_name.trim();
     if trimmed.is_empty() {
         return Err(ImportError::InvalidName);
@@ -45,7 +82,7 @@ pub(crate) fn resolved_name(display_name: &str, mime_type: Option<&str>) -> Resu
     let named = if BookFormat::is_book(Path::new(trimmed)) {
         trimmed.to_owned()
     } else {
-        match mime_type.and_then(mime_extension) {
+        match audio_extension(mime_type, head).or_else(|| mime_type.and_then(mime_extension)) {
             Some(extension) => format!("{trimmed}.{extension}"),
             None => trimmed.to_owned(),
         }
@@ -91,6 +128,16 @@ fn invalid_detail(format: InvalidFormat) -> &'static str {
 
 fn io_error(error: std::io::Error) -> ImportError {
     ImportError::Io { detail: error.to_string() }
+}
+
+/// A saved file's metadata. DRM and video, which a user can tell apart from
+/// damage, have errors of their own.
+fn read_metadata(path: &Path, format: BookFormat) -> Result<Metadata, ImportError> {
+    intake::metadata(path, format).map_err(|error| match error.downcast_ref::<Refused>() {
+        Some(Refused::Drm) => ImportError::Drm,
+        Some(Refused::Video) => ImportError::Video,
+        _ => map_intake(IntakeError::Metadata { format, detail: format!("{error:#}") }),
+    })
 }
 
 /// The format's own cap, and the phone import's hard cap for any book.
@@ -292,7 +339,10 @@ pub(crate) fn import_book(
     store: &Store,
     worker: &Worker,
 ) -> Result<Book, ImportError> {
-    let name = resolved_name(display_name, mime_type)?;
+    // Read ahead, for a name that needs the bytes to say what they are.
+    let mut head = Vec::new();
+    Read::by_ref(&mut source).take(HEAD).read_to_end(&mut head).map_err(io_error)?;
+    let name = resolved_name(display_name, mime_type, &head)?;
     let format = BookFormat::from_path(Path::new(&name)).ok_or(ImportError::UnsupportedFormat)?;
     std::fs::create_dir_all(books_dir).map_err(io_error)?;
     intake::sweep_stale_parts(books_dir);
@@ -311,6 +361,7 @@ pub(crate) fn import_book(
     let mut first = Vec::with_capacity(head_len);
     let mut buf = vec![0u8; CHUNK];
     let mut total = 0u64;
+    let mut source = Cursor::new(head).chain(source);
     loop {
         let n = source.read(&mut buf).map_err(io_error)?;
         if n == 0 {
@@ -339,7 +390,7 @@ pub(crate) fn import_book(
     if let Some(book_id) = duplicate(&index, &fingerprint, total) {
         return Err(ImportError::Duplicate { book_id });
     }
-    let metadata = intake::read_book_metadata(part.path(), format).map_err(map_intake)?;
+    let metadata = read_metadata(part.path(), format)?;
     let target = intake::finish_book_part(&mut part, books_dir, &name).map_err(io_error)?;
     let book = intake::library_book(&target, metadata, fingerprint).map_err(map_intake)?;
     match intake::add_book(store, book) {

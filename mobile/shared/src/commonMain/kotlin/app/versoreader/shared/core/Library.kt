@@ -281,6 +281,12 @@ sealed interface ImportError {
     data class InvalidBook(val detail: String) : ImportError
     data class TooLarge(val limit: SizeLimit) : ImportError
     data object HiddenText : ImportError
+
+    /** DRM-protected audio. */
+    data object Drm : ImportError
+
+    /** A video where audio was expected. */
+    data object Video : ImportError
     data class Duplicate(val bookId: String) : ImportError
     data object NoSpace : ImportError
     data class Io(val detail: String) : ImportError

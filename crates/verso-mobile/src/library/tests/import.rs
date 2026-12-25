@@ -50,18 +50,87 @@ fn a_blocked_import_does_not_stall_listings() {
     });
 }
 
+fn atom(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat()
+}
+
+/// The least the check takes for an MP4 with one track of `media`.
+fn mp4(media: &[u8; 4]) -> Vec<u8> {
+    let handler = atom(b"hdlr", &[&[0; 8][..], media, &[0; 12]].concat());
+    [atom(b"ftyp", b"M4A "), atom(b"moov", &atom(b"trak", &atom(b"mdia", &handler)))].concat()
+}
+
+/// Providers spell audio types loosely and drop extensions, so the bytes name
+/// the file and decide whether it is taken.
+#[test]
+fn audio_is_named_by_its_bytes_and_refused_by_them() {
+    let waker = TestWaker::new();
+    let (dir, app) = test_app(waker);
+    let library = app.library().unwrap();
+    let mp3 = |tag: u8| [&b"ID3\x04\0\0\0\0\0\0"[..], &[0xff, 0xfb, 0x90, tag], &[0; 413]].concat();
+    let ogg = |id: &[u8]| {
+        let mut page = b"OggS\0\x02".to_vec();
+        page.extend([0; 20]);
+        page.extend([1, id.len() as u8]);
+        [page, id.to_vec()].concat()
+    };
+    let drm = {
+        let sinf = atom(b"sinf", &[0; 8]);
+        let entry = atom(b"enca", &[&[0; 28][..], &sinf].concat());
+        let stsd = atom(b"stsd", &[&[0; 4][..], &1u32.to_be_bytes(), &entry].concat());
+        let handler = atom(b"hdlr", &[&[0; 8][..], b"soun", &[0; 12]].concat());
+        let media = atom(b"mdia", &[handler, atom(b"minf", &atom(b"stbl", &stsd))].concat());
+        [atom(b"ftyp", b"M4A "), atom(b"moov", &atom(b"trak", &media))].concat()
+    };
+    let import = |name: &str, mime: Option<&str>, bytes: &[u8]| {
+        let source = dir.path().join("source");
+        std::fs::write(&source, bytes).unwrap();
+        let (request, events) = import_file(&library, File::open(&source).unwrap(), name, mime);
+        events
+            .into_iter()
+            .find_map(|event| match event {
+                LibraryEvent::Imported { request_id, .. } if request_id == request => Some(Ok(())),
+                LibraryEvent::ImportFailed { request_id, error } if request_id == request => Some(Err(error)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    for (name, mime, bytes, file) in [
+        ("One", Some("audio/mpeg"), mp3(1), "One.mp3"),
+        ("Two", Some("application/octet-stream"), mp3(2), "Two.mp3"),
+        ("Three", None, ogg(b"OpusHead"), "Three.opus"),
+        ("Four", Some("application/ogg"), ogg(b"\x01vorbis"), "Four.ogg"),
+        ("Five", Some("audio/x-flac"), b"fLaC\x80\0\0\x22".iter().copied().chain([0; 34]).collect(), "Five.flac"),
+        // The type is wrong, the bytes aren't.
+        ("Six", Some("audio/mpeg"), mp4(b"soun"), "Six.m4a"),
+        ("Seven", Some("audio/x-m4b"), mp4(b"soun").into_iter().chain(atom(b"free", b"7")).collect(), "Seven.m4b"),
+    ] {
+        assert_eq!(import(name, mime, &bytes), Ok(()), "{name}");
+        assert!(dir.path().join("files/books").join(file).is_file(), "{file}");
+    }
+    for (name, mime, bytes, refusal) in [
+        ("Locked", Some("audio/mp4"), drm, ImportError::Drm),
+        ("Film.m4a", None, mp4(b"vide"), ImportError::Video),
+        ("Film", Some("video/mp4"), mp4(b"vide"), ImportError::UnsupportedFormat),
+        ("Unknown", Some("application/octet-stream"), b"MZ\x90\0".to_vec(), ImportError::UnsupportedFormat),
+    ] {
+        assert_eq!(import(name, mime, &bytes), Err(refusal), "{name}");
+    }
+    let lying = import("Text.mp3", Some("audio/mpeg"), b"not audio at all");
+    assert!(matches!(lying, Err(ImportError::InvalidBook { .. })), "{lying:?}");
+    // A track imported before is known again, whatever it is called now.
+    assert!(matches!(import("Again.mp3", None, &mp3(1)), Err(ImportError::Duplicate { .. })));
+}
+
 /// The phone plays audio (`allow_audio`), so an audiobook imports like any
-/// book. The bytes are the least the check accepts: an MP4 with a sound track.
+/// book.
 #[test]
 fn an_audiobook_is_imported() {
     let waker = TestWaker::new();
     let (dir, app) = test_app(waker);
     let library = app.library().unwrap();
     let source = dir.path().join("source");
-    let atom = |kind: &[u8; 4], body: &[u8]| [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat();
-    let sound = atom(b"hdlr", &[&[0; 8][..], b"soun", &[0; 12]].concat());
-    let moov = atom(b"moov", &atom(b"trak", &atom(b"mdia", &sound)));
-    std::fs::write(&source, [atom(b"ftyp", b"M4B "), moov].concat()).unwrap();
+    std::fs::write(&source, mp4(b"soun")).unwrap();
     let (request, events) = import_file(&library, File::open(&source).unwrap(), "Dune.m4b", None);
     assert!(
         events.iter().any(|event| matches!(
@@ -155,7 +224,7 @@ fn import_without_extension_takes_the_mime_types() {
         "{events:?}"
     );
     assert!(dir.path().join("files/books/Dune.epub").is_file());
-    assert_eq!(import::resolved_name("Vol. 2", Some("application/epub+zip")).unwrap(), "Vol. 2.epub");
+    assert_eq!(import::resolved_name("Vol. 2", Some("application/epub+zip"), b"").unwrap(), "Vol. 2.epub");
 }
 
 #[test]

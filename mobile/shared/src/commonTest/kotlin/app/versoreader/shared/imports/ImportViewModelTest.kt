@@ -1,6 +1,8 @@
 package app.versoreader.shared.imports
 
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.AudioKind
+import app.versoreader.shared.core.BookAudio
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.ImportError
 import app.versoreader.shared.core.ImportResult
@@ -112,6 +114,26 @@ class ImportViewModelTest {
         assertEquals("one", state.openBook?.id)
         assertEquals(false, state.externalEntry)
         viewModel.openBookHandled()
+        assertNull(viewModel.state.value.openBook)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aSingleImportedAudiobookIsNotOpenedInTheReader() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val importer = FakeImporter()
+        importer.picked = listOf(FakeImportSource("one.m4b"))
+        val viewModel = ImportViewModel(core, importer)
+
+        viewModel.importFromPicker()
+        advanceUntilIdle()
+        core.library.completeImport(
+            core.library.importCalls.single().requestId,
+            ImportResult.Imported(book("one", "One").copy(audio = BookAudio(AudioKind.Audiobook))),
+        )
+        advanceUntilIdle()
+
+        assertEquals(1, viewModel.state.value.summary?.imported)
         assertNull(viewModel.state.value.openBook)
         viewModel.viewModelScope.cancel()
     }
@@ -485,6 +507,8 @@ class ImportViewModelTest {
             ImportError.TooLarge(SizeLimit.Fb2OrText),
             ImportError.TooLarge(SizeLimit.Book),
             ImportError.HiddenText,
+            ImportError.Drm,
+            ImportError.Video,
             ImportError.Duplicate("book-1"),
             ImportError.NoSpace,
             ImportError.Io("disk full"),

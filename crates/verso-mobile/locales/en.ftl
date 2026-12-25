@@ -430,6 +430,8 @@ import-error-too-large =
        *[book] This file is larger than the 2 GB limit for books.
     }
 import-error-hidden-text = Verso doesn't import text files named like README or LICENSE. Try renaming this one.
+import-error-drm = This audiobook is DRM-protected, so Verso can't open it. Verso opens DRM-free books only.
+import-error-video = This file is a video, so Verso can't open it.
 import-error-duplicate = This book is already in your library.
 import-error-no-space = There isn't enough free space on your device to import this book.
 import-error-io = Verso couldn't read this file.
@@ -437,6 +439,7 @@ import-error-worker-gone = The library stopped. Reopen Verso and try importing t
 import-error-unreadable = Verso couldn't open this file. Try importing it again.
 
 reader-error-drm = This book is DRM-protected, so Verso can't open it. Verso opens DRM-free books only.
+reader-error-audiobook = Verso can't play audiobooks yet.
 reader-error-password = This PDF needs a password, so Verso can't open it.
 reader-error-missing = This book's file is missing. Import the book again to read it.
 reader-error-damaged = Verso couldn't open this book. Its file may be damaged.

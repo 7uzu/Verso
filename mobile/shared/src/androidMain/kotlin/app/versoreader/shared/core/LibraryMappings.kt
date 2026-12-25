@@ -256,6 +256,8 @@ internal fun ImportException.toModel(): ImportError = when (this) {
     is ImportException.InvalidBook -> ImportError.InvalidBook(detail)
     is ImportException.TooLarge -> ImportError.TooLarge(limit.toModel())
     is ImportException.HiddenText -> ImportError.HiddenText
+    is ImportException.Drm -> ImportError.Drm
+    is ImportException.Video -> ImportError.Video
     is ImportException.Duplicate -> ImportError.Duplicate(bookId)
     is ImportException.NoSpace -> ImportError.NoSpace
     is ImportException.Io -> ImportError.Io(detail)

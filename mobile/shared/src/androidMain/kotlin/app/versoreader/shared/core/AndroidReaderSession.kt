@@ -677,6 +677,7 @@ private fun RustReaderFailure.toModel() = when (this) {
     RustReaderFailure.LINKED_CHANGED -> ReaderFailure.LinkedChanged
     RustReaderFailure.LINKED_UNAVAILABLE -> ReaderFailure.LinkedUnavailable
     RustReaderFailure.LINKED_NO_SPACE -> ReaderFailure.LinkedNoSpace
+    RustReaderFailure.AUDIOBOOK -> ReaderFailure.Audiobook
 }
 
 internal fun HighlightStyle.toRust() = when (this) {

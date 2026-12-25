@@ -59,7 +59,7 @@ fn audio_files_are_books_by_extension_and_magic() {
         ("A.M4A", "M4A", b"\0\0\0\x20ftypM4A "),
         ("a.mp3", "MP3", b"ID3\x04\0\0\0\0\0\0\0\0"),
         ("b.Mp3", "MP3", b"\xff\xfb\x90\0\0\0\0\0\0\0\0\0"),
-        ("a.opus", "OPUS", b"OggS\0\x02\0\0\0\0\0\0"),
+        ("a.opus", "OPUS", b"OggS\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\x13OpusHead"),
         ("a.ogg", "OGG", b"OggS\0\x02\0\0\0\0\0\0"),
         ("a.flac", "FLAC", b"fLaC\0\0\0\x22\0\0\0\0"),
     ] {
@@ -69,9 +69,16 @@ fn audio_files_are_books_by_extension_and_magic() {
         assert!(BookFormat::listed(path, &TextFiles::default(), || unreachable!()));
         assert!(intake::sanitize_book_name(name).is_ok(), "{name}");
         assert!(intake::sniff(BookFormat::Audio, name, first).is_ok(), "{name}");
+        // A file without a name gets the same extension back from its bytes.
+        let own = name.rsplit_once('.').unwrap().1.to_ascii_lowercase();
+        assert_eq!(super::extension(first), Some(own.as_str()), "{name}");
         for wrong in [&b"PK\x03\x04\0\0\0\0\0\0\0\0"[..], b"\xff\xff\xff\xff\0\0\0\0\0\0\0\0", b""] {
             assert!(intake::sniff(BookFormat::Audio, name, wrong).is_err(), "{name}");
         }
+    }
+    // Neither other files nor a UTF-16 text's mark.
+    for first in [&b"PK\x03\x04\0\0\0\0\0\0\0\0"[..], b"\xff\xfeH\0i\0\0\0\0\0\0\0", b""] {
+        assert_eq!(super::extension(first), None);
     }
     for name in ["a.aax", "a.mp4", "a.wav", ".mp3", "mp3"] {
         assert_eq!(BookFormat::from_path(Path::new(name)), None, "{name}");

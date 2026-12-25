@@ -275,6 +275,8 @@ pub enum ReaderFailure {
     LinkedUnavailable,
     /// A linked book that must be copied while open doesn't fit.
     LinkedNoSpace,
+    /// An audiobook, which has no pages.
+    Audiobook,
 }
 
 /// How a highlight marks its text.

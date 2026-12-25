@@ -22,6 +22,24 @@ pub fn magic(name: &str, first: &[u8]) -> bool {
     }
 }
 
+/// The extension a file's first bytes call for, for one whose name doesn't
+/// say. Telling Opus from other Ogg takes 36 bytes, the rest 12. [`check`]
+/// still decides whether the file is playable.
+pub fn extension(first: &[u8]) -> Option<&'static str> {
+    Some(if first.get(4..8) == Some(b"ftyp") {
+        if first.get(8..12) == Some(b"M4B ") { "m4b" } else { "m4a" }
+    } else if first.starts_with(b"OggS") {
+        if first.get(28..36) == Some(b"OpusHead") { "opus" } else { "ogg" }
+    } else if first.starts_with(b"fLaC") {
+        "flac"
+    // Layer III only: other layers' headers also match a UTF-16 text's mark.
+    } else if first.starts_with(b"ID3") || (mpeg_frame(first) && first[1] & 0x06 == 0x02) {
+        "mp3"
+    } else {
+        return None;
+    })
+}
+
 /// An MPEG audio frame header: sync, then a version, layer, bitrate and
 /// sample rate that aren't reserved.
 fn mpeg_frame(first: &[u8]) -> bool {
