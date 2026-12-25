@@ -304,6 +304,13 @@ internal class AndroidLibrary(
     }
 
     override suspend fun requestCover(key: String, small: Boolean): ByteArray? =
+        awaitCover("request_cover") { it.requestCover(key, small) }
+
+    override suspend fun requestPlayerCover(bookId: String): ByteArray? =
+        awaitCover("request_player_cover") { it.requestPlayerCover(bookId) }
+
+    /** Waits for the `Cover` event of the request [ask] makes. */
+    private suspend fun awaitCover(what: String, ask: (LibraryHandle) -> ULong): ByteArray? =
         suspendCancellableCoroutine { continuation ->
             val requestId = java.util.concurrent.atomic.AtomicLong(0L)
             continuation.invokeOnCancellation {
@@ -318,9 +325,9 @@ internal class AndroidLibrary(
             val posted = dispatcher.post {
                 if (!continuation.isActive) return@post
                 val request = try {
-                    library?.requestCover(key, small)?.toLong()
+                    library?.let(ask)?.toLong()
                 } catch (e: MobileException) {
-                    VersoLog.e("VersoCore", "request_cover failed: $e")
+                    VersoLog.e("VersoCore", "$what failed: $e")
                     null
                 }
                 if (request == null) {

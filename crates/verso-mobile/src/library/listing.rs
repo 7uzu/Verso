@@ -5,14 +5,15 @@ use std::path::{Path, PathBuf};
 
 use verso_core::library::LibraryIndex;
 use verso_core::library::collections::{self, Collections};
-use verso_core::library::groups::{Groups, ReadingStatus};
-use verso_core::library::query::{self, MediaFilter, Request as ListingRequest};
+use verso_core::library::groups::Groups;
+use verso_core::library::query::{self, Request as ListingRequest};
 use verso_core::library::search::SearchCache;
 use verso_core::library::sort::Ranks;
 use verso_core::lock::MutexExt;
 use verso_core::store::collections::Collection as StoredCollection;
 
 use super::jobs::LibraryJob;
+use super::types::Saved;
 use super::{
     BookItem, Library, LibraryBrowse, LibraryGroup, LibraryGroupCover, LibraryListing, LibraryQuery, LibraryQuerySource,
 };
@@ -70,11 +71,11 @@ pub(super) fn build_listing(
     user_collections: &[StoredCollection],
     search: &mut SearchCache,
     ranks: &Ranks,
-    states: &dyn Fn(usize) -> (ReadingStatus, u32, bool, bool),
+    states: &dyn Fn(usize) -> Saved,
     root_labels: Option<&HashMap<PathBuf, String>>,
     query: &LibraryQuery,
 ) -> LibraryListing {
-    let status_of = |i: usize| states(i).0;
+    let status_of = |i: usize| states(i).status;
     let label_of = |path: &Path| root_labels.and_then(|labels| labels.get(path).cloned());
     let context = query::Context {
         index,
@@ -93,7 +94,7 @@ pub(super) fn build_listing(
         query: &query.query,
         sort: query.sort.into(),
         group_sort: query.group_sort.into(),
-        media: MediaFilter::All,
+        media: query.media.into(),
     };
     let result = query::listing(&context, &request, search);
     let folder = if query.browse == LibraryBrowse::Folders {
@@ -114,11 +115,7 @@ pub(super) fn build_listing(
         books: result
             .books
             .into_iter()
-            .filter_map(|i| {
-                let book = index.books.get(i)?;
-                let (status, progress, pinned, hidden) = states(i);
-                Some(BookItem { status: status.into(), progress, pinned, hidden, ..BookItem::from(book) })
-            })
+            .filter_map(|i| Some(BookItem::from(index.books.get(i)?).with_saved(states(i))))
             .collect(),
         groups: result
             .groups
@@ -147,10 +144,10 @@ pub(super) fn build_scope_books(
     groups: &Groups,
     user_collections: &[StoredCollection],
     ranks: &Ranks,
-    states: &dyn Fn(usize) -> (ReadingStatus, u32, bool, bool),
+    states: &dyn Fn(usize) -> Saved,
     query: &LibraryQuery,
 ) -> Vec<BookItem> {
-    let status_of = |i: usize| states(i).0;
+    let status_of = |i: usize| states(i).status;
     let context =
         query::Context { index, collections, groups, user_collections, ranks, status_of: &status_of, root_label: None };
     let request = ListingRequest {
@@ -161,14 +158,10 @@ pub(super) fn build_scope_books(
         query: "",
         sort: query.sort.into(),
         group_sort: query.group_sort.into(),
-        media: MediaFilter::All,
+        media: query.media.into(),
     };
     query::scope_books(&context, &request)
         .into_iter()
-        .filter_map(|i| {
-            let book = index.books.get(i)?;
-            let (status, progress, pinned, hidden) = states(i);
-            Some(BookItem { status: status.into(), progress, pinned, hidden, ..BookItem::from(book) })
-        })
+        .filter_map(|i| Some(BookItem::from(index.books.get(i)?).with_saved(states(i))))
         .collect()
 }

@@ -24,6 +24,29 @@ data class BookItem(
     val pinned: Boolean = false,
     /** True when hidden from Home, from the book's saved state in listings and details. */
     val hidden: Boolean = false,
+    /** What an audiobook or a readaloud has on top; null for other books. */
+    val audio: BookAudio? = null,
+)
+
+/** Which kind of book has audio: an audiobook, or an EPUB that narrates its text. */
+enum class AudioKind { Audiobook, Readaloud }
+
+/** Two colors of a cover (`0xRRGGBB`), for a player themed by it. */
+data class CoverColors(val dominant: Int, val muted: Int)
+
+/** The audio facts of a book in a list. */
+data class BookAudio(
+    val kind: AudioKind,
+    /** A name from the file, shown as authors are; empty when unknown. */
+    val narrator: String = "",
+    /** 0 when unknown. */
+    val durationMs: Long = 0,
+    /** The cover's thumbnails are square. */
+    val squareCover: Boolean = false,
+    /** Null until the cover was drawn in color, and without art. */
+    val colors: CoverColors? = null,
+    /** The time still to play from the saved audio place; null when the core can't tell. */
+    val timeLeftMs: Long? = null,
 )
 
 /** How the library orders books, matching the core's sort orders. */
@@ -58,6 +81,9 @@ data class LibraryGroup(
 )
 
 /** A library query: search text, sort orders, tab and current path. */
+/** Which kind of book the Library shows. A readaloud is both, so every filter shows it. */
+enum class LibraryMediaFilter { All, Books, Audiobooks }
+
 data class LibraryQuery(
     val query: String = "",
     val sort: LibrarySort = LibrarySort.Title,
@@ -69,6 +95,8 @@ data class LibraryQuery(
     val group: String? = null,
     /** Authors and Genres: the open series sub-folder key. */
     val series: String? = null,
+    /** The kind of book shown; Home and the file manager keep all. */
+    val media: LibraryMediaFilter = LibraryMediaFilter.All,
 )
 
 /** The ordered books and groups returned for one [LibraryQuery]. */
@@ -315,6 +343,12 @@ interface Library : BookPresses {
 
     /** Reads a cached cover PNG off the bridge thread; null when unavailable. */
     suspend fun requestCover(key: String, small: Boolean): ByteArray?
+
+    /**
+     * The player's cover of [bookId] as a PNG, made on first use: `576 × 576`
+     * for a square one, else `576 × 864`. Null for a book without art.
+     */
+    suspend fun requestPlayerCover(bookId: String): ByteArray?
 
     /**
      * Filters, sorts and groups the library on the bridge; null if not ready.

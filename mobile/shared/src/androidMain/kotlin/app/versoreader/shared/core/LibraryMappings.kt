@@ -1,6 +1,9 @@
 package app.versoreader.shared.core
 
 import uniffi.verso_mobile.ImportException
+import uniffi.verso_mobile.AudioKind as RustAudioKind
+import uniffi.verso_mobile.BookAudio as RustBookAudio
+import uniffi.verso_mobile.LibraryMediaFilter as RustLibraryMediaFilter
 import uniffi.verso_mobile.BookDetails as RustBookDetails
 import uniffi.verso_mobile.BookFolder as RustBookFolder
 import uniffi.verso_mobile.BookItem as RustBookItem
@@ -42,7 +45,32 @@ internal fun RustBookItem.toModel() = BookItem(
     linked = linked,
     pinned = pinned,
     hidden = hidden,
+    audio = audio?.toModel(),
 )
+
+private fun RustBookAudio.toModel() = BookAudio(
+    kind = when (kind) {
+        RustAudioKind.AUDIOBOOK -> AudioKind.Audiobook
+        RustAudioKind.READALOUD -> AudioKind.Readaloud
+    },
+    narrator = narrator,
+    durationMs = durationMs.toLong(),
+    squareCover = squareCover,
+    colors = colors?.let { CoverColors(it.dominant.toInt(), it.muted.toInt()) },
+    timeLeftMs = timeLeftMs?.toLong(),
+)
+
+internal fun LibraryMediaFilter.toRust(): RustLibraryMediaFilter = when (this) {
+    LibraryMediaFilter.All -> RustLibraryMediaFilter.ALL
+    LibraryMediaFilter.Books -> RustLibraryMediaFilter.BOOKS
+    LibraryMediaFilter.Audiobooks -> RustLibraryMediaFilter.AUDIOBOOKS
+}
+
+internal fun RustLibraryMediaFilter.toModel(): LibraryMediaFilter = when (this) {
+    RustLibraryMediaFilter.ALL -> LibraryMediaFilter.All
+    RustLibraryMediaFilter.BOOKS -> LibraryMediaFilter.Books
+    RustLibraryMediaFilter.AUDIOBOOKS -> LibraryMediaFilter.Audiobooks
+}
 
 internal fun RustNextBook.toModel() = NextBook(
     book = book?.toModel(),
@@ -102,6 +130,7 @@ internal fun LibraryQuery.toRust() = RustLibraryQuery(
     folder = folder,
     group = group,
     series = series,
+    media = media.toRust(),
 )
 
 private fun RustLibraryGroupCover.toModel() = LibraryGroupCover(

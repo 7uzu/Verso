@@ -68,6 +68,10 @@ data class StatsTotals(
     val pages: Long,
     /** Words a minute; null until there is enough to tell. */
     val wordsPerMin: Int?,
+    /** Listening, apart from [secs]: every other figure here is reading's. */
+    val listeningSecs: Long = 0,
+    /** [listeningSecs] rounded as [minutes] is. */
+    val listeningMinutes: Long = 0,
 )
 
 /** One bar of the chart: a day, a calendar week, a month or a year. Days are `YYYY-MM-DD`. */
@@ -130,6 +134,8 @@ data class StatsOverview(
     /** Today as a local day; a period whose last day is after it is still running. */
     val todayDay: String,
     val goal: StatsGoal,
+    /** Today's amount toward the goal, in its measure: a time goal counts listening too unless the setting says otherwise. */
+    val goalDone: Long,
     val goalMetToday: Boolean,
     /** Nothing read and nothing finished yet. */
     val empty: Boolean,
@@ -140,6 +146,9 @@ data class StatsOverview(
 /** Reading for Home's weekly card: the current Monday-first week and today. */
 data class StatsHome(
     val goal: StatsGoal,
+    /** Today's amount toward the goal, as [StatsOverview.goalDone]. */
+    val goalDone: Long,
+    val goalMetToday: Boolean,
     /** 0 for Monday through 6 for Sunday. */
     val todayIndex: Int,
     val today: StatsTotals,

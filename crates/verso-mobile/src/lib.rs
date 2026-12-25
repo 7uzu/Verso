@@ -39,10 +39,11 @@ pub use dictionary::{
 pub use error::{ImportError, MobileError, SizeLimit};
 pub use fonts::BookFont;
 pub use library::{
-    BookAction, BookActionError, BookDetails, BookFolder, BookItem, BookLink, BookStatus, CollectionAction,
-    CollectionChange, CollectionError, CollectionSummary, DetailsConsumer, HomeBook, HomeSnapshot, Library,
-    LibraryBrowse, LibraryEvent, LibraryGroup, LibraryGroupCover, LibraryGroupSort, LibraryListing, LibraryQuery,
-    LibraryQuerySource, LibrarySnapshot, LibrarySort, LibraryWorker, LinkedBookCheck, NextBook, NextBookKind,
+    AudioKind, BookAction, BookActionError, BookAudio, BookDetails, BookFolder, BookItem, BookLink, BookStatus,
+    CollectionAction, CollectionChange, CollectionError, CollectionSummary, CoverColors, DetailsConsumer, HomeBook,
+    HomeSnapshot, Library, LibraryBrowse, LibraryEvent, LibraryGroup, LibraryGroupCover, LibraryGroupSort,
+    LibraryListing, LibraryMediaFilter, LibraryQuery, LibraryQuerySource, LibrarySnapshot, LibrarySort, LibraryWorker,
+    LinkedBookCheck, NextBook, NextBookKind,
 };
 pub use notes::{
     NoteEntry, Notes, NotesBook, NotesBookLine, NotesBookSort, NotesBooks, NotesCounts, NotesEditFailure, NotesEntries,
@@ -64,9 +65,9 @@ pub use reader::{
 pub use settings::{
     Animations, AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, FirstLaunchStep,
     FixedCrop, FixedFit, FixedLayout, FixedPageLimits, FixedPageView, HighlightMark, PageLayoutSettings,
-    PageNumberSource, ParagraphsMode, PhoneSettings, ProgressLineMode, ProgressScope, ReadingReset, ReadingSettings,
-    Rotation, SettingLimits, TapZone, TextAlignment, TextSettingsLimits, Theme, TypographySettings, fixed_page_limits,
-    text_settings_limits,
+    PageNumberSource, ParagraphsMode, PhoneSettings, ProgressLineMode, ProgressScope, ReadaloudHighlight, ReadingReset,
+    ReadingSettings, Rotation, SettingLimits, TapZone, TextAlignment, TextSettingsLimits, Theme, TypographySettings,
+    fixed_page_limits, text_settings_limits,
 };
 pub use source::{
     BookSource, DocumentCapabilities, LinkFailure, LinkedDeletePreview, LinkedDocument, LinkedFileChange,

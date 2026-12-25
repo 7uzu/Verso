@@ -8,8 +8,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 class CoverLoader(private val core: VersoCore) {
     /** Loads the cached cover PNG (full or small) for [key], or null when unavailable. */
     suspend fun load(key: String, small: Boolean = false): ByteArray? =
+        bounded { core.library.requestCover(key, small) }
+
+    /** Loads the player's large cover of [bookId], or null when unavailable. */
+    suspend fun loadPlayer(bookId: String): ByteArray? = bounded { core.library.requestPlayerCover(bookId) }
+
+    private suspend fun bounded(request: suspend () -> ByteArray?): ByteArray? =
         try {
-            withTimeoutOrNull(COVER_TIMEOUT_MS) { core.library.requestCover(key, small) }
+            withTimeoutOrNull(COVER_TIMEOUT_MS) { request() }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

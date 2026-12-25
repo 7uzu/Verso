@@ -46,8 +46,8 @@ class AndroidStatsTest {
     }
 
     private fun home(id: ULong, days: UInt): Event {
-        val zero = Totals(0u, 0u, 0u, null)
-        return Event.Home(id, Home(Goal(Kind.TIME, 30u, 0u), 0u, zero, zero, days, List(7) { zero }, true))
+        val zero = Totals(0u, 0u, 0u, null, 0u, 0u)
+        return Event.Home(id, Home(Goal(Kind.TIME, 30u, 0u), 0uL, false, 0u, zero, zero, days, List(7) { zero }, true))
     }
 
     @Test

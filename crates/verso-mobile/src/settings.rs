@@ -23,6 +23,7 @@ use verso_core::online::translate::{self, Provider, parse_deepl_key};
 use verso_core::page_layout::{Bar, BarItem as CoreBarItem, Margins, PageLayout, ProgressLine};
 use verso_core::paths::CorePaths;
 use verso_core::stats::goal::GoalKind;
+use verso_core::store::audio::SPEEDS;
 use verso_core::store::{atomic, installed_before, read_to_edit};
 use verso_core::sync::config::Config as SyncConfig;
 
@@ -127,6 +128,22 @@ pub enum Animations {
     FollowPhone,
     Off,
 }
+
+/// How a readaloud marks the sentence being spoken.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadaloudHighlight {
+    #[default]
+    Tint,
+    Underline,
+    /// The rest of the page fades instead.
+    Dim,
+}
+
+/// The longest auto-rewind on resume, in seconds; 0 turns it off.
+const REWIND_SECS: std::ops::RangeInclusive<u32> = 2..=15;
+/// The skip buttons' step, in seconds.
+const SKIP_SECS: std::ops::RangeInclusive<u32> = 5..=60;
 
 /// How the page is divided into tap zones. Book direction is separate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -722,6 +739,33 @@ pub struct PhoneSettings {
     /// server can say which position that is. A phone setting: the Kindle
     /// has no such switch.
     pub sync_auto: bool,
+    /// Count listening time toward a time goal.
+    pub count_listening_in_goal: bool,
+    /// The speed of books without their own, 0.5–3.0.
+    pub playback_speed: f32,
+    /// Skip over silences while playing.
+    pub skip_silence: bool,
+    /// Play louder than the phone's volume allows.
+    pub volume_boost: bool,
+    /// The most a resume after a pause rewinds, 2–15 seconds; 0 is off.
+    pub auto_rewind_secs: u32,
+    /// The skip-back button's step, 5–60 seconds.
+    pub skip_back_secs: u32,
+    /// The skip-forward button's step, 5–60 seconds.
+    pub skip_forward_secs: u32,
+    /// Shaking the phone extends the sleep timer as it runs out.
+    pub sleep_shake_extend: bool,
+    /// Color the player after the book's cover.
+    pub player_cover_color: bool,
+    /// Keep the playback bar below a playing readaloud's page, not only with
+    /// the reader's bars.
+    pub readaloud_docked_bar: bool,
+    /// Double-tap a sentence of a readaloud to play from there.
+    pub readaloud_double_tap: bool,
+    /// How a readaloud marks the spoken sentence.
+    pub readaloud_highlight: ReadaloudHighlight,
+    /// The kind of book the Library shows.
+    pub library_media: crate::library::LibraryMediaFilter,
 }
 
 /// The reading settings a Reset covers: the Text settings, the reading paper
@@ -999,6 +1043,20 @@ pub(crate) struct SettingsFile {
     /// the service to ask; the Kindle's key names.
     pub translate_language: Option<String>,
     pub translate_provider: Provider,
+    // The audio settings, as [`PhoneSettings`] describes them.
+    pub count_listening_in_goal: bool,
+    pub playback_speed: f32,
+    pub skip_silence: bool,
+    pub volume_boost: bool,
+    pub auto_rewind_secs: u32,
+    pub skip_back_secs: u32,
+    pub skip_forward_secs: u32,
+    pub sleep_shake_extend: bool,
+    pub player_cover_color: bool,
+    pub readaloud_docked_bar: bool,
+    pub readaloud_double_tap: bool,
+    pub readaloud_highlight: ReadaloudHighlight,
+    pub library_media: crate::library::LibraryMediaFilter,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
     /// The file as read has old secrets, among them any that don't parse.
@@ -1090,6 +1148,19 @@ impl Default for SettingsFile {
             large_definitions: false,
             translate_language: None,
             translate_provider: Provider::default(),
+            count_listening_in_goal: true,
+            playback_speed: 1.0,
+            skip_silence: false,
+            volume_boost: false,
+            auto_rewind_secs: 15,
+            skip_back_secs: 15,
+            skip_forward_secs: 30,
+            sleep_shake_extend: false,
+            player_cover_color: false,
+            readaloud_docked_bar: true,
+            readaloud_double_tap: false,
+            readaloud_highlight: ReadaloudHighlight::Tint,
+            library_media: crate::library::LibraryMediaFilter::All,
             extra: Map::new(),
             has_secrets: false,
         }
@@ -1149,6 +1220,17 @@ impl SettingsFile {
         self.brightness = BRIGHTNESS.clamp(self.brightness as i32) as u32;
         self.fixed_view = self.fixed_view.normalize();
         self.translate_language = self.translate_language.as_deref().and_then(translate::language).map(str::to_owned);
+        // What is no speed at all reads as the normal one.
+        self.playback_speed = if self.playback_speed.is_finite() && self.playback_speed > 0.0 {
+            self.playback_speed.clamp(*SPEEDS.start(), *SPEEDS.end())
+        } else {
+            1.0
+        };
+        if self.auto_rewind_secs > 0 {
+            self.auto_rewind_secs = self.auto_rewind_secs.clamp(*REWIND_SECS.start(), *REWIND_SECS.end());
+        }
+        self.skip_back_secs = self.skip_back_secs.clamp(*SKIP_SECS.start(), *SKIP_SECS.end());
+        self.skip_forward_secs = self.skip_forward_secs.clamp(*SKIP_SECS.start(), *SKIP_SECS.end());
         self
     }
 }
@@ -1188,6 +1270,19 @@ impl From<&SettingsFile> for PhoneSettings {
             translate_language: settings.translate_language.clone(),
             translate_provider: settings.translate_provider.into(),
             sync_auto: settings.sync_auto,
+            count_listening_in_goal: settings.count_listening_in_goal,
+            playback_speed: settings.playback_speed,
+            skip_silence: settings.skip_silence,
+            volume_boost: settings.volume_boost,
+            auto_rewind_secs: settings.auto_rewind_secs,
+            skip_back_secs: settings.skip_back_secs,
+            skip_forward_secs: settings.skip_forward_secs,
+            sleep_shake_extend: settings.sleep_shake_extend,
+            player_cover_color: settings.player_cover_color,
+            readaloud_docked_bar: settings.readaloud_docked_bar,
+            readaloud_double_tap: settings.readaloud_double_tap,
+            readaloud_highlight: settings.readaloud_highlight,
+            library_media: settings.library_media,
         }
     }
 }
@@ -1233,6 +1328,19 @@ impl SettingsFile {
         self.translate_language = settings.translate_language.clone();
         self.translate_provider = settings.translate_provider.into();
         self.sync_auto = settings.sync_auto;
+        self.count_listening_in_goal = settings.count_listening_in_goal;
+        self.playback_speed = settings.playback_speed;
+        self.skip_silence = settings.skip_silence;
+        self.volume_boost = settings.volume_boost;
+        self.auto_rewind_secs = settings.auto_rewind_secs;
+        self.skip_back_secs = settings.skip_back_secs;
+        self.skip_forward_secs = settings.skip_forward_secs;
+        self.sleep_shake_extend = settings.sleep_shake_extend;
+        self.player_cover_color = settings.player_cover_color;
+        self.readaloud_docked_bar = settings.readaloud_docked_bar;
+        self.readaloud_double_tap = settings.readaloud_double_tap;
+        self.readaloud_highlight = settings.readaloud_highlight;
+        self.library_media = settings.library_media;
     }
 }
 
@@ -1244,7 +1352,7 @@ const MAX_PAGE_CHARS: u32 = 5_000;
 const BRIGHTNESS: Steps = Steps::new(25, 100, 1);
 const MAX_BRIGHTNESS: u32 = BRIGHTNESS.max as u32;
 
-const KNOWN_KEYS: [&str; 38] = [
+const KNOWN_KEYS: [&str; 51] = [
     "typography",
     "page_layout",
     "brightness",
@@ -1283,6 +1391,19 @@ const KNOWN_KEYS: [&str; 38] = [
     "large_definitions",
     "translate_language",
     "translate_provider",
+    "count_listening_in_goal",
+    "playback_speed",
+    "skip_silence",
+    "volume_boost",
+    "auto_rewind_secs",
+    "skip_back_secs",
+    "skip_forward_secs",
+    "sleep_shake_extend",
+    "player_cover_color",
+    "readaloud_docked_bar",
+    "readaloud_double_tap",
+    "readaloud_highlight",
+    "library_media",
 ];
 
 /// Without a file, only a new install ([`installed_before`]) gets
@@ -1398,6 +1519,41 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                         serde_json::from_value(value.clone()).map(|v| settings.translate_provider = v).is_ok()
                     }
                     "sync_auto" => serde_json::from_value(value.clone()).map(|v| settings.sync_auto = v).is_ok(),
+                    "count_listening_in_goal" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.count_listening_in_goal = v).is_ok()
+                    }
+                    "playback_speed" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.playback_speed = v).is_ok()
+                    }
+                    "skip_silence" => serde_json::from_value(value.clone()).map(|v| settings.skip_silence = v).is_ok(),
+                    "volume_boost" => serde_json::from_value(value.clone()).map(|v| settings.volume_boost = v).is_ok(),
+                    "auto_rewind_secs" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.auto_rewind_secs = v).is_ok()
+                    }
+                    "skip_back_secs" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.skip_back_secs = v).is_ok()
+                    }
+                    "skip_forward_secs" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.skip_forward_secs = v).is_ok()
+                    }
+                    "sleep_shake_extend" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.sleep_shake_extend = v).is_ok()
+                    }
+                    "player_cover_color" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.player_cover_color = v).is_ok()
+                    }
+                    "readaloud_docked_bar" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.readaloud_docked_bar = v).is_ok()
+                    }
+                    "readaloud_double_tap" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.readaloud_double_tap = v).is_ok()
+                    }
+                    "readaloud_highlight" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.readaloud_highlight = v).is_ok()
+                    }
+                    "library_media" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.library_media = v).is_ok()
+                    }
                     "sync_turned_off" => {
                         serde_json::from_value(value.clone()).map(|v| settings.sync_turned_off = v).is_ok()
                     }

@@ -516,9 +516,8 @@ private fun GoalArea(overview: StatsOverview, onEditGoal: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = Space.l)) {
         VersoRow(title = tr("stats-daily-goal"), hint = goalHint(overview, strings), onClick = onEditGoal)
         if (hasGoal) {
-            val done = if (goal.kind == StatsGoalKind.Time) overview.today.minutes else overview.today.pages
             LinearProgressIndicator(
-                progress = { (done.toFloat() / goal.target).coerceIn(0f, 1f) },
+                progress = { (overview.goalDone.toFloat() / goal.target).coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                 gapSize = 0.dp,
                 drawStopIndicator = {},
@@ -541,12 +540,12 @@ private fun goalHint(overview: StatsOverview, strings: Strings): String {
     return if (goal.kind == StatsGoalKind.Time) {
         strings.fmt(
             "stats-goal-today-time",
-            mapOf("done" to strings.duration(overview.today.minutes), "goal" to strings.duration(goal.minutes.toLong())),
+            mapOf("done" to strings.duration(overview.goalDone), "goal" to strings.duration(goal.minutes.toLong())),
         ) + met
     } else {
         strings.fmt(
             "stats-goal-today-pages",
-            mapOf("done" to overview.today.pages.toString(), "goal" to goal.pages.toString()),
+            mapOf("done" to overview.goalDone.toString(), "goal" to goal.pages.toString()),
         ) + met
     }
 }

@@ -316,6 +316,20 @@ fn prune_hero_dir(dir: &Path, key: &str, kept_path: &Path) {
         }
     }
 }
+/// The player's cover of `book`, each side twice its thumbnail's (`576 × 576`
+/// for a [`square`] one, else `576 × 864`), made on first use and kept in the
+/// hero cache, which holds one book's at a time. None without art. Reads and
+/// decodes the book, so it belongs off any thread that others wait for.
+#[cfg(feature = "audio")]
+pub fn player_cover(book: &Book, store: &Store, stretch: bool) -> Result<Option<std::path::PathBuf>> {
+    if book.metadata.cover.is_none() {
+        return Ok(None);
+    }
+    let (width, height) = size(book);
+    let (width, height) = (2 * width, 2 * height);
+    generate_hero(book, store, width, height, stretch)?;
+    Ok(Some(store.hero_cover_path(&key(book, store.color_mode(), stretch), width, height)))
+}
 /// The size an `iw × ih` image scales to so it just covers a `w × h` slot.
 pub fn fill_size(iw: u32, ih: u32, w: u32, h: u32) -> (u32, u32) {
     let (iw, ih) = (iw.max(1) as u64, ih.max(1) as u64);
@@ -1923,6 +1937,21 @@ mod tests {
         assert!(load_hero(&store, &key_a, 600, 900)?.is_none());
         assert!(load_hero(&store, &key_b, 500, 750)?.is_some());
         assert_eq!(std::fs::read_dir(store.hero_cover_dir())?.count(), 1);
+
+        // The player's cover: twice the thumbnail, square for a square one.
+        #[cfg(feature = "audio")]
+        {
+            let player = |book: &Book| -> Result<Option<(u32, u32)>> {
+                Ok(player_cover(book, &store, false)?.map(image::image_dimensions).transpose()?)
+            };
+            let mut book = book_a.clone();
+            assert_eq!(player(&book)?, Some((576, 864)));
+            (book.metadata.has_readaloud, book.metadata.square_cover) = (true, true);
+            assert_eq!(player(&book)?, Some((576, 576)));
+            book.metadata.cover = None;
+            assert_eq!(player(&book)?, None);
+            assert!(generate_hero(&book_b, &store, 500, 750, false)?);
+        }
 
         // Startup sweep removes leftover temp files in home-covers/.
         let tmp = store.hero_cover_dir().join("interrupted.tmp");

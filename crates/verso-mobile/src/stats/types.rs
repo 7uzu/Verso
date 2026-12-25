@@ -69,6 +69,10 @@ pub struct StatsTotals {
     pub pages: u64,
     /// Words a minute from timed forward turns; none until there is enough.
     pub words_per_min: Option<u32>,
+    /// Listening, apart from `secs`: every other figure here is reading's.
+    pub listening_secs: u64,
+    /// `listening_secs` rounded as `minutes` is.
+    pub listening_minutes: u64,
 }
 
 impl From<Totals> for StatsTotals {
@@ -78,6 +82,8 @@ impl From<Totals> for StatsTotals {
             minutes: aggregate::mins(totals.secs),
             pages: totals.pages,
             words_per_min: totals.words_per_min(),
+            listening_secs: totals.listening_secs,
+            listening_minutes: aggregate::mins(totals.listening_secs),
         }
     }
 }
@@ -190,7 +196,10 @@ pub struct StatsOverview {
     /// finished one and leave future bars out.
     pub today_day: String,
     pub goal: StatsGoal,
-    /// Today reached the goal in its measure; false with no goal.
+    /// Today's amount toward the goal, in its measure: a time goal counts
+    /// listening too unless the setting says otherwise.
+    pub goal_done: u64,
+    /// Today reached the goal; false with no goal.
     pub goal_met_today: bool,
     /// Nothing read and nothing finished yet.
     pub empty: bool,
@@ -203,6 +212,10 @@ pub struct StatsOverview {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct StatsHome {
     pub goal: StatsGoal,
+    /// Today's amount toward the goal, as [`StatsOverview::goal_done`].
+    pub goal_done: u64,
+    /// Today reached the goal; false with no goal.
+    pub goal_met_today: bool,
     /// 0 for Monday through 6 for Sunday.
     pub today_index: u32,
     pub today: StatsTotals,

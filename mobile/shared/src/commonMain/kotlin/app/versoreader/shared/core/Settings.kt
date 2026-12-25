@@ -57,6 +57,9 @@ enum class Animations { FollowPhone, Off }
 /** How the page is divided into tap zones. Book direction is separate. */
 enum class TapZone { Standard, Mirrored, Halves, SwipeOnly }
 
+/** How a readaloud marks the sentence being spoken; `Dim` fades the rest of the page. */
+enum class ReadaloudHighlight { Tint, Underline, Dim }
+
 /** How the reader's screen turns while reading. */
 enum class Rotation { FollowPhone, Portrait, Landscape }
 
@@ -297,4 +300,29 @@ data class PhoneSettings(
     val translateProvider: TranslationProvider = TranslationProvider.Google,
     /** Move to the newest position on another device by itself, when the server can say which one. */
     val syncAuto: Boolean = false,
+    /** Count listening time toward a time goal. */
+    val countListeningInGoal: Boolean = true,
+    /** The speed of books without their own, 0.5 to 3.0. */
+    val playbackSpeed: Float = 1f,
+    /** Skip over silences while playing. */
+    val skipSilence: Boolean = false,
+    /** Play louder than the phone's volume allows. */
+    val volumeBoost: Boolean = false,
+    /** The most a resume after a pause rewinds, 2 to 15 seconds; 0 is off. */
+    val autoRewindSecs: Int = 15,
+    /** The skip buttons' steps, 5 to 60 seconds. */
+    val skipBackSecs: Int = 15,
+    val skipForwardSecs: Int = 30,
+    /** Shaking the phone extends the sleep timer as it runs out. */
+    val sleepShakeExtend: Boolean = false,
+    /** Color the player after the book's cover. */
+    val playerCoverColor: Boolean = false,
+    /** Keep the playback bar below a playing readaloud's page, not only with the reader's bars. */
+    val readaloudDockedBar: Boolean = true,
+    /** Double-tap a sentence of a readaloud to play from there. */
+    val readaloudDoubleTap: Boolean = false,
+    /** How a readaloud marks the spoken sentence. */
+    val readaloudHighlight: ReadaloudHighlight = ReadaloudHighlight.Tint,
+    /** The kind of book the Library shows. */
+    val libraryMedia: LibraryMediaFilter = LibraryMediaFilter.All,
 )

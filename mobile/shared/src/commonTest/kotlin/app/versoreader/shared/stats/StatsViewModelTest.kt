@@ -1040,6 +1040,7 @@ class StatsViewModelTest {
         today = totals(),
         todayDay = todayDay,
         goal = StatsGoal(StatsGoalKind.Time, 30, 0),
+        goalDone = 0,
         goalMetToday = false,
         empty = false,
         books = emptyList(),

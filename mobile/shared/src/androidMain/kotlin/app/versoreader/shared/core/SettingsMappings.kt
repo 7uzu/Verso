@@ -22,6 +22,7 @@ import uniffi.verso_mobile.ProgressScope as RustProgressScope
 import uniffi.verso_mobile.ReadingReset as RustReadingReset
 import uniffi.verso_mobile.ReadingSettings as RustReadingSettings
 import uniffi.verso_mobile.Rotation as RustRotation
+import uniffi.verso_mobile.ReadaloudHighlight as RustReadaloudHighlight
 import uniffi.verso_mobile.SettingLimits as RustSettingLimits
 import uniffi.verso_mobile.TapZone as RustTapZone
 import uniffi.verso_mobile.TextAlignment as RustTextAlignment
@@ -62,6 +63,19 @@ internal fun RustPhoneSettings.toModel() = PhoneSettings(
     translateLanguage = translateLanguage,
     translateProvider = translateProvider.toModel(),
     syncAuto = syncAuto,
+    countListeningInGoal = countListeningInGoal,
+    playbackSpeed = playbackSpeed,
+    skipSilence = skipSilence,
+    volumeBoost = volumeBoost,
+    autoRewindSecs = autoRewindSecs.toInt(),
+    skipBackSecs = skipBackSecs.toInt(),
+    skipForwardSecs = skipForwardSecs.toInt(),
+    sleepShakeExtend = sleepShakeExtend,
+    playerCoverColor = playerCoverColor,
+    readaloudDockedBar = readaloudDockedBar,
+    readaloudDoubleTap = readaloudDoubleTap,
+    readaloudHighlight = readaloudHighlight.toModel(),
+    libraryMedia = libraryMedia.toModel(),
 )
 
 internal fun PhoneSettings.toRust() = RustPhoneSettings(
@@ -97,6 +111,19 @@ internal fun PhoneSettings.toRust() = RustPhoneSettings(
     translateLanguage = translateLanguage,
     translateProvider = translateProvider.toRust(),
     syncAuto = syncAuto,
+    countListeningInGoal = countListeningInGoal,
+    playbackSpeed = playbackSpeed,
+    skipSilence = skipSilence,
+    volumeBoost = volumeBoost,
+    autoRewindSecs = autoRewindSecs.coerceAtLeast(0).toUInt(),
+    skipBackSecs = skipBackSecs.coerceAtLeast(0).toUInt(),
+    skipForwardSecs = skipForwardSecs.coerceAtLeast(0).toUInt(),
+    sleepShakeExtend = sleepShakeExtend,
+    playerCoverColor = playerCoverColor,
+    readaloudDockedBar = readaloudDockedBar,
+    readaloudDoubleTap = readaloudDoubleTap,
+    readaloudHighlight = readaloudHighlight.toRust(),
+    libraryMedia = libraryMedia.toRust(),
 )
 
 private fun RustTypographySettings.toModel() = TypographySettings(
@@ -416,6 +443,18 @@ private fun RustAnimations.toModel(): Animations = when (this) {
 private fun Animations.toRust(): RustAnimations = when (this) {
     Animations.FollowPhone -> RustAnimations.FOLLOW_PHONE
     Animations.Off -> RustAnimations.OFF
+}
+
+private fun RustReadaloudHighlight.toModel(): ReadaloudHighlight = when (this) {
+    RustReadaloudHighlight.TINT -> ReadaloudHighlight.Tint
+    RustReadaloudHighlight.UNDERLINE -> ReadaloudHighlight.Underline
+    RustReadaloudHighlight.DIM -> ReadaloudHighlight.Dim
+}
+
+private fun ReadaloudHighlight.toRust(): RustReadaloudHighlight = when (this) {
+    ReadaloudHighlight.Tint -> RustReadaloudHighlight.TINT
+    ReadaloudHighlight.Underline -> RustReadaloudHighlight.UNDERLINE
+    ReadaloudHighlight.Dim -> RustReadaloudHighlight.DIM
 }
 
 private fun RustTapZone.toModel(): TapZone = when (this) {

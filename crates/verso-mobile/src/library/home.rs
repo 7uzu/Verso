@@ -3,12 +3,14 @@
 
 use std::sync::Mutex;
 
+use verso_core::library::format::BookFormat;
 use verso_core::library::groups::ReadingStatus;
 use verso_core::library::worker::Worker;
 use verso_core::library::{Book, LibraryIndex};
 use verso_core::lock::MutexExt;
 use verso_core::store::{BookState, Store};
 
+use super::types::Saved;
 use super::{BookItem, BookStatus, HomeBook, HomeSnapshot, LibraryEvent};
 use crate::bridge::Bridge;
 
@@ -58,12 +60,11 @@ fn start_book(store: &Store, index: &LibraryIndex) -> Option<(Book, BookState)> 
 }
 
 pub(super) fn home_book_of_start(book: &Book, state: &BookState) -> HomeBook {
-    let status: BookStatus = ReadingStatus::of(state).into();
-    let progress = state.progress.min(10_000);
-    let pinned = state.pinned();
-    let hidden = state.hidden_from_continue;
+    let saved = Saved::of(state);
+    let Saved { progress, pinned, .. } = saved;
+    let status: BookStatus = saved.status.into();
     HomeBook {
-        book: BookItem { status, progress, pinned, hidden, ..BookItem::from(book) },
+        book: BookItem::from(book).with_saved(saved),
         progress,
         last_opened: state.last_opened,
         pinned,
@@ -73,12 +74,17 @@ pub(super) fn home_book_of_start(book: &Book, state: &BookState) -> HomeBook {
 }
 
 pub(super) fn home_book_of(entry: &verso_core::library::home::Entry) -> HomeBook {
-    let status: BookStatus = ReadingStatus::of_home(&entry.status).into();
+    let status = ReadingStatus::of_home(&entry.status);
     let progress = entry.status.progress.min(10_000);
     let pinned = entry.is_pinned();
     let hidden = entry.status.hidden_from_continue;
+    // Home's summary says nothing of a readaloud's mode, so only an
+    // audiobook's progress is known to be the audio's.
+    let heard = entry.status.has_position && entry.book.format() == Some(BookFormat::Audio);
+    let saved = Saved { status, progress, pinned, hidden, heard };
+    let status: BookStatus = status.into();
     HomeBook {
-        book: BookItem { status, progress, pinned, hidden, ..BookItem::from(&entry.book) },
+        book: BookItem::from(&entry.book).with_saved(saved),
         progress,
         last_opened: entry.status.last_opened,
         pinned,

@@ -4,6 +4,7 @@ use super::super::home::{home_book_of, home_book_of_start};
 use super::*;
 use verso_core::library::Cover;
 use verso_core::store::BookState;
+use verso_core::store::audio::{AudioPlace, AudioState};
 
 fn current_is(home: &HomeSnapshot, id: &str) -> bool {
     home.current.as_ref().is_some_and(|book| book.book.id == id)
@@ -340,4 +341,16 @@ fn home_book_populates_status_progress_pinned_and_hidden_on_book_item() {
     assert_eq!(from_start.book.progress, 10_000);
     assert!(!from_start.book.pinned);
     assert!(from_start.book.hidden);
+
+    // An audiobook's time left comes from the saved place.
+    let mut audiobook = book.clone();
+    audiobook.path = PathBuf::from("/books/b1.m4b");
+    audiobook.metadata.duration_ms = 100_000;
+    let mut audio = AudioState::default();
+    audio.place = Some(AudioPlace::default());
+    let played = BookState { audio: Some(audio), ..state };
+    let time_left = |home: HomeBook| home.book.audio.unwrap().time_left_ms;
+    let entry = verso_core::library::home::Entry::new(&audiobook, &played);
+    assert_eq!(time_left(home_book_of(&entry)), Some(58_000));
+    assert_eq!(time_left(home_book_of_start(&audiobook, &played)), Some(58_000));
 }

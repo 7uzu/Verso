@@ -34,6 +34,7 @@ class HomeReadingTest {
                 goal = timeGoal,
                 todayIndex = 2,
                 today = day(12),
+                goalDone = 12,
                 week = day(32),
                 daysRead = 2,
                 days = timeDays,
@@ -50,7 +51,10 @@ class HomeReadingTest {
         val met = homeReadingDisplay(
             home(
                 goal = timeGoal,
-                today = day(35),
+                // The core counts listening toward the goal; the bars are reading's.
+                today = day(10),
+                goalDone = 35,
+                goalMetToday = true,
                 week = day(55),
                 daysRead = 2,
                 days = listOf(day(20), day(0), day(35), day(0), day(0), day(0), day(0)),
@@ -66,6 +70,7 @@ class HomeReadingTest {
                 goal = pagesGoal,
                 todayIndex = 1,
                 today = StatsTotals(secs = 0, minutes = 0, pages = 7, wordsPerMin = null),
+                goalDone = 7,
                 week = StatsTotals(secs = 0, minutes = 0, pages = 9, wordsPerMin = null),
                 daysRead = 2,
                 days = listOf(
@@ -136,6 +141,8 @@ class HomeReadingTest {
                 todayIndex = 99,
                 days = List(7) { StatsTotals(0, 0, 0, null) },
                 today = StatsTotals(0, 0, 1, null),
+                goalDone = 1,
+                goalMetToday = true,
                 hasReading = true,
             ),
         )
@@ -162,8 +169,12 @@ class HomeReadingTest {
         daysRead: Int = 0,
         days: List<StatsTotals> = List(7) { StatsTotals(0, 0, 0, null) },
         hasReading: Boolean = false,
+        goalDone: Long = 0,
+        goalMetToday: Boolean = false,
     ) = StatsHome(
         goal = goal,
+        goalDone = goalDone,
+        goalMetToday = goalMetToday,
         todayIndex = todayIndex,
         today = today,
         week = week,

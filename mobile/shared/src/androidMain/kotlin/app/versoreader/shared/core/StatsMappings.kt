@@ -63,6 +63,8 @@ private fun RustStatsTotals.toModel() = StatsTotals(
     minutes = minutes.toLong(),
     pages = pages.toLong(),
     wordsPerMin = wordsPerMin?.toInt(),
+    listeningSecs = listeningSecs.toLong(),
+    listeningMinutes = listeningMinutes.toLong(),
 )
 
 private fun RustStatsBar.toModel() = StatsBar(firstDay, lastDay, totals.toModel(), sessions.toInt())
@@ -89,6 +91,7 @@ internal fun RustStatsOverview.toModel() = StatsOverview(
     today = today.toModel(),
     todayDay = todayDay,
     goal = goal.toModel(),
+    goalDone = goalDone.toLong(),
     goalMetToday = goalMetToday,
     empty = empty,
     books = books.map { it.toModel() },
@@ -96,6 +99,8 @@ internal fun RustStatsOverview.toModel() = StatsOverview(
 
 internal fun RustStatsHome.toModel() = StatsHome(
     goal = goal.toModel(),
+    goalDone = goalDone.toLong(),
+    goalMetToday = goalMetToday,
     todayIndex = todayIndex.toInt(),
     today = today.toModel(),
     week = week.toModel(),

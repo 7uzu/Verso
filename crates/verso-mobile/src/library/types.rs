@@ -1,12 +1,15 @@
 //! The flat records and enums the library exports over UniFFI, and the
 //! conversions from the core's own types.
 
+use verso_core::library::format::BookFormat;
 use verso_core::library::groups::ReadingStatus;
 use verso_core::library::home::Summary as HomeSummary;
-use verso_core::library::query::{GroupSort, Tab};
+use verso_core::library::query::{GroupSort, MediaFilter, Tab};
 use verso_core::library::sort::Sort;
 use verso_core::library::worker::Snapshot;
-use verso_core::library::{Book, Cover, LibraryIndex};
+use verso_core::library::{Book, Cover, LibraryIndex, covers};
+use verso_core::store::BookState;
+use verso_core::store::audio::{playing_time_ms, time_left_ms};
 use verso_core::store::collections::CollectionError as CoreCollectionError;
 
 use super::home::home_book_of;
@@ -37,6 +40,105 @@ pub struct BookItem {
     pub pinned: bool,
     /// True when hidden from Home, from the book's saved state in listings and details.
     pub hidden: bool,
+    /// What an audiobook or a readaloud has on top; None for other books.
+    pub audio: Option<BookAudio>,
+}
+
+/// Which kind of book has audio.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum AudioKind {
+    Audiobook,
+    /// An EPUB that narrates its text.
+    Readaloud,
+}
+
+/// Two colors of a cover (`0xRRGGBB`), for a player themed by it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct CoverColors {
+    pub dominant: u32,
+    pub muted: u32,
+}
+
+/// The audio facts of a book in a list. All of it is in the library's and
+/// Home's records; no file is read for it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct BookAudio {
+    pub kind: AudioKind,
+    /// Empty when unknown.
+    pub narrator: String,
+    /// 0 when unknown.
+    pub duration_ms: u64,
+    /// The cover's thumbnails are square.
+    pub square_cover: bool,
+    /// None until the cover was drawn in color, and without art.
+    pub colors: Option<CoverColors>,
+    /// The time still to play from the saved audio place. None before anything
+    /// was played, without a duration, for a readaloud whose progress is a
+    /// page's, for a readaloud on Home, and where `status` isn't the saved one.
+    pub time_left_ms: Option<u64>,
+}
+
+impl BookAudio {
+    fn of(book: &Book) -> Option<Self> {
+        let kind = if book.format() == Some(BookFormat::Audio) {
+            AudioKind::Audiobook
+        } else if book.metadata.has_readaloud {
+            AudioKind::Readaloud
+        } else {
+            return None;
+        };
+        let rgb = |[r, g, b]: [u8; 3]| u32::from_be_bytes([0, r, g, b]);
+        Some(Self {
+            kind,
+            narrator: book.metadata.narrator.clone(),
+            duration_ms: playing_time_ms(book),
+            square_cover: covers::square(book),
+            colors: book.cover_seed.map(|[dominant, muted]| CoverColors { dominant: rgb(dominant), muted: rgb(muted) }),
+            time_left_ms: None,
+        })
+    }
+}
+
+/// What a book's saved state adds to its [`BookItem`].
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Saved {
+    pub status: ReadingStatus,
+    pub progress: u32,
+    pub pinned: bool,
+    pub hidden: bool,
+    /// `progress` is where the audio is, and something was played.
+    pub heard: bool,
+}
+
+impl Saved {
+    /// A book whose state isn't asked about, as an unavailable one.
+    pub(super) const NONE: Self =
+        Self { status: ReadingStatus::Unread, progress: 0, pinned: false, hidden: false, heard: false };
+
+    pub(super) fn of(state: &BookState) -> Self {
+        Self {
+            status: ReadingStatus::of(state),
+            progress: state.progress.min(10_000),
+            pinned: state.pinned(),
+            hidden: state.hidden_from_continue,
+            heard: state.progress_is_audio(),
+        }
+    }
+}
+
+impl BookItem {
+    /// This item with the book's saved state.
+    pub(super) fn with_saved(mut self, saved: Saved) -> Self {
+        self.status = saved.status.into();
+        self.progress = saved.progress;
+        self.pinned = saved.pinned;
+        self.hidden = saved.hidden;
+        if let Some(audio) = &mut self.audio {
+            audio.time_left_ms =
+                (saved.heard && audio.duration_ms > 0).then(|| time_left_ms(audio.duration_ms, saved.progress));
+        }
+        self
+    }
 }
 
 impl From<&Book> for BookItem {
@@ -59,6 +161,7 @@ impl From<&Book> for BookItem {
             linked: verso_core::library::source::is_linked(&book.path),
             pinned: false,
             hidden: false,
+            audio: BookAudio::of(book),
         }
     }
 }
@@ -143,6 +246,26 @@ impl From<LibraryGroupSort> for GroupSort {
     }
 }
 
+/// Which kind of book the Library shows. A readaloud is both, so every filter
+/// shows it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryMediaFilter {
+    #[default]
+    All,
+    Books,
+    Audiobooks,
+}
+impl From<LibraryMediaFilter> for MediaFilter {
+    fn from(filter: LibraryMediaFilter) -> Self {
+        match filter {
+            LibraryMediaFilter::All => MediaFilter::All,
+            LibraryMediaFilter::Books => MediaFilter::Books,
+            LibraryMediaFilter::Audiobooks => MediaFilter::Audiobooks,
+        }
+    }
+}
+
 /// Which caller a listing request belongs to, so Home and Library queries
 /// don't supersede each other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -194,6 +317,9 @@ pub struct LibraryQuery {
     pub group: Option<String>,
     /// Authors and Genres: the open series sub-folder key.
     pub series: Option<String>,
+    /// Groups, counts, sample covers and books cover only this kind. Home and
+    /// the file manager ask for all.
+    pub media: LibraryMediaFilter,
 }
 
 /// One sample book for a group's mosaic or stack preview.

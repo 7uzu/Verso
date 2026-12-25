@@ -28,6 +28,7 @@ fn a_blocked_import_does_not_stall_listings() {
                 folder: None,
                 group: None,
                 series: None,
+                media: LibraryMediaFilter::All,
             },
             LibraryQuerySource::Library,
         )
@@ -69,6 +70,56 @@ fn an_audiobook_is_imported() {
         )),
         "{events:?}"
     );
+
+    // Its record says what it is, and the filter and player cover know it.
+    let (_, _) = import_file(&library, fixture("library2.epub"), "quiet.epub", None);
+    let listed = |media| {
+        let request = library
+            .request_listing(
+                LibraryQuery {
+                    query: String::new(),
+                    sort: LibrarySort::Title,
+                    group_sort: LibraryGroupSort::Name,
+                    browse: LibraryBrowse::AllBooks,
+                    folder: None,
+                    group: None,
+                    series: None,
+                    media,
+                },
+                LibraryQuerySource::Library,
+            )
+            .unwrap();
+        wait_event(&library, |e| matches!(e, LibraryEvent::Listing { request_id, .. } if *request_id == request))
+            .into_iter()
+            .find_map(|e| match e {
+                LibraryEvent::Listing { request_id, listing } if request_id == request => Some(listing.books),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let audiobooks = listed(LibraryMediaFilter::Audiobooks);
+    let [audiobook] = &audiobooks[..] else { panic!("{audiobooks:?}") };
+    let audio = audiobook.audio.as_ref().expect("audio metadata");
+    assert_eq!((audio.kind, audio.square_cover, audio.time_left_ms), (AudioKind::Audiobook, true, None));
+    let books = listed(LibraryMediaFilter::Books);
+    let [book] = &books[..] else { panic!("{books:?}") };
+    assert_eq!((book.title.as_str(), &book.audio), ("Quiet & Calm", &None));
+
+    let cover = |id: &str| {
+        let request = library.request_player_cover(id.to_owned()).unwrap();
+        wait_event(&library, |e| matches!(e, LibraryEvent::Cover { request_id, .. } if *request_id == request))
+            .into_iter()
+            .find_map(|e| match e {
+                LibraryEvent::Cover { request_id, png, .. } if request_id == request => Some(png),
+                _ => None,
+            })
+            .unwrap()
+    };
+    // A PNG's header holds its width and height.
+    let size = |png: Vec<u8>| [16, 20].map(|at| u32::from_be_bytes(png[at..at + 4].try_into().unwrap()));
+    assert_eq!(cover(&book.id).map(size), Some([576, 864]));
+    assert_eq!(cover(&audiobook.id), None, "no art");
+    assert!(library.request_player_cover("missing".into()).is_err());
 }
 
 #[test]

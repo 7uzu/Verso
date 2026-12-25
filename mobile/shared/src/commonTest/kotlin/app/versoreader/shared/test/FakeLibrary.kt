@@ -36,6 +36,9 @@ class FakeLibrary : Library {
 
     val rescans = MutableStateFlow(0)
     var nextCoverRequest = 0L
+    /** The books whose player cover was asked for, and the PNGs to answer with. */
+    val playerCoverRequests = mutableListOf<String>()
+    val playerCovers = mutableMapOf<String, ByteArray>()
     var groups: List<LibraryGroup> = emptyList()
     var listingSeriesOrder = false
     /** Optional query-dependent listing reply for navigation and lazy-loading tests. */
@@ -83,6 +86,11 @@ class FakeLibrary : Library {
     override suspend fun requestCover(key: String, small: Boolean): ByteArray? {
         nextCoverRequest += 1
         return null
+    }
+
+    override suspend fun requestPlayerCover(bookId: String): ByteArray? {
+        playerCoverRequests += bookId
+        return playerCovers[bookId]
     }
 
     override suspend fun libraryListing(query: LibraryQuery, source: LibraryQuerySource): LibraryListing? {

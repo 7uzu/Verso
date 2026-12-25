@@ -108,6 +108,19 @@ class AndroidSettingsTest {
             translateLanguage = pick(listOf(null, "de")),
             translateProvider = pick(TranslationProvider.entries),
             syncAuto = flag(),
+            countListeningInGoal = flag(),
+            playbackSpeed = number() / 4f,
+            skipSilence = flag(),
+            volumeBoost = flag(),
+            autoRewindSecs = number(),
+            skipBackSecs = number(),
+            skipForwardSecs = number(),
+            sleepShakeExtend = flag(),
+            playerCoverColor = flag(),
+            readaloudDockedBar = flag(),
+            readaloudDoubleTap = flag(),
+            readaloudHighlight = pick(ReadaloudHighlight.entries),
+            libraryMedia = pick(LibraryMediaFilter.entries),
         )
 
         val reset = ReadingReset(

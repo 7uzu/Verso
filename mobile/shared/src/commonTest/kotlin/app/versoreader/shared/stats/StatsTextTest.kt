@@ -403,6 +403,7 @@ class StatsTextTest {
         // The shown week is over unless a test moves the day into it.
         todayDay = "2026-12-20",
         goal = StatsGoal(StatsGoalKind.Time, 30, 0),
+        goalDone = 0,
         goalMetToday = false,
         empty = false,
         books = emptyList(),

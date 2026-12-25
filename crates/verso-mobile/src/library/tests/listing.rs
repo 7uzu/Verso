@@ -1,6 +1,7 @@
 //! Listings, scope books and the next book.
 
 use super::super::listing::build_listing;
+use super::super::types::Saved;
 use super::*;
 use crate::bridge::Lane;
 use std::path::Path;
@@ -41,6 +42,7 @@ fn library_and_home_queries_keep_separate_generations() {
         folder: None,
         group: None,
         series: None,
+        media: LibraryMediaFilter::All,
     };
     let old = library.request_listing(query(LibraryBrowse::AllBooks), LibraryQuerySource::Library).unwrap();
     let new = library.request_listing(query(LibraryBrowse::Authors), LibraryQuerySource::Library).unwrap();
@@ -93,9 +95,9 @@ fn listing_uses_core_search_sort_and_groups() {
     search.sync(&index);
     let ranks: Ranks = [("0".to_owned(), 2), ("1".to_owned(), 0), ("2".to_owned(), 1)].into_iter().collect();
     let states = |i: usize| match i {
-        0 => (ReadingStatus::Reading, 4200, false, false),
-        1 => (ReadingStatus::Finished, 10_000, false, false),
-        _ => (ReadingStatus::Unread, 0, false, false),
+        0 => Saved { status: ReadingStatus::Reading, progress: 4200, ..Saved::NONE },
+        1 => Saved { status: ReadingStatus::Finished, progress: 10_000, ..Saved::NONE },
+        _ => Saved::NONE,
     };
     let mut listing = |query: &str,
                        sort: LibrarySort,
@@ -120,6 +122,7 @@ fn listing_uses_core_search_sort_and_groups() {
                 folder: None,
                 group: group.map(str::to_owned),
                 series: series.map(str::to_owned),
+                media: LibraryMediaFilter::All,
             },
         )
     };
@@ -208,7 +211,7 @@ fn listing_covers_status_collections_folders_and_group_sorts() {
     .unwrap();
     let statuses =
         [ReadingStatus::Reading, ReadingStatus::Unread, ReadingStatus::Finished, ReadingStatus::DidNotFinish];
-    let states = |i: usize| (statuses[i], 1000 * (i as u32 + 1), false, false);
+    let states = |i: usize| Saved { status: statuses[i], progress: 1000 * (i as u32 + 1), ..Saved::NONE };
     let mut search = SearchCache::default();
     search.sync(&index);
     let ranks = Ranks::new();
@@ -234,6 +237,7 @@ fn listing_covers_status_collections_folders_and_group_sorts() {
                 folder: folder.map(str::to_owned),
                 group: group.map(str::to_owned),
                 series: None,
+                media: LibraryMediaFilter::All,
             },
         )
     };
@@ -396,6 +400,7 @@ fn listing_badges_use_saved_reading_state() {
         folder: None,
         group: None,
         series: None,
+        media: LibraryMediaFilter::All,
     };
     app.store.save_book(&id, &test_state("page", 40, 4200)).unwrap();
     let request = library.request_listing(query(LibrarySort::Title), LibraryQuerySource::Library).unwrap();
@@ -471,6 +476,7 @@ fn listing_and_details_events_use_the_core_state() {
                 folder: None,
                 group: None,
                 series: None,
+                media: LibraryMediaFilter::All,
             },
             LibraryQuerySource::Library,
         )
@@ -545,6 +551,7 @@ fn listing_details_and_scope_books_carry_pin_and_hidden_state() {
             folder: None,
             group: None,
             series: None,
+            media: LibraryMediaFilter::All,
         })
         .unwrap();
     let events = wait_event(

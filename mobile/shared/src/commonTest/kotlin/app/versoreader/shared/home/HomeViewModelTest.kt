@@ -163,6 +163,8 @@ class HomeViewModelTest {
         val first = core.stats.homes.pending.single()
         val home = StatsHome(
             goal = StatsGoal(StatsGoalKind.Time, 30, 0),
+            goalDone = 10,
+            goalMetToday = false,
             todayIndex = 2,
             today = StatsTotals(secs = 600, minutes = 10, pages = 5, wordsPerMin = null),
             week = StatsTotals(secs = 1200, minutes = 20, pages = 8, wordsPerMin = null),

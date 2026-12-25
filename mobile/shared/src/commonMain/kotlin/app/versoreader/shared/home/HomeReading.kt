@@ -28,17 +28,17 @@ internal data class HomeReadingDisplay(
 
 /**
  * Applies the card's rules to the core's weekly summary: with a goal and
- * reading today it shows today's progress; otherwise the week's time and days
+ * anything counted toward it today it shows today's progress, as the core
+ * counts it; otherwise the week's time and days
  * (or "Start reading" before any session). Measure is time with no goal.
  */
 internal fun homeReadingDisplay(home: StatsHome): HomeReadingDisplay {
     val measureTime = home.goal.target == 0 || home.goal.kind == StatsGoalKind.Time
     val amount = { totals: StatsTotals -> if (measureTime) totals.minutes else totals.pages }
     val goal = home.goal.target
-    val todayAmount = amount(home.today)
-    val useToday = goal > 0 && todayAmount > 0
+    val useToday = goal > 0 && home.goalDone > 0
     val total = when {
-        useToday -> HomeReadingTotal.Goal(home.goal.kind, todayAmount, goal, todayAmount >= goal)
+        useToday -> HomeReadingTotal.Goal(home.goal.kind, home.goalDone, goal, home.goalMetToday)
         home.hasReading -> HomeReadingTotal.Week(home.week.minutes, home.daysRead)
         else -> HomeReadingTotal.StartReading
     }

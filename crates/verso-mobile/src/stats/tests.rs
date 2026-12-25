@@ -74,7 +74,7 @@ fn the_home_week_runs_monday_to_sunday_and_keeps_its_goal() {
     let goal = StatsGoal { kind: StatsGoalKind::Time, minutes: 30, pages: 0 };
     let wednesday = Day::parse("2026-12-16").unwrap();
     let history = History::new(sessions, Books::default(), Some(wednesday));
-    let home = home_summary(&history, goal);
+    let home = home_summary(&history, goal, core_goal(goal, true));
     assert_eq!(home.goal, goal);
     assert_eq!(home.today_index, 2);
     assert_eq!(home.today.minutes, 30);
@@ -85,20 +85,41 @@ fn the_home_week_runs_monday_to_sunday_and_keeps_its_goal() {
 
     let sunday = Day::parse("2026-12-20").unwrap();
     let sunday_history = History::new(history_sessions(), Books::default(), Some(sunday));
-    let sunday_home = home_summary(&sunday_history, goal);
+    let sunday_home = home_summary(&sunday_history, goal, core_goal(goal, true));
     assert_eq!(sunday_home.today_index, 6);
     assert_eq!(sunday_home.today.minutes, 0);
     assert_eq!(sunday_home.week.minutes, 65);
 
-    let empty = home_summary(&History::new(vec![], Books::default(), Some(wednesday)), goal);
+    let empty = home_summary(&History::new(vec![], Books::default(), Some(wednesday)), goal, core_goal(goal, true));
     assert!(!empty.has_reading && empty.week.minutes == 0 && empty.days_read == 0);
 
     // The overview takes the same weekly figures, so Home and it can't disagree.
-    let overview = overview(&history, StatsSpan::Week, 0, None, goal, &states);
+    let overview = overview(&history, StatsSpan::Week, 0, None, goal, core_goal(goal, true), &states);
     assert_eq!(
         (overview.goal, overview.today, overview.week, overview.week_days_read),
         (home.goal, home.today, home.week, home.days_read)
     );
+}
+
+/// A time goal counts listening by default and leaves it out when the setting
+/// says so; reading figures never hold it.
+#[test]
+fn a_time_goal_counts_listening_apart_from_reading() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let states = BookStates::new(&app.store);
+    let session =
+        |secs, listening_secs| ReadingSession { date: "2026-12-16".into(), secs, listening_secs, ..Default::default() };
+    let today = Day::parse("2026-12-16").unwrap();
+    let history = History::new(vec![session(600, 0), session(0, 1200)], Books::default(), Some(today));
+    let goal = StatsGoal { kind: StatsGoalKind::Time, minutes: 30, pages: 0 };
+    for (listening, done, met) in [(true, 30, true), (false, 10, false)] {
+        let counted = core_goal(goal, listening);
+        let home = home_summary(&history, goal, counted);
+        assert_eq!((home.goal_done, home.goal_met_today), (done, met));
+        assert_eq!((home.today.minutes, home.today.listening_minutes), (10, 20));
+        let week = overview(&history, StatsSpan::Week, 0, None, goal, counted, &states);
+        assert_eq!((week.goal_done, week.goal_met_today, week.totals.secs), (done, met, 600));
+    }
 }
 
 fn history_sessions() -> Vec<ReadingSession> {
@@ -118,14 +139,22 @@ fn an_anchored_overview_shows_the_period_holding_the_day_and_counts_its_sessions
 
     // A month with no reading at all, before the first session: shown, not
     // clamped to the earliest month that has one.
-    let november = overview(&history, StatsSpan::Month, 0, Some(Day::parse("2026-11-15").unwrap()), goal, &states);
+    let november = overview(
+        &history,
+        StatsSpan::Month,
+        0,
+        Some(Day::parse("2026-11-15").unwrap()),
+        goal,
+        core_goal(goal, true),
+        &states,
+    );
     assert_eq!((november.first_day.as_str(), november.last_day.as_str()), ("2026-11-01", "2026-11-30"));
     assert_eq!(november.totals.secs, 0);
     assert!(november.bars.iter().all(|bar| bar.sessions == 0));
 
     // The week holding the day, its bars counted in sessions, and the day
     // itself for the running-period label and the future bars.
-    let week = overview(&history, StatsSpan::Week, 0, Some(wednesday), goal, &states);
+    let week = overview(&history, StatsSpan::Week, 0, Some(wednesday), goal, core_goal(goal, true), &states);
     assert_eq!((week.first_day.as_str(), week.last_day.as_str()), ("2026-12-14", "2026-12-20"));
     assert_eq!(week.today_day, "2026-12-16");
     assert_eq!(week.bars.iter().map(|bar| bar.sessions).collect::<Vec<_>>(), vec![1, 1, 1, 0, 0, 0, 0]);
@@ -140,7 +169,15 @@ fn an_anchored_overview_shows_the_period_holding_the_day_and_counts_its_sessions
         .map(|date| ReadingSession { date: date.into(), secs: 600, pages: 2, ..Default::default() })
         .collect();
     let history = History::new(sessions, Books::default(), Some(Day::parse("2026-12-16").unwrap()));
-    let week = overview(&history, StatsSpan::Week, 0, Some(Day::parse("2026-12-16").unwrap()), goal, &states);
+    let week = overview(
+        &history,
+        StatsSpan::Week,
+        0,
+        Some(Day::parse("2026-12-16").unwrap()),
+        goal,
+        core_goal(goal, true),
+        &states,
+    );
     assert_eq!(week.previous_sessions, 2, "the same point last week");
     assert!(week.previous_covered);
 }
@@ -451,7 +488,7 @@ fn the_overview_lists_the_periods_books_most_time_first() {
         Books::default(),
         Some(monday),
     );
-    let week = overview(&history, StatsSpan::Week, 0, None, goal, &states);
+    let week = overview(&history, StatsSpan::Week, 0, None, goal, core_goal(goal, true), &states);
     assert_eq!(
         week.books.iter().map(|b| (b.book_id.as_str(), b.totals.minutes)).collect::<Vec<_>>(),
         [("b", 25), ("a", 10)],

@@ -7,9 +7,10 @@ use verso_core::document::typography::{Alignment, Paragraphs};
 use verso_core::page_layout::ProgressLine;
 use verso_core::stats::goal::GoalKind;
 
+use crate::LibraryMediaFilter;
 use crate::settings::{
     Animations, AppearanceMode, AppearancePalette, CollectionPreviews, FirstLaunchStep, PageNumberSource,
-    ProgressScope, Rotation, SavedSettings, SettingsFile, TapZone, Theme,
+    ProgressScope, ReadaloudHighlight, Rotation, SavedSettings, SettingsFile, TapZone, Theme,
 };
 
 fn phone_test_paths(root: &std::path::Path) -> Arc<CorePaths> {
@@ -460,6 +461,43 @@ fn hiding_home_statistics_keeps_the_goal_and_history() {
     assert!(saved.get().show_reading_stats);
     assert_eq!(saved.get().daily_reading_goal_mins, 30);
     assert_eq!(std::fs::read(stats_dir.join("2026.json")).unwrap(), sessions);
+}
+
+#[test]
+fn audio_settings_default_clamp_and_fall_back_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let path = paths.data.join("settings.json");
+    let numbers =
+        |file: &SettingsFile| (file.playback_speed, file.auto_rewind_secs, file.skip_back_secs, file.skip_forward_secs);
+    let fresh = SavedSettings::load(paths.clone()).get();
+    assert_eq!(numbers(&fresh), (1.0, 15, 15, 30));
+    assert!(fresh.count_listening_in_goal && fresh.readaloud_docked_bar);
+    assert!(!fresh.skip_silence && !fresh.volume_boost && !fresh.sleep_shake_extend);
+    assert!(!fresh.player_cover_color && !fresh.readaloud_double_tap);
+    assert_eq!(fresh.readaloud_highlight, ReadaloudHighlight::Tint);
+    assert_eq!(fresh.library_media, LibraryMediaFilter::All);
+
+    for (json, expected) in [
+        (r#"{"playback_speed":9,"auto_rewind_secs":1,"skip_back_secs":0,"skip_forward_secs":900}"#, (3.0, 2, 5, 60)),
+        (r#"{"playback_speed":0.1,"auto_rewind_secs":0}"#, (0.5, 0, 15, 30)),
+        (r#"{"playback_speed":-1,"auto_rewind_secs":40}"#, (1.0, 15, 15, 30)),
+        (r#"{"playback_speed":"fast","auto_rewind_secs":5}"#, (1.0, 5, 15, 30)),
+    ] {
+        std::fs::write(&path, json).unwrap();
+        assert_eq!(numbers(&SavedSettings::load(paths.clone()).get()), expected, "{json}");
+    }
+
+    std::fs::write(&path, r#"{"readaloud_highlight":"glow","library_media":"audiobooks","volume_boost":true}"#)
+        .unwrap();
+    let loaded = SavedSettings::load(paths.clone()).get();
+    assert_eq!(loaded.readaloud_highlight, ReadaloudHighlight::Tint);
+    assert_eq!(loaded.library_media, LibraryMediaFilter::Audiobooks);
+    assert!(loaded.volume_boost && !loaded.extra.contains_key("library_media"));
+
+    SavedSettings::load(paths.clone()).update(|file| file.readaloud_highlight = ReadaloudHighlight::Dim).unwrap();
+    assert_eq!(SavedSettings::load(paths).get().readaloud_highlight, ReadaloudHighlight::Dim);
 }
 
 #[test]

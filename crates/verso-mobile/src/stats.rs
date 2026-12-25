@@ -377,8 +377,8 @@ impl Stats {
                                 Job::Overview { request_id, generation, span, periods_back, day } => {
                                     let history = history.get_or_insert_with(load);
                                     let states = states.get_or_insert_with(|| BookStates::new(&store));
-                                    let overview =
-                                        overview(history, span, periods_back, day, saved_goal(&settings), states);
+                                    let (goal, counted) = goals(&settings);
+                                    let overview = overview(history, span, periods_back, day, goal, counted, states);
                                     bridge.post(
                                         Lane::Query,
                                         generation,
@@ -405,7 +405,7 @@ impl Stats {
                                 Job::Calendar { request_id, generation, kind, day, book_id } => {
                                     let history = history.get_or_insert_with(load);
                                     let states = states.get_or_insert_with(|| BookStates::new(&store));
-                                    let goal = core_goal(saved_goal(&settings));
+                                    let (_, goal) = goals(&settings);
                                     let calendar = calendar(history, kind, day, book_id.as_deref(), goal, states);
                                     bridge.post(
                                         Lane::Calendar,
@@ -427,7 +427,8 @@ impl Stats {
                                 }
                                 Job::Home { request_id, generation } => {
                                     let history = history.get_or_insert_with(load);
-                                    let home = home_summary(history, saved_goal(&settings));
+                                    let (goal, counted) = goals(&settings);
+                                    let home = home_summary(history, goal, counted);
                                     bridge.post(Lane::Home, generation, StatsEvent::Home { request_id, home });
                                 }
                             }
@@ -685,15 +686,24 @@ fn saved_goal(settings: &SavedSettings) -> StatsGoal {
     }
 }
 
-fn core_goal(goal: StatsGoal) -> Goal {
-    Goal::chosen(goal.kind.into(), goal.minutes, goal.pages)
+/// The saved goal, and the core's goal every figure is judged by, which counts
+/// listening as the setting says.
+fn goals(settings: &SavedSettings) -> (StatsGoal, Goal) {
+    let goal = saved_goal(settings);
+    (goal, core_goal(goal, settings.get().count_listening_in_goal))
+}
+
+fn core_goal(goal: StatsGoal, listening: bool) -> Goal {
+    Goal::chosen(goal.kind.into(), goal.minutes, goal.pages).counting_listening(listening)
 }
 
 /// Home's card, from the one weekly summary the overview also uses.
-fn home_summary(history: &History, goal: StatsGoal) -> StatsHome {
-    let weekly = history.weekly(core_goal(goal));
+fn home_summary(history: &History, goal: StatsGoal, counted: Goal) -> StatsHome {
+    let weekly = history.weekly(counted);
     StatsHome {
         goal,
+        goal_done: counted.amount(&weekly.today),
+        goal_met_today: weekly.goal_met_today,
         today_index: weekly.today_index,
         today: weekly.today.into(),
         week: weekly.week.into(),
@@ -709,6 +719,7 @@ fn overview(
     periods_back: u32,
     day: Option<Day>,
     goal: StatsGoal,
+    counted: Goal,
     states: &BookStates<'_>,
 ) -> StatsOverview {
     let period: Period = match day {
@@ -726,8 +737,8 @@ fn overview(
     };
     let summary = history.summary(period);
     let compared = history.compared(period);
-    let weekly = history.weekly(core_goal(goal));
-    let streaks = history.streaks(core_goal(goal));
+    let weekly = history.weekly(counted);
+    let streaks = history.streaks(counted);
     StatsOverview {
         span,
         first_day: period.first.to_string(),
@@ -750,6 +761,7 @@ fn overview(
         today: weekly.today.into(),
         today_day: history.today().to_string(),
         goal,
+        goal_done: counted.amount(&weekly.today),
         goal_met_today: weekly.goal_met_today,
         empty: history.is_empty(),
         books: history.books_in(period).iter().map(|line| stats_book(line, states)).collect(),

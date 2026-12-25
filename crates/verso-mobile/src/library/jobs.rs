@@ -6,12 +6,12 @@ use std::fs::File;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use verso_core::library::LibraryIndex;
 use verso_core::library::collections::Collections;
-use verso_core::library::groups::{Groups, ReadingStatus};
+use verso_core::library::groups::Groups;
 use verso_core::library::search::SearchCache;
 use verso_core::library::sort::Ranks;
 use verso_core::library::worker::Worker;
+use verso_core::library::{Book, LibraryIndex, covers as cover_cache};
 use verso_core::lock::MutexExt;
 use verso_core::store::Store;
 
@@ -23,11 +23,12 @@ use super::collections::{
 use super::details::{DetailsExtras, folder_display_name, plain_synopsis, root_labels};
 use super::home::{load_home, post_home_update};
 use super::listing::{build_listing, build_scope_books};
+use super::types::Saved;
 use super::{
     BookAction, BookDetails, BookItem, BookStatus, CollectionAction, HomeSnapshot, Library, LibraryBrowse,
     LibraryEvent, LibraryQuery, LibraryWorker, NextBook, NextBookKind,
 };
-use crate::bridge::{Bridge, Lane};
+use crate::bridge::{self, Bridge, Lane};
 use crate::error::MobileError;
 use crate::import;
 use crate::jobs::JobWorker;
@@ -78,6 +79,11 @@ pub(super) enum LibraryJob {
         request_id: u64,
         key: String,
         small: bool,
+    },
+    /// `covers::player_cover` of `book`, made off this thread.
+    PlayerCover {
+        request_id: u64,
+        book: Box<Book>,
     },
     LoadHome {
         /// Rebuild Home in full after a reader session, keeping the quick
@@ -153,6 +159,55 @@ pub(super) enum LibraryJob {
     Die,
 }
 
+/// The saved state of the books of `index`, each read once; [`Saved::NONE`]
+/// for an unavailable one.
+fn saved_states<'a>(store: &'a Store, index: &'a LibraryIndex) -> impl Fn(usize) -> Saved + 'a {
+    let saved = store.saved_book_ids();
+    let cache: RefCell<HashMap<usize, Saved>> = RefCell::new(HashMap::new());
+    move |i| {
+        if let Some(&found) = cache.borrow().get(&i) {
+            return found;
+        }
+        let value = match index.books.get(i).filter(|book| book.available) {
+            Some(book) => Saved::of(&saved.book(store, &book.id)),
+            None => Saved::NONE,
+        };
+        cache.borrow_mut().insert(i, value);
+        value
+    }
+}
+
+/// What making one player cover needs.
+struct PlayerCover {
+    store: Store,
+    bridge: Arc<Bridge<LibraryEvent>>,
+    covers: Arc<Mutex<HashSet<u64>>>,
+    request_id: u64,
+}
+
+impl PlayerCover {
+    /// Answers the request with the PNG, unless its caller left meanwhile.
+    fn run(self, book: &Book) {
+        if !self.covers.lock_unpoisoned().contains(&self.request_id) {
+            return;
+        }
+        let stretch = self.store.config().stretch_covers;
+        let key = cover_cache::key(book, self.store.color_mode(), stretch);
+        // A decoder's panic must still answer.
+        let png = bridge::call("player cover", || Ok(cover_cache::player_cover(book, &self.store, stretch)))
+            .ok()
+            .and_then(|made| made.inspect_err(|e| log::debug!("player cover: {e:#}")).ok().flatten())
+            .and_then(|path| std::fs::read(path).ok());
+        if self.covers.lock_unpoisoned().remove(&self.request_id) {
+            self.bridge.post_always(player_cover_event(self.request_id, key, png));
+        }
+    }
+}
+
+fn player_cover_event(request_id: u64, key: String, png: Option<Vec<u8>>) -> LibraryEvent {
+    LibraryEvent::Cover { request_id, key, png, small: false }
+}
+
 impl Library {
     /// Starts the library job thread. Its caches and Undo records live in the
     /// thread's closure.
@@ -171,6 +226,8 @@ impl Library {
             let (store, bridge, links, books_dir) =
                 (store.clone(), bridge.clone(), links.clone(), books_dir.to_path_buf());
             let covers = covers.clone();
+            // One player cover is made at a time: making one clears out the others'.
+            let player_covers = Arc::new(Mutex::new(()));
             let ready_home = ready_home.clone();
             let language = language.clone();
             let mut ranks: Ranks = HashMap::new();
@@ -191,6 +248,27 @@ impl Library {
                     let png = std::fs::read(path).ok();
                     if covers.lock_unpoisoned().remove(&request_id) {
                         bridge.post_always(LibraryEvent::Cover { request_id, key, png, small });
+                    }
+                }
+                LibraryJob::PlayerCover { request_id, book } => {
+                    let making = PlayerCover {
+                        store: store.clone(),
+                        bridge: bridge.clone(),
+                        covers: covers.clone(),
+                        request_id,
+                    };
+                    let one = player_covers.clone();
+                    // Reading the book and decoding its art takes long enough
+                    // to hold up the covers of a grid, so it has its own thread.
+                    let thread = std::thread::Builder::new().name("verso-mobile-player-cover".to_owned());
+                    if let Err(e) = thread.spawn(move || {
+                        let _one = one.lock_unpoisoned();
+                        making.run(&book);
+                    }) {
+                        log::warn!("starting the player cover thread: {e}");
+                        if covers.lock_unpoisoned().remove(&request_id) {
+                            bridge.post_always(player_cover_event(request_id, String::new(), None));
+                        }
                     }
                 }
                 LibraryJob::LoadHome { rebuild } => {
@@ -258,28 +336,7 @@ impl Library {
                     };
                     // Only saved books are read, and each once per listing: Status groups need
                     // every status, while other tabs only read the listed books' progress.
-                    let saved = store.saved_book_ids();
-                    let states_cache: RefCell<HashMap<usize, (ReadingStatus, u32, bool, bool)>> =
-                        RefCell::new(HashMap::new());
-                    let states = |i: usize| -> (ReadingStatus, u32, bool, bool) {
-                        if let Some(&found) = states_cache.borrow().get(&i) {
-                            return found;
-                        }
-                        let value = match index.books.get(i).filter(|book| book.available) {
-                            Some(book) => {
-                                let state = saved.book(&store, &book.id);
-                                (
-                                    ReadingStatus::of(&state),
-                                    state.progress.min(10_000),
-                                    state.pinned(),
-                                    state.hidden_from_continue,
-                                )
-                            }
-                            None => (ReadingStatus::Unread, 0, false, false),
-                        };
-                        states_cache.borrow_mut().insert(i, value);
-                        value
-                    };
+                    let states = saved_states(&store, &index);
                     let labels = (query.browse == LibraryBrowse::Folders
                         && query.folder.is_none()
                         && collections.roots.len() > 1)
@@ -305,28 +362,7 @@ impl Library {
                             Vec::new()
                         }
                     };
-                    let saved = store.saved_book_ids();
-                    let states_cache: RefCell<HashMap<usize, (ReadingStatus, u32, bool, bool)>> =
-                        RefCell::new(HashMap::new());
-                    let states = |i: usize| -> (ReadingStatus, u32, bool, bool) {
-                        if let Some(&found) = states_cache.borrow().get(&i) {
-                            return found;
-                        }
-                        let value = match index.books.get(i).filter(|book| book.available) {
-                            Some(book) => {
-                                let state = saved.book(&store, &book.id);
-                                (
-                                    ReadingStatus::of(&state),
-                                    state.progress.min(10_000),
-                                    state.pinned(),
-                                    state.hidden_from_continue,
-                                )
-                            }
-                            None => (ReadingStatus::Unread, 0, false, false),
-                        };
-                        states_cache.borrow_mut().insert(i, value);
-                        value
-                    };
+                    let states = saved_states(&store, &index);
                     let books =
                         build_scope_books(&index, &collections, &groups, &user_collections, &ranks, &states, &query);
                     bridge.post_always(LibraryEvent::ScopeBooks { request_id, books });
@@ -345,14 +381,10 @@ impl Library {
                         added_day,
                     } = *extras;
                     let state = store.book(&book.id);
-                    let status: BookStatus = ReadingStatus::of(&state).into();
-                    let progress = state.progress.min(10_000);
-                    let pinned = state.pinned();
-                    let hidden = state.hidden_from_continue;
-                    book.status = status;
-                    book.progress = progress;
-                    book.pinned = pinned;
-                    book.hidden = hidden;
+                    let saved = Saved::of(&state);
+                    let status: BookStatus = saved.status.into();
+                    let Saved { progress, pinned, hidden, .. } = saved;
+                    book = book.with_saved(saved);
                     let synopsis = if wants_synopsis {
                         match verso_core::library::read_synopsis(&path) {
                             Ok(text) => text.and_then(|raw| plain_synopsis(&raw)),
@@ -403,16 +435,9 @@ impl Library {
                     let next = match index.books.iter().find(|book| book.id == finished_id) {
                         Some(finished) => {
                             let offer = verso_core::library::next::next_book(&index, finished, state_of);
-                            let book = offer.book.map(|book| {
-                                let state = saved.book(&store, &book.id);
-                                BookItem {
-                                    status: ReadingStatus::of(&state).into(),
-                                    progress: state.progress.min(10_000),
-                                    pinned: state.pinned(),
-                                    hidden: state.hidden_from_continue,
-                                    ..BookItem::from(book)
-                                }
-                            });
+                            let book = offer
+                                .book
+                                .map(|book| BookItem::from(book).with_saved(Saved::of(&saved.book(&store, &book.id))));
                             NextBook {
                                 book,
                                 kind: offer.kind.map(NextBookKind::from),

@@ -46,10 +46,11 @@ use actions::apply_delete;
 use jobs::{ImportJob, LibraryJob};
 
 pub use types::{
-    BookAction, BookActionError, BookDetails, BookFolder, BookItem, BookLink, BookStatus, CollectionAction,
-    CollectionChange, CollectionError, CollectionSummary, DetailsConsumer, HOME_PIN_LIMIT, HomeBook, HomeSnapshot,
-    LibraryBrowse, LibraryEvent, LibraryGroup, LibraryGroupCover, LibraryGroupSort, LibraryListing, LibraryQuery,
-    LibraryQuerySource, LibrarySnapshot, LibrarySort, LibraryWorker, LinkedBookCheck, NextBook, NextBookKind,
+    AudioKind, BookAction, BookActionError, BookAudio, BookDetails, BookFolder, BookItem, BookLink, BookStatus,
+    CollectionAction, CollectionChange, CollectionError, CollectionSummary, CoverColors, DetailsConsumer,
+    HOME_PIN_LIMIT, HomeBook, HomeSnapshot, LibraryBrowse, LibraryEvent, LibraryGroup, LibraryGroupCover,
+    LibraryGroupSort, LibraryListing, LibraryMediaFilter, LibraryQuery, LibraryQuerySource, LibrarySnapshot,
+    LibrarySort, LibraryWorker, LinkedBookCheck, NextBook, NextBookKind,
 };
 
 struct LibraryState {
@@ -404,6 +405,28 @@ impl Library {
             let request_id = self.next_request();
             self.covers.lock_unpoisoned().insert(request_id);
             if let Err(e) = self.jobs.send(LibraryJob::Cover { request_id, key, small }) {
+                self.covers.lock_unpoisoned().remove(&request_id);
+                return Err(e);
+            }
+            Ok(request_id)
+        })
+    }
+
+    /// The cover for the player (`covers::player_cover`): `576 × 576` for a
+    /// square one, else `576 × 864`, made on first use. Answered by
+    /// [`LibraryEvent::Cover`], without a PNG for a book without art, and
+    /// dropped by [`Self::cancel_cover`] like any cover.
+    pub fn request_player_cover(&self, book_id: String) -> Result<u64, MobileError> {
+        self.guarded("Library::request_player_cover", || {
+            let index = self.state.lock_unpoisoned().index.clone().ok_or(MobileError::NotReady)?;
+            let book = index
+                .books
+                .iter()
+                .find(|book| book.id == book_id && book.available)
+                .ok_or_else(|| MobileError::InvalidInput { message: format!("no such book: {book_id}") })?;
+            let request_id = self.next_request();
+            self.covers.lock_unpoisoned().insert(request_id);
+            if let Err(e) = self.jobs.send(LibraryJob::PlayerCover { request_id, book: Box::new(book.clone()) }) {
                 self.covers.lock_unpoisoned().remove(&request_id);
                 return Err(e);
             }

@@ -93,6 +93,21 @@ impl AudioPlace {
     }
 }
 
+/// `book`'s playing time: an audiobook's, else what a readaloud's package
+/// states. 0 when unknown, and without audio.
+pub fn playing_time_ms(book: &Book) -> u64 {
+    match book.metadata.duration_ms {
+        0 => book.metadata.audio_duration_secs.map_or(0, |secs| u64::from(secs) * 1000),
+        ms => ms,
+    }
+}
+
+/// The part of `duration_ms` still to play at `progress` (0–10000) of it.
+pub fn time_left_ms(duration_ms: u64, progress: u32) -> u64 {
+    let left = 10_000 - progress.min(10_000);
+    (u128::from(duration_ms) * u128::from(left) / 10_000) as u64
+}
+
 /// A checkpoint of what was played, for `position::Writer::save_audio`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AudioPosition {
@@ -158,6 +173,13 @@ impl BookState {
     /// Whether there is a place to go on from, in the text or the audio.
     pub fn has_place(&self) -> bool {
         !self.position.0.is_empty() || self.audio.as_ref().is_some_and(|a| a.place.is_some())
+    }
+    /// Whether `progress` is where the audio is, not a page's: in a book only
+    /// ever listened to, and in a readaloud used in `Listen` mode.
+    pub fn progress_is_audio(&self) -> bool {
+        self.audio.as_ref().is_some_and(|a| {
+            a.place.is_some() && (self.position.0.is_empty() || a.last_mode == Some(ReadaloudMode::Listen))
+        })
     }
     /// When the text was last read here (Unix seconds, 0 = never):
     /// `last_opened` without later listening. Positions from KOReader and sync
@@ -328,12 +350,15 @@ mod tests {
         state.listened(&heard(3500, 20), true);
         assert_eq!((state.position.0.as_str(), state.progress, state.raw_progress()), ("/p", 3000, 3000));
         assert_eq!((state.last_opened, state.text_at()), (20, 10));
+        assert!(!state.progress_is_audio(), "the page's");
         // Listen mode moves it on, but not what reopening and sync read.
         state.set_readaloud_mode(ReadaloudMode::Listen);
         state.listened(&heard(4000, 30), false);
         state.listened(&heard(4500, 40), false);
         assert_eq!((state.position.0.as_str(), state.progress, state.raw_progress()), ("/p", 4500, 3000));
         assert_eq!((state.last_opened, state.text_at()), (40, 10));
+        assert!(state.progress_is_audio());
+        assert_eq!(time_left_ms(60_000, state.progress), 33_000);
         // Read elsewhere before the listening, then after it.
         state.text_read(35);
         assert_eq!((state.last_opened, state.text_at()), (40, 35));
@@ -343,6 +368,6 @@ mod tests {
         let mut audiobook = BookState::default();
         audiobook.listened(&heard(4000, 30), true);
         assert_eq!((audiobook.progress, audiobook.last_opened, audiobook.text_at()), (4000, 30, 0));
-        assert!(audiobook.has_place() && audiobook.continues());
+        assert!(audiobook.has_place() && audiobook.continues() && audiobook.progress_is_audio());
     }
 }
