@@ -272,8 +272,8 @@ pub fn scan_roots(
     if !again {
         return Some(first);
     }
-    // A new folder read as an audiobook holds too few tracks to be one. Its
-    // record now says so, and this lists its files instead.
+    // A new folder read as an audiobook turned out not to be one. Its record
+    // now says so, and this lists its files instead.
     let (mut second, _) = scan(&first.index, false)?;
     second.metadata_reads += first.metadata_reads;
     first.errors.retain(|e| !second.errors.contains(e));

@@ -30,7 +30,7 @@ use super::{Creator, Metadata};
 
 /// Bumped when reading an audio file learns a field or changes parsing: the
 /// scan re-reads older audio records, and no other format's.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// [`Metadata::cover`] of an audiobook with embedded art.
 const COVER: &str = "embedded";
 /// The longest title, name or chapter title kept, in bytes.

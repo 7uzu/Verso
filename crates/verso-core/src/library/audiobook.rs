@@ -1,7 +1,8 @@
 //! An audiobook that is a folder of tracks: the `audio` part of its `Book`.
 //!
 //! A folder with two or more tracks directly in it, and no audio in its
-//! subfolders, is one book whose path is the folder. Tracks are kept by file
+//! subfolders, is one book whose path is the folder, unless every track names a
+//! different album: those are books of their own, such as an author's. Tracks are kept by file
 //! name, so moving or renaming the folder needs no change here. An `.m4b` is a
 //! book of its own and never a track, and other books in the folder stay
 //! listed. `worker/audio_folders` decides what a folder is, and `audio/folder`
@@ -49,6 +50,8 @@ pub struct AudioTrack {
     /// Empty when the file names none.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub title: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub album: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disc: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -69,6 +72,14 @@ pub struct TrackFile {
 }
 
 impl AudioBookMeta {
+    /// Whether the tracks make one book: two or more of them, not each with an
+    /// album no other has.
+    pub fn is_one_book(&self) -> bool {
+        let mut albums = HashSet::new();
+        let unrelated = self.tracks.iter().all(|t| !t.album.is_empty() && albums.insert(album_key(&t.album)));
+        self.tracks.len() >= 2 && !unrelated
+    }
+
     /// Whether it is about exactly `files`, all unchanged.
     pub fn describes(&self, files: &[TrackFile]) -> bool {
         files.len() == self.tracks.len() + self.ignored.len() && {
@@ -106,6 +117,13 @@ impl AudioBookMeta {
         self.tracks
             .sort_by_cached_key(|t| (place(t).filter(|_| numbered), Natural::new(&t.file.name), t.file.name.clone()));
     }
+}
+
+/// What two albums are compared by: their letters, so "Dune Part 1" and
+/// "Dune: part 2" agree. An album without any, such as "1984", stays whole.
+fn album_key(album: &str) -> String {
+    let letters: String = album.chars().filter(|c| c.is_alphabetic()).flat_map(char::to_lowercase).collect();
+    if letters.is_empty() { album.to_lowercase() } else { letters }
 }
 
 pub fn total_stamp<'a>(stamps: impl Iterator<Item = &'a Stamp>) -> Stamp {

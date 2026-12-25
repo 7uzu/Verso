@@ -157,6 +157,42 @@ fn a_folder_book_is_described_by_its_tracks() {
 }
 
 #[test]
+fn tracks_that_all_name_different_albums_are_separate_books() {
+    let mut library = Library::new();
+    let album = |library: &Library, name: &str, frames, album| library.mp3(name, frames, &[("TALB", album)]);
+    // One file is listed on its own before the second arrives; another folder
+    // is new with both. An album of digits is still an album.
+    album(&library, "Author/a.mp3", LONG, "Dune");
+    library.scan();
+    let dune = library.book("Author/a.mp3").id.clone();
+    album(&library, "Author/b.mp3", LONG, "Emma");
+    album(&library, "Years/a.mp3", LONG, "1984");
+    album(&library, "Years/b.mp3", LONG, "2001");
+    library.scan();
+    let separate = ["Author/a.mp3", "Author/b.mp3", "Years/a.mp3", "Years/b.mp3"];
+    assert_eq!(library.shown(), separate);
+    assert_eq!(library.book("Author/a.mp3").id, dune);
+    let again = library.scan();
+    assert_eq!((again.metadata_reads, library.shown().len()), (0, 4));
+
+    // Retagged to share an album, apart from digits, case and punctuation,
+    // the files are one book, and apart again with a different one.
+    album(&library, "Author/b.mp3", LONG + 1, "DUNE, 2");
+    library.scan();
+    assert_eq!(library.shown(), ["Author", "Years/a.mp3", "Years/b.mp3"]);
+    album(&library, "Author/b.mp3", LONG + 2, "Emma");
+    library.scan();
+    assert_eq!(library.shown(), separate);
+    assert_eq!(library.book("Author/a.mp3").id, dune);
+
+    // An added track without an album, or with one of theirs, groups them.
+    library.mp3("Author/c.mp3", LONG, &[]);
+    album(&library, "Years/c.mp3", LONG, "1984");
+    library.scan();
+    assert_eq!(library.shown(), ["Author", "Years"]);
+}
+
+#[test]
 fn a_folder_keeps_its_state_and_never_takes_a_tracks() {
     let mut library = Library::new();
     library.mp3("Book/1.mp3", LONG, &[]);

@@ -47,6 +47,7 @@ pub fn read_folder(
                 meta.tracks.push(AudioTrack {
                     file: file.clone(),
                     title: info.title.clone(),
+                    album: info.album.clone(),
                     disc: info.disc,
                     number: info.number,
                     duration_ms: info.duration_ms,
@@ -66,27 +67,20 @@ pub fn read_folder(
     }
     meta.sort();
     // The first track speaks for the book; the rest fill in what it lacks.
-    let kept =
-        known.map(|(meta, metadata)| (meta.named_by_folder, metadata)).filter(|_| infos.len() < meta.tracks.len());
+    let kept = known.map(|(_, metadata)| metadata).filter(|_| infos.len() < meta.tracks.len());
     let first_is_new = meta.tracks.first().is_some_and(|t| infos.contains_key(&t.file.name));
     let mut metadata = Metadata { synopsis: Some(false), ..Metadata::default() };
     let mut new = meta.tracks.iter().filter_map(|t| infos.get(&t.file.name));
     if first_is_new && let Some(info) = new.next() {
         fill(&mut metadata, info);
     }
-    if let Some((_, old)) = kept {
+    if let Some(old) = kept {
         fill_from(&mut metadata, old);
     }
     new.for_each(|info| fill(&mut metadata, info));
     // The album is the book's title when the tracks agree on one.
-    let new = meta.tracks.iter().filter_map(|t| infos.get(&t.file.name));
-    let mut albums = new.map(|i| i.album.as_str()).filter(|a| !a.is_empty());
-    let title = match kept {
-        Some((true, _)) => None,
-        Some((false, old)) => Some(old.title.as_str()),
-        None => albums.next(),
-    };
-    let title = title.filter(|title| albums.all(|album| album.to_lowercase() == title.to_lowercase()));
+    let mut albums = meta.tracks.iter().map(|t| t.album.as_str()).filter(|a| !a.is_empty());
+    let title = albums.next().filter(|title| albums.all(|album| album.to_lowercase() == title.to_lowercase()));
     meta.named_by_folder = title.is_none();
     metadata.title = title.map_or_else(|| collections::name(dir), str::to_owned);
     metadata.cover = meta.cover_track().map(|_| COVER.to_owned());

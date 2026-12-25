@@ -79,7 +79,7 @@ pub(super) fn settle<'a>(
                 return Some(Settled::Later(book.clone(), files));
             }
         } else if meta.describes(&files) {
-            if meta.tracks.len() < 2 {
+            if !meta.is_one_book() {
                 return Some(Settled::Files(None));
             }
             let mut book = book.clone();
@@ -103,7 +103,7 @@ pub(super) fn settle<'a>(
 }
 
 /// The folder's book with its new and changed files read, keeping `cached`'s
-/// identity. Not available when fewer than two of `files` are tracks.
+/// identity. Not available when `files` don't make one book.
 pub(super) fn read(
     path: &Path,
     files: &[TrackFile],
@@ -135,7 +135,7 @@ pub(super) fn read(
     }
     (book.fingerprint, book.fingerprint_attempted) = (String::new(), false);
     book.legacy_id = book_id_with_size(path, stamp.size).unwrap_or_default();
-    book.available = meta.tracks.len() >= 2;
+    book.available = meta.is_one_book();
     book.metadata_pending = false;
     book.error = None;
     book.stamp = stamp;
