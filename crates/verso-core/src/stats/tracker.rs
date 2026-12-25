@@ -11,6 +11,9 @@
 //!
 //! Durations are monotonic; the wall clock only dates sittings, and a
 //! sitting never spans local midnight or a pause over `SESSION_MERGE_GAP`.
+#[cfg(feature = "audio")]
+pub mod listening;
+
 use super::{
     CHECKPOINT, CLOCK_SET, Dated, Day, MAX_DWELL, MIN_DWELL, MIN_SESSION_SECS, SESSION_MERGE_GAP, Sitting, Totals, Zone,
 };
@@ -89,6 +92,7 @@ impl Open {
                 pages: self.pages,
                 chars: self.chars,
                 timed_secs: self.timed.as_secs(),
+                listening_secs: 0,
             },
         }
     }

@@ -1118,7 +1118,7 @@ mod tests {
         let sitting = |secs| Sitting {
             key: 0,
             dated: Some(Dated { day, start, end: start + secs, tz_offset_mins: 0 }),
-            totals: Totals { secs, pages: secs / 60, chars: 0, timed_secs: 0 },
+            totals: Totals { secs, pages: secs / 60, ..Default::default() },
         };
         // A checkpoint, a page turn, the finished mark and the barrier's
         // snapshot of the same sitting.
@@ -1306,7 +1306,7 @@ mod tests {
         let sitting = Sitting {
             key: 0,
             dated: Some(Dated { day, start: day.start(0) + 3600, end: day.start(0) + 4200, tz_offset_mins: 0 }),
-            totals: Totals { secs: 600, pages: 10, chars: 0, timed_secs: 0 },
+            totals: Totals { secs: 600, pages: 10, ..Default::default() },
         };
         writer.save(presented(8))?;
         writer.stats(vec![sitting]);
@@ -2045,7 +2045,7 @@ mod tests {
                 Shape::Stats(Sitting {
                     key,
                     dated: dated.then_some(Dated { day, start: day_start, end: day_start + secs, tz_offset_mins: 0 }),
-                    totals: Totals { secs, pages: secs / 60, chars: 0, timed_secs: 0 },
+                    totals: Totals { secs, pages: secs / 60, ..Default::default() },
                 })
             });
         let title = r#gen::constant_from([

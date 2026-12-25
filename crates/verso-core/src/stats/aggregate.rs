@@ -12,6 +12,11 @@
 //! day nobody knows (before statistics, or imported) counts only in
 //! All-time. Pace comes only from timed forward turns: `chars / timed_secs`.
 //!
+//! Every figure here is reading's alone, except `listening_secs` in the
+//! totals of [`History::summary`] and [`History::weekly`], the other half of
+//! the Reading and Listening breakdown. Listening makes no day read, session,
+//! streak or book line.
+//!
 //! Every view counts minutes the same way, with [`mins`]: rounded to the
 //! nearest, so 29 min 50 s is 30 min in the totals, the goal line, the bars,
 //! the calendar and its shades, and meets a 30 min goal.
@@ -108,6 +113,16 @@ impl Goal {
             GoalKind::Pages => pages,
         };
         Self::from_kind(Measure::from(kind), u64::from(target))
+    }
+
+    /// `totals` as this goal counts them: a time goal takes listening in when
+    /// `count_listening` (the setting) is on. A page goal, or none, never does.
+    pub fn with_listening(self, totals: Totals, count_listening: bool) -> Totals {
+        if count_listening && self.measure == Measure::Time && self.target > 0 {
+            Totals { secs: totals.secs + totals.listening_secs, ..totals }
+        } else {
+            totals
+        }
     }
 
     /// Whether `totals` reached this goal's target in its measure.
@@ -427,6 +442,8 @@ pub struct History {
     /// Oldest first.
     sessions: Vec<(Day, ReadingSession)>,
     days: BTreeMap<Day, Totals>,
+    /// Seconds listened each day.
+    listening: BTreeMap<Day, u64>,
     books: BTreeMap<String, Record>,
     /// The first and the last day read or finished; today without either.
     earliest: Day,
@@ -453,6 +470,12 @@ impl History {
     pub fn new(sessions: Vec<ReadingSession>, books: Books, today: Option<Day>) -> Self {
         // A session with no whole second read (an older build split one at
         // midnight that way) reads as nothing: no day read, no untimed book.
+        let mut listening: BTreeMap<Day, u64> = BTreeMap::new();
+        for s in sessions.iter().filter(|s| s.listening_secs > 0) {
+            if let Some(day) = Day::parse(&s.date) {
+                *listening.entry(day).or_default() += s.listening_secs;
+            }
+        }
         let sessions = sessions.into_iter().filter(|s| s.secs > 0);
         let mut sessions: Vec<_> = sessions.filter_map(|s| Some((Day::parse(&s.date)?, s))).collect();
         sessions.sort_by_key(|(day, s)| (*day, s.start));
@@ -485,7 +508,7 @@ impl History {
             let (a, b) = (&lines[a], &lines[b]);
             b.finished_dates.last().cmp(&a.finished_dates.last()).then((&a.title, &a.id).cmp(&(&b.title, &b.id)))
         });
-        Self { today, sessions, days, books, earliest, latest, lines, finished }
+        Self { today, sessions, days, listening, books, earliest, latest, lines, finished }
     }
 
     pub fn today(&self) -> Day {
@@ -569,6 +592,11 @@ impl History {
             _ => r.dates.iter().any(|d| period.contains(*d)),
         };
         summary.books_finished = self.books.values().filter(finished).count() as u32;
+        // All-time's bounds are reading's; listening may lie outside them.
+        summary.totals.listening_secs = match period.span {
+            Span::AllTime => self.listening.values().sum(),
+            _ => self.listening.range(period.first..=period.last).map(|(_, secs)| secs).sum(),
+        };
         summary
     }
 
@@ -577,7 +605,8 @@ impl History {
     pub fn weekly(&self, goal: Goal) -> Weekly {
         let period = self.period(Span::Week);
         let summary = self.summary(period);
-        let today = self.totals_on(self.today);
+        let mut today = self.totals_on(self.today);
+        today.listening_secs = self.listening.get(&self.today).copied().unwrap_or(0);
         Weekly {
             goal,
             today,
@@ -1028,7 +1057,7 @@ mod tests {
         assert_eq!((calendar.lead, calendar.days.len(), calendar.rows()), (6, 30, 6));
         assert_eq!(
             calendar.days[28],
-            (day("2026-11-29"), Totals { secs: 3600, pages: 60, chars: 72_000, timed_secs: 3600 })
+            (day("2026-11-29"), Totals { secs: 3600, pages: 60, chars: 72_000, timed_secs: 3600, listening_secs: 0 })
         );
         let today = h.day(day("2026-12-01"));
         let books: Vec<_> = today.sessions.iter().map(|e| e.session.book_id.as_str()).collect();
@@ -1415,6 +1444,42 @@ mod tests {
         assert_eq!(habits.best_month.unwrap().0.to_string(), "2026-11-01");
         assert_eq!(habits.best_year.unwrap().0, 2026);
         assert_eq!(Habits::default().average_session_secs(), 0);
+    }
+
+    #[test]
+    fn listening_is_summed_apart_and_only_a_time_goal_can_count_it() {
+        let listened = |date: &str, mins: u64| ReadingSession {
+            secs: 0,
+            pages: 0,
+            listening_secs: mins * 60,
+            ..session("b", date, 8, mins)
+        };
+        let h = history(
+            vec![
+                listened("2026-10-05", 60),
+                session("a", "2026-11-24", 9, 20),
+                listened("2026-11-24", 5),
+                listened("2026-11-25", 15),
+                session("a", "2026-11-25", 9, 20),
+            ],
+            &[],
+            "2026-11-25",
+        );
+        let weekly = h.weekly(time_goal(30));
+        assert_eq!((weekly.today.secs / 60, weekly.today.listening_secs / 60), (20, 15));
+        assert_eq!((weekly.week.secs / 60, weekly.week.listening_secs / 60), (40, 20));
+        // Listening alone, before any reading, is still in All-time.
+        assert_eq!(h.summary(h.period(Span::AllTime)).totals.listening_secs / 60, 80);
+        // Reading's figures don't see it.
+        assert_eq!(h.summary(h.period(Span::AllTime)).days_read, 2);
+        assert_eq!(h.books(Filter::All).len(), 1);
+        assert_eq!(h.habits(h.period(Span::Week)).sessions, 2);
+        assert_eq!(h.streaks(time_goal(30)).longest, 0);
+
+        let met = |goal: Goal, count| goal.met(&goal.with_listening(weekly.today, count));
+        assert!(met(time_goal(30), true) && !met(time_goal(30), false));
+        assert!(!met(pages_goal(30), true));
+        assert_eq!(Goal::default().with_listening(weekly.today, true), weekly.today, "no goal, reading time");
     }
 
     #[test]

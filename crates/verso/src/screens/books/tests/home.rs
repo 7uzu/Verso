@@ -270,6 +270,7 @@ fn the_stats_card_rolls_over_to_the_week_and_reads_again_on_waking() -> anyhow::
         week_start: "2026-11-30".into(),
         week_secs: 250 * 60,
         week_pages: Some(250),
+        ..Default::default()
     };
     let l10n = L10n::default();
     let on = |date: &str| stats_subtitle(Some(&summary), Day::parse(date), l10n);
@@ -347,6 +348,7 @@ fn the_stats_card_follows_a_goal_changed_in_settings_on_return() -> anyhow::Resu
         week_start: today.monday().to_string(),
         week_secs: 20 * 60,
         week_pages: Some(20),
+        ..Default::default()
     };
     std::fs::create_dir_all(verso_core::stats::store::dir(&root))?;
     verso_core::store::atomic(&verso_core::stats::store::dir(&root).join("summary.json"), &written)?;
@@ -572,6 +574,7 @@ fn home_settings_hide_recent_books_and_reading_stats() -> anyhow::Result<()> {
         week_start: today.monday().to_string(),
         week_secs: 15 * 60,
         week_pages: Some(15),
+        ..Default::default()
     };
     std::fs::create_dir_all(verso_core::stats::store::dir(&root))?;
     verso_core::store::atomic(&verso_core::stats::store::dir(&root).join("summary.json"), &written)?;

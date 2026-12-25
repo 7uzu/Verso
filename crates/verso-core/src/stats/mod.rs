@@ -9,6 +9,11 @@
 //! adds what grew since the last snapshot to `BookState.stats`, and updates
 //! `stats/books.json` and `stats/summary.json`. Statistics are best effort:
 //! a failed write never blocks closing a book or exiting.
+//!
+//! Listening time (`tracker::listening`, the `audio` feature) takes the same
+//! path, in sittings, sessions and totals of its own: `secs` is reading only
+//! and `listening_secs` listening only, so pages, pace, streaks and session
+//! counts never see it.
 pub mod aggregate;
 pub mod goal;
 #[cfg(test)]
@@ -107,6 +112,8 @@ pub struct Totals {
     pub chars: u64,
     /// The time those forward turns took: pace is `chars / timed_secs`.
     pub timed_secs: u64,
+    /// Wall-clock time audio played, not part of `secs`.
+    pub listening_secs: u64,
 }
 impl Totals {
     fn plus(self, other: Totals) -> Totals {
@@ -115,6 +122,7 @@ impl Totals {
             pages: self.pages + other.pages,
             chars: self.chars + other.chars,
             timed_secs: self.timed_secs + other.timed_secs,
+            listening_secs: self.listening_secs + other.listening_secs,
         }
     }
     fn minus(self, other: Totals) -> Totals {
@@ -123,6 +131,7 @@ impl Totals {
             pages: self.pages.saturating_sub(other.pages),
             chars: self.chars.saturating_sub(other.chars),
             timed_secs: self.timed_secs.saturating_sub(other.timed_secs),
+            listening_secs: self.listening_secs.saturating_sub(other.listening_secs),
         }
     }
 }
@@ -142,10 +151,22 @@ pub struct Dated {
 /// replaces what was sent before rather than adding to it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sitting {
-    /// Unique within one reader's tracker.
+    /// Unique within one reader's trackers.
     pub key: u64,
     pub dated: Option<Dated>,
     pub totals: Totals,
+}
+
+impl Sitting {
+    /// When it was read; None for listening, which starts no first read and
+    /// adds no day read.
+    pub fn read_dated(&self) -> Option<Dated> {
+        self.dated.filter(|_| self.totals.listening_secs == 0)
+    }
+}
+
+pub(crate) fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// A book's reading totals, cached in `books/<id>.json` so Book Details and
@@ -166,11 +187,20 @@ pub struct BookStats {
     pub days_read: u32,
     /// `YYYY-MM-DD` of the latest day read; empty for none.
     pub last_read_day: String,
+    /// Time listened; it counts toward none of the fields above.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub listening_secs: u64,
 }
 
 impl BookStats {
     pub fn totals(&self) -> Totals {
-        Totals { secs: self.read_secs, pages: self.read_pages, chars: self.read_chars, timed_secs: self.timed_secs }
+        Totals {
+            secs: self.read_secs,
+            pages: self.read_pages,
+            chars: self.read_chars,
+            timed_secs: self.timed_secs,
+            listening_secs: self.listening_secs,
+        }
     }
     /// These totals with `sittings` not yet written added, for a live view:
     /// each of their days after `last_read_day` counts once. `sessions` is
@@ -178,17 +208,18 @@ impl BookStats {
     pub fn with(&self, sittings: &[Sitting]) -> BookStats {
         let mut stats = self.clone();
         for sitting in sittings {
-            stats.apply_sitting(sitting.totals, sitting.dated);
+            stats.apply_sitting(sitting.totals, sitting.read_dated());
         }
         stats
     }
-    /// Adds `totals` read in a sitting `dated` when it has a day: an
-    /// earlier start moves the first read, and a day after `last_read_day`
-    /// counts once.
+    /// Adds `totals` of a sitting; when it has a reading day `dated`
+    /// (`Sitting::read_dated`), an earlier start moves the first read, and a
+    /// day after `last_read_day` counts once.
     pub fn apply_sitting(&mut self, totals: Totals, dated: Option<Dated>) {
         let sum = self.totals().plus(totals);
         (self.read_secs, self.read_pages, self.read_chars, self.timed_secs) =
             (sum.secs, sum.pages, sum.chars, sum.timed_secs);
+        self.listening_secs = sum.listening_secs;
         let Some(dated) = dated else { return };
         if self.first_read == 0 || dated.start < self.first_read {
             self.first_read = dated.start;

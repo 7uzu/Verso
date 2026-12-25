@@ -613,7 +613,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, l10n: L10n) -> Vec<crate::ui:
         id: "a".into(),
         title: "The Left Hand of Darkness".into(),
         authors: "Ursula K. Le Guin".into(),
-        totals: Totals { secs: 3600, pages: 40, chars: 60_000, timed_secs: 3000 },
+        totals: Totals { secs: 3600, pages: 40, chars: 60_000, timed_secs: 3000, ..Default::default() },
         sessions: 40,
         days_read: 30,
         first_read: Day::parse("2026-11-01"),

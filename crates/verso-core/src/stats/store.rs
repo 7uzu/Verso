@@ -8,7 +8,8 @@
 //!   deleted book keeps both. Written by `verso-position`, `Store::set_finished`,
 //!   the KOReader import and the library worker (`sync_books`: names, and
 //!   once the books finished before statistics existed), under one lock.
-//! - `summary.json`: today's and this week's time and pages, for Home.
+//! - `summary.json`: today's and this week's time, pages and listening, for
+//!   Home.
 //!   Derived; written by `verso-position`, once its queue is idle, so
 //!   sleep doesn't wait for it. It is current once the book's writer has
 //!   stopped. The page fields are `Option`: a summary from an older build
@@ -20,7 +21,7 @@
 //! twice and a failed write is simply retried. A sitting whose session is
 //! gone (statistics reset while its book is open) starts a session again
 //! with only what it read after.
-use super::{BookStats, Day, SESSION_MERGE_GAP, Sitting, Title, Totals, Zone};
+use super::{BookStats, Day, SESSION_MERGE_GAP, Sitting, Title, Totals, Zone, is_zero};
 use crate::lock::MutexExt;
 use crate::store::BookState;
 use anyhow::{Context, Result};
@@ -64,10 +65,20 @@ pub struct ReadingSession {
     pub pages: u64,
     pub chars: u64,
     pub timed_secs: u64,
+    /// Nonzero in a session of listening, which holds no reading (`secs` 0),
+    /// so reading's sessions keep their own times and count.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub listening_secs: u64,
 }
 impl ReadingSession {
     pub fn totals(&self) -> Totals {
-        Totals { secs: self.secs, pages: self.pages, chars: self.chars, timed_secs: self.timed_secs }
+        Totals {
+            secs: self.secs,
+            pages: self.pages,
+            chars: self.chars,
+            timed_secs: self.timed_secs,
+            listening_secs: self.listening_secs,
+        }
     }
 }
 
@@ -111,6 +122,22 @@ pub struct StatsSummary {
     pub week_start: String,
     pub week_secs: u64,
     pub week_pages: Option<u64>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub today_listening_secs: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub week_listening_secs: u64,
+}
+impl StatsSummary {
+    /// Today's time and pages, for the goal (`Goal::with_listening`), as of
+    /// `date`.
+    pub fn today(&self) -> Totals {
+        Totals {
+            secs: self.today_secs,
+            pages: self.today_pages.unwrap_or(0),
+            listening_secs: self.today_listening_secs,
+            ..Default::default()
+        }
+    }
 }
 
 /// Serializes read-modify-write of the statistics files across threads.
@@ -220,9 +247,11 @@ fn write_summary(root: &Path, today: Day) -> Result<()> {
             if (monday..=today).contains(&day) {
                 summary.week_secs += session.secs;
                 *summary.week_pages.as_mut().unwrap() += session.pages;
+                summary.week_listening_secs += session.listening_secs;
                 if day == today {
                     summary.today_secs += session.secs;
                     *summary.today_pages.as_mut().unwrap() += session.pages;
+                    summary.today_listening_secs += session.listening_secs;
                 }
             }
         }
@@ -466,9 +495,9 @@ impl Recorder {
 
     /// Writes the dated sittings into their yearly files: a sitting already
     /// written updates its session; a new one continues the year's last
-    /// session when that is this book's, on the same day, ended at most
-    /// `SESSION_MERGE_GAP` before; otherwise it starts a session. Then
-    /// `write_derived` is due.
+    /// session of its kind (reading or listening) when that is this book's, on
+    /// the same day, ended at most `SESSION_MERGE_GAP` before; otherwise it
+    /// starts a session. Then `write_derived` is due.
     pub fn write_sessions(&mut self, sittings: &[Sitting]) -> Result<()> {
         let _lock = lock();
         let mut years: BTreeMap<i32, Year> = BTreeMap::new();
@@ -491,7 +520,10 @@ impl Recorder {
                 Some(index) => index,
                 None => {
                     let gap = SESSION_MERGE_GAP.as_secs();
-                    let continues = file.sessions.last().filter(|last| {
+                    let listening = sitting.totals.listening_secs > 0;
+                    let last = file.sessions.iter().rposition(|s| (s.listening_secs > 0) == listening);
+                    let continues = last.filter(|&at| {
+                        let last = &file.sessions[at];
                         applied.place.is_none()
                             && last.book_id == self.book_id
                             && last.date == date
@@ -499,9 +531,11 @@ impl Recorder {
                             && dated.start >= last.end
                             && dated.start - last.end <= gap
                     });
-                    if let Some(last) = continues {
+                    if let Some(at) = continues {
+                        let last = &file.sessions[at];
                         applied =
                             Applied { place: Some((year, last.id)), merged: true, base: last.totals(), ..applied };
+                        at
                     } else {
                         // New, or its session was removed (a reset): start
                         // again with what it reads from now on, and count
@@ -520,8 +554,8 @@ impl Recorder {
                             ..Default::default()
                         });
                         applied = Applied { place: Some((year, id)), base: Totals::default(), ..applied };
+                        file.sessions.len() - 1
                     }
-                    file.sessions.len() - 1
                 }
             };
             let session = &mut file.sessions[index];
@@ -531,6 +565,7 @@ impl Recorder {
             session.pages = total.pages;
             session.chars = total.chars;
             session.timed_secs = total.timed_secs;
+            session.listening_secs = total.listening_secs;
             session.end = session.end.max(dated.end).max(session.start);
             placed.entry(year).or_default().push((sitting.key, applied));
         }
@@ -557,10 +592,10 @@ impl Recorder {
             let grew = sitting.totals.minus(applied.state.unwrap_or(applied.offset));
             // A sitting saved there before already counted its session and day.
             let first = applied.state.is_none();
-            if first && !applied.merged {
+            if first && !applied.merged && sitting.totals.listening_secs == 0 {
                 stats.sessions += 1;
             }
-            stats.apply_sitting(grew, sitting.dated.filter(|_| first));
+            stats.apply_sitting(grew, sitting.read_dated().filter(|_| first));
         }
     }
 
@@ -606,7 +641,7 @@ mod tests {
         Sitting {
             key,
             dated: Some(Dated { day, start: base + start, end: base + end, tz_offset_mins: 0 }),
-            totals: Totals { secs, pages: secs / 30, chars: secs * 20, timed_secs: secs },
+            totals: Totals { secs, pages: secs / 30, chars: secs * 20, timed_secs: secs, ..Default::default() },
         }
     }
     fn recorder(root: &Path) -> Recorder {
@@ -629,6 +664,53 @@ mod tests {
             .into_iter()
             .map(|s| (s.id, s.date, s.start % 86_400, s.end % 86_400, s.secs))
             .collect()
+    }
+
+    #[test]
+    fn listening_keeps_sessions_and_totals_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let listening = |key, start, secs| Sitting {
+            totals: Totals { listening_secs: secs, ..Default::default() },
+            ..sitting(key, "2026-11-25", start, start + secs, 0)
+        };
+        let (mut r, mut stats) = (recorder(root), BookStats::default());
+        record(&mut r, &mut stats, &[sitting(0, "2026-11-25", 100, 160, 60)]);
+        // Right after reading, and reading again right after: each continues
+        // its own kind's session.
+        record(&mut r, &mut stats, &[listening(1, 170, 120)]);
+        record(&mut r, &mut stats, &[sitting(2, "2026-11-25", 300, 330, 30)]);
+        record(&mut r, &mut stats, &[listening(3, 340, 40)]);
+        let all: Vec<_> = read_year(root, 2026).sessions.iter().map(|s| (s.secs, s.listening_secs)).collect();
+        assert_eq!(all, [(90, 0), (0, 160)]);
+        assert_eq!((stats.read_secs, stats.listening_secs, stats.sessions, stats.days_read), (90, 160, 1, 1));
+        let summary = read_summary(root).unwrap();
+        assert_eq!((summary.today_secs, summary.today_listening_secs, summary.week_listening_secs), (90, 160, 160));
+
+        // A book only listened to has no first read and no day read.
+        let only = BookStats::default().with(&[listening(4, 500, 60)]);
+        assert_eq!(only, BookStats { listening_secs: 60, ..Default::default() });
+
+        reset_sessions(root, Some("book"), Day::parse("2026-11-25")).unwrap();
+        assert!(read_year(root, 2026).sessions.is_empty());
+        let summary = read_summary(root).unwrap();
+        assert_eq!((summary.today_listening_secs, summary.week_listening_secs), (0, 0));
+    }
+
+    #[test]
+    fn files_without_listening_are_written_back_byte_for_byte() {
+        fn same<T: serde::de::DeserializeOwned + Serialize>(json: &str) {
+            assert_eq!(serde_json::to_string(&serde_json::from_str::<T>(json).unwrap()).unwrap(), json);
+        }
+        same::<ReadingSession>(
+            r#"{"id":1,"book_id":"x","date":"2026-11-25","start":1,"end":2,"tz_offset_mins":0,"secs":5,"pages":1,"chars":2,"timed_secs":3}"#,
+        );
+        same::<StatsSummary>(
+            r#"{"version":1,"date":"2026-11-25","today_secs":5,"today_pages":1,"week_start":"2026-11-23","week_secs":5,"week_pages":1}"#,
+        );
+        same::<BookStats>(
+            r#"{"read_secs":5,"read_pages":1,"read_chars":2,"timed_secs":3,"sessions":1,"first_read":1,"first_read_day":"2026-11-25","days_read":1,"last_read_day":"2026-11-25"}"#,
+        );
     }
 
     #[test]

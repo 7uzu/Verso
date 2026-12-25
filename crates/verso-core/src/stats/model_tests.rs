@@ -43,7 +43,13 @@ impl Snap {
         Sitting {
             key: self.key,
             dated: Some(Dated { day: self.day, start: self.start, end: self.end, tz_offset_mins: 0 }),
-            totals: Totals { secs: self.secs, pages: self.secs / 30, chars: self.secs * 20, timed_secs: self.secs },
+            totals: Totals {
+                secs: self.secs,
+                pages: self.secs / 30,
+                chars: self.secs * 20,
+                timed_secs: self.secs,
+                ..Default::default()
+            },
         }
     }
 }
@@ -166,6 +172,7 @@ impl Model {
                     pages: (s.secs / 30).saturating_sub(prev_pages),
                     chars: grew * 20,
                     timed_secs: grew,
+                    ..Default::default()
                 },
                 if first { Some(dated) } else { None },
             );
@@ -446,7 +453,8 @@ fn book_stats_apply_sitting_counts_each_day_once() {
         let mut stats = BookStats::default();
         for (day, off, secs) in &steps {
             let dated = Dated { day: *day, start: day.start(0) + off, end: day.start(0) + off + 60, tz_offset_mins: 0 };
-            let totals = Totals { secs: *secs, pages: secs / 30, chars: secs * 20, timed_secs: *secs };
+            let totals =
+                Totals { secs: *secs, pages: secs / 30, chars: secs * 20, timed_secs: *secs, ..Default::default() };
             let before = stats.clone();
             stats.apply_sitting(totals, Some(dated));
             prop_assert_eq!(stats.read_secs, before.read_secs + secs, "secs");
