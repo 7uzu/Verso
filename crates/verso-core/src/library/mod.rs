@@ -58,6 +58,7 @@ pub mod covers;
 pub mod epub;
 pub mod fb2;
 pub mod files;
+pub mod fingerprint;
 pub mod format;
 pub mod genres;
 pub mod groups;
@@ -145,9 +146,17 @@ pub struct Metadata {
     /// An audiobook's playing time; 0 when unknown, and for other books.
     #[serde(skip_serializing_if = "is_zero")]
     pub duration_ms: u64,
-    /// The `audio::VERSION` that read this record; 0 for other books.
+    /// The `audio::VERSION` that read this record; for an EPUB, the
+    /// `epub::READALOUD_VERSION` that looked for Media Overlays. 0 for other
+    /// books, and for EPUBs not looked at.
     #[serde(skip_serializing_if = "is_zero")]
     pub audio_version: u32,
+    /// Whether an EPUB has Media Overlays (narration timed to its text).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_readaloud: bool,
+    /// An EPUB's narration time, as its package states it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_duration_secs: Option<u32>,
     /// The `read_metadata` version that produced this record. The scan
     /// re-reads older records in the background while they stay shown.
     pub version: u32,

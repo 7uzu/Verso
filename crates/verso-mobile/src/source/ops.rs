@@ -21,6 +21,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use verso_core::library::files::{folder_name, name_key};
+use verso_core::library::fingerprint;
+use verso_core::library::format::BookFormat;
 use verso_core::library::intake::Hasher;
 use verso_core::library::source as core_source;
 use verso_core::library::{Book, LibraryIndex};
@@ -615,8 +617,15 @@ fn ensure_not_protected_root(
     Ok(())
 }
 
-fn provider_fingerprint(source: &Provider, tree_uri: &str, id: &str) -> Option<String> {
+fn file_name(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+/// Whether the provider's document holds what `expected` was made of, as a book
+/// named `name` is fingerprinted; `None` when it couldn't be read.
+fn provider_matches(source: &Provider, tree_uri: &str, id: &str, name: &str, expected: &str) -> Option<bool> {
     let (uri, id) = (tree_uri.to_owned(), id.to_owned());
+    let (name, expected) = (name.to_owned(), expected.to_owned());
     source
         .call(move |s| {
             let fd = s.open_book(uri, id);
@@ -624,7 +633,17 @@ fn provider_fingerprint(source: &Provider, tree_uri: &str, id: &str) -> Option<S
                 return None;
             }
             // SAFETY: Kotlin detached the descriptor for Rust to own and close.
-            let mut file = unsafe { File::from_raw_fd(fd) }.take(verso_core::library::intake::MAX_BOOK_BYTES + 1);
+            let mut file = unsafe { File::from_raw_fd(fd) };
+            let format = BookFormat::from_path(Path::new(&name));
+            let size = file.metadata().ok()?.len();
+            if fingerprint::is_sampled(format, size) {
+                if size > verso_core::library::intake::MAX_BOOK_BYTES {
+                    return None;
+                }
+                return fingerprint::matches(&mut file, size, format, &expected).ok();
+            }
+            // Read through, since the descriptor may not seek.
+            let mut file = file.take(verso_core::library::intake::MAX_BOOK_BYTES + 1);
             let mut hasher = Hasher::new();
             let mut buffer = [0u8; 64 * 1024];
             loop {
@@ -634,7 +653,7 @@ fn provider_fingerprint(source: &Provider, tree_uri: &str, id: &str) -> Option<S
                     Err(_) => return None,
                 }
             }
-            (file.limit() != 0).then(|| hasher.finish())
+            (file.limit() != 0).then(|| hasher.finish() == expected)
         })
         .ok()
         .flatten()
@@ -654,7 +673,7 @@ fn match_moved_file<'a>(
         if file.inner == tail_folders
             && candidate.name == route.document.name
             && same_linked_metadata(&candidate, &route.document)
-            && provider_fingerprint(source, tree_uri, &file.doc.id).as_deref() == Some(old_fingerprint)
+            && provider_matches(source, tree_uri, &file.doc.id, &route.document.name, old_fingerprint) == Some(true)
         {
             return Some(file);
         }
@@ -671,8 +690,7 @@ fn match_moved_file<'a>(
         .collect();
     let mut matched = None;
     for file in candidates {
-        let fingerprint = provider_fingerprint(source, tree_uri, &file.doc.id)?;
-        if fingerprint != old_fingerprint {
+        if !provider_matches(source, tree_uri, &file.doc.id, &route.document.name, old_fingerprint)? {
             continue;
         }
         if matched.is_some() {
@@ -1116,7 +1134,7 @@ impl MovePlan {
             .ok_or(LinkedFileError::Stale)?;
         if source.links.stale.lock_unpoisoned().contains(route_path)
             || book.fingerprint.is_empty()
-            || provider_fingerprint(source, &self.chosen.uri, id).as_ref() != Some(&book.fingerprint)
+            || provider_matches(source, &self.chosen.uri, id, &file_name(&book.path), &book.fingerprint) != Some(true)
         {
             source.links.mark_changed(route_path);
             source.rescan();

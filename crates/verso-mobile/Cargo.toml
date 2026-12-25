@@ -29,6 +29,7 @@ minisign = "0.11"
 tar = { workspace = true }
 tempfile = { workspace = true }
 verso-core = { path = "../verso-core", features = ["test-support"] }
+zip = { workspace = true }
 
 [features]
 uniffi-bindgen = ["uniffi/cli"]

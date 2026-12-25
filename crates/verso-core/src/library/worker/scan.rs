@@ -2,13 +2,14 @@
 //! `enumerate` (and the device store's books with `enumerate_store`, shown
 //! only once read and readable), reuses entries whose `stamp` is unchanged
 //! and returns a `Scan`; `audio_folders` decides which folders are one
-//! audiobook; `fingerprint` hashes a file for its identity. The
+//! audiobook; `library::fingerprint` gives each its content identity. The
 //! test-only `scan` and `fingerprint_for_test` call them directly.
 use super::audio_folders::{self, AudioFolder, Settled};
 use super::types::{push_error, working_time};
 use super::*;
-use crate::library::audiobook::MIN_BOOK_MS;
-use crate::library::{epub, format};
+use crate::library::audiobook::{AudioBookMeta, MIN_BOOK_MS, TrackFile, total_stamp};
+use crate::library::{epub, fingerprint, format};
+pub(super) use fingerprint::Cancelled;
 
 pub struct Scan {
     pub index: LibraryIndex,
@@ -45,36 +46,14 @@ pub fn stamp(meta: &std::fs::Metadata) -> Result<Stamp> {
     let modified = meta.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default();
     Ok(Stamp { size: meta.len(), modified_secs: modified.as_secs(), modified_nanos: modified.subsec_nanos() })
 }
-/// A fingerprint read stopped by shutdown or a queued edit, not by the file.
-#[derive(Debug)]
-pub(super) struct Cancelled;
-impl std::fmt::Display for Cancelled {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str("scan cancelled")
-    }
-}
-impl std::error::Error for Cancelled {}
-
 #[cfg(any(test, feature = "test-support"))]
 pub fn fingerprint_for_test(path: &Path) -> Result<String> {
-    fingerprint(path, &|| false)
+    fingerprint(path, &[], &|| false)
 }
 
-pub(super) fn fingerprint(path: &Path, cancelled: &impl Fn() -> bool) -> Result<String> {
-    let mut file = crate::library::source::open(path)?;
-    let mut hash = Sha256::new();
-    let mut buffer = [0; 64 * 1024];
-    loop {
-        if cancelled() {
-            return Err(Cancelled.into());
-        }
-        let n = file.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&buffer[..n]);
-    }
-    Ok(format!("{:x}", hash.finalize()))
+/// The fingerprint of the book file at `path`; `stored` are the library's books.
+pub(super) fn fingerprint(path: &Path, stored: &[Book], cancelled: &impl Fn() -> bool) -> Result<String> {
+    fingerprint::of_file(path, BookFormat::from_path(path), stored, cancelled)
 }
 pub(super) fn fingerprint_status(path: &Path, result: Result<String>, errors: &mut Vec<String>) -> (String, bool) {
     match result {
@@ -281,6 +260,41 @@ pub fn scan_roots(
     Some(second)
 }
 
+/// Fingerprints the new folder audiobooks that could be missing ones renamed or
+/// moved, before identities are assigned, as [`scan_once`] does for files: only
+/// a folder whose files take as much as a missing book's did.
+fn identify_moved_folders(
+    books: &mut [Book],
+    folder_files: &HashMap<PathBuf, Vec<TrackFile>>,
+    previous: &LibraryIndex,
+    found: &HashSet<PathBuf>,
+    old: &HashMap<&Path, &Book>,
+    errors: &mut Vec<String>,
+    cancelled: &impl Fn() -> bool,
+) {
+    let size = |audio: &AudioBookMeta| total_stamp(audio.files().map(|f| &f.stamp)).size;
+    let missing: HashSet<u64> = previous
+        .books
+        .iter()
+        .filter(|b| !b.fingerprint.is_empty() && !found.contains(&b.path))
+        .filter_map(|b| b.audio.as_deref().map(size))
+        .collect();
+    for book in books {
+        if !book.fingerprint.is_empty() || old.contains_key(book.path.as_path()) {
+            continue;
+        }
+        let Some(audio) = &book.audio else { continue };
+        let result = match folder_files.get(&book.path) {
+            Some(files) if missing.contains(&total_stamp(files.iter().map(|f| &f.stamp)).size) => {
+                fingerprint::of_folder(&book.path, files.iter(), cancelled)
+            }
+            None if missing.contains(&size(audio)) => fingerprint::of_folder(&book.path, audio.files(), cancelled),
+            _ => continue,
+        };
+        (book.fingerprint, book.fingerprint_attempted) = fingerprint_status(&book.path, result, errors);
+    }
+}
+
 /// One pass of [`scan_roots`], and whether another must list the files of
 /// folders this one read.
 #[allow(clippy::too_many_arguments)]
@@ -397,6 +411,7 @@ fn scan_once(
         .filter(|b| !b.fingerprint.is_empty() && !found.contains(&b.path) && !super::super::source::is_linked(&b.path))
         .map(|b| b.stamp.size)
         .collect();
+    identify_moved_folders(&mut books, &folder_files, previous, &found, &old, &mut errors, cancelled);
     for path in paths {
         if cancelled() {
             return None;
@@ -437,7 +452,7 @@ fn scan_once(
         let legacy_id = book_id_with_size(&path, file_stamp.size).unwrap_or_default();
         let (fingerprint, fingerprint_attempted) =
             if changed && (cached.is_some() || missing_sizes.contains(&file_stamp.size)) {
-                fingerprint_status(&path, fingerprint(&path, cancelled), &mut errors)
+                fingerprint_status(&path, fingerprint(&path, &previous.books, cancelled), &mut errors)
             } else if changed {
                 (String::new(), false)
             } else {

@@ -5,7 +5,10 @@
 use super::import::Preview;
 use super::*;
 use crate::device::Waker;
-use crate::{koreader, library::Book};
+use crate::{
+    koreader,
+    library::{Book, LibraryIndex, fingerprint},
+};
 use std::{
     sync::{
         Arc,
@@ -55,31 +58,29 @@ fn cached_fingerprint(book: &Book) -> Option<String> {
     let stamp = crate::library::source::stamp(&book.path).ok()?;
     (stamp == book.stamp).then(|| book.fingerprint.clone())
 }
-/// Hashes `path` in 64 KiB chunks, returning `Ok(None)` if `stop` is set.
-fn hash_file(path: &std::path::Path, stop: &AtomicBool) -> Result<Option<String>> {
-    use std::io::Read;
-    let mut file = crate::library::source::open(path)?;
-    let mut hash = Sha256::new();
-    let mut buffer = [0; 64 * 1024];
-    loop {
-        if stop.load(Ordering::Relaxed) {
-            return Ok(None);
-        }
-        let n = file.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&buffer[..n]);
+/// The fingerprint of `book`'s file, or `None` if `stop` is set. `stored` is
+/// the library index, read from disk when its worker has none to give.
+fn hash_book(
+    store: &Store,
+    book: &Book,
+    stored: Option<Arc<LibraryIndex>>,
+    stop: &AtomicBool,
+) -> Result<Option<String>> {
+    let stored = stored.or_else(|| Some(Arc::new(store.library()))).unwrap_or_default();
+    let stored = stored.books.iter().chain([book]);
+    let result = fingerprint::of_book(book, stored, &|| stop.load(Ordering::Relaxed));
+    match result {
+        Err(e) if e.is::<fingerprint::Cancelled>() => Ok(None),
+        _ if stop.load(Ordering::Relaxed) => Ok(None),
+        result => result.map(Some),
     }
-    if stop.load(Ordering::Relaxed) {
-        return Ok(None);
-    }
-    Ok(Some(format!("{:x}", hash.finalize())))
 }
 impl Worker {
     /// Starts the book's I/O thread. A KOReader `check` runs first, before
     /// the book is hashed, so its reply can arrive with the first page.
     pub fn new(store: Store, book: Book, waker: Waker, check: Option<KoreaderCheck>) -> Self {
+        // Taken before the clone, which has no services.
+        let library = store.running_library_worker().and_then(|w| w.current_nowait());
         let store = store.worker_clone();
         let (tx, commands) = mpsc::channel();
         let (results, rx) = mpsc::channel();
@@ -116,7 +117,7 @@ impl Worker {
                     }
                     let fingerprint = match cached_fingerprint(&b) {
                         Some(fp) => fp,
-                        None => match hash_file(&b.path, &stopping)? {
+                        None => match hash_book(&store, &b, library, &stopping)? {
                             Some(fp) => fp,
                             None => return Ok(None),
                         },

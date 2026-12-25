@@ -92,7 +92,7 @@ pub(super) fn settle<'a>(
         }
     } else if files.iter().all(|f| old(&folder.path.join(&f.name)).is_none()) {
         let mut book = crate::library::intake::unread_book(&folder.path, total_stamp(files.iter().map(|f| &f.stamp)));
-        // `fingerprint_books` passes folders over.
+        // `fingerprint_books` hashes it once it is read.
         book.fingerprint_attempted = false;
         book.metadata.title = collections::name(&folder.path);
         book.audio = Some(Box::default());
@@ -133,7 +133,11 @@ pub(super) fn read(
     if book.stamp != stamp || !same_cover {
         book.cover = Cover::Pending;
     }
-    (book.fingerprint, book.fingerprint_attempted) = (String::new(), false);
+    // A changed folder hashes anew. One still to be read keeps what the scan
+    // made of these files, when it looked like a moved book.
+    if book.fingerprint.is_empty() || !cached.is_some_and(|b| b.metadata_pending) {
+        (book.fingerprint, book.fingerprint_attempted) = (String::new(), false);
+    }
     book.legacy_id = book_id_with_size(path, stamp.size).unwrap_or_default();
     book.available = meta.is_one_book();
     book.metadata_pending = false;

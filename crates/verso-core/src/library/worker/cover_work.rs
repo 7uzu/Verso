@@ -3,9 +3,12 @@
 //! UI asks for (`repair_requested`, `repair_covers`). `cover_key` and
 //! `stale_cover_keys` name the cover files a book uses.
 use super::background::SAVE_EVERY;
-use super::scan::{Cancelled, fingerprint};
+use super::scan::Cancelled;
 use super::types::{push_error, working_time};
 use super::*;
+use crate::library::fingerprint;
+#[cfg(feature = "audio")]
+use crate::library::{epub, format::BookFormat};
 
 /// Real cover changes are batched into one index publication per interval.
 const PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
@@ -38,9 +41,9 @@ enum Next {
 }
 
 impl Background {
-    /// Hashes books whose identity is still unattempted, except folder
-    /// audiobooks, which aren't one file to hash. Returns whether
-    /// shutdown or a queued edit interrupted it, and how many were hashed.
+    /// Hashes books whose identity is still unattempted, a folder audiobook
+    /// once its tracks are read. Returns whether shutdown or a queued edit
+    /// interrupted it, and how many were hashed.
     pub(super) fn fingerprint_books(&mut self, errors: &mut Vec<String>) -> (bool, usize) {
         let mut fingerprinted = 0;
         let mut interrupted = false;
@@ -53,9 +56,10 @@ impl Background {
                 break;
             }
             let book = &self.index.books[i];
-            if book.available && book.audio.is_none() && book.fingerprint.is_empty() && !book.fingerprint_attempted {
+            let unread_folder = book.audio.is_some() && book.metadata_pending;
+            if book.available && !unread_folder && book.fingerprint.is_empty() && !book.fingerprint_attempted {
                 let channel = &self.channel;
-                let result = fingerprint(&book.path, &|| channel.fingerprint_yield());
+                let result = fingerprint::of_book(book, &self.index.books, &|| channel.fingerprint_yield());
                 // Shutdown and queued folder edits cancel the read. Leave the
                 // book unattempted so the restarted pass hashes it again.
                 if result.as_ref().is_err_and(|e| e.is::<Cancelled>()) {
@@ -77,7 +81,61 @@ impl Background {
                 }
             }
         }
+        #[cfg(feature = "audio")]
+        if !interrupted {
+            interrupted = self.find_readalouds(errors);
+        }
         (interrupted, fingerprinted)
+    }
+
+    /// Looks for Media Overlays in the EPUBs read before that was recorded,
+    /// once each, leaving the rest of their records as they are. Returns
+    /// whether shutdown or a queued edit interrupted it.
+    #[cfg(feature = "audio")]
+    fn find_readalouds(&mut self, errors: &mut Vec<String>) -> bool {
+        let mut found = 0;
+        for i in 0..self.index.books.len() {
+            let book = &self.index.books[i];
+            if !book.available
+                || book.metadata_pending
+                || book.drm_protected
+                || book.error.is_some()
+                || book.metadata.audio_version >= epub::READALOUD_VERSION
+                || book.format() != Some(BookFormat::Epub)
+            {
+                continue;
+            }
+            let linked = source::is_linked(&book.path);
+            if linked && self.provider_timeouts >= PROVIDER_TIMEOUTS {
+                continue;
+            }
+            if self.channel.fingerprint_yield() {
+                return true;
+            }
+            let mut metadata = book.metadata.clone();
+            let result = source::open(&book.path)
+                .map_err(anyhow::Error::from)
+                .and_then(|reader| epub::read_readaloud(reader, &mut metadata));
+            if linked {
+                let late = result.as_ref().is_err_and(source::timed_out);
+                self.provider_timeouts = if late { self.provider_timeouts + 1 } else { 0 };
+            }
+            if let Err(e) = result {
+                // A failed read is tried again; a broken package has no overlays.
+                if e.chain().any(|e| e.is::<std::io::Error>()) {
+                    log::warn!("looking for a readaloud in {}: {e:#}", book.path.display());
+                    continue;
+                }
+                metadata.audio_version = epub::READALOUD_VERSION;
+            }
+            self.index.books[i].metadata = metadata;
+            self.changed();
+            found += 1;
+            if found % SAVE_EVERY == 0 {
+                self.save(errors, "readalouds");
+            }
+        }
+        false
     }
 
     /// Moves the sizes the library drew covers at to the front of the kept

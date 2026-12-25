@@ -7,11 +7,12 @@ use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-use verso_core::library::Book;
+use verso_core::library::fingerprint;
 use verso_core::library::format::{BookFormat, TextFiles};
 use verso_core::library::intake::{self, Error as IntakeError, Hasher, InvalidFormat, NameProblem};
 use verso_core::library::source;
 use verso_core::library::worker::Worker;
+use verso_core::library::{Book, LibraryIndex};
 use verso_core::store::Store;
 
 use crate::error::{ImportError, SizeLimit};
@@ -101,32 +102,20 @@ fn check_size(format: BookFormat, name: &str, size: u64) -> Result<(), ImportErr
     Ok(())
 }
 
-fn file_fingerprint(path: &Path) -> Option<String> {
-    let mut file = source::open(path).ok()?;
-    let mut hasher = Hasher::new();
-    let mut buf = [0u8; CHUNK];
-    loop {
-        match file.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => hasher.update(&buf[..n]),
-            Err(_) => return None,
-        }
-    }
-    Some(hasher.finish())
-}
-
-/// The id of an existing available book in the library with the same SHA-256.
+/// The id of an existing available book in the library with the same content.
 /// A book the scan hasn't fingerprinted yet is hashed on demand, but only
 /// when its size matches, so an import doesn't read the whole library.
-fn duplicate(worker: &Worker, fingerprint: &str, size: u64) -> Option<String> {
-    let index = worker.current();
+fn duplicate(index: &LibraryIndex, fingerprint: &str, size: u64) -> Option<String> {
     index
         .books
         .iter()
         .filter(|book| book.available)
         .find(|book| {
             if book.fingerprint.is_empty() {
-                book.stamp.size == size && file_fingerprint(&book.path).is_some_and(|existing| existing == fingerprint)
+                book.audio.is_none()
+                    && book.stamp.size == size
+                    && fingerprint::of_file(&book.path, book.format(), &index.books, &|| false)
+                        .is_ok_and(|existing| existing == fingerprint)
             } else {
                 book.fingerprint == fingerprint
             }
@@ -190,8 +179,14 @@ pub(crate) fn linked_name(name: &str, size: Option<u64>, text: &TextFiles) -> Re
 
 /// Reads a linked book's entry for the library worker without making a copy:
 /// first what refuses it cheaply, then its metadata and its fingerprint.
-pub(crate) fn linked_book(path: &Path, text: &TextFiles, stopped: &dyn Fn() -> bool) -> Result<Book, Unread> {
-    linked_book_inner(path, text, stopped, None)
+/// `stored` are the library's books, whose fingerprints this one's may match.
+pub(crate) fn linked_book(
+    path: &Path,
+    text: &TextFiles,
+    stored: &[Book],
+    stopped: &dyn Fn() -> bool,
+) -> Result<Book, Unread> {
+    linked_book_inner(path, text, stored, stopped, None)
 }
 
 /// Like [`linked_book`], for a freshly listed book whose route size is checked
@@ -199,15 +194,17 @@ pub(crate) fn linked_book(path: &Path, text: &TextFiles, stopped: &dyn Fn() -> b
 pub(crate) fn linked_book_unchecked(
     path: &Path,
     text: &TextFiles,
+    stored: &[Book],
     stopped: &dyn Fn() -> bool,
     expected_size: u64,
 ) -> Result<Book, Unread> {
-    linked_book_inner(path, text, stopped, Some(expected_size))
+    linked_book_inner(path, text, stored, stopped, Some(expected_size))
 }
 
 fn linked_book_inner(
     path: &Path,
     text: &TextFiles,
+    stored: &[Book],
     stopped: &dyn Fn() -> bool,
     expected_size: Option<u64>,
 ) -> Result<Book, Unread> {
@@ -245,7 +242,18 @@ fn linked_book_inner(
     .map_err(|e| unparsed(format, e))?;
     let mut size = 0;
     let mut hasher = Hasher::new();
-    if whole_in_buf {
+    let mut sampled = None;
+    if fingerprint::is_sampled(Some(format), file_size) {
+        size = file_size;
+        check_size(format, &name, size).map_err(refused)?;
+        let read = fingerprint::of_reader(&mut reader, size, Some(format), stored, &|| stopped());
+        sampled = Some(read.map_err(|error| {
+            if error.is::<fingerprint::Cancelled>() {
+                return Unread::Stopped;
+            }
+            unread(error.downcast::<std::io::Error>().unwrap_or_else(std::io::Error::other))
+        })?);
+    } else if whole_in_buf {
         if stopped() {
             return Err(Unread::Stopped);
         }
@@ -267,7 +275,8 @@ fn linked_book_inner(
             next(&mut reader, &mut buf)?;
         }
     }
-    let mut book = intake::library_book(path, metadata, hasher.finish()).map_err(|e| refused(map_intake(e)))?;
+    let fingerprint = sampled.unwrap_or_else(|| hasher.finish());
+    let mut book = intake::library_book(path, metadata, fingerprint).map_err(|e| refused(map_intake(e)))?;
     book.stamp.size = size;
     book.legacy_id = verso_core::store::book_id_with_size(path, size).map_err(|_| refused(ImportError::InvalidName))?;
     Ok(book)
@@ -324,8 +333,10 @@ pub(crate) fn import_book(
     }
     intake::sniff(format, &name, &first).map_err(map_intake)?;
 
-    let fingerprint = hasher.finish();
-    if let Some(book_id) = duplicate(worker, &fingerprint, total) {
+    let index = worker.current();
+    let fingerprint = fingerprint::of_stream(hasher.finish(), part.path(), Some(format), &index.books)
+        .map_err(|error| ImportError::Io { detail: format!("{error:#}") })?;
+    if let Some(book_id) = duplicate(&index, &fingerprint, total) {
         return Err(ImportError::Duplicate { book_id });
     }
     let metadata = intake::read_book_metadata(part.path(), format).map_err(map_intake)?;

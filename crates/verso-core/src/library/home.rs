@@ -108,6 +108,8 @@ fn stripped(book: &Book) -> Book {
             narrator: m.narrator.chars().take(128).collect(),
             duration_ms: m.duration_ms,
             audio_version: m.audio_version,
+            has_readaloud: m.has_readaloud,
+            audio_duration_secs: m.audio_duration_secs,
             page_progression: m.page_progression,
             // Read by the metadata read, persisted on the book below.
             drm_protected: m.drm_protected,

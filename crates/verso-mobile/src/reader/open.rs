@@ -273,14 +273,13 @@ fn linked_failure(error: &io::Error) -> ReaderFailure {
 /// this is the only time discovery can read the bytes, on the held copy.
 fn verify_link(store: &Store, library: &Library, book: &Book, stop: &AtomicBool) -> Result<Book, Note> {
     use crate::import::{Unread, linked_book};
-    let read =
-        linked_book(&book.path, &store.config().text_files, &|| stop.load(Ordering::Relaxed)).map_err(|error| {
-            match error {
-                Unread::Provider(e) => Note::LoadFailed(linked_failure(&e), e.to_string()),
-                Unread::Refused(e) => Note::LoadFailed(ReaderFailure::Damaged, e.to_string()),
-                Unread::Stopped | Unread::Stream => {
-                    Note::LoadFailed(ReaderFailure::LinkedUnavailable, "reading interrupted".into())
-                }
+    let stored = library.worker().current();
+    let read = linked_book(&book.path, &store.config().text_files, &stored.books, &|| stop.load(Ordering::Relaxed))
+        .map_err(|error| match error {
+            Unread::Provider(e) => Note::LoadFailed(linked_failure(&e), e.to_string()),
+            Unread::Refused(e) => Note::LoadFailed(ReaderFailure::Damaged, e.to_string()),
+            Unread::Stopped | Unread::Stream => {
+                Note::LoadFailed(ReaderFailure::LinkedUnavailable, "reading interrupted".into())
             }
         })?;
     library

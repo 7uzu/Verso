@@ -1,0 +1,205 @@
+//! A book's content fingerprint, which reunites a moved or re-imported book
+//! with its reading state and annotations. It is persisted, so a book must keep
+//! the value it has: every path that makes or checks one comes through here.
+//!
+//! Most books hash whole, to their SHA-256. With `audio`, audiobooks and EPUBs
+//! over [`SAMPLED_OVER`] (readalouds) hash their size and three slices instead,
+//! and a folder audiobook its tracks' names, sizes and first bytes: no dates,
+//! nothing of the folder's own name or place. Both are 64 hex characters.
+//!
+//! A library can already hold a whole-file hash for a file that samples now, so
+//! when a stored book of the same size has another value, the file is also
+//! hashed whole, and a match wins.
+
+use super::Book;
+use super::audiobook::{TrackFile, is_file_name};
+use super::format::BookFormat;
+use super::source;
+use anyhow::{Result, ensure};
+use sha2::{Digest, Sha256};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+
+/// An EPUB larger than this is sampled.
+pub const SAMPLED_OVER: u64 = 64 << 20;
+/// The bytes of one slice.
+const SLICE: u64 = 64 << 10;
+const DOMAIN: &[u8] = b"v2-sampled:";
+
+/// A read stopped by its caller, not by the file.
+#[derive(Debug)]
+pub struct Cancelled;
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("scan cancelled")
+    }
+}
+impl std::error::Error for Cancelled {}
+
+/// Whether a file of this format and size is sampled.
+pub fn is_sampled(format: Option<BookFormat>, size: u64) -> bool {
+    cfg!(feature = "audio")
+        && match format {
+            Some(BookFormat::Audio) => true,
+            Some(BookFormat::Epub) => size > SAMPLED_OVER,
+            _ => false,
+        }
+}
+
+/// The fingerprint of `book`'s file, or of its folder's tracks. `stored` are
+/// the books whose fingerprints may be matched: the library's.
+pub fn of_book<'a>(
+    book: &Book,
+    stored: impl IntoIterator<Item = &'a Book>,
+    cancelled: &impl Fn() -> bool,
+) -> Result<String> {
+    match &book.audio {
+        Some(audio) => of_folder(&book.path, audio.files(), cancelled),
+        None => of_file(&book.path, book.format(), stored, cancelled),
+    }
+}
+
+/// The fingerprint of the file at `path`.
+pub fn of_file<'a>(
+    path: &Path,
+    format: Option<BookFormat>,
+    stored: impl IntoIterator<Item = &'a Book>,
+    cancelled: &impl Fn() -> bool,
+) -> Result<String> {
+    let mut reader = source::open(path)?;
+    let size = reader.size()?;
+    of_reader(&mut reader, size, format, stored, cancelled)
+}
+
+/// [`of_file`] for an open file of `size` bytes, read from its start.
+pub fn of_reader<'a>(
+    reader: &mut (impl Read + Seek),
+    size: u64,
+    format: Option<BookFormat>,
+    stored: impl IntoIterator<Item = &'a Book>,
+    cancelled: &impl Fn() -> bool,
+) -> Result<String> {
+    if !is_sampled(format, size) {
+        return whole(reader, cancelled);
+    }
+    let sample = sample(reader, size, cancelled)?;
+    settle(sample, size, stored, || {
+        reader.seek(SeekFrom::Start(0))?;
+        whole(reader, cancelled)
+    })
+}
+
+/// [`of_file`] for a file just written to `saved`, whose whole hash `streamed`
+/// was made on the way.
+pub fn of_stream<'a>(
+    streamed: String,
+    saved: &Path,
+    format: Option<BookFormat>,
+    stored: impl IntoIterator<Item = &'a Book>,
+) -> Result<String> {
+    let mut reader = source::open(saved)?;
+    let size = reader.size()?;
+    if !is_sampled(format, size) {
+        return Ok(streamed);
+    }
+    let sample = sample(&mut reader, size, &|| false)?;
+    settle(sample, size, stored, || Ok(streamed))
+}
+
+/// Whether the file is the one `expected` was made of, sampled or whole.
+pub fn matches(reader: &mut (impl Read + Seek), size: u64, format: Option<BookFormat>, expected: &str) -> Result<bool> {
+    if is_sampled(format, size) {
+        if sample(reader, size, &|| false)? == expected {
+            return Ok(true);
+        }
+        reader.seek(SeekFrom::Start(0))?;
+    }
+    Ok(whole(reader, &|| false)? == expected)
+}
+
+/// The fingerprint of the folder audiobook in `dir` with these files.
+pub fn of_folder<'a>(
+    dir: &Path,
+    files: impl Iterator<Item = &'a TrackFile>,
+    cancelled: &impl Fn() -> bool,
+) -> Result<String> {
+    let mut names: Vec<&str> = files.map(|f| f.name.as_str()).collect();
+    names.sort_unstable();
+    let mut hash = Sha256::new();
+    hash.update(DOMAIN);
+    hash.update(b"tracks:");
+    hash.update((names.len() as u64).to_le_bytes());
+    let mut head = Vec::new();
+    for name in names {
+        if cancelled() {
+            return Err(Cancelled.into());
+        }
+        ensure!(is_file_name(name), "not a track's file name");
+        let reader = source::open(&dir.join(name))?;
+        let size = reader.size()?;
+        head.clear();
+        reader.take(SLICE).read_to_end(&mut head)?;
+        for bytes in [name.as_bytes(), &size.to_le_bytes(), &head] {
+            hash.update((bytes.len() as u64).to_le_bytes());
+            hash.update(bytes);
+        }
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+fn whole(reader: &mut impl Read, cancelled: &impl Fn() -> bool) -> Result<String> {
+    let mut hash = Sha256::new();
+    let mut buffer = [0; SLICE as usize];
+    loop {
+        if cancelled() {
+            return Err(Cancelled.into());
+        }
+        let n = reader.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+/// The size with the first, middle and last [`SLICE`] of the file.
+fn sample(reader: &mut (impl Read + Seek), size: u64, cancelled: &impl Fn() -> bool) -> Result<String> {
+    let mut hash = Sha256::new();
+    hash.update(DOMAIN);
+    hash.update(b"file:");
+    hash.update(size.to_le_bytes());
+    let len = size.min(SLICE);
+    let mut buffer = vec![0; len as usize];
+    for at in [0, (size - len) / 2, size - len] {
+        if cancelled() {
+            return Err(Cancelled.into());
+        }
+        reader.seek(SeekFrom::Start(at))?;
+        reader.read_exact(&mut buffer)?;
+        hash.update(&buffer);
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+/// `sample`, unless a stored book of this size has the file's whole hash.
+fn settle<'a>(
+    sample: String,
+    size: u64,
+    stored: impl IntoIterator<Item = &'a Book>,
+    whole: impl FnOnce() -> Result<String>,
+) -> Result<String> {
+    let stored: Vec<&str> = stored
+        .into_iter()
+        .filter(|b| b.stamp.size == size && b.audio.is_none() && !b.fingerprint.is_empty())
+        .map(|b| b.fingerprint.as_str())
+        .collect();
+    if stored.is_empty() || stored.contains(&sample.as_str()) {
+        return Ok(sample);
+    }
+    let whole = whole()?;
+    Ok(if stored.contains(&whole.as_str()) { whole } else { sample })
+}
+
+#[cfg(all(test, feature = "audio"))]
+mod tests;

@@ -19,6 +19,8 @@ struct Provider {
     replacement: std::sync::atomic::AtomicBool,
     /// Dates that differ from the listed ones.
     touched: Mutex<HashMap<String, Option<u64>>>,
+    /// Served for every document instead of a fixture.
+    file: Mutex<Option<PathBuf>>,
 }
 
 fn fixture(name: &str) -> PathBuf {
@@ -31,7 +33,8 @@ impl BookSource for Provider {
             return -libc::EACCES;
         }
         let name = if id == "moved" && self.replacement.load(Ordering::SeqCst) { "images.epub" } else { "reader.epub" };
-        File::open(fixture(name)).unwrap().into_raw_fd()
+        let file = self.file.lock_unpoisoned().clone();
+        File::open(file.unwrap_or_else(|| fixture(name))).unwrap().into_raw_fd()
     }
     fn modified_ms(&self, _: String, id: String) -> Option<u64> {
         self.touched.lock_unpoisoned().get(&id).copied().unwrap_or(Some(500))
@@ -235,6 +238,78 @@ fn same_name_and_content_stay_distinct_while_moves_keep_both_ids_and_replacement
     assert_eq!(replaced[1].id, copies[1].id);
     assert_eq!(replaced[0].stamp.size, fixture("images.epub").metadata().unwrap().len());
     assert!(!library.worker().current().books.iter().find(|b| b.id == first.id).unwrap().available);
+}
+
+/// A valid EPUB just too large to be hashed whole.
+fn large_epub(path: &Path) {
+    let mut zip = zip::ZipWriter::new(File::create(path).unwrap());
+    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut small = zip::ZipArchive::new(File::open(fixture("reader.epub")).unwrap()).unwrap();
+    for i in 0..small.len() {
+        zip.raw_copy_file(small.by_index_raw(i).unwrap()).unwrap();
+    }
+    zip.start_file("narration.mp3", stored).unwrap();
+    let size = verso_core::library::fingerprint::SAMPLED_OVER;
+    std::io::copy(&mut std::io::repeat(7).take(size), &mut zip).unwrap();
+    zip.finish().unwrap();
+}
+
+#[test]
+fn a_large_epub_has_one_fingerprint_however_it_arrives_and_keeps_a_stored_whole_one() {
+    use crate::library::tests::import_file;
+    use verso_core::library::fingerprint;
+    use verso_core::library::intake::Hasher;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let file = scratch.path().join("read along.epub");
+    large_epub(&file);
+    let mut hasher = Hasher::new();
+    hasher.update(&std::fs::read(&file).unwrap());
+    let whole = hasher.finish();
+
+    let (dir, app) = test_app(TestWaker::new());
+    let provider = Arc::new(Provider::default());
+    *provider.file.lock_unpoisoned() = Some(file.clone());
+    app.set_book_source(Some(provider.clone())).unwrap();
+    let library = app.library().unwrap();
+    import_file(&library, File::open(&file).unwrap(), "read along.epub", None);
+    let imported = library.worker().current().books[0].clone();
+    assert_ne!(imported.fingerprint, whole);
+    assert_eq!(imported.fingerprint.len(), 64);
+    let scanned = fingerprint::of_file(&imported.path, imported.format(), [], &|| false).unwrap();
+    assert_eq!(scanned, imported.fingerprint, "as the library worker hashes it");
+    let document = LinkedDocument { size: Some(file.metadata().unwrap().len()), ..doc("big", "read along.epub") };
+    let linked = update(&library, vec![listing("a", vec![document.clone()])]).remove(0);
+    assert_eq!(linked.fingerprint, imported.fingerprint, "as a linked book");
+
+    // A library from before sampling holds the whole hash, which copies match.
+    drop(library);
+    drop(app);
+    let mut index = verso_core::library::LibraryIndex::default();
+    index.books.push(Book { fingerprint: whole.clone(), ..imported.clone() });
+    let json = dir.path().join("files");
+    let saved = std::fs::read_dir(&json)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path().join("library.json"))
+        .chain([json.join("library.json")])
+        .find(|p| p.is_file())
+        .unwrap();
+    std::fs::write(saved, serde_json::to_vec(&index).unwrap()).unwrap();
+    let app = App::new(
+        AppConfig { files_dir: json.display().to_string(), cache_dir: dir.path().join("cache").display().to_string() },
+        TestWaker::new(),
+    )
+    .unwrap();
+    app.set_book_source(Some(provider)).unwrap();
+    let library = app.library().unwrap();
+    let (_, events) = import_file(&library, File::open(&file).unwrap(), "again.epub", None);
+    let duplicate = events.iter().any(
+        |e| matches!(e, LibraryEvent::ImportFailed { error: ImportError::Duplicate { book_id }, .. } if *book_id == imported.id),
+    );
+    assert!(duplicate, "{events:?}");
+    let linked = update(&library, vec![listing("b", vec![LinkedDocument { id: "copy".into(), ..document }])]);
+    assert_eq!(linked[0].fingerprint, whole);
 }
 
 #[test]

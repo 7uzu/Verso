@@ -88,7 +88,8 @@ impl AudioBookMeta {
         }
     }
 
-    fn files(&self) -> impl Iterator<Item = &TrackFile> {
+    /// Every file of the folder it is about, tracks and ignored ones.
+    pub(crate) fn files(&self) -> impl Iterator<Item = &TrackFile> {
         self.tracks.iter().map(|t| &t.file).chain(&self.ignored)
     }
 

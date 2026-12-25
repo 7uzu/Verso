@@ -5,9 +5,10 @@ use std::path::PathBuf;
 
 use super::id3_tags::{frame, mpeg, tag};
 use super::*;
+use crate::device::Waker;
 use crate::library::audiobook::{MAX_BYTES, MAX_TRACKS};
 use crate::library::collections::Collections;
-use crate::library::worker::{Scan, scan_roots};
+use crate::library::worker::{Scan, Worker, scan_roots};
 use crate::library::{Book, LibraryIndex, PathChange, covers, files, home};
 use crate::store::{BookState, Store};
 
@@ -190,6 +191,50 @@ fn tracks_that_all_name_different_albums_are_separate_books() {
     album(&library, "Years/c.mp3", LONG, "1984");
     library.scan();
     assert_eq!(library.shown(), ["Author", "Years"]);
+}
+
+/// The index once a library worker has scanned, read and fingerprinted.
+fn worked(store: &Store, root: &std::path::Path) -> std::sync::Arc<LibraryIndex> {
+    let worker = Worker::new(store.clone(), vec![root.to_owned()], Waker::new(|| {}));
+    let started = std::time::Instant::now();
+    while !worker.take_status().is_some_and(|status| !status.working) {
+        assert!(started.elapsed().as_secs() < 20, "worker timed out");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    worker.current()
+}
+
+#[test]
+fn a_folder_renamed_outside_the_app_keeps_its_identity() {
+    let library = Library::new();
+    library.mp3("Book/1.mp3", LONG, &[]);
+    library.mp3("Book/2.mp3", LONG + 1, &[]);
+    // A file that is no track counts all the same.
+    library.mp3("Book/click.mp3", 10, &[]);
+    let store = Store::at(library.dir.path().join("state"));
+    let identity = |index: &LibraryIndex, name: &str| {
+        let shown: Vec<_> = index.books.iter().filter(|b| b.available).collect();
+        assert_eq!(shown.len(), 1, "{name}");
+        assert_eq!(shown[0].path, library.root.join(name));
+        (shown[0].id.clone(), shown[0].annotation_id.clone(), shown[0].fingerprint.clone())
+    };
+    let first = identity(&worked(&store, &library.root), "Book");
+    assert_eq!(first.2.len(), 64);
+
+    // Renamed, and every file dated anew, as a copy would be.
+    let folder = library.root.join("Author - Title");
+    std::fs::rename(library.root.join("Book"), &folder).unwrap();
+    for name in ["1.mp3", "2.mp3", "click.mp3"] {
+        let file = std::fs::File::options().write(true).open(folder.join(name)).unwrap();
+        file.set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+    }
+    assert_eq!(identity(&worked(&store, &library.root), "Author - Title"), first);
+
+    // One more track changes the fingerprint, not the book.
+    library.mp3("Author - Title/3.mp3", LONG, &[]);
+    let longer = identity(&worked(&store, &library.root), "Author - Title");
+    assert_eq!((&longer.0, &longer.1), (&first.0, &first.1));
+    assert!(longer.2.len() == 64 && longer.2 != first.2, "{longer:?}");
 }
 
 #[test]

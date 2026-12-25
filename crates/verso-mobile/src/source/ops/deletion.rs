@@ -60,7 +60,7 @@ impl<'a> Check<'a> {
             || book.fingerprint.is_empty()
             || route.authority != self.chosen.authority
             || self.links.stale.lock_unpoisoned().contains(&book.path)
-            || provider_fingerprint(self.source, &self.chosen.uri, &entry.id).as_ref() != Some(&book.fingerprint)
+            || provider_matches(self.source, &self.chosen.uri, &entry.id, &entry.name, &book.fingerprint) != Some(true)
         {
             return Err(LinkedFileError::Unverifiable);
         }

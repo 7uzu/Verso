@@ -491,7 +491,7 @@ impl Discovery {
                 Err(Unread::Provider(io::ErrorKind::TimedOut.into()))
             } else {
                 *links.pending.lock_unpoisoned() = Some((path.clone(), route.clone()));
-                let result = import::linked_book(&path, &self.text, &stopped);
+                let result = import::linked_book(&path, &self.text, &index.books, &stopped);
                 *links.pending.lock_unpoisoned() = None;
                 result
             };
@@ -686,9 +686,15 @@ impl Discovery {
             let (links, stops) = (self.links.clone(), self.stops);
             let key = route_key(&route);
             let result = if route.document.dated() {
-                import::linked_book_unchecked(&item.path, &self.text, &|| links.stops() != stops, route.size)
+                import::linked_book_unchecked(
+                    &item.path,
+                    &self.text,
+                    &index.books,
+                    &|| links.stops() != stops,
+                    route.size,
+                )
             } else {
-                import::linked_book(&item.path, &self.text, &|| links.stops() != stops)
+                import::linked_book(&item.path, &self.text, &index.books, &|| links.stops() != stops)
             };
             if matches!(&result, Err(Unread::Provider(e)) if e.kind() == io::ErrorKind::StaleNetworkFileHandle) {
                 self.links.mark_changed(&item.path);

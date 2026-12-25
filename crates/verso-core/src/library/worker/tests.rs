@@ -7,7 +7,7 @@ use crate::library::epub::tests::fixture;
 fn fingerprint_read_error_is_retryable() {
     let missing = Path::new("/this/verso-fingerprint-fixture-does-not-exist.epub");
     let mut errors = Vec::new();
-    let (fingerprint, attempted) = fingerprint_status(missing, fingerprint(missing, &|| false), &mut errors);
+    let (fingerprint, attempted) = fingerprint_status(missing, fingerprint(missing, &[], &|| false), &mut errors);
     assert!(fingerprint.is_empty());
     assert!(!attempted);
     assert!(errors.iter().any(|e| e.contains("Couldn't fingerprint")));
@@ -45,7 +45,7 @@ fn run(root: &Path, old: &LibraryIndex, retry: bool) -> Scan {
     let mut result = scan(root, old, retry, &|| false, |_| {}).unwrap();
     for book in &mut result.index.books {
         if book.available && book.fingerprint.is_empty() {
-            book.fingerprint = fingerprint(&book.path, &|| false).unwrap_or_default();
+            book.fingerprint = fingerprint(&book.path, &[], &|| false).unwrap_or_default();
         }
     }
     result
@@ -67,7 +67,7 @@ fn incremental_discovery_failures_moves_and_missing_subtrees() -> Result<()> {
             .unwrap();
     for book in &mut initial.index.books {
         if book.available && book.fingerprint.is_empty() {
-            book.fingerprint = fingerprint(&book.path, &|| false).unwrap_or_default();
+            book.fingerprint = fingerprint(&book.path, &[], &|| false).unwrap_or_default();
         }
     }
     assert_eq!(initial_checkpoints.len(), 1, "newly discovered books emit an initial checkpoint before reading EPUBs");

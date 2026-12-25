@@ -376,6 +376,8 @@ pub fn read_metadata_from_reader<R: Read + Seek>(reader: R) -> Result<Metadata> 
         drm_protected = spine_drm;
     }
     result.drm_protected = drm_protected;
+    #[cfg(feature = "audio")]
+    readaloud(&package, &mut result);
     if let Some(spine) = package.find("spine") {
         let dir = spine.attr("page-progression-direction").trim();
         result.page_progression = if dir.eq_ignore_ascii_case("rtl") {
@@ -387,6 +389,86 @@ pub fn read_metadata_from_reader<R: Read + Seek>(reader: R) -> Result<Metadata> 
         };
     }
     Ok(result)
+}
+
+/// Bumped when [`readaloud`] learns something: the library looks again at EPUBs
+/// an older one saw.
+#[cfg(feature = "audio")]
+pub const READALOUD_VERSION: u32 = 1;
+
+/// Records the package's Media Overlays: whether any manifest item has one,
+/// and the narration time from the book's `media:duration`, or else the sum of
+/// the ones that refine single overlays.
+#[cfg(feature = "audio")]
+fn readaloud(package: &Node, result: &mut Metadata) {
+    result.audio_version = READALOUD_VERSION;
+    result.has_readaloud = package
+        .find("manifest")
+        .is_some_and(|m| m.all("item").any(|item| !item.attr("media-overlay").trim().is_empty()));
+    let durations = |refined: bool| {
+        package
+            .find("metadata")
+            .into_iter()
+            .flat_map(|m| m.all("meta"))
+            .filter(move |n| {
+                n.attr("property").trim() == "media:duration" && n.attr("refines").trim().is_empty() != refined
+            })
+            .filter_map(|n| clock_ms(&n.text))
+    };
+    let total = durations(false).next().or_else(|| durations(true).try_fold(0u64, u64::checked_add));
+    result.audio_duration_secs =
+        total.and_then(|ms| u32::try_from(ms.checked_add(500)? / 1000).ok()).filter(|&secs| secs > 0);
+}
+
+/// [`readaloud`] alone, for a book whose other metadata is already read: the
+/// package is all it reads.
+#[cfg(feature = "audio")]
+pub(super) fn read_readaloud<R: Read + Seek>(reader: R, result: &mut Metadata) -> Result<()> {
+    let (_, package) = package(&mut open_reader(reader)?)?;
+    readaloud(&package, result);
+    Ok(())
+}
+
+/// A SMIL clock value in milliseconds: `h:mm:ss.f`, `mm:ss.f`, or a count
+/// with `h`, `min`, `s` (the default) or `ms`. None when it isn't one, or is
+/// too large to count.
+#[cfg(feature = "audio")]
+pub fn clock_ms(value: &str) -> Option<u64> {
+    /// `number` of units of `scale` milliseconds each.
+    fn scaled(number: &str, scale: u64) -> Option<u64> {
+        let (whole_part, fraction) = number.split_once('.').map_or((number, None), |(w, f)| (w, Some(f)));
+        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        if !digits(whole_part) || fraction.is_some_and(|f| !digits(f)) {
+            return None;
+        }
+        // Finer than a millionth of a unit changes no millisecond.
+        let fraction = fraction.map_or("", |f| &f[..f.len().min(6)]);
+        let parts = fraction.parse::<u64>().unwrap_or(0) * scale / 10u64.pow(fraction.len() as u32);
+        whole_part.parse::<u64>().ok()?.checked_mul(scale)?.checked_add(parts)
+    }
+    let value = value.trim();
+    let mut fields = value.rsplit(':');
+    let last = fields.next()?;
+    let Some(minutes) = fields.next() else {
+        for (unit, scale) in [("ms", 1), ("min", 60_000), ("h", 3_600_000), ("s", 1000), ("", 1000)] {
+            if let Some(number) = last.strip_suffix(unit) {
+                return scaled(number.trim_end(), scale);
+            }
+        }
+        return None;
+    };
+    let hours = fields.next();
+    if fields.next().is_some() || last.split('.').next()?.len() != 2 || minutes.contains('.') {
+        return None;
+    }
+    let seconds = scaled(last, 1000).filter(|&ms| ms < 60_000)?;
+    let minutes = scaled(minutes, 60_000).filter(|&ms| ms < 3_600_000)?;
+    let hours = match hours {
+        Some(h) if !h.contains('.') => scaled(h, 3_600_000)?,
+        Some(_) => return None,
+        None => 0,
+    };
+    hours.checked_add(minutes + seconds)
 }
 
 /// Decompressed spine bytes read when counting a book's length.
@@ -1270,6 +1352,92 @@ pub mod tests {
         std::fs::remove_file(path)?;
         Ok(())
     }
+    #[cfg(feature = "audio")]
+    #[test]
+    fn media_overlays_and_their_duration_come_from_the_package() -> Result<()> {
+        for (value, ms) in [
+            ("1:02:03.5", Some(3_723_500)),
+            ("100:00:00", Some(360_000_000)),
+            ("02:03.0049", Some(123_004)),
+            (" 1.5h ", Some(5_400_000)),
+            ("2min", Some(120_000)),
+            ("12.345s", Some(12_345)),
+            ("250ms", Some(250)),
+            ("7", Some(7_000)),
+            ("1:60:00", None),
+            ("00:60", None),
+            ("1:2", None),
+            ("1:00:00:00", None),
+            ("-5s", None),
+            ("1e9", None),
+            ("NaN", None),
+            (".5s", None),
+            ("", None),
+            ("999999999999999999h", None),
+            ("99999999999999999999", None),
+        ] {
+            assert_eq!(clock_ms(value), ms, "{value:?}");
+        }
+        let path = std::env::temp_dir().join(format!("verso-overlays-{}.epub", std::process::id()));
+        let duration =
+            |refines: &str, value: &str| format!(r#"<meta property="media:duration"{refines}>{value}</meta>"#);
+        let part = |value| duration(r##" refines="#a""##, value);
+        let (plain, narrated) = (r#"<item id="a"/>"#, r#"<item id="a" media-overlay="s"/>"#);
+        for (what, item, metas, expected) in [
+            ("none", plain, String::new(), (false, None)),
+            ("empty attribute", r#"<item media-overlay=" "/>"#, String::new(), (false, None)),
+            ("the book's own", narrated, part("9s") + &duration("", "1:00") + &part("9s"), (true, Some(60))),
+            ("summed", narrated, part("1.4s") + &part("bad") + &part("1.4s"), (true, Some(3))),
+            ("the book's unreadable", narrated, duration("", "soon") + &part("5s"), (true, Some(5))),
+            ("too long", narrated, duration("", "4294967296s"), (true, None)),
+            ("sum overflows", narrated, part("5000000000000h").repeat(2), (true, None)),
+        ] {
+            fixture(
+                &path,
+                &format!("<package><metadata>{metas}</metadata><manifest>{item}</manifest></package>"),
+                &[],
+            )?;
+            let m = read(&path)?;
+            assert_eq!((m.has_readaloud, m.audio_duration_secs), expected, "{what}");
+            assert_eq!(m.audio_version, READALOUD_VERSION);
+        }
+        std::fs::remove_file(path)?;
+        Ok(())
+    }
+
+    /// A library read before overlays were looked for gets them once, and
+    /// keeps the rest of each record.
+    #[cfg(feature = "audio")]
+    #[test]
+    fn epubs_already_in_the_library_are_looked_at_once() -> Result<()> {
+        use crate::library::worker::Worker;
+        let dir = tempfile::tempdir()?;
+        let books = dir.path().join("books");
+        std::fs::create_dir_all(&books)?;
+        fixture(&books.join("a.epub"), r#"<package><manifest><item media-overlay="s"/></manifest></package>"#, &[])?;
+        let store = crate::store::Store::at(dir.path().join("state"));
+        let scanned = || {
+            let worker = Worker::new(store.clone(), vec![books.clone()], crate::device::Waker::new(|| {}));
+            let started = std::time::Instant::now();
+            while !worker.take_status().is_some_and(|status| !status.working) {
+                assert!(started.elapsed().as_secs() < 20, "worker timed out");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            worker.current()
+        };
+        let mut old = (*scanned()).clone();
+        let metadata = &mut old.books[0].metadata;
+        (metadata.has_readaloud, metadata.audio_version) = (false, 0);
+        metadata.title = "As it was".into();
+        store.save_library(&old)?;
+        let looked = scanned().books[0].metadata.clone();
+        assert_eq!(
+            (looked.has_readaloud, looked.audio_version, looked.title.as_str()),
+            (true, READALOUD_VERSION, "As it was")
+        );
+        Ok(())
+    }
+
     #[test]
     fn spine_page_progression_direction() -> Result<()> {
         let path = std::env::temp_dir().join(format!("verso-page-prog-{}.epub", std::process::id()));

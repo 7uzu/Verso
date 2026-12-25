@@ -35,6 +35,7 @@ use super::client::{CatalogueClient, ClientError, content_disposition_filename, 
 use super::feed::{Access, Acquisition, Entry};
 use crate::device::Waker;
 use crate::download::Pacer;
+use crate::library::fingerprint;
 use crate::library::format::BookFormat;
 use crate::library::intake::MAX_BOOK_BYTES as HARD_CAP;
 use crate::library::{Book, LibraryIndex, intake};
@@ -955,7 +956,9 @@ impl Downloads {
             return Err(DownloadError::Cancelled);
         }
         // The fingerprint was hashed as the chunks streamed in.
-        let fingerprint = hasher.finish();
+        let stored = self.store.running_library_worker().map(|w| w.current()).unwrap_or_default();
+        let fingerprint = fingerprint::of_stream(hasher.finish(), part.path(), Some(format), &stored.books)
+            .map_err(|e| DownloadError::Io(e.to_string()))?;
         let target = intake::finish_book_part(&mut part, &dir, &name).map_err(|e| DownloadError::Io(e.to_string()))?;
         // Past the rename the book is on storage either way. Live data
         // edited while it streamed (so adding it would save over the

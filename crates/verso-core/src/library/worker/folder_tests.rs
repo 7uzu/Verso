@@ -152,9 +152,9 @@ fn an_edit_cancelling_a_scan_keeps_the_books_it_already_showed() -> Result<()> {
 fn cancelled_fingerprints_are_told_apart_from_unreadable_files() -> Result<()> {
     // The identity pass retries only a cancelled read; a failed one is final.
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures/library3.epub");
-    assert!(fingerprint(&fixture, &|| true).unwrap_err().is::<Cancelled>());
-    assert!(!fingerprint(Path::new("/missing/book.epub"), &|| false).unwrap_err().is::<Cancelled>());
-    assert!(!fingerprint(&fixture, &|| false)?.is_empty());
+    assert!(fingerprint(&fixture, &[], &|| true).unwrap_err().is::<Cancelled>());
+    assert!(!fingerprint(Path::new("/missing/book.epub"), &[], &|| false).unwrap_err().is::<Cancelled>());
+    assert!(!fingerprint(&fixture, &[], &|| false)?.is_empty());
     Ok(())
 }
 
