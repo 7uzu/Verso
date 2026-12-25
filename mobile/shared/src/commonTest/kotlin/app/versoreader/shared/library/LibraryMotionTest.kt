@@ -1,6 +1,10 @@
 package app.versoreader.shared.library
 
 import androidx.compose.runtime.BroadcastFrameClock
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.layer.CompositingStrategy
+import androidx.compose.ui.unit.IntSize
 import app.versoreader.shared.core.BookItem
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -118,5 +122,119 @@ class LibraryMotionTest {
         val found = listing.copy(books = listOf(book), searchActive = true)
         assertEquals(LibrarySurface.SearchResults, librarySurface(found))
         assertEquals(LibrarySurface.SearchResults, librarySurface(found.copy(query = "e")))
+    }
+
+    private class FakeTabSlideLayer(override var size: IntSize = IntSize.Zero) : TabSlideLayer {
+        override var compositingStrategy: CompositingStrategy = CompositingStrategy.Auto
+        override fun record(scope: ContentDrawScope) = Unit
+        override fun draw(scope: DrawScope) = Unit
+    }
+
+    @Test
+    fun tabSlideIsANoOpBeforeFirstDraw() {
+        val first = FakeTabSlideLayer()
+        val second = FakeTabSlideLayer()
+        val slide = LibraryTabSlide(first, second)
+
+        slide.start(forward = true)
+
+        assertFalse(slide.running)
+        assertEquals(CompositingStrategy.Auto, first.compositingStrategy)
+        assertEquals(CompositingStrategy.Auto, second.compositingStrategy)
+    }
+
+    @Test
+    fun tabSlideSwapsLayersSynchronouslyAndResetsCompositingOnCompletionAndCancellation() = runTest {
+        val clock = BroadcastFrameClock()
+        val first = FakeTabSlideLayer(IntSize(400, 800))
+        val second = FakeTabSlideLayer()
+        val slide = LibraryTabSlide(first, second)
+
+        fun frame(ms: Long) {
+            runCurrent()
+            clock.sendFrame(ms * 1_000_000)
+            runCurrent()
+        }
+
+        slide.start(forward = true)
+        assertTrue(slide.running)
+        assertEquals(CompositingStrategy.Offscreen, first.compositingStrategy)
+        assertEquals(CompositingStrategy.Auto, second.compositingStrategy)
+
+        val firstRun = launch(clock) { slide.runCurrent() }
+        for (step in 0L..12L) frame(step * 20)
+        assertTrue(firstRun.isCompleted)
+        assertFalse(slide.running)
+        assertEquals(CompositingStrategy.Auto, first.compositingStrategy)
+        assertEquals(CompositingStrategy.Auto, second.compositingStrategy)
+
+        // Second layer is now active; once drawn, a new jump puts it into leaving and cancellation resets it.
+        second.size = IntSize(400, 800)
+        slide.start(forward = false)
+        assertTrue(slide.running)
+        assertEquals(CompositingStrategy.Offscreen, second.compositingStrategy)
+        assertEquals(CompositingStrategy.Auto, first.compositingStrategy)
+
+        val cancelledRun = launch(clock) { slide.runCurrent() }
+        frame(300)
+        frame(320)
+        cancelledRun.cancel()
+        runCurrent()
+        assertFalse(slide.running)
+        assertEquals(CompositingStrategy.Auto, second.compositingStrategy)
+        assertEquals(CompositingStrategy.Auto, first.compositingStrategy)
+    }
+
+    @Test
+    fun tabSlideHandlesMidSlideDistantJumpAndSameFrameDoubleJump() = runTest {
+        val clock = BroadcastFrameClock()
+        val first = FakeTabSlideLayer(IntSize(400, 800))
+        val second = FakeTabSlideLayer()
+        val slide = LibraryTabSlide(first, second)
+
+        fun frame(ms: Long) {
+            runCurrent()
+            clock.sendFrame(ms * 1_000_000)
+            runCurrent()
+        }
+
+        slide.start(forward = true)
+        val firstRun = launch(clock) { slide.runCurrent() }
+        frame(0)
+        // Frame 1 drew the incoming page into the second layer.
+        second.size = IntSize(400, 800)
+        frame(20)
+        assertTrue(slide.running)
+        assertEquals(CompositingStrategy.Offscreen, first.compositingStrategy)
+
+        // A second distant jump interrupts the slide in flight.
+        slide.start(forward = false)
+        assertTrue(slide.running)
+        assertEquals(CompositingStrategy.Auto, first.compositingStrategy)
+        assertEquals(CompositingStrategy.Offscreen, second.compositingStrategy)
+
+        // The old LaunchedEffect cancelling must not clobber the new slide.
+        firstRun.cancel()
+        runCurrent()
+        assertTrue(slide.running)
+        assertEquals(CompositingStrategy.Offscreen, second.compositingStrategy)
+
+        val secondRun = launch(clock) { slide.runCurrent() }
+        for (step in 2L..15L) frame(step * 20)
+        assertTrue(secondRun.isCompleted)
+        assertFalse(slide.running)
+        assertEquals(CompositingStrategy.Auto, first.compositingStrategy)
+        assertEquals(CompositingStrategy.Auto, second.compositingStrategy)
+
+        // Same-frame double jump before the spare layer has been drawn resets leaving and stays idle.
+        second.size = IntSize.Zero
+        slide.start(forward = true)
+        assertTrue(slide.running)
+        assertEquals(CompositingStrategy.Offscreen, first.compositingStrategy)
+
+        slide.start(forward = false)
+        assertFalse(slide.running)
+        assertEquals(CompositingStrategy.Auto, first.compositingStrategy)
+        assertEquals(CompositingStrategy.Auto, second.compositingStrategy)
     }
 }

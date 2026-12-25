@@ -12,10 +12,12 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -58,29 +60,65 @@ internal suspend fun animateTabJump(onProgress: (Float) -> Unit) {
     onProgress(1f)
 }
 
+/** Minimal layer surface used by [LibraryTabSlide], backed by [GraphicsLayer] in production. */
+internal interface TabSlideLayer {
+    val size: IntSize
+    var compositingStrategy: CompositingStrategy
+    fun record(scope: ContentDrawScope)
+    fun draw(scope: DrawScope)
+}
+
+private class GraphicsTabSlideLayer(private val layer: GraphicsLayer) : TabSlideLayer {
+    override val size: IntSize get() = layer.size
+    override var compositingStrategy: CompositingStrategy
+        get() = layer.compositingStrategy
+        set(value) {
+            layer.compositingStrategy = value
+        }
+
+    override fun record(scope: ContentDrawScope) {
+        with(scope) {
+            layer.record { scope.drawContent() }
+        }
+    }
+
+    override fun draw(scope: DrawScope) {
+        scope.drawLayer(layer)
+    }
+}
+
 /**
  * Slides straight from one Library tab to a distant one. The pager can't: it
- * would show the tabs in between. So it jumps, and only the drawing moves: a
- * picture of the page left goes out while the pager, already at rest on the
- * new page, comes in beside it.
+ * would show the tabs in between. So it jumps, and only the drawing moves: two
+ * [GraphicsLayer]s ping-pong so the page left stays recorded in the leaving
+ * layer while the pager, already at rest on the new page, records into the
+ * active layer and slides in beside it without a bitmap readback.
  */
-internal class LibraryTabSlide(private val layer: GraphicsLayer) {
-    private class Leaving(val picture: ImageBitmap, val forward: Boolean) {
+class LibraryTabSlide internal constructor(first: TabSlideLayer, second: TabSlideLayer) {
+    private class Leaving(val layer: TabSlideLayer, val forward: Boolean) {
         var progress by mutableFloatStateOf(0f)
     }
 
+    private var active by mutableStateOf(first)
+    private var spare = second
     private var leaving by mutableStateOf<Leaving?>(null)
     val running: Boolean get() = leaving != null
 
     /**
-     * Pictures what is on screen, a slide still under way included. The pager
-     * has to jump right after, before the next frame.
+     * Hands the last drawn page to the leaving layer and swaps in the spare
+     * layer for the incoming page synchronously. The pager has to jump right
+     * after, before the next frame.
      */
-    suspend fun start(forward: Boolean) {
-        if (layer.size == IntSize.Zero) return
-        // Taken without suspending, except on Android 8, where the section may end up misplaced.
-        val picture = traced("verso.tab.picture") { layer.toImageBitmap() }
-        leaving = Leaving(picture, forward)
+    fun start(forward: Boolean) {
+        leaving?.let(::finish)
+        if (active.size == IntSize.Zero) return
+        traced("verso.tab.picture") {
+            val captured = active
+            active = spare
+            spare = captured
+            captured.compositingStrategy = CompositingStrategy.Offscreen
+            leaving = Leaving(captured, forward)
+        }
     }
 
     /** Runs the slides that [start] begins. */
@@ -88,33 +126,63 @@ internal class LibraryTabSlide(private val layer: GraphicsLayer) {
     fun Run() {
         val current = leaving
         LaunchedEffect(current) {
-            if (current == null) return@LaunchedEffect
+            if (current != null) run(current)
+        }
+    }
+
+    internal suspend fun runCurrent() {
+        val current = leaving ?: return
+        run(current)
+    }
+
+    private suspend fun run(current: Leaving) {
+        try {
             animateTabJump { current.progress = it }
+        } finally {
+            finish(current)
+        }
+    }
+
+    private fun finish(current: Leaving) {
+        if (leaving === current) {
+            current.layer.compositingStrategy = CompositingStrategy.Auto
             leaving = null
         }
     }
 
-    /** Draws the slide over the pager, and keeps what was drawn for the next picture. */
-    fun modifier(): Modifier = Modifier.drawWithContent {
-        layer.record {
+    /**
+     * Draws the slide over the pager, and keeps the current page recorded in
+     * the active layer behind a [graphicsLayer] boundary so per-frame progress
+     * updates replay the cached inner node without re-recording the incoming
+     * page.
+     */
+    fun modifier(): Modifier = Modifier
+        .drawWithContent {
             val current = leaving
             if (current == null) {
-                this@drawWithContent.drawContent()
+                drawContent()
             } else {
                 val rtl = layoutDirection == LayoutDirection.Rtl
                 val at = tabSlideOffsets(current.progress, size.width, current.forward, rtl)
                 clipRect {
                     translate(left = at.arriving) { this@drawWithContent.drawContent() }
-                    drawImage(current.picture, topLeft = Offset(at.leaving, 0f))
+                    translate(left = at.leaving) { current.layer.draw(this) }
                 }
             }
         }
-        drawLayer(layer)
-    }
+        .graphicsLayer()
+        .drawWithContent {
+            val target = active
+            target.record(this)
+            target.draw(this)
+        }
 }
 
 @Composable
-internal fun rememberLibraryTabSlide(): LibraryTabSlide {
-    val layer = rememberGraphicsLayer()
-    return remember(layer) { LibraryTabSlide(layer) }
+fun rememberLibraryTabSlide(): LibraryTabSlide {
+    val first = rememberGraphicsLayer()
+    val second = rememberGraphicsLayer()
+    return remember(first, second) {
+        LibraryTabSlide(GraphicsTabSlideLayer(first), GraphicsTabSlideLayer(second))
+    }
 }
