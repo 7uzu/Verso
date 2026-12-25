@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,15 +54,11 @@ import coil3.size.SizeResolver
 import kotlin.math.ceil
 import okio.Buffer
 
-/** The shared book cover corners, like a bound jacket. */
-internal val CoverShape = RoundedCornerShape(topStart = 4.dp, topEnd = 9.dp, bottomEnd = 9.dp, bottomStart = 4.dp)
+/** The shared book cover corners. Uniform radius keeps clips and shadows on Skia's fast path. */
+internal val CoverShape = RoundedCornerShape(8.dp)
 
-/**
- * What a cover's shadow is cast from. Android draws a shadow fast only for equal corners; from
- * [CoverShape] it builds every one again on each frame of a slide. These are its larger corners, so
- * the shadow never shows outside the cover's own.
- */
-private val ShadowShape = RoundedCornerShape(9.dp)
+/** Shared [TextMeasurer] for drawn cover initials, provided at the theme root. */
+internal val LocalCoverTextMeasurer = staticCompositionLocalOf<TextMeasurer?> { null }
 
 /** A cover identified by its core cover key and size. */
 private data class CoverKey(val key: String, val small: Boolean)
@@ -130,7 +127,7 @@ internal fun titleCoverColors(colors: ColorScheme): Pair<Color, Color> =
 
 /**
  * A book cover, or the shared placeholder when the art is absent or broken.
- * Its shadow is that of [ShadowShape]; [elevation] 0 casts none.
+ * [elevation] 0 casts no shadow.
  */
 @Composable
 fun BookCover(
@@ -141,8 +138,11 @@ fun BookCover(
     small: Boolean = false,
     elevation: Dp = 2.dp,
 ) {
-    // The shadow leaves clipping to the one clip after it.
-    val jacket = modifier.shadow(elevation, ShadowShape, clip = false).clip(CoverShape)
+    val jacket = if (elevation > 0.dp) {
+        modifier.shadow(elevation, CoverShape, clip = true)
+    } else {
+        modifier.clip(CoverShape)
+    }
     if (coverKey.isNullOrBlank()) {
         CoverPlaceholder(title, jacket)
     } else {
@@ -153,8 +153,10 @@ fun BookCover(
 /**
  * The cover's image, composed once: nothing here reads the load's state, so a
  * finished load only redraws. With the size already known, Coil answers from
- * its memory cache while the image attaches, before the first draw, so the
- * placeholder's letter is laid out only for a cover that isn't in memory.
+ * its memory cache while the image attaches, before the first draw. While a
+ * cold cover fetches, the card stays a plain tinted surface so no initial
+ * letter is shaped just to vanish when art arrives; a failed load still falls
+ * back to [TitleCoverPainter].
  */
 @Composable
 private fun CoverArtwork(
@@ -174,14 +176,14 @@ private fun CoverArtwork(
             .crossfade(fadeMs)
             .build()
     }
-    val placeholder = rememberTitleCoverPainter(title)
+    val error = rememberTitleCoverPainter(title)
     AsyncImage(
         model = request,
         contentDescription = tr("book-cover", mapOf("title" to title)),
         imageLoader = imageLoader,
         modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
-        placeholder = placeholder,
-        error = placeholder,
+        placeholder = null,
+        error = error,
         contentScale = ContentScale.Crop,
         clipToBounds = false,
     )
@@ -217,19 +219,20 @@ private data class TitleCoverLook(
 @Composable
 private fun rememberTitleCoverPainter(title: String): Painter {
     val (card, ink) = titleCoverColors(MaterialTheme.colorScheme)
+    val measurer = LocalCoverTextMeasurer.current ?: rememberTextMeasurer(cacheSize = 1)
     val look = rememberUpdatedState(
         TitleCoverLook(
             coverPlaceholderInitial(title), card, ink,
-            MaterialTheme.typography.headlineMedium, rememberTextMeasurer(cacheSize = 1),
+            MaterialTheme.typography.headlineMedium, measurer,
         ),
     )
     return remember { TitleCoverPainter(look) }
 }
 
 /**
- * Draws what [CoverPlaceholder] shows, for a cover that is loading or can't be
- * read. It reads its [look] while drawing: Coil keeps the painter it was given
- * when the load ended, so a new painter for new colors would never be drawn.
+ * Draws what [CoverPlaceholder] shows, for a cover that can't be read. It
+ * reads its [look] while drawing: Coil keeps the painter it was given when
+ * the load ended, so a new painter for new colors would never be drawn.
  */
 private class TitleCoverPainter(private val look: State<TitleCoverLook>) : Painter() {
     private var alpha = 1f
@@ -252,6 +255,7 @@ private class TitleCoverPainter(private val look: State<TitleCoverLook>) : Paint
         val letter = look.measurer.measure(
             look.initial, look.style,
             constraints = Constraints(maxWidth = ceil(size.width).toInt(), maxHeight = ceil(size.height).toInt()),
+            layoutDirection = layoutDirection,
         )
         drawText(
             letter, look.ink,

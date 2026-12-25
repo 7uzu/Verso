@@ -49,6 +49,7 @@ class BookCoverTest {
     private var gate = CompletableDeferred(Unit)
     private var card = 0
     private var ink = 0
+    private var loading = 0
     private val frames = mutableListOf<Bitmap>()
 
     /** Answers any key with a red or blue cover once the gate opens, except a broken one. */
@@ -125,14 +126,18 @@ class BookCoverTest {
     }
 
     @Test
-    fun aColdCoverFadesInUnlessMotionIsReduced() {
+    fun aColdCoverShowsPlainCardAndFadesInUnlessMotionIsReduced() {
         for (reduced in listOf(false, true)) {
             gate = CompletableDeferred()
             show({ CompositionLocalProvider(LocalReducedMotion provides reduced) { Cover("art-$reduced") } }) {
-                await("the letter") { lastFrame()?.hasLetter() == true }
+                await("the loading card") {
+                    lastFrame()?.let { it.background() == loading && !it.hasLetter() } == true
+                }
                 gate.complete(Unit)
                 await("the art") { lastFrame()?.background() == RED }
-                val between = snapshot().map { it.background() }.filter { it != card && it != RED }
+                val drawn = snapshot()
+                assertTrue("cold loading never draws a letter", drawn.none { it.hasLetter() })
+                val between = drawn.map { it.background() }.filter { it != loading && it != RED }
                 assertEquals("reduced motion $reduced fades", !reduced, between.isNotEmpty())
             }
         }
@@ -155,6 +160,7 @@ class BookCoverTest {
                         VersoTheme(Palette.entries.first(), mode()) {
                             card = MaterialTheme.colorScheme.inverseSurface.toArgb()
                             ink = MaterialTheme.colorScheme.inverseOnSurface.toArgb()
+                            loading = MaterialTheme.colorScheme.surfaceVariant.toArgb()
                             content()
                         }
                     }
