@@ -104,6 +104,9 @@ fn stripped(book: &Book) -> Book {
             creators: Vec::new(),
             subjects: Vec::new(),
             length: m.length,
+            narrator: m.narrator.chars().take(128).collect(),
+            duration_ms: m.duration_ms,
+            audio_version: m.audio_version,
             page_progression: m.page_progression,
             // Read by the metadata read, persisted on the book below.
             drm_protected: m.drm_protected,

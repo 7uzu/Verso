@@ -326,7 +326,9 @@ pub fn scan_roots(
             b.available = shows(&b);
             // Read by an older `read_metadata`: read it again in the
             // background, keeping the record shown meanwhile.
-            if b.metadata.version < Metadata::VERSION && b.error.is_none() {
+            if (b.metadata.version < Metadata::VERSION || super::super::audio::outdated(&path, &b.metadata))
+                && b.error.is_none()
+            {
                 dirty.insert(path.clone());
             }
             books.push(b);
@@ -461,8 +463,13 @@ pub fn scan_roots(
             continue;
         }
         reads += 1;
+        let outdated_audio = super::super::audio::outdated(&book.path, &book.metadata);
         match read(&book.path) {
             Ok(metadata) => {
+                // A cover found missing by the older reader is looked for again.
+                if outdated_audio {
+                    book.cover = Cover::Pending;
+                }
                 book.drm_protected = metadata.drm_protected;
                 book.metadata = metadata;
             }

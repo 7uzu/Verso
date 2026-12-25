@@ -796,7 +796,8 @@ fn render_cover(
         }
         Some(BookFormat::Fb2) => Some(fb2::cover(&book.path, cover, epub::IMAGE_LIMIT)?),
         Some(BookFormat::Pdf | BookFormat::Comic) => None,
-        Some(BookFormat::Text | BookFormat::Audio) | None => anyhow::bail!("unsupported book format"),
+        Some(BookFormat::Audio) => Some(super::audio::cover(&book.path)?),
+        Some(BookFormat::Text) | None => anyhow::bail!("unsupported book format"),
     };
     let image = match bytes {
         // A PDF's or comic's page 1, drawn to fit or fill (and stretched when asked).

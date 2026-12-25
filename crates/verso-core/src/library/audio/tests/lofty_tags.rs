@@ -1,0 +1,196 @@
+//! lofty's formats, the cover, and what reaches [`Metadata`].
+
+use std::io::Cursor;
+
+use super::id3_tags::{frame, mpeg, tag};
+use super::*;
+use crate::library::Cover;
+use crate::library::covers;
+use crate::store::Store;
+
+const NARRATOR: &str = "Nia";
+
+fn png() -> Vec<u8> {
+    let mut out = Cursor::new(Vec::new());
+    image::GrayImage::from_pixel(20, 30, image::Luma([100])).write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+fn be32(n: u32) -> [u8; 4] {
+    n.to_be_bytes()
+}
+
+/// An M4B of 90 s with iTunes tags, a narrator atom and a PNG cover.
+fn m4b() -> Vec<u8> {
+    let item = |name: &[u8; 4], kind: u32, value: &[u8]| {
+        atom(name, &atom(b"data", &[&be32(kind)[..], &[0; 4], value].concat()))
+    };
+    let free = |name: &str, value: &str| {
+        let part = |kind: &[u8; 4], text: &str| atom(kind, &[&[0; 4][..], text.as_bytes()].concat());
+        let data = atom(b"data", &[&be32(1)[..], &[0; 4], value.as_bytes()].concat());
+        atom(b"----", &[part(b"mean", "com.apple.iTunes"), part(b"name", name), data].concat())
+    };
+    let ilst = [
+        item(b"\xa9nam", 1, b"Dune"),
+        item(b"\xa9ART", 1, b"Frank Herbert"),
+        item(b"\xa9wrt", 1, NARRATOR.as_bytes()),
+        free("SERIES", "Dune Chronicles"),
+        item(b"trkn", 0, &[0, 0, 0, 2, 0, 9, 0, 0]),
+        item(b"covr", 14, &png()),
+    ]
+    .concat();
+    let meta = atom(b"meta", &[&[0; 4][..], &hdlr(b"mdir"), &atom(b"ilst", &ilst)].concat());
+    let times = |duration: u32| [0, 0, 0, 1000, duration, 0].map(be32).concat();
+    let entry = atom(b"mp4a", &[0; 28]);
+    let stsd = atom(b"stsd", &[&be32(0)[..], &be32(1), &entry].concat());
+    let minf = atom(b"minf", &atom(b"stbl", &stsd));
+    let mdia = atom(b"mdia", &[atom(b"mdhd", &times(90_000)), hdlr(b"soun"), minf].concat());
+    let moov = [atom(b"mvhd", &times(90_000)), atom(b"trak", &mdia), atom(b"udta", &meta)].concat();
+    [atom(b"ftyp", b"M4B \0\0\0\0"), atom(b"moov", &moov)].concat()
+}
+
+fn comments(items: &[String]) -> Vec<u8> {
+    let le = |n: usize| (n as u32).to_le_bytes();
+    let mut out = [&le(0)[..], &le(items.len())].concat();
+    for item in items {
+        out.extend(le(item.len()));
+        out.extend_from_slice(item.as_bytes());
+    }
+    out
+}
+
+/// A FLAC of 10 s with a Vorbis comment block and a front cover.
+fn flac(items: &[String]) -> Vec<u8> {
+    let block = |kind: u8, body: &[u8]| [&[kind][..], &be32(body.len() as u32)[1..], body].concat();
+    // 44.1 kHz, mono, 16 bits, 441,000 samples.
+    let packed: u64 = 44_100 << 44 | 15 << 36 | 441_000;
+    let info = [&[0x10, 0, 0x10, 0][..], &[0; 6], &packed.to_be_bytes(), &[0; 16]].concat();
+    let picture =
+        [&be32(3)[..], &be32(9), b"image/png", &be32(0), &[0; 16], &be32(png().len() as u32), &png()].concat();
+    [b"fLaC".to_vec(), block(0, &info), block(4, &comments(items)), block(0x86, &picture)].concat()
+}
+
+/// An Opus file of 10 s: its two headers and a last page.
+fn opus(items: &[String]) -> Vec<u8> {
+    let page = |flags: u8, granule: u64, sequence: u32, packet: &[u8]| {
+        let mut lacing = vec![255; packet.len() / 255];
+        lacing.push((packet.len() % 255) as u8);
+        let head = [&b"OggS\0"[..], &[flags], &granule.to_le_bytes(), &[1, 0, 0, 0], &sequence.to_le_bytes(), &[0; 4]];
+        [&head.concat()[..], &[lacing.len() as u8], &lacing, packet].concat()
+    };
+    let head = [&b"OpusHead\x01\x02\0\0"[..], &48_000u32.to_le_bytes(), &[0, 0, 0]].concat();
+    let tags = [&b"OpusTags"[..], &comments(items)].concat();
+    [page(2, 0, 0, &head), page(0, 0, 1, &tags), page(4, 480_000, 2, &[0; 10])].concat()
+}
+
+fn items() -> Vec<String> {
+    ["TITLE=Emma", "ARTIST=Jane Austen", "COMPOSER=Someone", "NARRATOR=Nia", "TRACKNUMBER=4/8", "LANGUAGE=en"]
+        .map(str::to_owned)
+        .to_vec()
+}
+
+fn read_bytes(bytes: &[u8]) -> TrackInfo {
+    read_track_from_reader(Cursor::new(bytes)).unwrap()
+}
+
+#[test]
+fn every_format_gives_its_tags_and_duration() {
+    let id3_flac = [tag(3, 0, &frame(3, "TALB", b"\0Volume")), flac(&items())].concat();
+    for (what, bytes, cover) in
+        [("flac", flac(&items()), true), ("id3 flac", id3_flac, true), ("opus", opus(&items()), false)]
+    {
+        let read = read_bytes(&bytes);
+        assert_eq!(
+            (read.title.as_str(), read.authors.as_slice(), read.narrator.as_str()),
+            ("Emma", &["Jane Austen".to_owned()][..], NARRATOR),
+            "{what}"
+        );
+        assert_eq!((read.number, read.language.as_str(), read.duration_ms), (Some(4), "en", 10_000), "{what}");
+        assert_eq!(read.has_cover, cover, "{what}");
+    }
+    let read = read_bytes(&m4b());
+    assert_eq!(
+        (read.title.as_str(), read.narrator.as_str(), read.series.as_str(), read.number, read.duration_ms),
+        ("Dune", NARRATOR, "Dune Chronicles", Some(2), 90_000)
+    );
+}
+
+#[test]
+fn oversized_tags_are_cut_or_dropped_and_the_book_still_reads() {
+    let long = read_bytes(&flac(&[format!("TITLE={}", "a".repeat(100_000))]));
+    assert_eq!((long.title.len(), long.duration_ms), (MAX_TEXT, 10_000));
+    // A comment claiming more than lofty may allocate.
+    let mut claim = opus(&["TITLE=x".to_owned()]);
+    let at = claim.windows(5).position(|w| w == b"TITLE").unwrap();
+    claim[at - 4..at].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(read_bytes(&claim).title, "");
+    // More than the read budget, in one Ogg packet over many pages.
+    let huge = opus(&[format!("TITLE={}", "a".repeat(64 * 1024))]);
+    let at = huge.windows(8).position(|w| w == b"OpusTags").unwrap();
+    let first_page = at - 27 - usize::from(huge[at - 1]);
+    let mut endless = huge[..first_page].to_vec();
+    let full = [&b"OggS\0\0"[..], &[0; 20], &[255], &[255; 255], &[0; 255 * 255]].concat();
+    let pages = tags::READ_BUDGET as usize / full.len() + 2;
+    let mut first = full.clone();
+    first[27 + 255..][..8].copy_from_slice(b"OpusTags");
+    endless.extend(first);
+    endless.extend(full.repeat(pages));
+    assert_eq!(read_bytes(&endless).duration_ms, 0);
+}
+
+#[test]
+fn truncated_and_flipped_files_never_panic() {
+    let chapters = frame(3, "CHAP", &[&b"c\0"[..], &[0; 16], &frame(3, "TIT2", b"\x01\xff\xfea\0")].concat());
+    let mp3 = [tag(3, 0, &[frame(3, "APIC", b"\0image/png\0\x03d\0data"), chapters].concat()), mpeg(3)].concat();
+    for bytes in [m4b(), flac(&items()), opus(&items()), mp3] {
+        for at in 0..bytes.len().min(400) {
+            let _ = read_track_from_reader(Cursor::new(&bytes[..at]));
+            for value in [0, 1, 0x7f, 0xff] {
+                let mut flipped = bytes.clone();
+                flipped[at] = value;
+                let _ = read_track_from_reader(Cursor::new(flipped));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_library_gets_the_tags_and_the_embedded_cover() {
+    let dir = tempfile::tempdir().unwrap();
+    let _audio = AudioBooks::register();
+    let books = dir.path().join("books");
+    std::fs::create_dir(&books).unwrap();
+    std::fs::write(books.join("a.m4b"), m4b()).unwrap();
+    let front = frame(3, "APIC", &[&b"\x01image/png\0\x03\xff\xfed\0\0\0"[..], &png()].concat());
+    std::fs::write(books.join("b.mp3"), [tag(3, 0, &front), mpeg(3)].concat()).unwrap();
+    let scan = |previous: &crate::library::LibraryIndex| {
+        crate::library::worker::scan::scan(&books, previous, false, &|| false, |_| {}).unwrap()
+    };
+    let mut index = scan(&Default::default()).index;
+    let store = Store::at(dir.path().join("data"));
+    let listed = covers::Listing::of(&store);
+    for book in &index.books {
+        let cover = covers::generate(book, &store, &[], &listed, false).unwrap();
+        assert!(matches!(cover, Cover::Ready(_)), "{:?}", book.path);
+    }
+    let dune = index.books.iter().find(|b| b.path.ends_with("a.m4b")).unwrap();
+    let metadata = &dune.metadata;
+    assert_eq!(
+        (dune.title().as_str(), metadata.narrator.as_str(), metadata.duration_ms, metadata.audio_version),
+        ("Dune", NARRATOR, 90_000, VERSION)
+    );
+    // The untagged title falls back to the file name.
+    assert!(index.books.iter().any(|b| b.title() == "b"));
+    // A record from before tags were read is read again, and its cover looked for.
+    for book in &mut index.books {
+        book.metadata.audio_version = 0;
+        book.cover = Cover::Unavailable("old".into());
+    }
+    let rescan = scan(&index);
+    assert_eq!(rescan.metadata_reads, 2);
+    assert!(rescan.index.books.iter().all(|b| b.metadata.audio_version == VERSION && b.cover == Cover::Pending));
+    assert_eq!(scan(&rescan.index).metadata_reads, 0);
+    // Other formats' records keep their shape.
+    let json = serde_json::to_string(&Metadata::default()).unwrap();
+    assert!(["narrator", "duration_ms", "audio_version"].iter().all(|k| !json.contains(k)), "{json}");
+}

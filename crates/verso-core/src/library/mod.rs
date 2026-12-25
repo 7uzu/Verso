@@ -31,6 +31,12 @@ mod audio {
     pub fn read_metadata_from_reader<R: std::io::Read + std::io::Seek>(_reader: R) -> anyhow::Result<Metadata> {
         anyhow::bail!("Unsupported book format")
     }
+    pub fn cover(_path: &Path) -> anyhow::Result<Vec<u8>> {
+        anyhow::bail!("Unsupported book format")
+    }
+    pub fn outdated(_path: &Path, _metadata: &Metadata) -> bool {
+        false
+    }
 }
 pub mod collections;
 pub mod comic;
@@ -119,6 +125,15 @@ pub struct Metadata {
     /// decisions read it there, and old records aren't re-read for it.
     #[serde(skip)]
     pub drm_protected: bool,
+    /// An audiobook's narrator; empty for other books.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub narrator: String,
+    /// An audiobook's playing time; 0 when unknown, and for other books.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub duration_ms: u64,
+    /// The `audio::VERSION` that read this record; 0 for other books.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub audio_version: u32,
     /// The `read_metadata` version that produced this record. The scan
     /// re-reads older records in the background while they stay shown.
     pub version: u32,
@@ -126,6 +141,10 @@ pub struct Metadata {
 impl Metadata {
     /// Bumped when `read_metadata` learns a field or changes parsing.
     pub const VERSION: u32 = 6;
+}
+
+fn is_zero<T: Default + PartialEq>(n: &T) -> bool {
+    *n == T::default()
 }
 
 /// One author of a book.

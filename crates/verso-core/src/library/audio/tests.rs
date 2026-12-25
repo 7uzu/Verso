@@ -5,6 +5,10 @@ use super::*;
 use crate::library::format::{AudioBooks, BookFormat, TextFiles};
 use crate::library::intake;
 
+mod chapters;
+mod id3_tags;
+mod lofty_tags;
+
 fn atom(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
     let mut out = (body.len() as u32 + 8).to_be_bytes().to_vec();
     out.extend_from_slice(kind);
