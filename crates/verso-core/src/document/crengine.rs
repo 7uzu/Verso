@@ -429,6 +429,10 @@ impl CreEngine {
         colors: Option<&ThemeColors>,
     ) -> Result<CreDocument> {
         let format = BookFormat::from_path(path);
+        // crengine would lay its bytes out as text, for minutes.
+        if format == Some(BookFormat::Audio) {
+            bail!("an audiobook has no pages");
+        }
         let markdown =
             if format == Some(BookFormat::Markdown) { Some(crate::markdown::render_file(path)?) } else { None };
         let raw = unsafe { sys::verso_cre_new(layout.width as c_int, layout.height as c_int, self.dpi.get() as c_int) };

@@ -346,6 +346,15 @@ fn opens_draws_and_relays_out_a_book() {
         rtl: false,
         hanging_punctuation: true,
     };
+    #[cfg(feature = "audio")]
+    {
+        // Text to crengine, which opens anything it doesn't know as text.
+        let _audio = crate::library::format::AudioBooks::register();
+        let audio = cache_dir.join("a.mp3");
+        std::fs::create_dir_all(&cache_dir).unwrap();
+        std::fs::write(&audio, "not a page").unwrap();
+        assert!(engine.open(&audio, &layout, None).is_err());
+    }
     let mut doc = engine.open(&book, &layout, None).expect("book opens");
     let pages = doc.page_count();
     assert!(pages > 10, "{pages} pages");

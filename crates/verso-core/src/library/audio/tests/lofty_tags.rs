@@ -194,3 +194,55 @@ fn the_library_gets_the_tags_and_the_embedded_cover() {
     let json = serde_json::to_string(&Metadata::default()).unwrap();
     assert!(["narrator", "duration_ms", "audio_version"].iter().all(|k| !json.contains(k)), "{json}");
 }
+
+/// A file whose storage fails after `good` bytes read, counting them.
+struct Storage {
+    file: Cursor<Vec<u8>>,
+    read: u64,
+    good: u64,
+    error: fn() -> std::io::Error,
+}
+
+impl Read for Storage {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.read >= self.good {
+            return Err((self.error)());
+        }
+        let read = self.file.read(buf)?;
+        self.read += read as u64;
+        Ok(read)
+    }
+}
+
+impl Seek for Storage {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.file.seek(to)
+    }
+}
+
+#[test]
+fn failing_storage_is_no_damaged_file_and_short_steps_read_once() {
+    use std::io::ErrorKind;
+    // `moov` far from the start, so the walks and lofty each read it anew.
+    let (ftyp, moov) = (&m4b()[..16], &m4b()[16..]);
+    let bytes = [ftyp, &atom(b"free", &[0; 64 * 1024]), moov].concat();
+    let storage = |bytes: &[u8], good, error| Storage { file: Cursor::new(bytes.to_vec()), read: 0, good, error };
+    let errors: [fn() -> std::io::Error; 2] =
+        [|| std::io::Error::from_raw_os_error(5), || std::io::Error::new(ErrorKind::TimedOut, "no answer")];
+    let mut whole = storage(&bytes, u64::MAX, errors[0]);
+    read_track_from_reader(&mut whole).unwrap();
+    for error in errors {
+        for good in (0..whole.read).step_by(4096) {
+            let failed = read_track_from_reader(storage(&bytes, good, error)).unwrap_err();
+            assert_eq!(folder::failed_io(&failed), Some(error().kind()), "after {good} bytes: {failed}");
+        }
+    }
+    let cut = read_track_from_reader(Cursor::new(&ogg_page(2, b"x")[..27])).unwrap_err();
+    assert_eq!(folder::failed_io(&cut), None, "{cut}");
+    // Nothing but false frame starts, each looked at on its own.
+    let noise = [tag(4, 0, &[]), vec![0xff; 256 * 1024]].concat();
+    let len = noise.len() as u64;
+    let mut noise = storage(&noise, u64::MAX, errors[0]);
+    read_track_from_reader(&mut noise).unwrap();
+    assert!(noise.read < 8 * len, "{} of {len} bytes", noise.read);
+}

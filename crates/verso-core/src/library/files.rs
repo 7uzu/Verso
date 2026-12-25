@@ -262,6 +262,9 @@ fn remove_book_files(path: &Path, tracks: Option<&[String]>) -> Result<super::Pa
         remove(path)?;
         return Ok(super::PathChange::Remove(path.to_owned()));
     };
+    // A listed audiobook has at least two. Home's copy of one has fewer, and
+    // would leave the files behind as if they were gone.
+    ensure!(tracks.len() >= 2, "Incomplete track list");
     // The names come from a saved file: none may lead out of the folder.
     ensure!(tracks.iter().all(|name| super::audiobook::is_file_name(name)), "Damaged track list");
     match std::fs::symlink_metadata(path) {

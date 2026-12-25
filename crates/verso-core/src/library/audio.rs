@@ -229,9 +229,19 @@ fn number(value: &str) -> Option<u32> {
 }
 
 fn read_at<R: Read + Seek>(reader: &mut R, at: u64, buf: &mut [u8]) -> Result<()> {
-    reader.seek(SeekFrom::Start(at))?;
+    seek_to(reader, at)?;
     reader.read_exact(buf)?;
     Ok(())
+}
+
+/// Seeks to `at`, keeping what a `BufReader` has read: its plain `seek` drops
+/// it, and a walk of short steps would read each block thousands of times.
+fn seek_to<R: Seek>(reader: &mut R, at: u64) -> std::io::Result<u64> {
+    let now = reader.stream_position()?;
+    match i64::try_from(i128::from(at) - i128::from(now)) {
+        Ok(by) => reader.seek_relative(by).map(|()| at),
+        Err(_) => reader.seek(SeekFrom::Start(at)),
+    }
 }
 
 #[cfg(test)]

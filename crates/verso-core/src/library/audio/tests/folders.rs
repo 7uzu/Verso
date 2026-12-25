@@ -304,6 +304,9 @@ fn deleting_a_folder_book_removes_only_its_tracks() {
     let mut damaged = book.clone();
     damaged.audio.as_mut().unwrap().tracks[1].file.name = "../Book/Text.epub".into();
     assert!(files::delete_book(&damaged, &store).is_err());
+    // Nor does Home's copy, which has not all the tracks.
+    let kept = home::Entry::new(&book, &BookState::default()).book;
+    assert!(files::delete_book(&kept, &store).is_err());
     assert!(folder.join("1.mp3").exists() && folder.join("Text.epub").exists());
     assert_eq!(store.book(&book.id).progress, 50);
 

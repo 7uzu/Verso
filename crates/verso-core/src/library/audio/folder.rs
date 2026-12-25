@@ -96,12 +96,14 @@ pub fn read_folder(
     Some((meta, metadata))
 }
 
-/// The error of a read the storage failed, rather than what the file holds.
-fn failed_io(e: &anyhow::Error) -> Option<ErrorKind> {
+/// The error of a read the storage or an app's provider failed, rather than
+/// what the file holds.
+pub(super) fn failed_io(e: &anyhow::Error) -> Option<ErrorKind> {
     e.chain()
         .filter_map(|c| c.downcast_ref::<std::io::Error>())
-        .find(|e| e.raw_os_error().is_some() && e.kind() != ErrorKind::InvalidInput)
         .map(std::io::Error::kind)
+        // What a seek or read past a damaged file's end gives.
+        .find(|kind| !matches!(kind, ErrorKind::InvalidInput | ErrorKind::UnexpectedEof | ErrorKind::InvalidData))
 }
 
 fn fill(metadata: &mut Metadata, info: &TrackInfo) {

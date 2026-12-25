@@ -44,7 +44,11 @@ impl<R> View<R> {
         if let Err(e) = &result
             && !matches!(e.kind(), io::ErrorKind::Interrupted | io::ErrorKind::InvalidInput)
         {
-            self.failed = Some(io::Error::new(e.kind(), e.to_string()));
+            // The code too: callers tell a failing disk from a damaged file by it.
+            self.failed = Some(match e.raw_os_error() {
+                Some(code) => io::Error::from_raw_os_error(code),
+                None => io::Error::new(e.kind(), e.to_string()),
+            });
         }
         result
     }
@@ -65,11 +69,11 @@ impl<R: Read> Read for View<R> {
 
 impl<R: Seek> Seek for View<R> {
     fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
-        let to = match to {
-            SeekFrom::Start(at) => SeekFrom::Start(at.saturating_add(self.start)),
-            other => other,
+        let at = match to {
+            SeekFrom::Start(at) => super::seek_to(&mut self.inner, at.saturating_add(self.start)),
+            SeekFrom::Current(by) => self.inner.seek_relative(by).and_then(|()| self.inner.stream_position()),
+            SeekFrom::End(_) => self.inner.seek(to),
         };
-        let at = self.inner.seek(to);
         let at = self.note(at)?;
         at.checked_sub(self.start).ok_or_else(|| io::ErrorKind::InvalidInput.into())
     }
