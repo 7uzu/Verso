@@ -1245,6 +1245,7 @@ pub fn test_paths(root: PathBuf) -> CorePaths {
         storage_alias: None,
         app_folders: &[],
         store_books: None,
+        imports: None,
         library_folders: vec![root.join("documents")],
         wordforms: root.join("wordforms"),
         dictionary_downloads: root.join("dictionary-downloads"),

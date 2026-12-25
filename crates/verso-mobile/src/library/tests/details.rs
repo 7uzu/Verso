@@ -5,7 +5,6 @@ use super::super::without_bookless_root;
 use super::*;
 use std::collections::HashMap;
 use std::fs::File;
-use std::path::Path;
 use std::sync::Arc;
 use verso_core::library::Cover;
 
@@ -164,6 +163,7 @@ fn folder_routes_keep_root_rules_for_single_and_multiple_roots() {
         available: true,
         metadata_pending: false,
         drm_protected: false,
+        audio: None,
     };
     let index = LibraryIndex {
         version: LibraryIndex::VERSION,
@@ -172,7 +172,7 @@ fn folder_routes_keep_root_rules_for_single_and_multiple_roots() {
     };
     let collections = Collections::from_index(&index, &[PathBuf::from("/books")], None);
     let empty = HashMap::new();
-    let nested = details_folder(&collections, Path::new("/books/Fiction/Science fiction/dune.epub"), &empty).unwrap();
+    let nested = details_folder(&collections, &index.books[0], &empty).unwrap();
     assert_eq!(nested.name, "Fiction › Science fiction");
     assert_eq!(
         nested.segments,
@@ -181,7 +181,7 @@ fn folder_routes_keep_root_rules_for_single_and_multiple_roots() {
             BookLink { key: "/books/Fiction/Science fiction".into(), name: "Science fiction".into() },
         ]
     );
-    let top = details_folder(&collections, Path::new("/books/top.epub"), &empty).unwrap();
+    let top = details_folder(&collections, &index.books[1], &empty).unwrap();
     assert!(top.name.is_empty());
     assert!(top.segments.is_empty());
 }
@@ -217,6 +217,7 @@ fn details_folder_maps_linked_and_managed_root_labels_when_multiple_roots_exist(
         available: true,
         metadata_pending: false,
         drm_protected: false,
+        audio: None,
     };
     let managed = make_book("m1", "/books/SciFi/local.epub");
     let linked = make_book("l1", "/verso-linked/store/1-deadbeef/Classics/odyssey.epub");
@@ -233,7 +234,7 @@ fn details_folder_maps_linked_and_managed_root_labels_when_multiple_roots_exist(
         (PathBuf::from("/verso-linked/store/deadbeef"), "Downloads".to_owned()),
     ]);
 
-    let linked_folder = details_folder(&collections, &linked.path, &labels).unwrap();
+    let linked_folder = details_folder(&collections, &linked, &labels).unwrap();
     assert_eq!(linked_folder.name, "Downloads › Classics");
     assert_eq!(
         linked_folder.segments,
@@ -243,7 +244,7 @@ fn details_folder_maps_linked_and_managed_root_labels_when_multiple_roots_exist(
         ]
     );
 
-    let managed_folder = details_folder(&collections, &managed.path, &labels).unwrap();
+    let managed_folder = details_folder(&collections, &managed, &labels).unwrap();
     assert_eq!(managed_folder.name, "Verso › SciFi");
     assert_eq!(
         managed_folder.segments,

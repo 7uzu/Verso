@@ -848,7 +848,7 @@ impl Books {
     /// from the index and removes its cached cover; this view updates at once.
     pub(super) fn delete(&mut self, id: &str, cx: &mut EventCx) {
         let Some(book) = self.book(id).cloned() else { return };
-        let deletion = match files::delete_book(&book.id, &book.path, &self.store) {
+        let deletion = match files::delete_book(&book, &self.store) {
             Ok(deletion) => deletion,
             Err(e) => {
                 log::warn!("deleting {}: {e:#}", book.path.display());

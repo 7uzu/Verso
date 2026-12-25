@@ -590,7 +590,7 @@ impl Session {
         let pick = |a: Option<&String>, b: &String| a.filter(|s| !s.trim().is_empty()).unwrap_or(b).clone();
         let mut title = pick(book.map(|b| &b.metadata.title), &self.metadata.title);
         if title.trim().is_empty() {
-            title = book.and_then(|b| b.path.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            title = book.map(|b| b.title()).unwrap_or_default();
         }
         (title, pick(book.map(|b| &b.metadata.authors), &self.metadata.authors))
     }

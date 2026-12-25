@@ -40,5 +40,6 @@ pub fn book() -> Book {
         available: true,
         metadata_pending: false,
         drm_protected: false,
+        audio: None,
     }
 }

@@ -181,7 +181,8 @@ fn delete_parity_with_book_menu_preserves_shared_sidecar_and_annotations() {
 
     // Delete one through the web API, and the other through the book menu's shared function.
     assert_eq!(env.json("DELETE", &format!("/api/books/{web_id}"), b"").0, 200);
-    let menu_del = files::delete_book(&menu_id, &dir_menu.join("Shared.epub"), &env.store).unwrap();
+    let menu_book = env.worker.current().books.iter().find(|b| b.id == menu_id).cloned().unwrap();
+    let menu_del = files::delete_book(&menu_book, &env.store).unwrap();
     assert!(menu_del.sidecar_error.is_none());
     env.worker.apply_sync(menu_del.changes);
 

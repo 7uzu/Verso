@@ -98,9 +98,13 @@ impl CoverImage {
     }
 }
 
-/// External cover file stamp for Markdown books with a `cover:` frontmatter
-/// path, so replacing or removing the cover image invalidates the cache key.
+/// Stamp of the file a book's cover is in when that isn't the book itself, so
+/// replacing or removing it invalidates the cache key: a Markdown book's
+/// `cover:` image, or the track a folder audiobook's cover is from.
 fn external_cover_stamp(book: &Book) -> Option<Stamp> {
+    if let Some(audio) = &book.audio {
+        return audio.cover_track().map(|track| track.file.stamp.clone());
+    }
     if BookFormat::from_path(&book.path) != Some(BookFormat::Markdown) {
         return None;
     }
@@ -788,7 +792,7 @@ fn render_cover(
     frame: Frame,
 ) -> Result<CoverImage> {
     let cover = book.metadata.cover.as_ref().context("no cover")?;
-    let bytes = match BookFormat::from_path(&book.path) {
+    let bytes = match book.format() {
         Some(BookFormat::Epub) => Some(epub::entry(&mut epub::open(&book.path)?, cover, epub::IMAGE_LIMIT)?),
         Some(BookFormat::Markdown) => {
             let cover_path = crate::markdown::resolve_cover_path(&book.path, cover)?;
@@ -796,7 +800,13 @@ fn render_cover(
         }
         Some(BookFormat::Fb2) => Some(fb2::cover(&book.path, cover, epub::IMAGE_LIMIT)?),
         Some(BookFormat::Pdf | BookFormat::Comic) => None,
-        Some(BookFormat::Audio) => Some(super::audio::cover(&book.path)?),
+        Some(BookFormat::Audio) => Some(match &book.audio {
+            None => super::audio::cover(&book.path)?,
+            Some(audio) => {
+                let track = audio.cover_track().filter(|t| super::audiobook::is_file_name(&t.file.name));
+                super::audio::cover(&book.path.join(&track.context("no cover")?.file.name))?
+            }
+        }),
         Some(BookFormat::Text) | None => anyhow::bail!("unsupported book format"),
     };
     let image = match bytes {

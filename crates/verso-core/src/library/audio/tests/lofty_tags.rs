@@ -10,7 +10,7 @@ use crate::store::Store;
 
 const NARRATOR: &str = "Nia";
 
-fn png() -> Vec<u8> {
+pub(super) fn png() -> Vec<u8> {
     let mut out = Cursor::new(Vec::new());
     image::GrayImage::from_pixel(20, 30, image::Luma([100])).write_to(&mut out, image::ImageFormat::Png).unwrap();
     out.into_inner()

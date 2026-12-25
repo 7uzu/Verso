@@ -318,6 +318,7 @@ impl Background {
             scan_roots(
                 roots,
                 paths.storage.as_deref().map(|root| (root, paths.app_folders)),
+                paths.imports.as_deref(),
                 text_files,
                 store_books,
                 &self.index,
@@ -534,13 +535,13 @@ impl Background {
                     && empty_add.is_empty()
                     && incoming.iter().all(|(old, _)| old.is_none())
             }
-            PathChange::Move(..) | PathChange::Remove(_) => false,
+            PathChange::Move(..) | PathChange::Remove(_) | PathChange::RemoveAudiobook { .. } => false,
         });
         let mut touched = only_adds.then(Vec::new);
         for (revision, change, _) in changes {
             match change {
-                PathChange::Remove(path) => {
-                    let removed = self.index.books.iter().filter(|b| b.path.starts_with(path));
+                PathChange::Remove(_) | PathChange::RemoveAudiobook { .. } => {
+                    let removed = self.index.books.iter().filter(|b| change.removes(b));
                     if let Err(e) = self.store.remove_books(removed.clone().map(|b| b.id.as_str())) {
                         log::warn!("removing deleted reading state: {e:#}");
                     }

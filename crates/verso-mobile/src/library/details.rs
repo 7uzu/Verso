@@ -64,7 +64,7 @@ impl Library {
             } else {
                 HashMap::new()
             };
-            let folder = details_folder(&collections, &book.path, &labels);
+            let folder = details_folder(&collections, book, &labels);
             let file_name = book.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
             let added_day = if book.stamp.modified_secs == 0 {
                 String::new()
@@ -189,20 +189,15 @@ pub(super) fn root_labels(links: &Links, books_dir: &Path, language: &str) -> Ha
     labels
 }
 
-/// The Folders tab route for a book file: the root is omitted when there is a
+/// The Folders tab route for a book: the root is omitted when there is a
 /// single root (the tab shows its children at the top level), and kept for
 /// multiple roots, matching `query::listing`.
 pub(super) fn details_folder(
     collections: &Collections,
-    book_path: &Path,
+    book: &Book,
     root_labels: &HashMap<PathBuf, String>,
 ) -> Option<BookFolder> {
-    let folder = verso_core::library::source::folder(book_path)
-        .map(|(_, folder)| collections::normalize(&folder))
-        .or_else(|| book_path.parent().map(collections::normalize))?;
-    if !collections.folders.contains_key(&folder) {
-        return None;
-    }
+    let folder = collections.folder_of(book)?;
     let mut roots: Vec<&PathBuf> =
         collections.roots.iter().filter(|root| folder == **root || folder.starts_with(root)).collect();
     roots.sort_by_key(|root| std::cmp::Reverse(root.as_os_str().len()));
@@ -243,7 +238,8 @@ pub(super) fn details_folder(
 /// several roots exist, the folder's own name below it, and empty for a book
 /// directly in the single root (the UI words it as the library).
 pub(super) fn folder_display_name(book: &Book, collections: &Collections, labels: &HashMap<PathBuf, String>) -> String {
-    let Some(folder) = verso_core::library::next::folder_of(&book.path) else {
+    let folder = collections.folder_of(book).or_else(|| verso_core::library::next::folder_of(&book.path));
+    let Some(folder) = folder else {
         return String::new();
     };
     if !collections.roots.contains(&folder) {

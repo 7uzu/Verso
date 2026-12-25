@@ -1,10 +1,13 @@
 //! The scan of the library folders: `scan_roots` lists book files with
 //! `enumerate` (and the device store's books with `enumerate_store`, shown
 //! only once read and readable), reuses entries whose `stamp` is unchanged
-//! and returns a `Scan`; `fingerprint` hashes a file for its identity. The
+//! and returns a `Scan`; `audio_folders` decides which folders are one
+//! audiobook; `fingerprint` hashes a file for its identity. The
 //! test-only `scan` and `fingerprint_for_test` call them directly.
+use super::audio_folders::{self, AudioFolder, Settled};
 use super::types::{push_error, working_time};
 use super::*;
+use crate::library::audiobook::MIN_BOOK_MS;
 use crate::library::{epub, format};
 
 pub struct Scan {
@@ -92,38 +95,41 @@ pub(super) fn fingerprint_status(path: &Path, result: Result<String>, errors: &m
 /// discovery skips them, so Verso's reports and KOReader's files never
 /// become books. Anywhere else they are the user's folders:
 /// `documents/KOReader` holds books.
-#[allow(clippy::too_many_arguments)]
+///
+/// Returns whether there is audio in or below `root`. A folder with tracks
+/// directly in it goes to `found.audio` instead of its tracks to
+/// `found.files`, except `rules.imports`, where unrelated books lie side by side.
 fn enumerate(
     root: &Path,
     skip: &[&str],
-    text_files: &TextFiles,
+    rules: &Rules,
     cancelled: &impl Fn() -> bool,
-    files: &mut Vec<PathBuf>,
-    uncertain: &mut Vec<PathBuf>,
-    empty_folders: &mut Vec<PathBuf>,
+    found: &mut Found,
     errors: &mut Vec<String>,
-) {
+) -> bool {
     if cancelled() {
-        return;
+        return false;
     }
     let read = match std::fs::read_dir(root) {
         Ok(read) => read,
         Err(e) => {
-            uncertain.push(root.to_owned());
+            found.uncertain.push(root.to_owned());
             errors.push(format!("Couldn't read {}: {e}", root.display()));
-            return;
+            return false;
         }
     };
+    let uncertain_before = found.uncertain.len();
     let mut empty = true;
+    let (mut tracks, mut audio, mut nested) = (Vec::new(), false, false);
     for item in read {
         if cancelled() {
-            return;
+            return false;
         }
         let item = match item {
             Ok(item) => item,
             Err(e) => {
                 empty = false;
-                uncertain.push(root.to_owned());
+                found.uncertain.push(root.to_owned());
                 errors.push(format!("Couldn't enumerate {}: {e}", root.display()));
                 continue;
             }
@@ -136,23 +142,54 @@ fn enumerate(
         match item.file_type() {
             Ok(kind) if kind.is_dir() && !name.to_string_lossy().ends_with(".sdr") => {
                 if !skip.iter().any(|skipped| name.eq_ignore_ascii_case(skipped)) {
-                    enumerate(&item.path(), &[], text_files, cancelled, files, uncertain, empty_folders, errors)
+                    nested |= enumerate(&item.path(), &[], rules, cancelled, found, errors)
                 }
             }
-            Ok(kind) if kind.is_file() && BookFormat::listed(&item.path(), text_files, || None) => {
-                files.push(item.path())
+            Ok(kind) if kind.is_file() && BookFormat::listed(&item.path(), rules.text_files, || None) => {
+                match name.to_str() {
+                    Some(track) if format::is_track_name(track) => tracks.push(track.to_owned()),
+                    name => {
+                        audio |= name.is_some_and(format::is_audio_name);
+                        found.files.push(item.path());
+                    }
+                }
             }
             // Symlinks too: the library never follows them (see `discovery`).
             Ok(_) => {}
             Err(e) => {
-                uncertain.push(item.path());
+                found.uncertain.push(item.path());
                 errors.push(format!("Couldn't inspect {}: {e}", item.path().display()));
             }
         }
     }
     if empty {
-        empty_folders.push(root.to_owned());
+        found.empty_folders.push(root.to_owned());
     }
+    audio |= nested || !tracks.is_empty();
+    if tracks.is_empty() {
+    } else if rules.imports.as_deref() == Some(collections::normalize_cow(root).as_ref()) {
+        found.files.extend(tracks.iter().map(|name| root.join(name)));
+    } else {
+        let certain = found.uncertain.len() == uncertain_before;
+        found.audio.push(AudioFolder { path: root.to_owned(), tracks, nested, certain });
+    }
+    audio
+}
+
+/// What every folder of a scan is listed by.
+struct Rules<'a> {
+    text_files: &'a TextFiles,
+    /// `CorePaths::imports`, normalized.
+    imports: Option<PathBuf>,
+}
+
+#[derive(Default)]
+struct Found {
+    files: Vec<PathBuf>,
+    audio: Vec<AudioFolder>,
+    /// Places that couldn't be read: what was known beneath them stays.
+    uncertain: Vec<PathBuf>,
+    empty_folders: Vec<PathBuf>,
 }
 
 /// The store's books: regular files directly in `dir` named like store books
@@ -214,11 +251,13 @@ fn enumerate_store(
 /// or fails to read stays in the index, hidden (`available` false), so later
 /// scans don't read it again; one protected and gone is dropped, since it
 /// has no reading state to keep. `storage` is the storage root with the
-/// device's and apps' folders in it (`CorePaths::app_folders`).
+/// device's and apps' folders in it (`CorePaths::app_folders`), and
+/// `imports` is `CorePaths::imports`.
 #[allow(clippy::too_many_arguments)]
 pub fn scan_roots(
     roots: &[PathBuf],
     storage: Option<(&Path, &[&str])>,
+    imports: Option<&Path>,
     text_files: &TextFiles,
     store_books: Option<StoreBooks<'_>>,
     previous: &LibraryIndex,
@@ -226,6 +265,36 @@ pub fn scan_roots(
     cancelled: &impl Fn() -> bool,
     mut checkpoint: impl FnMut(&LibraryIndex),
 ) -> Option<Scan> {
+    let mut scan = |previous: &LibraryIndex, retry| {
+        scan_once(roots, storage, imports, text_files, store_books, previous, retry, cancelled, &mut checkpoint)
+    };
+    let (mut first, again) = scan(previous, retry)?;
+    if !again {
+        return Some(first);
+    }
+    // A new folder read as an audiobook holds too few tracks to be one. Its
+    // record now says so, and this lists its files instead.
+    let (mut second, _) = scan(&first.index, false)?;
+    second.metadata_reads += first.metadata_reads;
+    first.errors.retain(|e| !second.errors.contains(e));
+    second.errors.append(&mut first.errors);
+    Some(second)
+}
+
+/// One pass of [`scan_roots`], and whether another must list the files of
+/// folders this one read.
+#[allow(clippy::too_many_arguments)]
+fn scan_once(
+    roots: &[PathBuf],
+    storage: Option<(&Path, &[&str])>,
+    imports: Option<&Path>,
+    text_files: &TextFiles,
+    store_books: Option<StoreBooks<'_>>,
+    previous: &LibraryIndex,
+    retry: bool,
+    cancelled: &impl Fn() -> bool,
+    checkpoint: &mut impl FnMut(&LibraryIndex),
+) -> Option<(Scan, bool)> {
     let started = Instant::now();
     // `cancelled` also waits while a book is open.
     let paused = std::cell::Cell::new(Duration::ZERO);
@@ -235,9 +304,8 @@ pub fn scan_roots(
         paused.set(paused.get() + asked.elapsed());
         cancelled
     };
-    let mut paths = Vec::new();
-    let mut uncertain = Vec::new();
-    let mut empty_folders = Vec::new();
+    let rules = Rules { text_files, imports: imports.map(collections::normalize) };
+    let mut listed = Found::default();
     let mut errors = Vec::new();
     let mut missing = Vec::new();
     for root in roots {
@@ -246,21 +314,22 @@ pub fn scan_roots(
             Err(e) => !matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory),
         };
         if !found {
-            uncertain.push(root.to_owned());
+            listed.uncertain.push(root.to_owned());
             errors.push(format!("Can't find the library folder {}", root.display()));
             missing.push(root.to_owned());
             continue;
         }
         let skip = storage.filter(|(at, _)| *at == root.as_path()).map_or(&[][..], |(_, folders)| folders);
-        let before = (paths.len(), empty_folders.len());
-        enumerate(root, skip, text_files, cancelled, &mut paths, &mut uncertain, &mut empty_folders, &mut errors);
+        let before = (listed.files.len(), listed.audio.len(), listed.empty_folders.len());
+        enumerate(root, skip, &rules, cancelled, &mut listed, &mut errors);
         // A library folder with no books beneath it still shows, even when it
         // holds other files (Kindle books, notes), so two library folders
         // never look like one. Below it, such folders stay hidden.
-        if (paths.len(), empty_folders.len()) == before && !cancelled() {
-            empty_folders.push(root.to_owned());
+        if (listed.files.len(), listed.audio.len(), listed.empty_folders.len()) == before && !cancelled() {
+            listed.empty_folders.push(root.to_owned());
         }
     }
+    let Found { files: mut paths, audio: mut folders, mut uncertain, mut empty_folders } = listed;
     let shown_store = store_books.filter(|s| s.shown);
     if let Some(store) = shown_store {
         enumerate_store(store.dir, cancelled, &mut paths, &mut uncertain, &mut errors);
@@ -274,7 +343,41 @@ pub fn scan_roots(
     // than ask `BookFormat` for the folder again.
     let read = |path: &Path| if is_store(path) { epub::read(path) } else { read_metadata(path) };
     // Readable store books show; the others stay hidden in the index.
-    let shows = |book: &Book| !is_store(&book.path) || (!book.drm_protected && book.error.is_none());
+    // Ringtones and alerts don't, unless imported.
+    let shows = |book: &Book| {
+        let sound = book.audio.is_none() && (1..MIN_BOOK_MS).contains(&book.metadata.duration_ms);
+        !(sound && rules.imports.as_ref().is_none_or(|imports| !book.path.starts_with(imports)))
+            && (!is_store(&book.path) || (!book.drm_protected && book.error.is_none()))
+    };
+    let old: HashMap<_, _> = previous.books.iter().map(|b| (b.path.as_path(), b)).collect();
+    let mut books = Vec::new();
+    let mut reads = 0;
+    // Folders that are one book, whose tracks are no books of their own, and
+    // folders whose files are.
+    let (mut grouped, mut split) = (HashSet::new(), HashSet::new());
+    let mut folder_files = HashMap::new();
+    folders.sort_by(|a, b| a.path.cmp(&b.path));
+    folders.dedup_by(|a, b| a.path == b.path);
+    for folder in folders {
+        let settled =
+            audio_folders::settle(&folder, &|path| old.get(path).copied(), &mut reads, &mut errors, cancelled)?;
+        match settled {
+            Settled::Files(record) => {
+                paths.extend(folder.tracks.iter().map(|name| folder.path.join(name)));
+                books.extend(record);
+                split.insert(folder.path);
+            }
+            Settled::Book(book) => {
+                books.push(book);
+                grouped.insert(folder.path);
+            }
+            Settled::Later(book, files) => {
+                books.push(book);
+                folder_files.insert(folder.path.clone(), files);
+                grouped.insert(folder.path);
+            }
+        }
+    }
     paths.sort();
     paths.dedup();
     log::info!(
@@ -282,11 +385,8 @@ pub fn scan_roots(
         paths.len(),
         started.elapsed().saturating_sub(paused.get()).as_micros()
     );
-    let old: HashMap<_, _> = previous.books.iter().map(|b| (&b.path, b)).collect();
-    let mut found: HashSet<_> = paths.iter().cloned().collect();
-    let mut books = Vec::new();
-    let mut dirty = HashSet::new();
-    let mut reads = 0;
+    let mut found: HashSet<_> = paths.iter().cloned().chain(books.iter().map(|b| b.path.clone())).collect();
+    let mut dirty: HashSet<PathBuf> = folder_files.keys().cloned().collect();
     // A new file can take over a missing book's identity only with the same
     // content, so only one of a missing book's sizes is hashed before identity
     // assignment. Missing includes old tombstones: re-adding a deleted book
@@ -315,7 +415,7 @@ pub fn scan_roots(
             found.remove(&path);
             continue;
         }
-        let cached = old.get(&path);
+        let cached = old.get(path.as_path());
         let changed = cached.is_none_or(|old| old.stamp != file_stamp);
         if let Some(cached) = cached
             && !changed
@@ -384,6 +484,7 @@ pub fn scan_roots(
             available: true,
             metadata_pending,
             drm_protected,
+            audio: None,
         };
         // New books stay available until identities are assigned below.
         book.available = metadata_pending || shows(&book);
@@ -418,6 +519,12 @@ pub fn scan_roots(
                 } else {
                     roots.iter().any(|root| cached.path.starts_with(root))
                 };
+            // What is known of an audio file or folder is of one listing: a
+            // folder's book and its tracks must not both come back.
+            if b.available && b.format() == Some(BookFormat::Audio) {
+                let folder = b.path.parent().is_some_and(|folder| grouped.contains(folder));
+                b.available = cached.available && !split.contains(&b.path) && !folder;
+            }
             if present.insert(b.path.clone()) {
                 books.push(b);
             }
@@ -428,7 +535,7 @@ pub fn scan_roots(
     // keeps every current ID unique, so compare the tombstone's previous ID:
     // its freshly assigned ID no longer identifies the transferred state.
     let available_ids: HashSet<_> = books.iter().filter(|b| b.available).map(|b| b.id.clone()).collect();
-    books.retain(|b| b.available || old.get(&b.path).is_none_or(|cached| !available_ids.contains(&cached.id)));
+    books.retain(|b| b.available || old.get(b.path.as_path()).is_none_or(|cached| !available_ids.contains(&cached.id)));
     empty_folders.extend(
         previous
             .empty_folders
@@ -442,9 +549,10 @@ pub fn scan_roots(
     empty_folders.dedup();
     // New store books went through identity assignment like any book, but
     // show only once read: a protected or partly downloaded one must never
-    // flash in, nor its UUID filename stand in for a title.
-    for book in books.iter_mut().filter(|b| b.metadata_pending && is_store(&b.path)) {
-        book.available = false;
+    // flash in, nor its UUID filename stand in for a title. New audio waits
+    // too: it may be a ringtone, or no audiobook folder.
+    for book in books.iter_mut().filter(|b| b.metadata_pending) {
+        book.available &= !is_store(&book.path) && book.format() != Some(BookFormat::Audio);
     }
     let mut index = LibraryIndex { books, empty_folders, ..LibraryIndex::default() };
     // New books appear with filename titles before their metadata is read. An
@@ -454,12 +562,22 @@ pub fn scan_roots(
     if index.books.iter().any(|b| b.metadata_pending && b.available && dirty.contains(&b.path)) {
         checkpoint(&index);
     }
+    let mut again = false;
     for i in 0..index.books.len() {
         if cancelled() {
             return None;
         }
         let book = &mut index.books[i];
         if !dirty.contains(&book.path) {
+            continue;
+        }
+        if let Some(files) = folder_files.get(&book.path) {
+            let before = reads;
+            *book = audio_folders::read(&book.path, files, Some(book), &mut reads, &mut errors, cancelled)?;
+            again |= !book.available;
+            if reads / 64 != before / 64 {
+                checkpoint(&index);
+            }
             continue;
         }
         reads += 1;
@@ -476,7 +594,7 @@ pub fn scan_roots(
             Err(e) => book.error = Some(format!("{e:#}")),
         }
         book.metadata_pending = false;
-        if is_store(&book.path) {
+        if is_store(&book.path) || book.format() == Some(BookFormat::Audio) {
             book.available = shows(book);
         }
         if reads % 64 == 0 {
@@ -488,7 +606,7 @@ pub fn scan_roots(
         index.books.iter().filter(|b| b.available).count(),
         working_time(started, paused.get())
     );
-    Some(Scan { index, errors, missing, metadata_reads: reads })
+    Some((Scan { index, errors, missing, metadata_reads: reads }, again))
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -499,5 +617,5 @@ pub fn scan(
     cancelled: &impl Fn() -> bool,
     checkpoint: impl FnMut(&LibraryIndex),
 ) -> Option<Scan> {
-    scan_roots(&[root.to_owned()], None, &TextFiles::default(), None, previous, retry, cancelled, checkpoint)
+    scan_roots(&[root.to_owned()], None, None, &TextFiles::default(), None, previous, retry, cancelled, checkpoint)
 }

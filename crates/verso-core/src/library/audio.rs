@@ -11,12 +11,14 @@
 //! so there is no cache to go stale.
 
 mod check;
+mod folder;
 mod id3;
 mod mp4;
 mod tags;
 mod text;
 
 pub use check::{check, magic};
+pub use folder::read_folder;
 
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -153,6 +155,11 @@ pub fn read_metadata_from_reader<R: Read + Seek>(reader: R) -> Result<Metadata> 
 /// Whether `path` is an audiobook whose record an older reader made.
 pub fn outdated(path: &Path, metadata: &Metadata) -> bool {
     BookFormat::from_path(path) == Some(BookFormat::Audio) && metadata.audio_version < VERSION
+}
+
+/// [`TrackInfo`] without the chapters.
+fn read_tags(path: &Path) -> Result<TrackInfo> {
+    Ok(parse(super::source::open(path)?, Parsed::default())?.info)
 }
 
 /// Everything [`TrackInfo`] holds, chapters included.

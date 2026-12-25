@@ -26,6 +26,10 @@ pub struct CorePaths {
     /// folder (`library::format::is_store_book`), which the library lists but
     /// never writes to. None where the device has no store.
     pub store_books: Option<PathBuf>,
+    /// The folder the app puts imported books in, one beside the other: audio
+    /// files directly in it are never tracks of one book. None where there is
+    /// no such folder.
+    pub imports: Option<PathBuf>,
     /// The library folders before the user changes them.
     pub library_folders: Vec<PathBuf>,
     /// The data folder (`Store::root`).

@@ -1,0 +1,162 @@
+//! An audiobook that is a folder of tracks: the `audio` part of its `Book`.
+//!
+//! A folder with two or more tracks directly in it, and no audio in its
+//! subfolders, is one book whose path is the folder. Tracks are kept by file
+//! name, so moving or renaming the folder needs no change here. An `.m4b` is a
+//! book of its own and never a track, and other books in the folder stay
+//! listed. `worker/audio_folders` decides what a folder is, and `audio/folder`
+//! reads its tracks.
+//!
+//! A folder that turned out not to be a book keeps a hidden record with what
+//! was read of its files, so later scans don't read them again.
+
+use super::Stamp;
+use super::sort::Natural;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path};
+
+/// The most tracks one book has; a folder with more is read as single files.
+pub const MAX_TRACKS: usize = 1_000;
+/// The most bytes one book's tracks take together.
+pub const MAX_BYTES: u64 = 16 << 30;
+/// Shorter files in a folder aren't tracks.
+pub const MIN_TRACK_MS: u64 = 1_000;
+/// Shorter single files outside the app's own folder (ringtones, alerts)
+/// aren't books.
+pub const MIN_BOOK_MS: u64 = 5_000;
+
+/// What makes a `Book` a folder audiobook. Home's copy has
+/// only the track with the cover.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioBookMeta {
+    /// In playing order.
+    pub tracks: Vec<AudioTrack>,
+    /// Damaged and very short files, remembered so they aren't read again.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ignored: Vec<TrackFile>,
+    /// The title is the folder's name, not from the tags.
+    pub named_by_folder: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioTrack {
+    /// The file and its stamp when it was read.
+    #[serde(flatten)]
+    pub file: TrackFile,
+    /// Empty when the file names none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disc: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
+    /// 0 when unknown.
+    pub duration_ms: u64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_cover: bool,
+}
+
+/// An audio file directly in the folder.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TrackFile {
+    /// The file name alone.
+    pub name: String,
+    pub stamp: Stamp,
+}
+
+impl AudioBookMeta {
+    /// Whether it is about exactly `files`, all unchanged.
+    pub fn describes(&self, files: &[TrackFile]) -> bool {
+        files.len() == self.tracks.len() + self.ignored.len() && {
+            let known: HashMap<&str, &Stamp> = self.files().map(|f| (f.name.as_str(), &f.stamp)).collect();
+            files.iter().all(|f| known.get(f.name.as_str()) == Some(&&f.stamp))
+        }
+    }
+
+    fn files(&self) -> impl Iterator<Item = &TrackFile> {
+        self.tracks.iter().map(|t| &t.file).chain(&self.ignored)
+    }
+
+    /// The tracks' total size and newest change. A track replaced without
+    /// changing either is still noticed: scans compare each track's own stamp.
+    pub fn stamp(&self) -> Stamp {
+        total_stamp(self.tracks.iter().map(|t| &t.file.stamp))
+    }
+
+    /// The first track with a cover picture.
+    pub fn cover_track(&self) -> Option<&AudioTrack> {
+        self.tracks.iter().find(|t| t.has_cover)
+    }
+
+    pub fn duration_ms(&self) -> u64 {
+        self.tracks.iter().fold(0, |sum, t| sum.saturating_add(t.duration_ms))
+    }
+
+    /// Puts the tracks in playing order: by disc and track number when every
+    /// track has a number and no two are the same, else by file name. Numbers
+    /// that are missing or restart without a disc would shuffle the book.
+    pub fn sort(&mut self) {
+        let place = |t: &AudioTrack| t.number.map(|number| (t.disc.unwrap_or(1), number));
+        let mut seen = HashSet::new();
+        let numbered = self.tracks.iter().all(|t| place(t).is_some_and(|p| seen.insert(p)));
+        self.tracks
+            .sort_by_cached_key(|t| (place(t).filter(|_| numbered), Natural::new(&t.file.name), t.file.name.clone()));
+    }
+}
+
+pub fn total_stamp<'a>(stamps: impl Iterator<Item = &'a Stamp>) -> Stamp {
+    stamps.fold(Stamp::default(), |total, stamp| {
+        let (modified_secs, modified_nanos) =
+            (total.modified_secs, total.modified_nanos).max((stamp.modified_secs, stamp.modified_nanos));
+        Stamp { size: total.size.saturating_add(stamp.size), modified_secs, modified_nanos }
+    })
+}
+
+/// Whether `name` is a file name alone. Tracks come from `library.json`, and
+/// joining anything else to the folder could leave it.
+pub fn is_file_name(name: &str) -> bool {
+    let mut parts = Path::new(name).components();
+    matches!((parts.next(), parts.next()), (Some(Component::Normal(part)), None) if part == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tracks_play_by_their_numbers_only_when_those_are_complete() {
+        let order = |tracks: &[(&str, Option<u32>, Option<u32>)]| {
+            let mut meta = AudioBookMeta::default();
+            meta.tracks.extend(tracks.iter().map(|&(name, disc, number)| AudioTrack {
+                file: TrackFile { name: name.into(), ..Default::default() },
+                disc,
+                number,
+                ..Default::default()
+            }));
+            meta.sort();
+            meta.tracks.into_iter().map(|t| t.file.name).collect::<Vec<_>>().join(" ")
+        };
+        let (one, two) = (Some(1), Some(2));
+        for (what, tracks, expected) in [
+            ("names", &[("10.mp3", None, None), ("2.mp3", None, None), ("1.mp3", None, None)], "1.mp3 2.mp3 10.mp3"),
+            ("numbers", &[("a.mp3", None, two), ("b.mp3", None, one), ("c.mp3", None, Some(3))], "b.mp3 a.mp3 c.mp3"),
+            ("discs", &[("a.mp3", two, one), ("b.mp3", one, two), ("c.mp3", one, one)], "c.mp3 b.mp3 a.mp3"),
+            ("one missing", &[("2.mp3", None, one), ("1.mp3", None, two), ("3.mp3", None, None)], "1.mp3 2.mp3 3.mp3"),
+            ("repeated", &[("2.mp3", None, one), ("1.mp3", None, one), ("3.mp3", None, two)], "1.mp3 2.mp3 3.mp3"),
+        ] {
+            assert_eq!(order(tracks), expected, "{what}");
+        }
+    }
+
+    #[test]
+    fn only_plain_file_names_are_tracks() {
+        assert!(is_file_name("01 - One.mp3"));
+        for name in ["", ".", "..", "../a.mp3", "sub/a.mp3", "/a.mp3", "a.mp3/"] {
+            assert!(!is_file_name(name), "{name}");
+        }
+    }
+}

@@ -77,7 +77,9 @@ impl Sort {
         } else if !m.series.trim().is_empty() {
             (Some(Natural::build(&m.series, scratch)), parse_number(&m.series_index))
         } else if self == Sort::Series {
-            let stem = book.path.file_stem().unwrap_or_default().to_string_lossy();
+            // A folder audiobook's name has no extension to leave out.
+            let stem = book.path.file_stem().filter(|_| book.audio.is_none());
+            let stem = stem.map_or(name.clone(), |stem| stem.to_string_lossy());
             (None, guess_number(&stem).or_else(|| guess_number(&m.title)))
         } else {
             (None, None)

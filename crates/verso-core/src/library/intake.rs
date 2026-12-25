@@ -885,6 +885,7 @@ pub fn unread_book(target: &Path, stamp: super::Stamp) -> Book {
         available: true,
         metadata_pending: true,
         drm_protected: false,
+        audio: None,
     }
 }
 

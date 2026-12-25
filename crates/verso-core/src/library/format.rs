@@ -60,6 +60,17 @@ fn audio_label(_name: &str) -> Option<&'static str> {
     None
 }
 
+/// Whether `name` is an audiobook file's, by its extension.
+pub fn is_audio_name(name: &str) -> bool {
+    audio_label(name).is_some()
+}
+
+/// Whether `name` is an audio file that can be one track of a folder
+/// audiobook: any but `.m4b`, which is always a whole book.
+pub fn is_track_name(name: &str) -> bool {
+    audio_label(name).is_some_and(|label| label != "M4B")
+}
+
 /// The live [`AudioBooks`] registrations.
 static AUDIO_BOOKS: AtomicUsize = AtomicUsize::new(0);
 

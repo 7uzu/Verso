@@ -734,6 +734,7 @@ mod tests {
             available: true,
             metadata_pending: false,
             drm_protected: false,
+            audio: None,
         }
     }
 

@@ -17,7 +17,10 @@ pub mod audio;
 #[cfg(not(feature = "audio"))]
 mod audio {
     use super::Metadata;
+    use super::audiobook::{AudioBookMeta, TrackFile};
     use std::path::Path;
+
+    pub const VERSION: u32 = 1;
 
     pub fn magic(_name: &str, _first: &[u8]) -> bool {
         false
@@ -37,7 +40,18 @@ mod audio {
     pub fn outdated(_path: &Path, _metadata: &Metadata) -> bool {
         false
     }
+    pub fn read_folder(
+        _dir: &Path,
+        _files: &[TrackFile],
+        _known: Option<(&AudioBookMeta, &Metadata)>,
+        _reads: &mut usize,
+        _errors: &mut Vec<String>,
+        _cancelled: &impl Fn() -> bool,
+    ) -> Option<(AudioBookMeta, Metadata)> {
+        None
+    }
 }
+pub mod audiobook;
 pub mod collections;
 pub mod comic;
 pub mod covers;
@@ -274,12 +288,32 @@ pub struct Book {
     /// the field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub drm_protected: bool,
+    /// Set for an audiobook that is a folder of tracks: `path` is the folder,
+    /// and `stamp` the tracks' total ([`audiobook::AudioBookMeta::stamp`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<Box<audiobook::AudioBookMeta>>,
 }
 
 impl Book {
-    /// The book's title for display, or its file's stem when metadata has none.
+    /// The book's format. Ask this rather than `BookFormat::from_path`: a
+    /// folder audiobook's path has no extension of its own.
+    pub fn format(&self) -> Option<format::BookFormat> {
+        if self.audio.is_some() { Some(format::BookFormat::Audio) } else { format::BookFormat::from_path(&self.path) }
+    }
+    /// [`format::BookFormat::label`] of the book.
+    pub fn format_label(&self) -> Option<&'static str> {
+        if self.audio.is_some() {
+            Some(format::BookFormat::Audio.name())
+        } else {
+            format::BookFormat::label(&self.path)
+        }
+    }
+    /// The book's title for display, or its file's stem when metadata has
+    /// none. A folder's name is taken whole: its dots start no extension.
     pub fn title(&self) -> String {
-        if self.metadata.title.is_empty() {
+        if self.metadata.title.is_empty() && self.audio.is_some() {
+            collections::name(&self.path)
+        } else if self.metadata.title.is_empty() {
             self.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
         } else {
             self.metadata.title.clone()
@@ -582,6 +616,13 @@ pub(crate) fn rewrite_path(path: &mut PathBuf, from: &std::path::Path, to: &std:
 pub enum PathChange {
     Move(PathBuf, PathBuf),
     Remove(PathBuf),
+    /// A folder audiobook whose `tracks` were deleted, with what is known of
+    /// those as files of their own. Other books in the folder stay, where
+    /// `Remove` would take them too.
+    RemoveAudiobook {
+        folder: PathBuf,
+        tracks: Vec<String>,
+    },
     AddEmpty(PathBuf),
     /// A newly added book with its metadata and fingerprint already read.
     Add(Box<Book>),
@@ -599,6 +640,18 @@ pub enum PathChange {
     },
 }
 impl PathChange {
+    /// Whether this deletes `book`.
+    pub(crate) fn removes(&self, book: &Book) -> bool {
+        match self {
+            Self::Remove(path) => book.path.starts_with(path),
+            Self::RemoveAudiobook { folder, tracks } => {
+                (book.audio.is_some() && book.path == *folder)
+                    || (book.path.parent() == Some(folder)
+                        && book.path.file_name().is_some_and(|name| tracks.iter().any(|t| name == t.as_str())))
+            }
+            Self::Move(..) | Self::AddEmpty(_) | Self::Add(_) | Self::Linked { .. } => false,
+        }
+    }
     pub fn apply(&self, index: &mut LibraryIndex) {
         match self {
             Self::Linked { incoming, missing, empty_remove, empty_add, .. } => {
@@ -606,6 +659,7 @@ impl PathChange {
             }
             Self::Move(from, to) => index.move_path(from, to),
             Self::Remove(path) => index.remove_path(path),
+            Self::RemoveAudiobook { .. } => index.books.retain(|b| !self.removes(b)),
             Self::AddEmpty(path) => index.add_empty_folder(path.clone()),
             Self::Add(book) => {
                 index.add_book((**book).clone());
@@ -666,6 +720,12 @@ impl PathChange {
                     home.library_folders = home.library_folders.saturating_sub(1);
                 }
             }
+            Self::RemoveAudiobook { folder, .. } => {
+                home.books.retain(|e| !self.removes(&e.book));
+                if in_roots(folder) {
+                    home.library_books = home.library_books.saturating_sub(1);
+                }
+            }
             Self::AddEmpty(path) => {
                 if home.library_root_count == 1 && is_top_child(path) {
                     home.library_folders += 1;
@@ -709,7 +769,10 @@ fn fresh_id(b: &Book, used: &std::collections::HashSet<String>) -> String {
 /// content match. Legacy state is imported only for a unique filename/size pair.
 /// A file at the same path is the same book unless its EPUB identifier names
 /// another one: Markdown, PDF, comics and identifier-less EPUBs have no other
-/// sign, and an edit changes their content and size.
+/// sign, and an edit changes their content and size. So a folder audiobook
+/// keeps its identity as tracks come and go. A folder and a file never pass
+/// theirs on at one path, nor does a track to the folder it joins: the file's
+/// entry waits, hidden, for when it is a book of its own again.
 fn assign_ids(books: &mut [Book], previous: &[Book]) {
     use std::collections::{HashMap, HashSet};
     let mut legacy_counts = HashMap::new();
@@ -752,7 +815,7 @@ fn assign_ids(books: &mut [Book], previous: &[Book]) {
     }
     for (slot, b) in assigned.iter_mut().zip(books.iter()) {
         if slot.is_none()
-            && let Some(old) = previous_paths.get(&b.path)
+            && let Some(old) = previous_paths.get(&b.path).filter(|old| old.audio.is_some() == b.audio.is_some())
             && ((!b.fingerprint.is_empty() && b.fingerprint == old.fingerprint)
                 || (b.fingerprint.is_empty() && old.fingerprint.is_empty() && b.stamp == old.stamp)
                 || b.metadata.identifier == old.metadata.identifier)
@@ -797,7 +860,7 @@ fn assign_ids(books: &mut [Book], previous: &[Book]) {
     }
     for (slot, b) in assigned.iter_mut().zip(books.iter()) {
         if slot.is_none()
-            && let Some(old) = previous_paths.get(&b.path)
+            && let Some(old) = previous_paths.get(&b.path).filter(|old| old.audio.is_some() == b.audio.is_some())
             && claimed.insert(annotation_identity(old))
         {
             *slot = Some(annotation_identity(old));
@@ -834,6 +897,7 @@ pub mod selection_tests {
             available: true,
             metadata_pending: false,
             drm_protected: false,
+            audio: None,
         }
     }
 }
@@ -915,6 +979,7 @@ mod identity_tests {
             available: true,
             metadata_pending: false,
             drm_protected: false,
+            audio: None,
         }
     }
     #[test]
@@ -1227,6 +1292,7 @@ mod identity_tests {
                 available,
                 metadata_pending: false,
                 drm_protected: false,
+                audio: None,
             }
         }
         fn annotation_identity(b: &Book) -> &str {

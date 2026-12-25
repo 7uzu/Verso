@@ -283,7 +283,7 @@ impl Books {
         if files::in_store_books(&book.path) {
             return err(403, "Store books are read-only.");
         }
-        let deletion = match files::delete_book(&book.id, &book.path, &self.store) {
+        let deletion = match files::delete_book(&book, &self.store) {
             Ok(deletion) => deletion,
             Err(e) => {
                 log::warn!("web app: deleting {}: {e:#}", book.path.display());

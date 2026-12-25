@@ -38,7 +38,8 @@ enum Next {
 }
 
 impl Background {
-    /// Hashes books whose identity is still unattempted. Returns whether
+    /// Hashes books whose identity is still unattempted, except folder
+    /// audiobooks, which aren't one file to hash. Returns whether
     /// shutdown or a queued edit interrupted it, and how many were hashed.
     pub(super) fn fingerprint_books(&mut self, errors: &mut Vec<String>) -> (bool, usize) {
         let mut fingerprinted = 0;
@@ -52,7 +53,7 @@ impl Background {
                 break;
             }
             let book = &self.index.books[i];
-            if book.available && book.fingerprint.is_empty() && !book.fingerprint_attempted {
+            if book.available && book.audio.is_none() && book.fingerprint.is_empty() && !book.fingerprint_attempted {
                 let channel = &self.channel;
                 let result = fingerprint(&book.path, &|| channel.fingerprint_yield());
                 // Shutdown and queued folder edits cancel the read. Leave the

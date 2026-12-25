@@ -1,0 +1,331 @@
+//! Folder audiobooks: what the scan groups, how its records and reading state
+//! change with the folder, where the book is shown, and its deletion.
+
+use std::path::PathBuf;
+
+use super::id3_tags::{frame, mpeg, tag};
+use super::*;
+use crate::library::audiobook::{MAX_BYTES, MAX_TRACKS};
+use crate::library::collections::Collections;
+use crate::library::worker::{Scan, scan_roots};
+use crate::library::{Book, LibraryIndex, PathChange, covers, files, home};
+use crate::store::{BookState, Store};
+
+/// About 6 s, long enough to be a book of its own.
+const LONG: usize = 230;
+
+/// A library folder of audio files, and the index its scans keep.
+struct Library {
+    dir: tempfile::TempDir,
+    root: PathBuf,
+    imports: Option<PathBuf>,
+    index: LibraryIndex,
+    _audio: AudioBooks,
+}
+
+impl Library {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap().join("Library");
+        std::fs::create_dir_all(&root).unwrap();
+        Self { dir, root, imports: None, index: LibraryIndex::default(), _audio: AudioBooks::register() }
+    }
+
+    fn write(&self, name: &str, bytes: &[u8]) {
+        let path = self.root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    /// An MP3 of `frames` with these text tags.
+    fn mp3(&self, name: &str, frames: usize, tags: &[(&str, &str)]) {
+        let tags: Vec<u8> =
+            tags.iter().flat_map(|(id, text)| frame(4, id, &[&[3][..], text.as_bytes()].concat())).collect();
+        self.write(name, &[tag(4, 0, &tags), mpeg(frames)].concat());
+    }
+
+    fn scan(&mut self) -> Scan {
+        let roots = [self.root.clone()];
+        let imports = self.imports.as_deref();
+        let texts = TextFiles::default();
+        let scan = scan_roots(&roots, None, imports, &texts, None, &self.index, false, &|| false, |_| {}).unwrap();
+        self.index = scan.index.clone();
+        scan
+    }
+
+    /// The paths shown, below the library folder.
+    fn shown(&self) -> Vec<String> {
+        let shown = self.index.books.iter().filter(|b| b.available);
+        let mut shown: Vec<_> =
+            shown.map(|b| b.path.strip_prefix(&self.root).unwrap().to_string_lossy().into_owned()).collect();
+        shown.sort();
+        shown
+    }
+
+    fn book(&self, name: &str) -> &Book {
+        let path = if name.is_empty() { self.root.clone() } else { self.root.join(name) };
+        self.index.books.iter().find(|b| b.path == path).unwrap()
+    }
+
+    fn tracks(&self, name: &str) -> Vec<&str> {
+        self.book(name).audio.as_ref().unwrap().tracks.iter().map(|t| t.file.name.as_str()).collect()
+    }
+}
+
+#[test]
+fn a_folder_of_tracks_is_one_book_beside_the_other_books() {
+    let mut library = Library::new();
+    library.mp3("Vol. 1.5/10.mp3", LONG, &[]);
+    library.mp3("Vol. 1.5/2.mp3", LONG, &[]);
+    library.mp3("Vol. 1.5/click.mp3", 10, &[]);
+    library.write("Vol. 1.5/broken.mp3", b"not audio at all");
+    library.write("Vol. 1.5/cover.jpg", b"picture");
+    library.write("Vol. 1.5/Whole.m4b", &mp4(b"M4B ", &[sound()]));
+    library.write("Vol. 1.5/Text.epub", b"broken, but a book");
+    library.mp3("Box/CD1/1.mp3", LONG, &[]);
+    library.mp3("Box/CD1/2.mp3", LONG, &[]);
+    library.mp3("Box/CD2/1.mp3", LONG, &[]);
+    library.mp3("Box/CD2/2.mp3", LONG, &[]);
+    library.mp3("Box/a.mp3", LONG, &[]);
+    library.mp3("Box/b.mp3", LONG, &[]);
+    library.mp3("One/only.mp3", LONG, &[]);
+    library.mp3("One/ding.mp3", 10, &[]);
+    library.mp3("Sounds/ding.mp3", 60, &[]);
+    library.scan();
+    assert_eq!(
+        library.shown(),
+        [
+            "Box/CD1",
+            "Box/CD2",
+            "Box/a.mp3",
+            "Box/b.mp3",
+            "One/only.mp3",
+            "Vol. 1.5",
+            "Vol. 1.5/Text.epub",
+            "Vol. 1.5/Whole.m4b"
+        ]
+    );
+    let mut book = library.book("Vol. 1.5").clone();
+    assert_eq!(library.tracks("Vol. 1.5"), ["2.mp3", "10.mp3"]);
+    assert_eq!((book.format(), book.format_label()), (Some(BookFormat::Audio), Some("AUDIO")));
+    assert_eq!(book.metadata.title, "Vol. 1.5");
+    book.metadata.title.clear();
+    assert_eq!(book.title(), "Vol. 1.5");
+    let size = |name: &str| std::fs::metadata(library.root.join("Vol. 1.5").join(name)).unwrap().len();
+    assert_eq!(book.stamp.size, size("2.mp3") + size("10.mp3"));
+    assert!((11_000..13_000).contains(&book.metadata.duration_ms), "{}", book.metadata.duration_ms);
+
+    // Nothing changed: nothing is read, not even the files that are no tracks.
+    let before = library.index.clone();
+    let again = library.scan();
+    assert_eq!(again.metadata_reads, 0);
+    assert_eq!(library.index, before);
+}
+
+#[test]
+fn a_folder_book_is_described_by_its_tracks() {
+    let mut library = Library::new();
+    let tags = [("TALB", "The Book"), ("TPE1", "Author"), ("TLAN", "eng")];
+    library.mp3("Book/z.mp3", LONG, &[&tags[..], &[("TRCK", "1/2"), ("TIT2", "Opening")]].concat());
+    let picture = [&b"\0image/png\0\x03\0"[..], &lofty_tags::png()].concat();
+    let second = [frame(4, "TRCK", b"\x032"), frame(4, "TALB", b"\x03the book"), frame(4, "APIC", &picture)].concat();
+    library.write("Book/a.mp3", &[tag(4, 0, &second), mpeg(LONG)].concat());
+    library.scan();
+    assert_eq!(library.tracks("Book"), ["z.mp3", "a.mp3"]);
+    let book = library.book("Book").clone();
+    assert_eq!((book.metadata.title.as_str(), book.metadata.authors.as_str()), ("The Book", "Author"));
+    assert_eq!(book.audio.as_ref().unwrap().tracks[0].title, "Opening");
+
+    // The cover comes from the track that has one, and Home's shorter copy of
+    // the book finds the same picture.
+    let store = Store::at(library.dir.path().join("state"));
+    assert!(covers::generate_hero(&book, &store, 900, 1200, false).unwrap());
+    let kept = home::Entry::new(&book, &BookState::default()).book;
+    assert_eq!(kept.audio.as_ref().unwrap().tracks.len(), 1);
+    assert_eq!(covers::key(&kept, store.color_mode(), false), covers::key(&book, store.color_mode(), false));
+
+    // Only a new track is read, and the album still names the book. A track
+    // of another album leaves the folder's name.
+    library.mp3("Book/b.mp3", LONG, &[("TRCK", "3"), ("TALB", "The Book")]);
+    assert_eq!(library.scan().metadata_reads, 1);
+    assert_eq!(library.tracks("Book"), ["z.mp3", "a.mp3", "b.mp3"]);
+    assert_eq!(library.book("Book").metadata.title, "The Book");
+    library.mp3("Book/c.mp3", LONG, &[("TRCK", "4"), ("TALB", "Another")]);
+    library.scan();
+    assert_eq!(library.book("Book").metadata.title, "Book");
+    assert_eq!(library.book("Book").metadata.authors, "Author");
+}
+
+#[test]
+fn a_folder_keeps_its_state_and_never_takes_a_tracks() {
+    let mut library = Library::new();
+    library.mp3("Book/1.mp3", LONG, &[]);
+    library.scan();
+    let single = library.book("Book/1.mp3").id.clone();
+
+    // A second track makes it one book, with an identity of its own.
+    library.mp3("Book/2.mp3", LONG, &[]);
+    library.scan();
+    assert_eq!(library.shown(), ["Book"]);
+    let folder = library.book("Book").id.clone();
+    assert_ne!(folder, single);
+    assert_eq!(library.book("Book/1.mp3").id, single, "its state waits");
+
+    // Renamed in the app, and with one more track, it is the same book.
+    library.mp3("Book/3.mp3", LONG, &[]);
+    std::fs::rename(library.root.join("Book"), library.root.join("New")).unwrap();
+    library.index.move_path(&library.root.join("Book"), &library.root.join("New"));
+    library.scan();
+    assert_eq!((library.book("New").id.as_str(), library.book("New").title().as_str()), (folder.as_str(), "New"));
+
+    // Back to one track, that file is the book it was; and the folder again.
+    for name in ["2.mp3", "3.mp3"] {
+        std::fs::rename(library.root.join("New").join(name), library.dir.path().join(name)).unwrap();
+    }
+    library.scan();
+    assert_eq!(library.shown(), ["New/1.mp3"]);
+    assert_eq!(library.book("New/1.mp3").id, single);
+    std::fs::rename(library.dir.path().join("2.mp3"), library.root.join("New/2.mp3")).unwrap();
+    library.scan();
+    assert_eq!(library.shown(), ["New"]);
+    assert_eq!(library.book("New").id, folder);
+}
+
+#[test]
+fn the_app_folder_itself_is_never_one_book_but_a_linked_folder_is() {
+    let mut library = Library::new();
+    library.mp3("a.mp3", LONG, &[]);
+    library.mp3("b.mp3", LONG, &[]);
+    library.mp3("short.mp3", 60, &[]);
+    library.imports = Some(library.root.clone());
+    library.scan();
+    assert_eq!(library.shown(), ["a.mp3", "b.mp3", "short.mp3"], "imports stay, however short");
+    library.imports = None;
+    library.scan();
+    assert_eq!(library.shown(), [""]);
+    // The folder is the library folder, so the book is shown inside it.
+    let tree = Collections::from_index(&library.index, std::slice::from_ref(&library.root), None);
+    assert_eq!(tree.book_count(None), 1);
+    assert_eq!(tree.folder_of(library.book("")), Some(library.root.clone()));
+}
+
+#[test]
+fn folders_beyond_the_limits_are_separate_files() {
+    let mut library = Library::new();
+    for i in 0..=MAX_TRACKS {
+        library.write(&format!("Many/{i}.mp3"), b"");
+    }
+    for name in ["1.mp3", "2.mp3"] {
+        library.write(&format!("Large/{name}"), b"");
+        let file = std::fs::File::options().write(true).open(library.root.join("Large").join(name)).unwrap();
+        file.set_len(MAX_BYTES / 2 + 1).unwrap();
+    }
+    library.scan();
+    assert!(library.index.books.iter().all(|b| b.audio.is_none()));
+    assert_eq!(library.index.books.len(), MAX_TRACKS + 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cant_be_read_keeps_its_book() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut library = Library::new();
+    library.mp3("Book/1.mp3", LONG, &[]);
+    library.scan();
+    library.mp3("Book/2.mp3", LONG, &[]);
+    library.scan();
+    let folder = library.root.join("Book");
+    let mode = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    // Neither listed nor, with the names alone, inspected.
+    for locked in [0o000, 0o444] {
+        mode(locked);
+        library.scan();
+        mode(0o755);
+        assert_eq!(library.shown(), ["Book"], "{locked:o}");
+    }
+    let track = folder.join("2.mp3");
+    library.mp3("Book/2.mp3", LONG + 1, &[]);
+    std::fs::set_permissions(&track, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let scan = library.scan();
+    std::fs::set_permissions(&track, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!((library.shown().len(), scan.errors.len()), (1, 1));
+    assert_eq!(library.scan().metadata_reads, 1, "read when it can be");
+}
+
+#[test]
+fn a_folder_book_is_shown_in_its_parent_or_with_the_books_beside_its_tracks() {
+    let mut library = Library::new();
+    for folder in ["Alone", "Shelf/Mixed"] {
+        library.mp3(&format!("{folder}/1.mp3"), LONG, &[]);
+        library.mp3(&format!("{folder}/2.mp3"), LONG, &[]);
+    }
+    library.write("Shelf/Mixed/Text.epub", b"book");
+    library.scan();
+    let alone = library.root.join("Alone");
+    let mixed = library.root.join("Shelf/Mixed");
+    // Marked when it was empty.
+    library.index.empty_folders.push(alone.clone());
+    let tree = Collections::from_index(&library.index, std::slice::from_ref(&library.root), None);
+    assert!(!tree.folders.contains_key(&alone));
+    assert_eq!(tree.folder_of(library.book("Alone")), Some(library.root.clone()));
+    assert_eq!(tree.folder_of(library.book("Shelf/Mixed")), Some(mixed.clone()));
+    assert_eq!(tree.folders[&mixed].indices.len(), 2);
+    assert_eq!(tree.book_count(None), 3);
+    let contents = files::count_contents(&library.root, &TextFiles::default()).unwrap();
+    assert_eq!((contents.books, contents.other_files), (3, 0));
+    assert!(files::move_book(&alone, &mixed, None).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn deleting_a_folder_book_removes_only_its_tracks() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut library = Library::new();
+    library.mp3("Book/1.mp3", LONG, &[]);
+    library.scan();
+    library.mp3("Book/2.mp3", LONG, &[]);
+    library.write("Book/Text.epub", b"book");
+    library.write("Book/Whole.m4b", &mp4(b"M4B ", &[sound()]));
+    library.write("Book/broken.mp3", b"not audio");
+    library.scan();
+    let folder = library.root.join("Book");
+    let store = Store::at(library.dir.path().join("state"));
+    for book in &library.index.books {
+        store.save_book(&book.id, &BookState { progress: 50, ..Default::default() }).unwrap();
+    }
+    let book = library.book("Book").clone();
+    let text = library.book("Book/Text.epub").id.clone();
+
+    // Refused partway or for a track that leads elsewhere, it keeps its state.
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let failed = files::delete_selection(&[files::DeleteItem::book(&book)], &library.index, &store);
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!((failed.deleted, failed.errors.len(), failed.changes.len()), (0, 1, 0));
+    let mut damaged = book.clone();
+    damaged.audio.as_mut().unwrap().tracks[1].file.name = "../Book/Text.epub".into();
+    assert!(files::delete_book(&damaged, &store).is_err());
+    assert!(folder.join("1.mp3").exists() && folder.join("Text.epub").exists());
+    assert_eq!(store.book(&book.id).progress, 50);
+
+    // A link that took a track's name stays, and so does what it leads to.
+    let outside = library.dir.path().join("outside.mp3");
+    std::fs::rename(folder.join("2.mp3"), &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, folder.join("2.mp3")).unwrap();
+    let mut summary = home::Summary::default();
+    summary.set_library_counts((1, 1, 3));
+    let deletion = files::delete_book(&book, &store).unwrap();
+    for change in &deletion.changes {
+        change.apply(&mut library.index);
+        change.apply_home(&mut summary, std::slice::from_ref(&library.root), &TextFiles::default());
+    }
+    assert!(!folder.join("1.mp3").exists());
+    for name in ["2.mp3", "Text.epub", "Whole.m4b", "broken.mp3"] {
+        assert!(std::fs::symlink_metadata(folder.join(name)).is_ok(), "{name}");
+    }
+    assert!(outside.exists());
+    assert_eq!(library.shown(), ["Book/Text.epub", "Book/Whole.m4b"]);
+    assert_eq!(library.index.books.len(), 2, "the old entry of the first track goes too");
+    assert_eq!((summary.library_folders, summary.library_books), (1, 2));
+    assert_eq!((store.book(&book.id).progress, store.book(&text).progress), (0, 50));
+    assert!(matches!(&deletion.changes[..], [PathChange::RemoveAudiobook { .. }]));
+}

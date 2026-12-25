@@ -29,6 +29,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
+mod audio_folders;
 mod background;
 mod cover_work;
 pub mod scan;
@@ -37,6 +38,8 @@ mod warm;
 
 use scan::StoreBooks;
 pub use scan::stamp;
+#[cfg(all(test, feature = "audio"))]
+pub(crate) use scan::{Scan, scan_roots};
 #[cfg(any(test, feature = "test-support"))]
 pub use scan::{fingerprint_for_test, scan};
 pub use types::LISTED_STATES;

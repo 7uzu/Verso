@@ -189,6 +189,7 @@ impl PreviewBook {
             available: false,
             metadata_pending: false,
             drm_protected: false,
+            audio: None,
         })
     }
     fn data(&self) -> CardData<'_> {

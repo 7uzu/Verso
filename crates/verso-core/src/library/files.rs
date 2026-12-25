@@ -3,7 +3,7 @@
 //! store's folder and its books are read-only: edits refuse them as source or
 //! destination.
 use super::LibraryIndex;
-use crate::library::format::{BookFormat, TextFiles, store_folders};
+use crate::library::format::{self, BookFormat, TextFiles, store_folders};
 use crate::store::Store;
 use anyhow::{Context, Result, bail, ensure};
 use caseless::Caseless;
@@ -153,10 +153,13 @@ pub struct Contents {
 /// What a delete confirmation names. Hidden entries and KOReader sidecars are
 /// deleted with the folder but not counted: sidecars are the books' reading
 /// progress, and "other files" should point at PDFs and Kindle books. A text
-/// file the library doesn't list (`text_files`) is an other file.
+/// file the library doesn't list (`text_files`) is an other file. The tracks of
+/// a folder are one book, by the scan's first rule; without reading them, a
+/// folder it lists as separate files counts as one too.
 pub fn count_contents(path: &Path, text_files: &TextFiles) -> Result<Contents> {
     let mut result = Contents::default();
-    fn walk(path: &Path, text_files: &TextFiles, result: &mut Contents) -> Result<()> {
+    fn walk(path: &Path, text_files: &TextFiles, result: &mut Contents) -> Result<bool> {
+        let (mut tracks, mut audio, mut nested) = (0, false, false);
         for entry in std::fs::read_dir(path)? {
             let entry = entry?;
             let name = entry.file_name();
@@ -169,16 +172,22 @@ pub fn count_contents(path: &Path, text_files: &TextFiles) -> Result<Contents> {
                     continue;
                 }
                 result.folders += 1;
-                walk(&entry.path(), text_files, result)?;
+                nested |= walk(&entry.path(), text_files, result)?;
             } else if entry.file_type()?.is_file()
                 && BookFormat::listed(&entry.path(), text_files, || entry.metadata().ok().map(|m| m.len()))
             {
-                result.books += 1;
+                if format::is_track_name(&name) {
+                    tracks += 1;
+                } else {
+                    audio |= format::is_audio_name(&name);
+                    result.books += 1;
+                }
             } else {
                 result.other_files += 1;
             }
         }
-        Ok(())
+        result.books += if nested { tracks } else { tracks.min(1) };
+        Ok(audio || nested || tracks > 0)
     }
     walk(path, text_files, &mut result).context("Couldn't count folder contents")?;
     Ok(result)
@@ -205,29 +214,73 @@ pub struct BookDeletion {
 
 /// Deletes a book file, its KOReader sidecar and its reading state; annotations
 /// stay in place. A missing book file still cleans up its sidecar, reading state
-/// and index entry.
-pub fn delete_book(id: &str, path: &Path, store: &Store) -> Result<BookDeletion> {
+/// and index entry. Of a folder audiobook only the tracks go; after an error
+/// some may be gone, which the next scan finds.
+pub fn delete_book(book: &super::Book, store: &Store) -> Result<BookDeletion> {
+    let (id, path) = (book.id.as_str(), book.path.as_path());
     ensure_editable(path)?;
-    if let Err(e) = std::fs::remove_file(path)
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        return Err(e.into());
-    }
+    let tracks = track_names(book);
+    let change = remove_book_files(path, tracks.as_deref())?;
     log::info!("deleted {}", path.display());
     // The confirmation promises the reading progress goes too, and a
     // leftover sidecar would hide a folder this delete just emptied.
-    let sidecar_error = delete_sidecar(path).err();
+    let sidecar_error = if tracks.is_none() { delete_sidecar(path).err() } else { None };
     if let Some(e) = &sidecar_error {
         log::warn!("deleting sidecar of {}: {e:#}", path.display());
     }
     if let Err(e) = store.remove_book(id) {
         log::warn!("removing reading state of {}: {e}", path.display());
     }
-    let mut changes = vec![super::PathChange::Remove(path.to_owned())];
-    if let Some(parent) = path.parent().filter(|p| is_empty(p)) {
+    let mut changes = vec![change];
+    if let Some(parent) = held_in(path, tracks.is_some()).filter(|p| is_empty(p)) {
         changes.push(super::PathChange::AddEmpty(parent.to_owned()));
     }
     Ok(BookDeletion { changes, sidecar_error })
+}
+
+/// The file names of a folder audiobook's tracks; None for a book that is a file.
+fn track_names(book: &super::Book) -> Option<Vec<String>> {
+    book.audio.as_ref().map(|audio| audio.tracks.iter().map(|t| t.file.name.clone()).collect())
+}
+
+/// The folder a book's files are directly in.
+fn held_in(path: &Path, audiobook: bool) -> Option<&Path> {
+    if audiobook { Some(path) } else { path.parent() }
+}
+
+/// Removes a book's file, or the `tracks` of the audiobook in the folder
+/// `path`, and returns the index edit. Files already gone are fine. Everything
+/// else in an audiobook's folder stays, and so does what took a track's name
+/// without being a file, such as a link.
+fn remove_book_files(path: &Path, tracks: Option<&[String]>) -> Result<super::PathChange> {
+    let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    let remove = |file: &Path| match std::fs::remove_file(file) {
+        Err(e) if !gone(&e) => Err(e),
+        _ => Ok(()),
+    };
+    let Some(tracks) = tracks else {
+        remove(path)?;
+        return Ok(super::PathChange::Remove(path.to_owned()));
+    };
+    // The names come from a saved file: none may lead out of the folder.
+    ensure!(tracks.iter().all(|name| super::audiobook::is_file_name(name)), "Damaged track list");
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            ensure!(meta.is_dir(), "This is no longer a folder");
+            for name in tracks {
+                let track = path.join(name);
+                match std::fs::symlink_metadata(&track) {
+                    Ok(meta) if meta.is_file() => remove(&track).with_context(|| format!("Couldn't delete {name}"))?,
+                    Ok(_) => {}
+                    Err(e) if gone(&e) => {}
+                    Err(e) => return Err(e).with_context(|| format!("Couldn't delete {name}")),
+                }
+            }
+        }
+        Err(e) if gone(&e) => {}
+        Err(e) => return Err(e.into()),
+    }
+    Ok(super::PathChange::RemoveAudiobook { folder: path.to_owned(), tracks: tracks.to_vec() })
 }
 
 fn remove_folder_files(path: &Path, index: &LibraryIndex) -> Deletion {
@@ -263,12 +316,17 @@ pub fn delete_folder(path: &Path, index: &LibraryIndex, store: &Store) -> Deleti
 /// newly discovered items merely because a list changed in the meantime.
 #[derive(Clone, Debug)]
 pub enum DeleteItem {
-    Book { id: String, path: PathBuf },
+    /// `tracks` are a folder audiobook's file names, `path` its folder.
+    Book {
+        id: String,
+        path: PathBuf,
+        tracks: Option<Vec<String>>,
+    },
     Folder(PathBuf),
 }
 impl DeleteItem {
     pub fn book(book: &super::Book) -> Self {
-        Self::Book { id: book.id.clone(), path: book.path.clone() }
+        Self::Book { id: book.id.clone(), path: book.path.clone(), tracks: track_names(book) }
     }
     fn path(&self) -> &Path {
         match self {
@@ -316,16 +374,17 @@ pub fn delete_selection(items: &[DeleteItem], index: &LibraryIndex, store: &Stor
             result.errors.push(format!("{}: Store books are read-only", path.display()));
             continue;
         }
-        if let Some(parent) = path.parent() {
+        let audiobook = matches!(item, DeleteItem::Book { tracks: Some(_), .. });
+        if let Some(parent) = held_in(path, audiobook) {
             parents.insert(parent.to_owned());
         }
         let error = match item {
-            DeleteItem::Book { id, .. } => match std::fs::remove_file(path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Some(anyhow::Error::from(e)),
-                _ => {
-                    result.changes.push(super::PathChange::Remove(path.to_owned()));
+            DeleteItem::Book { id, tracks, .. } => match remove_book_files(path, tracks.as_deref()) {
+                Err(e) => Some(e),
+                Ok(change) => {
+                    result.changes.push(change);
                     result.removed_books.push(id.clone());
-                    if let Err(e) = delete_sidecar(path) {
+                    if !audiobook && let Err(e) = delete_sidecar(path) {
                         log::warn!("deleting sidecar of {}: {e:#}", path.display());
                         result.sidecar_errors.push(format!("{}: {e:#}", path.display()));
                     }
@@ -526,6 +585,8 @@ fn rename_checked(from: &Path, to: &Path) -> std::io::Result<()> {
 pub fn move_book(path: &Path, destination: &Path, choice: Option<ClashChoice>) -> Result<MoveOutcome> {
     ensure_editable(path)?;
     ensure_editable(destination)?;
+    // Its folder may hold other books, so only the folder can be moved.
+    ensure!(!path.is_dir(), "This audiobook is a folder. Move the folder instead");
     move_book_with(path, destination, choice, rename_free)
 }
 fn move_book_with(
@@ -1155,7 +1216,8 @@ mod tests {
         assert!(rename_folder(&inside, "Renamed").is_err());
 
         // Deleting a store book or folder is refused, and nothing changes.
-        assert!(delete_book("book", &book, &store).is_err());
+        let entry = crate::library::intake::unread_book(&book, Default::default());
+        assert!(delete_book(&entry, &store).is_err());
         let deletion = delete_folder(&inside, &LibraryIndex::default(), &store);
         assert!(deletion.error.is_some() && deletion.books.is_empty());
         assert!(book.exists() && inside.is_dir());

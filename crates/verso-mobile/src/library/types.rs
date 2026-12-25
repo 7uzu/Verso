@@ -1,7 +1,6 @@
 //! The flat records and enums the library exports over UniFFI, and the
 //! conversions from the core's own types.
 
-use verso_core::library::format::BookFormat;
 use verso_core::library::groups::ReadingStatus;
 use verso_core::library::home::Summary as HomeSummary;
 use verso_core::library::query::{GroupSort, Tab};
@@ -49,7 +48,7 @@ impl From<&Book> for BookItem {
             series: book.metadata.series.clone(),
             series_index: book.metadata.series_index.clone(),
             series_number: verso_core::library::series_number(&book.metadata.series_index),
-            format: BookFormat::label(&book.path).unwrap_or_default().to_owned(),
+            format: book.format_label().unwrap_or_default().to_owned(),
             cover_key: match &book.cover {
                 Cover::Ready(key) => Some(key.clone()),
                 Cover::Pending | Cover::Unavailable(_) => None,

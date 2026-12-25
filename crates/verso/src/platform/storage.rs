@@ -256,6 +256,7 @@ pub fn core_paths() -> CorePaths {
         storage_alias: paths.storage_alias.clone(),
         app_folders: paths.app_folders,
         store_books,
+        imports: None,
         library_folders: paths.library_folders.clone(),
         data: overridden.unwrap_or_else(|| paths.data.clone()),
         wordforms: std::env::var_os("VERSO_WORDFORMS").map_or_else(|| paths.wordforms.clone(), PathBuf::from),

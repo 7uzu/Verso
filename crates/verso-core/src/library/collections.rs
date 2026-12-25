@@ -8,6 +8,10 @@
 //! is a root beside them. It sorts as [`STORE_BOOKS_NAME`], never makes roots
 //! show their parents (`shared_names`), and is left out while it has no
 //! available book.
+//!
+//! A folder audiobook is a book in its parent folder, and its own folder isn't
+//! shown. When that folder is in the tree anyway, as a library folder itself
+//! or for the other books in it, the audiobook is inside it.
 use super::LibraryIndex;
 use super::groups::Browse;
 use serde::{Deserialize, Serialize};
@@ -120,6 +124,8 @@ impl Collections {
         let mut result = Self::default();
         let mut seen: HashSet<Cow<'_, Path>> = HashSet::new();
         let mut store_indices = Vec::new();
+        // Placed when the other folders are known.
+        let mut audiobooks: HashMap<Cow<'_, Path>, usize> = HashMap::new();
         for (i, book) in index.books.iter().enumerate().filter(|(_, b)| b.available) {
             let path = normalize_cow(&book.path);
             if let Some(store) = &store_books
@@ -128,6 +134,10 @@ impl Collections {
                 if seen.insert(path) {
                     store_indices.push(i);
                 }
+                continue;
+            }
+            if book.audio.is_some() {
+                audiobooks.entry(path).or_insert(i);
                 continue;
             }
             let linked;
@@ -155,6 +165,9 @@ impl Collections {
         }
         for path in &index.empty_folders {
             let path = normalize_cow(path);
+            if audiobooks.contains_key(&path) {
+                continue;
+            }
             let linked;
             let (root, folder) = if let Some(root) = roots.iter().find(|r| path.starts_with(r)) {
                 (root.as_path(), path.as_ref())
@@ -175,6 +188,21 @@ impl Collections {
             }
             result.link(folder, root);
         }
+        let shown: Vec<_> = audiobooks
+            .into_iter()
+            .filter_map(|(path, i)| {
+                let root = roots.iter().find(|r| path.starts_with(r))?;
+                let inside = path.as_ref() == root || result.folders.contains_key(path.as_ref());
+                let folder = if inside { path.to_path_buf() } else { path.parent()?.to_owned() };
+                Some((i, folder, root))
+            })
+            .collect();
+        for (i, folder, root) in shown {
+            result.link(&folder, root);
+            let node = result.folders.get_mut(&folder).expect("linked above");
+            node.indices.insert(node.indices.partition_point(|&other| other < i), i);
+            node.count += 1;
+        }
         if let Some(store) = store_books.filter(|_| !store_indices.is_empty()) {
             result.attach_store_books(store, &roots, store_indices);
         }
@@ -191,6 +219,15 @@ impl Collections {
             }
         }
         result
+    }
+
+    /// The folder `book` is shown in, if the tree has it.
+    pub fn folder_of(&self, book: &super::Book) -> Option<PathBuf> {
+        let path = normalize(&book.path);
+        if book.audio.is_some() && self.folders.contains_key(&path) {
+            return Some(path);
+        }
+        super::next::folder_of(&path).filter(|folder| self.folders.contains_key(folder))
     }
 
     /// Adds the store books' folder: inside the only root, which is kept even

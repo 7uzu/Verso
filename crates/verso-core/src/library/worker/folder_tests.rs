@@ -27,7 +27,8 @@ fn empty_rule_nested_hidden_sidecars_and_other_formats() -> Result<()> {
     let library = |folder: &Path| {
         let folders = [folder.to_owned()];
         let storage = Some((root.as_path(), &["extensions", "koreader", "verso"][..]));
-        scan_roots(&folders, storage, &Default::default(), None, &Default::default(), false, &|| false, |_| {}).unwrap()
+        scan_roots(&folders, storage, None, &Default::default(), None, &Default::default(), false, &|| false, |_| {})
+            .unwrap()
     };
     let in_documents = library(&documents).index.books.len();
     std::fs::remove_dir_all(&documents)?;
@@ -72,6 +73,7 @@ fn a_rescan_keeps_linked_empty_folder_markers() -> Result<()> {
     let previous = LibraryIndex { empty_folders: vec![linked.clone()], ..Default::default() };
     let scan = scan_roots(
         std::slice::from_ref(&library),
+        None,
         None,
         &Default::default(),
         None,
@@ -301,6 +303,7 @@ fn shared_store_handle_reads_current_without_emptying_take_and_adds_without_scan
             available: true,
             metadata_pending: false,
             drm_protected: false,
+            audio: None,
         })
         .expect("book inserted");
     assert_eq!(added.fingerprint, fp);
@@ -517,7 +520,8 @@ fn store_books_list_direct_files_and_show_once_read_and_readable() -> Result<()>
     let scan = |previous: &LibraryIndex, store: StoreBooks, checkpoints: &mut Vec<LibraryIndex>| {
         let roots = std::slice::from_ref(&library);
         let checkpoint = |index: &LibraryIndex| checkpoints.push(index.clone());
-        scan_roots(roots, None, &TextFiles::default(), Some(store), previous, false, &|| false, checkpoint).unwrap()
+        scan_roots(roots, None, None, &TextFiles::default(), Some(store), previous, false, &|| false, checkpoint)
+            .unwrap()
     };
     let book = |index: &LibraryIndex, path: &Path| index.books.iter().find(|b| b.path == path).cloned();
     let mut checkpoints = Vec::new();
@@ -596,7 +600,7 @@ fn linked_books_stay_beside_library_and_store_books() -> Result<()> {
     let roots = std::slice::from_ref(&library);
     let scan = |previous: &LibraryIndex, shown| {
         let store = Some(StoreBooks { dir: &kepub, shown });
-        scan_roots(roots, None, &TextFiles::default(), store, previous, false, &|| false, |_| {}).unwrap().index
+        scan_roots(roots, None, None, &TextFiles::default(), store, previous, false, &|| false, |_| {}).unwrap().index
     };
     let mut all = vec![bought, own.clone(), linked.clone()];
     all.sort();
@@ -772,6 +776,7 @@ fn added_book_gets_cover_without_full_pass_or_orphan_sweep_and_updates_home() ->
             available: true,
             metadata_pending: false,
             drm_protected: false,
+            audio: None,
         })
         .expect("book inserted");
 
@@ -838,6 +843,7 @@ fn replaced_book_removes_old_cover_and_keeps_new_cover() -> Result<()> {
         available: true,
         metadata_pending: false,
         drm_protected: false,
+        audio: None,
     };
     worker.add_book(replacement.clone()).expect("replacement inserted");
     assert!(!store.cover_path(&old_key).exists(), "replaced book's old cover must be removed");

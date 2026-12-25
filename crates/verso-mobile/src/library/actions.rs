@@ -283,6 +283,15 @@ pub(super) fn run_finish_undo(
 }
 
 pub(super) fn apply_delete(worker: &Worker, result: DeleteResult) -> Option<LibraryEvent> {
+    let failed = match &result {
+        DeleteResult::Selection { result, .. } => !result.errors.is_empty(),
+        DeleteResult::Folder { deletion, .. } => deletion.error.is_some(),
+        DeleteResult::Contents { .. } => false,
+    };
+    if failed {
+        // Some of an audiobook's tracks may be gone.
+        worker.rescan_without_retry();
+    }
     match result {
         DeleteResult::Selection { seq, item_count: _, result } => {
             if !result.changes.is_empty() {

@@ -6,6 +6,7 @@ use crate::library::format::{AudioBooks, BookFormat, TextFiles};
 use crate::library::intake;
 
 mod chapters;
+mod folders;
 mod id3_tags;
 mod lofty_tags;
 

@@ -75,6 +75,7 @@ impl Entry {
 /// `book` without its source parsing fields. A struct literal without `..`,
 /// so a new field of `Book` or `Metadata` must be decided here.
 fn stripped(book: &Book) -> Book {
+    use super::audiobook::{AudioBookMeta, AudioTrack};
     let m = &book.metadata;
     Book {
         path: book.path.clone(),
@@ -118,6 +119,12 @@ fn stripped(book: &Book) -> Book {
         available: book.available,
         metadata_pending: book.metadata_pending,
         drm_protected: book.drm_protected,
+        // The track with the cover is part of the cover key; the rest could
+        // fill Home's file by themselves.
+        audio: book.audio.as_ref().map(|audio| {
+            let cover = audio.cover_track().map(|t| AudioTrack { title: String::new(), ..t.clone() });
+            Box::new(AudioBookMeta { tracks: cover.into_iter().collect(), ..AudioBookMeta::default() })
+        }),
     }
 }
 

@@ -445,12 +445,10 @@ impl Device for LibraryDevice {
             say(&self.store, "calibre-err-delete", &[("name", name), ("error", e)])
         };
         let worker = self.store.running_library_worker();
-        let id = worker
-            .as_ref()
-            .and_then(|worker| worker.current().books.iter().find(|b| b.path == file).map(|b| b.id.clone()));
-        match (worker, id) {
-            (Some(worker), Some(id)) => {
-                let deletion = files::delete_book(&id, &file, &self.store).map_err(|e| failed(format!("{e:#}")))?;
+        let book = worker.as_ref().and_then(|worker| worker.current().books.iter().find(|b| b.path == file).cloned());
+        match (worker, book) {
+            (Some(worker), Some(book)) => {
+                let deletion = files::delete_book(&book, &self.store).map_err(|e| failed(format!("{e:#}")))?;
                 worker.apply_sync(deletion.changes);
             }
             // Not in the library yet: the file alone, which the next scan
