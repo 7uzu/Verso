@@ -103,13 +103,18 @@ impl Annotation {
     }
 }
 
-/// The ids of the audio bookmarks at `place`: in its track, in the same
-/// second, so with the same time shown.
-pub fn at(records: &[Annotation], tracks: &[Track], place: &AudioPlace) -> Vec<String> {
-    let (track, ms) = place.find(tracks).unwrap_or((place.track_index as usize, place.position_ms));
+/// The ids of the audio bookmarks at `place`: in the same track, by name or
+/// without one by index, and in the same second, so with the same time shown.
+/// Both as saved: `AudioPlace::find` gives a track that is gone another one's
+/// place, and removing by it would take that track's bookmarks along.
+pub fn at(records: &[Annotation], place: &AudioPlace) -> Vec<String> {
+    let same_track = |a: &Annotation| {
+        let name = a.audio_file.as_deref().unwrap_or_default();
+        name == place.track && (!name.is_empty() || a.audio_track.unwrap_or(0) == place.track_index)
+    };
     records
         .iter()
-        .filter(|a| a.audio_position(tracks).is_some_and(|(t, m)| t == track && m / 1000 == ms / 1000))
+        .filter(|a| a.audio_ms.is_some_and(|ms| ms / 1000 == place.position_ms / 1000) && same_track(a))
         .map(|a| a.id.clone())
         .collect()
 }
@@ -134,14 +139,14 @@ pub fn toggle(store: &Store, book: &Book, place: &AudioPlace, chapter: String, c
     let key = if book.annotation_id.is_empty() { &book.id } else { &book.annotation_id };
     // Before the edit, which holds up every reader that is opening.
     let fingerprint = if book.fingerprint.is_empty() {
-        fingerprint::of_book(book, &store.library().books, &|| false)?
+        fingerprint::of_library_book(store, book, &store.library().books, &|| false)?
     } else {
         book.fingerprint.clone()
     };
     let owners = store.annotation_owners().clone();
     let result = owners.edit(key, || -> Result<Toggled> {
         let mut c = Collection::load(store, key)?;
-        let there = at(&c.records, &known_tracks(book), place);
+        let there = at(&c.records, place);
         let toggled = if there.is_empty() {
             let new = Annotation::audio_bookmark(key, &fingerprint, place, chapter);
             let id = new.id.clone();

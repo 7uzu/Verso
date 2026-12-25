@@ -67,8 +67,17 @@ fn toggling_a_folder_audiobook_adds_at_another_time_and_removes_at_the_same() ->
     added(flip(place(0, "1.mp3", 5_000), false));
     // The same second of the same file, though the folder's indexes moved.
     assert_eq!(flip(place(0, "2.mp3", 5_900), false), Toggled::Removed);
-    let c = Collection::load(&store, "dune")?;
-    assert_eq!((c.records.len(), c.records.iter().any(|a| a.id == first)), (2, false));
+    // Bookmarks of files that are gone stay, also those whose index or start
+    // of the last track is where they now play from.
+    let gone = [added(flip(place(1, "old.mp3", 6_000), false)), added(flip(place(7, "older.mp3", 9_000), false))];
+    let last = added(flip(place(1, "2.mp3", 0), false));
+    assert_eq!(flip(place(1, "2.mp3", 0), false), Toggled::Removed);
+    let mut c = Collection::load(&store, "dune")?;
+    assert!(gone.iter().all(|id| c.records.iter().any(|a| a.id == *id)));
+    assert!(!c.records.iter().any(|a| a.id == first || a.id == last));
+    gone.iter().for_each(|id| c.remove(id));
+    c.commit(&store, "dune")?;
+    assert_eq!(c.records.len(), 2);
     assert_eq!(c.manifest.book.as_ref().map(|b| b.title.as_str()), Some("Dune"));
 
     let id = c.records[0].id.clone();

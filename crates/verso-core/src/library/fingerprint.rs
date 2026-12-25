@@ -8,15 +8,18 @@
 //! nothing of the folder's own name or place. Both are 64 hex characters.
 //!
 //! A library can already hold a whole-file hash for a file that samples now, so
-//! when a stored book of the same size has another value, the file is also
-//! hashed whole, and a match wins.
+//! when a stored book of the same size, or an annotation of the book, has
+//! another value, the file is also hashed whole, and a match wins.
 
 use super::Book;
 use super::audiobook::{TrackFile, is_file_name};
 use super::format::BookFormat;
 use super::source;
+use crate::annotations::Collection;
+use crate::store::Store;
 use anyhow::{Result, ensure};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -57,6 +60,29 @@ pub fn of_book<'a>(
         Some(audio) => of_folder(&book.path, audio.files(), cancelled),
         None => of_file(&book.path, book.format(), stored, cancelled),
     }
+}
+
+/// [`of_book`] for a book of the library whose record has no fingerprint, as
+/// after its index was lost: its annotations still have the one they were made
+/// with, and it wins as a stored book's does.
+pub fn of_library_book<'a>(
+    store: &Store,
+    book: &Book,
+    stored: impl IntoIterator<Item = &'a Book>,
+    cancelled: &impl Fn() -> bool,
+) -> Result<String> {
+    let mut annotated = Vec::new();
+    // Audiobooks were never hashed whole.
+    if book.format() == Some(BookFormat::Epub) && is_sampled(book.format(), book.stamp.size) {
+        let key = if book.annotation_id.is_empty() { &book.id } else { &book.annotation_id };
+        // Annotations that can't be read are reported where they are shown.
+        let records = Collection::load(store, key).map(|c| c.records).unwrap_or_default();
+        let known: BTreeSet<String> = records.into_iter().map(|a| a.fingerprint).collect();
+        annotated.extend(known.into_iter().map(|fingerprint| Book { fingerprint, ..book.clone() }));
+    }
+    let mut known: Vec<&Book> = stored.into_iter().collect();
+    known.extend(&annotated);
+    of_book(book, known, cancelled)
 }
 
 /// The fingerprint of the file at `path`.

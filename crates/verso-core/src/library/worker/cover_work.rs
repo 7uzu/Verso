@@ -59,7 +59,8 @@ impl Background {
             let unread_folder = book.audio.is_some() && book.metadata_pending;
             if book.available && !unread_folder && book.fingerprint.is_empty() && !book.fingerprint_attempted {
                 let channel = &self.channel;
-                let result = fingerprint::of_book(book, &self.index.books, &|| channel.fingerprint_yield());
+                let result =
+                    fingerprint::of_library_book(&self.store, book, &self.index.books, &|| channel.fingerprint_yield());
                 // Shutdown and queued folder edits cancel the read. Leave the
                 // book unattempted so the restarted pass hashes it again.
                 if result.as_ref().is_err_and(|e| e.is::<Cancelled>()) {

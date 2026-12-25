@@ -74,7 +74,7 @@ fn hash_book(
 ) -> Result<Option<String>> {
     let stored = stored.or_else(|| Some(Arc::new(store.library()))).unwrap_or_default();
     let stored = stored.books.iter().chain([book]);
-    let result = fingerprint::of_book(book, stored, &|| stop.load(Ordering::Relaxed));
+    let result = fingerprint::of_library_book(store, book, stored, &|| stop.load(Ordering::Relaxed));
     match result {
         Err(e) if e.is::<fingerprint::Cancelled>() => Ok(None),
         _ if stop.load(Ordering::Relaxed) => Ok(None),

@@ -77,12 +77,16 @@ pub fn tracks(book: &Book) -> Vec<Track<'_>> {
 impl AudioPlace {
     /// Where to play from now: the track (its index in `tracks`) and the
     /// milliseconds into it. A renamed track is found by its index, and a place
-    /// past a track's end becomes its end. When the index is gone too, it is
-    /// the start of the last track. None without tracks.
+    /// past the end of the one there becomes its end. When the index is gone
+    /// too, it is the start of the last track. None without tracks.
     pub fn find(&self, tracks: &[Track]) -> Option<(usize, u64)> {
         let last = tracks.len().checked_sub(1)?;
-        let named = tracks.iter().position(|t| t.name == self.track);
-        let index = named.unwrap_or(self.track_index as usize);
+        // Its own track keeps the time as saved: the player got there, and the
+        // length of an MP3 without a frame count is a guess that can be short.
+        if let Some(index) = tracks.iter().position(|t| t.name == self.track) {
+            return Some((index, self.position_ms));
+        }
+        let index = self.track_index as usize;
         let Some(track) = tracks.get(index) else { return Some((last, 0)) };
         let end = if track.duration_ms == 0 { u64::MAX } else { track.duration_ms };
         Some((index, self.position_ms.min(end)))
@@ -276,7 +280,7 @@ mod tests {
         let tracks = [("a", 100), ("b", 200), ("c", 0)].map(|(name, duration_ms)| Track { name, duration_ms });
         for (index, track, ms, expected, what) in [
             (0, "b", 150, (1, 150), "moved"),
-            (1, "b", 250, (1, 200), "shorter"),
+            (1, "b", 250, (1, 250), "past the length read from its tags"),
             (1, "renamed", 150, (1, 150), "renamed"),
             (0, "gone", 150, (0, 100), "gone, shorter"),
             (7, "gone", 150, (2, 0), "gone with its index"),

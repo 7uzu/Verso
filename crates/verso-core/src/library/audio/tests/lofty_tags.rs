@@ -134,7 +134,15 @@ fn oversized_tags_are_cut_or_dropped_and_the_book_still_reads() {
     let at = claim.windows(5).position(|w| w == b"TITLE").unwrap();
     claim[at - 4..at].copy_from_slice(&u32::MAX.to_le_bytes());
     assert_eq!(read_bytes(&claim).title, "");
-    // More than the read budget, in one Ogg packet over many pages.
+    // More than the read budget, in FLAC pictures ahead of the comments.
+    let plain = flac(&["TITLE=x".to_owned()]);
+    let info = 4 + 4 + 34;
+    let picture = [&[6][..], &be32(12 << 20)[1..], &vec![0; 12 << 20]].concat();
+    for (pictures, title) in [(2, "x"), (3, "")] {
+        let bytes = [&plain[..info], &picture.repeat(pictures), &plain[info..]].concat();
+        assert_eq!(read_bytes(&bytes).title, title, "{pictures}");
+    }
+    // The same in one Ogg packet over many pages.
     let huge = opus(&[format!("TITLE={}", "a".repeat(64 * 1024))]);
     let at = huge.windows(8).position(|w| w == b"OpusTags").unwrap();
     let first_page = at - 27 - usize::from(huge[at - 1]);

@@ -20,7 +20,7 @@ const MAX_PICTURE: u64 = IMAGE_LIMIT + 4 * 1024;
 const MAX_KEY: usize = "METADATA_BLOCK_PICTURE=".len();
 
 /// The comments and pictures of the FLAC file of `len` bytes whose marker is
-/// at `start`.
+/// at `start`, within the first [`READ_BUDGET`] bytes of them.
 pub(super) fn flac<R: Read + Seek>(
     reader: &mut R,
     start: u64,
@@ -29,6 +29,7 @@ pub(super) fn flac<R: Read + Seek>(
     out: &mut Parsed,
 ) -> Result<()> {
     let mut at = start + 4;
+    let mut left = READ_BUDGET;
     for _ in 0..MAX_ITEMS {
         if len.saturating_sub(at) < 4 {
             break;
@@ -40,7 +41,14 @@ pub(super) fn flac<R: Read + Seek>(
         if size > len - body {
             break;
         }
-        match head[0] & 0x7f {
+        let kind = head[0] & 0x7f;
+        if kind == 4 || (kind == 6 && size <= MAX_PICTURE) {
+            if size > left {
+                break;
+            }
+            left -= size;
+        }
+        match kind {
             4 => {
                 seek_to(reader, body)?;
                 comments(&mut reader.by_ref().take(size), fields, out)?;

@@ -85,6 +85,15 @@ fn a_stored_whole_hash_still_matches_a_file_that_is_sampled() {
     ] {
         assert_eq!(&of(&books), expected, "{what}");
     }
+    // An index that was lost has none, but the book's annotations do.
+    let store = Store::at(dir.path().join("data"));
+    let book = Book { path: path.clone(), annotation_id: "notes".into(), ..stored(LARGE, "") };
+    let found = || of_library_book(&store, &book, [&book], &|| false).unwrap();
+    assert_eq!(found(), sample);
+    let mut notes = Collection::load(&store, "notes").unwrap();
+    notes.add(crate::annotations::Annotation::audio_bookmark("notes", &full, &Default::default(), String::new()));
+    notes.commit(&store, "notes").unwrap();
+    assert_eq!(found(), full);
     let mut reader = File::open(&path).unwrap();
     for (expected, held) in [(&full, true), (&sample, true), (&other, false)] {
         reader.seek(SeekFrom::Start(0)).unwrap();
