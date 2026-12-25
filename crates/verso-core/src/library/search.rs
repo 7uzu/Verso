@@ -1,10 +1,10 @@
 //! A lazy, disposable search projection of the cached index. Never opens books.
 //!
-//! Each available book gets folded title, authors, filename, series and genres
-//! (the cleaned names Browse by shows, never raw tags or the sort title).
-//! `sync` runs on the UI thread when Search opens, so it only rebuilds entries
-//! whose signature changed and cleans or folds each repeated subject, author,
-//! series or genre list once.
+//! Each available book gets folded title, authors, filename, series, genres
+//! (the cleaned names Browse by shows, never raw tags or the sort title) and
+//! narrator. `sync` runs on the UI thread when Search opens, so it only
+//! rebuilds entries whose signature changed and cleans or folds each repeated
+//! subject, author, series, genre list or narrator once.
 //!
 //! A folder scope matches the subtree of its path, plus the store folder's
 //! books when the tree hangs the store folder from the folder without it being
@@ -39,11 +39,12 @@ struct Entry {
     signature: u64,
     /// Set only when `book.path` wasn't already lexically normalized.
     normalized_path: Option<PathBuf>,
-    /// Folded title, authors, filename, series and genres concatenated into
-    /// one allocation, with each field's end byte offset in `ends`. The genres
-    /// field joins cleaned names with `\n`, which a query can't hold.
+    /// Folded title, authors, filename, series, genres and narrator
+    /// concatenated into one allocation, with each field's end byte offset in
+    /// `ends`. The genres field joins cleaned names with `\n`, which a query
+    /// can't hold.
     text: String,
-    ends: [usize; 5],
+    ends: [usize; 6],
 }
 
 impl Entry {
@@ -124,13 +125,13 @@ impl SearchCache {
         self.entries.retain(|path, _| paths.contains(path));
         // Subjects repeat across a library: each distinct one is cleaned once.
         let mut subjects: HashMap<&str, Vec<genres::Genre>> = HashMap::new();
-        // Authors, series and genre lists repeat too: each is folded once.
+        // Authors, series, genre lists and narrators repeat too: each is folded once.
         let mut folded: HashMap<String, String> = HashMap::new();
         for book in index.books.iter().filter(|b| b.available) {
             let m = &book.metadata;
             let filename = book.path.file_name().unwrap_or_default().to_string_lossy();
             let mut hash = std::collections::hash_map::DefaultHasher::new();
-            (&m.title, &m.authors, &filename, &m.series, &m.subjects).hash(&mut hash);
+            (&m.title, &m.authors, &filename, &m.series, &m.subjects, &m.narrator).hash(&mut hash);
             let signature = hash.finish();
             if self.entries.get(&book.path).is_some_and(|e| e.signature == signature) {
                 continue;
@@ -140,9 +141,10 @@ impl SearchCache {
             }
             let genres = genres::merge(m.subjects.iter().map(|s| subjects[s.as_str()].as_slice()));
             let genres = genres.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join("\n");
-            let mut text =
-                String::with_capacity(m.title.len() + m.authors.len() + filename.len() + m.series.len() + genres.len());
-            let mut ends = [0; 5];
+            let mut text = String::with_capacity(
+                m.title.len() + m.authors.len() + filename.len() + m.series.len() + genres.len() + m.narrator.len(),
+            );
+            let mut ends = [0; 6];
             fold_into(&m.title, &mut text);
             ends[0] = text.len();
             text.push_str(fold_shared(&mut folded, &m.authors));
@@ -153,6 +155,8 @@ impl SearchCache {
             ends[3] = text.len();
             text.push_str(fold_shared(&mut folded, &genres));
             ends[4] = text.len();
+            text.push_str(fold_shared(&mut folded, &m.narrator));
+            ends[5] = text.len();
             let normalized_path = match normalize_cow(&book.path) {
                 std::borrow::Cow::Borrowed(_) => None,
                 std::borrow::Cow::Owned(p) => Some(p),
@@ -343,6 +347,9 @@ mod tests {
         index.books[0].metadata.series = "Dune".into();
         cache.sync(&index);
         assert!(cache.matches(&b, "dune", &scope));
+        index.books[0].metadata.narrator = "Vance".into();
+        cache.sync(&index);
+        assert!(cache.matches(&b, "vance", &scope));
         index.books[0].path = "/books/Fiction-other/a.epub".into();
         cache.sync(&index);
         assert!(!cache.matches(&index.books[0], "", &scope));
@@ -416,13 +423,14 @@ mod tests {
         b.path = "/books/gamma.epub".into();
         b.metadata.series = "delta".into();
         b.metadata.subjects = vec!["Fiction / Fantasy".into()];
+        b.metadata.narrator = "Zoë Wanamaker".into();
         let index = LibraryIndex { books: vec![b.clone()], ..Default::default() };
         let mut cache = SearchCache::default();
         cache.sync(&index);
-        for q in ["alpha", "beta", "gamma.epub", "delta", "fantasy"] {
+        for q in ["alpha", "beta", "gamma.epub", "delta", "fantasy", "zoe wana"] {
             assert!(cache.matches(&b, q, &Scope::All), "{q}");
         }
-        for q in ["alphabeta", "betagamma", "epubdelta", "deltafantasy"] {
+        for q in ["alphabeta", "betagamma", "epubdelta", "deltafantasy", "fantasyzoe"] {
             assert!(!cache.matches(&b, q, &Scope::All), "{q}");
         }
     }

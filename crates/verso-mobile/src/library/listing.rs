@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use verso_core::library::LibraryIndex;
 use verso_core::library::collections::{self, Collections};
 use verso_core::library::groups::{Groups, ReadingStatus};
-use verso_core::library::query::{self, Request as ListingRequest};
+use verso_core::library::query::{self, MediaFilter, Request as ListingRequest};
 use verso_core::library::search::SearchCache;
 use verso_core::library::sort::Ranks;
 use verso_core::lock::MutexExt;
@@ -93,6 +93,7 @@ pub(super) fn build_listing(
         query: &query.query,
         sort: query.sort.into(),
         group_sort: query.group_sort.into(),
+        media: MediaFilter::All,
     };
     let result = query::listing(&context, &request, search);
     let folder = if query.browse == LibraryBrowse::Folders {
@@ -160,6 +161,7 @@ pub(super) fn build_scope_books(
         query: "",
         sort: query.sort.into(),
         group_sort: query.group_sort.into(),
+        media: MediaFilter::All,
     };
     query::scope_books(&context, &request)
         .into_iter()
