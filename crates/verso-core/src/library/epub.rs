@@ -378,8 +378,11 @@ pub fn read_metadata_from_reader<R: Read + Seek>(reader: R) -> Result<Metadata> 
         drm_protected = spine_drm;
     }
     result.drm_protected = drm_protected;
+    // The rest of the book is read: only the overlays are looked for again.
     #[cfg(feature = "audio")]
-    readaloud(&mut zip, &package, &mut result);
+    if let Err(e) = readaloud(&mut zip, &package, &mut result) {
+        log::warn!("looking for a readaloud: {e:#}");
+    }
     if let Some(spine) = package.find("spine") {
         let dir = spine.attr("page-progression-direction").trim();
         result.page_progression = if dir.eq_ignore_ascii_case("rtl") {
@@ -401,17 +404,14 @@ pub const READALOUD_VERSION: u32 = 2;
 /// Records the package's Media Overlays: whether any manifest item has one,
 /// whether such a book's cover (`result.cover`) is near square, and the
 /// narration time from the book's `media:duration`, or else the sum of the
-/// ones that refine single overlays.
+/// ones that refine single overlays. A cover that couldn't be read is an
+/// error, and leaves `result.audio_version` behind, so the book is looked at
+/// again; a damaged one just isn't square.
 #[cfg(feature = "audio")]
-fn readaloud<R: Read + Seek>(zip: &mut ZipArchive<R>, package: &Node, result: &mut Metadata) {
-    result.audio_version = READALOUD_VERSION;
+fn readaloud<R: Read + Seek>(zip: &mut ZipArchive<R>, package: &Node, result: &mut Metadata) -> Result<()> {
     result.has_readaloud = package
         .find("manifest")
         .is_some_and(|m| m.all("item").any(|item| !item.attr("media-overlay").trim().is_empty()));
-    result.square_cover = result.has_readaloud
-        && result.cover.as_deref().is_some_and(|name| {
-            entry(zip, name, IMAGE_LIMIT).is_ok_and(|bytes| super::covers::square_art(name, &bytes))
-        });
     let durations = |refined: bool| {
         package
             .find("metadata")
@@ -425,6 +425,29 @@ fn readaloud<R: Read + Seek>(zip: &mut ZipArchive<R>, package: &Node, result: &m
     let total = durations(false).next().or_else(|| durations(true).try_fold(0u64, u64::checked_add));
     result.audio_duration_secs =
         total.and_then(|ms| u32::try_from(ms.checked_add(500)? / 1000).ok()).filter(|&secs| secs > 0);
+    result.square_cover = false;
+    if result.has_readaloud
+        && let Some(name) = result.cover.as_deref()
+    {
+        match entry(zip, name, IMAGE_LIMIT) {
+            Ok(bytes) => result.square_cover = super::covers::square_art(name, &bytes),
+            Err(e) if failed_read(&e) => return Err(e),
+            Err(e) => log::warn!("readaloud cover not read: {e:#}"),
+        }
+    }
+    result.audio_version = READALOUD_VERSION;
+    Ok(())
+}
+
+/// Whether the storage failed, rather than the archive: damage shows as
+/// these kinds, or as no I/O error at all.
+#[cfg(feature = "audio")]
+fn failed_read(error: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::{InvalidData, InvalidInput, UnexpectedEof};
+    error
+        .chain()
+        .filter_map(|e| e.downcast_ref::<std::io::Error>())
+        .any(|e| !matches!(e.kind(), InvalidData | InvalidInput | UnexpectedEof))
 }
 
 /// Whether `book` is an EPUB read before overlays were looked for.
@@ -447,8 +470,7 @@ pub fn look_for_readaloud<R: Read + Seek>(reader: R, metadata: &Metadata) -> Res
     let mut result = metadata.clone();
     let read = open_reader(reader).and_then(|mut zip| {
         let (_, package) = package(&mut zip)?;
-        readaloud(&mut zip, &package, &mut result);
-        Ok(())
+        readaloud(&mut zip, &package, &mut result)
     });
     if let Err(e) = read {
         if e.chain().any(|e| e.is::<std::io::Error>()) {
@@ -1506,6 +1528,67 @@ pub mod tests {
         assert_eq!(asked, ["failing.epub", "local.epub"]);
         let looked: Vec<_> = worker.current().books.iter().map(|b| b.metadata.has_readaloud).collect();
         assert_eq!(looked, [true, false, false]);
+        Ok(())
+    }
+
+    #[cfg(feature = "audio")]
+    #[test]
+    fn a_cover_that_cant_be_read_is_looked_at_again_and_a_damaged_one_is_not_square() -> Result<()> {
+        use std::io::{Cursor, Read, Seek, SeekFrom};
+        /// Fails every read that starts in `bad`.
+        struct Flaky(Cursor<Vec<u8>>, std::ops::Range<u64>);
+        impl Read for Flaky {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.1.contains(&self.0.position()) {
+                    return Err(std::io::Error::other("the card is gone"));
+                }
+                self.0.read(buf)
+            }
+        }
+        impl Seek for Flaky {
+            fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+                self.0.seek(to)
+            }
+        }
+        // Far from the parts read ahead with the package and the directory.
+        let pad = vec![0; 1 << 20];
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let container = br#"<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>"#;
+        let opf = NARRATED.replace("c.png", "c.svg");
+        // Longer than what is read with its header.
+        let cover = br#"<svg width="300" height="300"/>"#.repeat(20_000);
+        for (name, data) in [
+            ("META-INF/container.xml", &container[..]),
+            ("book.opf", opf.as_bytes()),
+            ("before", &pad),
+            ("c.svg", &cover),
+            ("after", &pad),
+        ] {
+            zip.start_file(name, stored)?;
+            std::io::Write::write_all(&mut zip, data)?;
+        }
+        let bytes = zip.finish()?.into_inner();
+        let data = |bytes: &[u8], name: &str| -> Result<std::ops::Range<u64>> {
+            let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
+            let entry = zip.by_name(name)?;
+            let start = entry.data_start().unwrap();
+            Ok(start..start + entry.compressed_size())
+        };
+
+        let flaky = || Flaky(Cursor::new(bytes.clone()), data(&bytes, "c.svg").unwrap());
+        let read = read_metadata_from_reader(flaky())?;
+        assert_eq!((read.has_readaloud, read.audio_version), (true, 0), "the rest of the book is read");
+        assert!(look_for_readaloud(flaky(), &read).is_err());
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("damaged.epub");
+        fixture(&path, NARRATED, &[("OPS/c.png", &art(300, 300))])?;
+        let mut damaged = std::fs::read(path)?;
+        let at = data(&damaged, "OPS/c.png")?.start as usize;
+        damaged[at] = 0xff;
+        let read = read_metadata_from_reader(Cursor::new(damaged))?;
+        assert_eq!((read.square_cover, read.audio_version), (false, READALOUD_VERSION));
         Ok(())
     }
 
