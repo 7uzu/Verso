@@ -9,9 +9,9 @@ use std::io::{Read, Seek};
 
 use anyhow::Result;
 
-use super::tags::{Fields, picture};
+use super::tags::{Fields, picture, wants_picture};
 use super::text::{clean, unmarked, utf16};
-use super::{Chapter, IMAGE_LIMIT, MAX_ATOMS, MAX_CHAPTERS, MAX_DEPTH, MAX_TEXT_BYTES, Parsed, Refused, read_at};
+use super::{Chapter, MAX_ATOMS, MAX_CHAPTERS, MAX_DEPTH, MAX_TEXT_BYTES, Parsed, Refused, read_at};
 
 /// The most tracks looked at for chapters.
 const MAX_TRAKS: usize = 64;
@@ -457,7 +457,7 @@ impl<R: Read + Seek> Mp4<R> {
                 let (kind, value, size) = (self.u32_at(data.body)?, data.body + 8, data.end - data.body - 8);
                 if &item.kind == b"covr" {
                     // Untyped, GIF, JPEG, PNG or BMP.
-                    if matches!(kind, 0 | 12 | 13 | 14 | 27) && size <= IMAGE_LIMIT {
+                    if matches!(kind, 0 | 12 | 13 | 14 | 27) && wants_picture(out, size, false) {
                         let mut image = vec![0; size as usize];
                         read_at(&mut self.reader, value, &mut image)?;
                         picture(out, image, false);

@@ -117,13 +117,19 @@ impl Fields {
     }
 }
 
-/// Takes an embedded picture: the front cover, else the first.
-pub(super) fn picture(out: &mut Parsed, data: Vec<u8>, front: bool) {
-    if data.is_empty() || data.len() as u64 > IMAGE_LIMIT {
-        return;
+/// Notes an embedded picture of `len` bytes, and says whether to read it: a
+/// scan only asks that there is one.
+pub(super) fn wants_picture(out: &mut Parsed, len: u64, front: bool) -> bool {
+    if len == 0 || len > IMAGE_LIMIT {
+        return false;
     }
     out.info.has_cover = true;
-    if out.wants_cover && (out.picture.is_none() || (front && !out.front)) {
+    out.wants_cover && (out.picture.is_none() || (front && !out.front))
+}
+
+/// Takes an embedded picture: the front cover, else the first.
+pub(super) fn picture(out: &mut Parsed, data: Vec<u8>, front: bool) {
+    if wants_picture(out, data.len() as u64, front) {
         out.picture = Some(data);
         out.front = front;
     }

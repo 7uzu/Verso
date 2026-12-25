@@ -285,3 +285,49 @@ fn failing_storage_is_no_damaged_file_and_short_steps_read_once() {
     read_track_from_reader(&mut noise).unwrap();
     assert!(noise.read < 8 * len, "{} of {len} bytes", noise.read);
 }
+
+/// A scan notes that there is art, and leaves it on the disk. In Ogg that is
+/// so of the tags alone: lofty reads the whole comment packet for a duration.
+#[test]
+fn a_scan_reads_little_of_a_large_cover() {
+    use base64::Engine;
+    let art = vec![7; 4 << 20];
+    let block = [&be32(3)[..], &be32(9), b"image/png", &be32(0), &[0; 16], &be32(art.len() as u32), &art].concat();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&block);
+    let plain = base64::engine::general_purpose::STANDARD.encode(&art);
+    let plain_flac = flac(&[]);
+    // The same files as above, with the large picture first among their tags.
+    let info = 4 + 4 + 34;
+    let flac_block = [&[6][..], &be32(block.len() as u32)[1..], &block].concat();
+    let covr = atom(b"covr", &atom(b"data", &[&be32(13)[..], &[0; 4], &art].concat()));
+    let meta = atom(b"meta", &[&[0; 4][..], &atom(b"ilst", &covr)].concat());
+    let moov = [sound(), atom(b"udta", &meta)].concat();
+    for (what, bytes) in [
+        ("m4b", [atom(b"ftyp", b"M4B \0\0\0\0"), atom(b"moov", &moov)].concat()),
+        ("flac", [&plain_flac[..info], &flac_block, &plain_flac[info..]].concat()),
+        ("opus block", opus(&[format!("METADATA_BLOCK_PICTURE={encoded}"), "TITLE=Emma".to_owned()])),
+        ("opus coverart", opus(&[format!("COVERART={plain}"), "TITLE=Emma".to_owned()])),
+    ] {
+        let len = bytes.len() as u64;
+        let mut storage =
+            Storage { file: Cursor::new(bytes.clone()), read: 0, good: u64::MAX, error: || unreachable!() };
+        let has_cover = if what.starts_with("opus") {
+            let mut out = Parsed::default();
+            let mut fields = tags::Fields::default();
+            let mut reader = std::io::BufReader::new(&mut storage);
+            vorbis::ogg(&mut reader, check::Codec::Opus, &mut fields, &mut out).unwrap();
+            out.info.has_cover
+        } else {
+            read_track_from_reader(&mut storage).unwrap().has_cover
+        };
+        assert!(has_cover, "{what}");
+        assert!(storage.read < len / 4, "{what}: {} of {len} bytes", storage.read);
+        // Asked for, it is read.
+        let asked = parse(Cursor::new(bytes), Parsed { wants_cover: true, ..Parsed::default() }).unwrap();
+        assert!(asked.picture.is_some_and(|picture| picture == art), "{what}");
+        // What follows the picture is found where it was stepped to.
+        if what.starts_with("opus") {
+            assert_eq!(read_bytes(&storage.file.into_inner()).title, "Emma", "{what}");
+        }
+    }
+}

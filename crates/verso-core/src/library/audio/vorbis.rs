@@ -6,9 +6,10 @@ use std::io::{self, Read, Seek};
 
 use anyhow::{Result, ensure};
 use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 
 use super::check::Codec;
-use super::tags::{Fields, READ_BUDGET, picture};
+use super::tags::{Fields, READ_BUDGET, picture, wants_picture};
 use super::{IMAGE_LIMIT, MAX_TEXT_BYTES, Parsed, read_at, seek_to};
 
 /// The most comments, or FLAC blocks, looked at: room for the chapters some
@@ -54,9 +55,22 @@ pub(super) fn flac<R: Read + Seek>(
                 comments(&mut reader.by_ref().take(size), fields, out)?;
             }
             6 if size <= MAX_PICTURE => {
-                let mut block = vec![0; size as usize];
-                read_at(reader, body, &mut block)?;
-                picture_block(block, out);
+                let found = picture_header(|at| {
+                    if at.saturating_add(4) > size {
+                        return Ok(None);
+                    }
+                    let mut bytes = [0; 4];
+                    read_at(reader, body + at, &mut bytes)?;
+                    Ok(Some(u64::from(u32::from_be_bytes(bytes))))
+                })?;
+                if let Some((kind, start, len)) = found
+                    && start + len <= size
+                    && wants_picture(out, len, kind == 3)
+                {
+                    let mut data = vec![0; len as usize];
+                    read_at(reader, body + start, &mut data)?;
+                    picture(out, data, kind == 3);
+                }
             }
             _ => {}
         }
@@ -84,6 +98,44 @@ pub(super) fn ogg<R: Read + Seek>(reader: &mut R, codec: Codec, fields: &mut Fie
     packet.read_exact(found)?;
     ensure!(found == signature, "no comment packet");
     comments(&mut packet, fields, out)
+}
+
+/// Bytes of a tag, where what isn't wanted is stepped over rather than read:
+/// a scan leaves a large picture on the disk.
+trait Part: Read {
+    /// Moves `len` bytes on, which must all be there.
+    fn step(&mut self, len: u64) -> io::Result<()>;
+}
+
+impl<R: Read + Seek> Part for io::Take<&mut R> {
+    fn step(&mut self, len: u64) -> io::Result<()> {
+        let left = self.limit().checked_sub(len).ok_or(io::ErrorKind::UnexpectedEof)?;
+        self.get_mut().seek_relative(len as i64)?;
+        self.set_limit(left);
+        Ok(())
+    }
+}
+
+/// One entry of a comment header.
+struct Entry<'a, P> {
+    data: &'a mut P,
+    left: u64,
+}
+
+impl<P: Part> Read for Entry<'_, P> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let len = (buf.len() as u64).min(self.left) as usize;
+        let read = self.data.read(&mut buf[..len])?;
+        self.left -= read as u64;
+        Ok(read)
+    }
+}
+
+impl<P: Part> Part for Entry<'_, P> {
+    fn step(&mut self, len: u64) -> io::Result<()> {
+        self.left = self.left.checked_sub(len).ok_or(io::ErrorKind::UnexpectedEof)?;
+        self.data.step(len)
+    }
 }
 
 /// One Ogg packet's bytes, joined across its pages, within the first
@@ -121,11 +173,12 @@ impl<R: Read + Seek> Packet<R> {
     }
 }
 
-impl<R: Read + Seek> Read for Packet<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+impl<R: Read + Seek> Packet<R> {
+    /// Finds the packet's next bytes. False once it has ended.
+    fn fill(&mut self) -> io::Result<bool> {
         while self.left == 0 {
             if self.ended || (self.segment == self.lacing.len() && !self.next_page()?) {
-                return Ok(0);
+                return Ok(false);
             }
             // A segment under 255 bytes ends the packet.
             while let Some(&size) = self.lacing.get(self.segment) {
@@ -136,6 +189,30 @@ impl<R: Read + Seek> Read for Packet<R> {
                     break;
                 }
             }
+        }
+        Ok(true)
+    }
+}
+
+impl<R: Read + Seek> Part for Packet<R> {
+    fn step(&mut self, mut len: u64) -> io::Result<()> {
+        while len > 0 {
+            if !self.fill()? {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            let part = len.min(self.left);
+            self.at += part;
+            self.left -= part;
+            len -= part;
+        }
+        Ok(())
+    }
+}
+
+impl<R: Read + Seek> Read for Packet<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if !self.fill()? {
+            return Ok(0);
         }
         let len = (buf.len() as u64).min(self.left) as usize;
         seek_to(&mut self.reader, self.at)?;
@@ -152,31 +229,25 @@ fn le32(data: &mut impl Read) -> io::Result<u32> {
     Ok(u32::from_le_bytes(bytes))
 }
 
-/// Reads past the rest of `part`, which must all be there.
-fn skip(part: &mut io::Take<impl Read>) -> io::Result<()> {
-    io::copy(part, &mut io::sink())?;
-    if part.limit() > 0 { Err(io::ErrorKind::UnexpectedEof.into()) } else { Ok(()) }
-}
-
 /// A comment header: a vendor, a count, then `KEY=value` entries, each led by
 /// its length.
-fn comments(data: &mut impl Read, fields: &mut Fields, out: &mut Parsed) -> Result<()> {
+fn comments(data: &mut impl Part, fields: &mut Fields, out: &mut Parsed) -> Result<()> {
     let vendor = le32(data)?;
-    skip(&mut data.by_ref().take(vendor.into()))?;
+    data.step(vendor.into())?;
     for _ in 0..le32(data)?.min(MAX_ITEMS) {
         let len = u64::from(le32(data)?);
-        comment(&mut data.by_ref().take(len), fields, out)?;
+        comment(&mut Entry { data: &mut *data, left: len }, fields, out)?;
     }
     Ok(())
 }
 
 /// One entry, which `entry` holds whole.
-fn comment(entry: &mut io::Take<impl Read>, fields: &mut Fields, out: &mut Parsed) -> Result<()> {
-    let len = entry.limit();
+fn comment(entry: &mut Entry<impl Part>, fields: &mut Fields, out: &mut Parsed) -> Result<()> {
+    let len = entry.left;
     let mut head = [0; MAX_KEY];
     let head = &mut head[..len.min(MAX_KEY as u64) as usize];
     entry.read_exact(head)?;
-    let Some(equals) = head.iter().position(|&b| b == b'=') else { return Ok(skip(entry)?) };
+    let Some(equals) = head.iter().position(|&b| b == b'=') else { return Ok(entry.step(entry.left)?) };
     let (key, start) = (&head[..equals], &head[equals + 1..]);
     let block = key.eq_ignore_ascii_case(b"METADATA_BLOCK_PICTURE");
     // `COVERART` is the old way: the picture alone.
@@ -185,12 +256,15 @@ fn comment(entry: &mut io::Take<impl Read>, fields: &mut Fields, out: &mut Parse
     // In base64.
     let limit = if encoded { MAX_PICTURE.div_ceil(3) * 4 } else { MAX_TEXT_BYTES as u64 };
     if (encoded && value_len > limit) || (!encoded && !Fields::wants(key)) {
-        return Ok(skip(entry)?);
+        return Ok(entry.step(entry.left)?);
+    }
+    if encoded && !out.wants_cover {
+        return encoded_picture(entry, start, value_len, block, out);
     }
     let mut value = Vec::with_capacity(value_len.min(limit) as usize);
     value.extend_from_slice(start);
     entry.by_ref().take(limit - start.len() as u64).read_to_end(&mut value)?;
-    skip(entry)?;
+    entry.step(entry.left)?;
     if !encoded {
         match std::str::from_utf8(&value) {
             Ok(text) => fields.add(key, text),
@@ -200,7 +274,7 @@ fn comment(entry: &mut io::Take<impl Read>, fields: &mut Fields, out: &mut Parse
             }
             Err(_) => {}
         }
-    } else if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&value) {
+    } else if let Ok(bytes) = STANDARD.decode(&value) {
         drop(value);
         if block {
             picture_block(bytes, out);
@@ -211,23 +285,73 @@ fn comment(entry: &mut io::Take<impl Read>, fields: &mut Fields, out: &mut Parse
     Ok(())
 }
 
-/// FLAC's picture block: a type, a MIME type and a description led by their
-/// lengths, four numbers, then the picture led by its length.
+/// Notes the picture in a base64 value of `len` characters, `text` being those
+/// read already: only the block's own fields and the padding are decoded.
+fn encoded_picture(entry: &mut Entry<impl Part>, text: &[u8], len: u64, block: bool, out: &mut Parsed) -> Result<()> {
+    if !len.is_multiple_of(4) || len == 0 {
+        return Ok(entry.step(entry.left)?);
+    }
+    let mut text = text.to_vec();
+    let found = if block {
+        picture_header(|at| {
+            let need = at.saturating_add(4).div_ceil(3) * 4;
+            if need > len {
+                return Ok(None);
+            }
+            let have = text.len() as u64;
+            entry.by_ref().take(need.saturating_sub(have)).read_to_end(&mut text)?;
+            let decoded = text.get(..need as usize).and_then(|quads| STANDARD.decode(quads).ok());
+            let bytes = decoded.as_ref().and_then(|d| d.get(at as usize..at as usize + 4));
+            Ok(bytes.and_then(|b| b.try_into().ok()).map(|b| u64::from(u32::from_be_bytes(b))))
+        })?
+    } else {
+        None
+    };
+    // The last characters say how many bytes the value ends short by.
+    let have = text.len() as u64;
+    if have + 2 < len {
+        entry.step(len - 2 - have)?;
+        text.clear();
+    }
+    entry.read_to_end(&mut text)?;
+    let padding = text.iter().rev().take(2).filter(|&&b| b == b'=').count() as u64;
+    let size = len / 4 * 3 - padding;
+    match found {
+        Some((kind, start, len)) if start + len <= size => {
+            wants_picture(out, len, kind == 3);
+        }
+        None if !block => {
+            wants_picture(out, size, false);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// The type of FLAC's picture block, and where its picture starts and how long
+/// it says it is: a type, a MIME type and a description led by their lengths,
+/// four numbers, then the picture led by its length. `be` reads a number.
+fn picture_header(mut be: impl FnMut(u64) -> Result<Option<u64>>) -> Result<Option<(u64, u64, u64)>> {
+    let Some(mime) = be(4)? else { return Ok(None) };
+    let description = 8 + mime;
+    let Some(text) = be(description)? else { return Ok(None) };
+    let length = description + 4 + text + 16;
+    let (Some(len), Some(kind)) = (be(length)?, be(0)?) else { return Ok(None) };
+    Ok(Some((kind, length + 4, len)))
+}
+
 fn picture_block(mut block: Vec<u8>, out: &mut Parsed) {
-    let be = |at: u64| {
-        let at = usize::try_from(at).ok()?;
-        let bytes = block.get(at..at.checked_add(4)?)?;
-        Some(u64::from(u32::from_be_bytes(bytes.try_into().ok()?)))
-    };
-    let data = || {
-        let description = 8 + be(4)?;
-        let length = description + 4 + be(description)? + 16;
-        let (start, size) = (length + 4, be(length)?);
-        (start + size <= block.len() as u64).then_some((be(0)?, start as usize, size as usize))
-    };
-    let Some((kind, start, size)) = data() else { return };
-    block.truncate(start + size);
-    block.drain(..start);
+    let found = picture_header(|at| {
+        let at = usize::try_from(at).ok();
+        let bytes = at.and_then(|at| block.get(at..at.checked_add(4)?));
+        Ok(bytes.and_then(|b| b.try_into().ok()).map(|b| u64::from(u32::from_be_bytes(b))))
+    });
+    let Ok(Some((kind, start, len))) = found else { return };
+    if start + len > block.len() as u64 {
+        return;
+    }
+    block.truncate((start + len) as usize);
+    block.drain(..start as usize);
     // Type 3 is the front cover.
     picture(out, block, kind == 3);
 }
