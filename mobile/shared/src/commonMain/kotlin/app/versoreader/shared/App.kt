@@ -23,6 +23,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
@@ -281,6 +282,9 @@ fun App(
     }
 }
 
+// Split out of App() (along with the action/notice/settings/overlay helpers below) so no
+// minified DEX method approaches R8's 256-register limit (AGP 9.5.3 / R8 truncates registers
+// above v255 in and-int/lit8 and causes a VerifyError at startup).
 @Composable
 private fun AppContent(
     core: VersoCore,
@@ -417,7 +421,6 @@ private fun AppContent(
         settingsViewModel = settingsViewModel,
         notesViewModel = notesViewModel,
         rotates = rotates,
-        language = language,
     )
     val openBook: (BookItem) -> Unit = { book ->
         readerViewModel.open(book.id, viewport.screen, dark)
@@ -447,7 +450,7 @@ private fun AppContent(
         statsViewModel = statsViewModel,
         dictionariesState = dictionariesState,
         dictionariesViewModel = dictionariesViewModel,
-        readerState = readerState,
+        readerVisible = readerState.visible,
         readerViewModel = readerViewModel,
         tab = tab,
     )
@@ -1056,7 +1059,6 @@ private fun rememberReaderActions(
     settingsViewModel: SettingsViewModel,
     notesViewModel: NotesViewModel,
     rotates: Boolean,
-    language: AppLanguageState,
 ): ReaderActions = remember(
     readerViewModel, dictionariesViewModel, settingsViewModel, notesViewModel, rotates,
 ) {
@@ -1217,7 +1219,7 @@ private fun rememberReaderActions(
                 dictionariesViewModel.open(lang)
             },
             onClose = readerViewModel::dismissLookup,
-            onTab = { readerViewModel.showLookupTab(it, language.effective) },
+            onTab = { readerViewModel.showLookupTab(it, settingsViewModel.language.value.effective) },
             wikipedia = WikipediaActions(
                 onSearch = readerViewModel::searchWikipedia,
                 onSearchShortened = readerViewModel::searchShortenedWikipedia,
@@ -1342,13 +1344,15 @@ private fun AppNoticeEffects(
     statsViewModel: StatsViewModel,
     dictionariesState: DictionariesUiState,
     dictionariesViewModel: DictionariesViewModel,
-    readerState: ReaderUiState,
+    readerVisible: Boolean,
     readerViewModel: ReaderViewModel,
     tab: Tab,
 ) {
     val settingsNotice by settingsViewModel.notice.collectAsState()
     val syncNotice by syncViewModel.notice.collectAsState()
     val finishNotice by readerViewModel.finishNotice.collectAsState()
+    val currentReaderVisible by rememberUpdatedState(readerVisible)
+    val currentTab by rememberUpdatedState(tab)
     LaunchedEffect(bookActionsState.notice?.id) {
         val notice = bookActionsState.notice ?: return@LaunchedEffect
         val message = when {
@@ -1431,7 +1435,7 @@ private fun AppNoticeEffects(
     LaunchedEffect(finishNotice?.bookId) {
         val undo = finishNotice ?: return@LaunchedEffect
         // The notice belongs to Home or Library: it waits for one of them, then shows once.
-        snapshotFlow { readerState.visible to tab }
+        snapshotFlow { currentReaderVisible to currentTab }
             .first { (visible, front) -> !visible && (front == Tab.Home || front == Tab.Library) }
         val title = core.library.librarySnapshot.value?.books?.firstOrNull { it.id == undo.bookId }?.title
         val message = if (title.isNullOrBlank()) {
