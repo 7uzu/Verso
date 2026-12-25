@@ -13,6 +13,9 @@
 # test-support feature in a normal build (default, Kindle or Kobo, on any
 # target): only an app's [dev-dependencies] may turn it on.
 #
+# And when the e-reader app (-p verso: default, Kindle or Kobo) enables
+# verso-core's audio feature: only apps that play audio do.
+#
 # Reports every edge as file:line: text and the count at the end; exits 1
 # when there is one, 0 when none. Test code is included: it moves with the
 # code.
@@ -164,6 +167,18 @@ for features in "" verso/kindle verso/kobo; do
     fi
     if grep -q 'verso-core feature "test-support"' <<<"$tree"; then
         echo "verso-core feature \"test-support\" is enabled in a normal build${features:+ ($features)}" >&2
+        exit 1
+    fi
+done
+
+# The e-readers play no audio. -p keeps verso-mobile, which does, out of it.
+for features in "" kindle kobo; do
+    if ! tree="$(cargo tree -p verso -e features,no-dev -i verso-core --target all ${features:+--features "$features"} 2>&1)"; then
+        printf '%s\n' "$tree" >&2
+        exit 1
+    fi
+    if grep -q 'verso-core feature "audio"' <<<"$tree"; then
+        echo "verso-core feature \"audio\" is enabled in verso${features:+ ($features)}" >&2
         exit 1
     fi
 done

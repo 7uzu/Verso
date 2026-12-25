@@ -1605,6 +1605,7 @@ fn core_config(paths: &CorePaths, settings: &SettingsFile, logins: &SyncLogins) 
         text_files: TextFiles { show: true, min_kb: 0 },
         // The phone has no store folder (`CorePaths::store_books`).
         show_store_books: false,
+        allow_audio: true,
         stretch_covers: settings.stretch_covers,
         catalog_folder: None,
         progress_sync: SyncConfig { username, key, readest, ..settings.progress_sync.clone() },

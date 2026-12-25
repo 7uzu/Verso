@@ -49,6 +49,28 @@ fn a_blocked_import_does_not_stall_listings() {
     });
 }
 
+/// The phone plays audio (`allow_audio`), so an audiobook imports like any
+/// book. The bytes are the least the check accepts: an MP4 with a sound track.
+#[test]
+fn an_audiobook_is_imported() {
+    let waker = TestWaker::new();
+    let (dir, app) = test_app(waker);
+    let library = app.library().unwrap();
+    let source = dir.path().join("source");
+    let atom = |kind: &[u8; 4], body: &[u8]| [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat();
+    let sound = atom(b"hdlr", &[&[0; 8][..], b"soun", &[0; 12]].concat());
+    let moov = atom(b"moov", &atom(b"trak", &atom(b"mdia", &sound)));
+    std::fs::write(&source, [atom(b"ftyp", b"M4B "), moov].concat()).unwrap();
+    let (request, events) = import_file(&library, File::open(&source).unwrap(), "Dune.m4b", None);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            LibraryEvent::Imported { request_id, book } if *request_id == request && book.title == "Dune"
+        )),
+        "{events:?}"
+    );
+}
+
 #[test]
 fn import_lands_in_the_books_folder_with_a_sanitized_name() {
     let waker = TestWaker::new();

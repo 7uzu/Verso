@@ -138,6 +138,8 @@ pub fn intake_error_plain(error: &intake::Error) -> String {
             intake::InvalidFormat::NotMarkdown => {
                 "This file isn't valid UTF-8 Markdown. Use the Files tab for other files."
             }
+            // Audiobooks are never accepted here (`allow_audio` is off).
+            intake::InvalidFormat::Audio => "This file isn't a book. Use the Files tab for other files.",
         }
         .into(),
         intake::Error::Metadata { format, detail } => {
@@ -148,6 +150,7 @@ pub fn intake_error_plain(error: &intake::Error) -> String {
                 BookFormat::Fb2 => "Not a valid FB2 book",
                 BookFormat::Text => "Not a valid text file",
                 BookFormat::Markdown => "Not a valid Markdown file",
+                BookFormat::Audio => "Not a valid audio file",
             };
             format!("{label}: {detail}")
         }

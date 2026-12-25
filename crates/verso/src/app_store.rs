@@ -484,6 +484,8 @@ fn core_config(paths: &CorePaths, settings: &Settings) -> CoreConfig {
         library_folders: folder_paths_with(paths, settings, std::env::var_os("VERSO_BOOKS")),
         text_files: settings.text_files(),
         show_store_books: settings.show_store_books,
+        // The e-readers have nothing to play audio with.
+        allow_audio: false,
         stretch_covers: settings.stretch_covers,
         catalog_folder: settings.catalog_folder.clone(),
         progress_sync: settings.progress_sync.clone(),

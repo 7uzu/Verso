@@ -75,6 +75,7 @@ pub enum InvalidFormat {
     Fb2,
     NotText,
     NotMarkdown,
+    Audio,
 }
 
 /// The most bytes any book may hold, whatever its format: the catalogue
@@ -732,6 +733,11 @@ pub fn sniff(format: BookFormat, name: &str, first: &[u8]) -> Result<(), Error> 
                 return Err(Error::Invalid(InvalidFormat::NotMarkdown));
             }
         }
+        BookFormat::Audio => {
+            if !super::audio::magic(name, first) {
+                return Err(Error::Invalid(InvalidFormat::Audio));
+            }
+        }
     }
     Ok(())
 }
@@ -783,6 +789,7 @@ pub fn header_bytes(format: BookFormat, name: &str) -> usize {
         BookFormat::Fb2 if is_zipped_fb2(name) => ZIP_HEADER.len(),
         BookFormat::Fb2 => FB2_HEADER_WITHIN,
         BookFormat::Markdown | BookFormat::Text => 1,
+        BookFormat::Audio => 12,
     }
 }
 
@@ -804,6 +811,7 @@ pub fn metadata(path: &Path, format: BookFormat) -> anyhow::Result<Metadata> {
         BookFormat::Fb2 => super::fb2::read_metadata(path),
         BookFormat::Text => super::text::read_metadata(path),
         BookFormat::Markdown => crate::markdown::read_metadata(path),
+        BookFormat::Audio => super::audio::read_metadata(path),
     }
 }
 
@@ -822,6 +830,7 @@ pub fn metadata_from_reader<R: io::Read + io::Seek>(
         BookFormat::Markdown => crate::markdown::read_metadata_from_reader(path, reader, size),
         BookFormat::Pdf => super::pdf::read_metadata(path),
         BookFormat::Comic => super::comic::read_metadata(path),
+        BookFormat::Audio => super::audio::read_metadata_from_reader(reader),
     }
 }
 

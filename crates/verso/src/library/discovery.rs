@@ -302,7 +302,9 @@ mod tests {
         }
         std::fs::create_dir_all(root.join("Empty"))?;
         // Loose in the root: a book, a hidden one, and a file that isn't one.
-        for name in ["Loose.epub", ".Hidden.epub", "notes.docx", "todo.txt"] {
+        // The audiobook never counts, even in a workspace build that knows
+        // the format: the e-reader doesn't set `allow_audio`.
+        for name in ["Loose.epub", ".Hidden.epub", "notes.docx", "todo.txt", "Loose.m4b"] {
             std::fs::write(root.join(name), b"")?;
         }
         std::fs::write(root.join("Loose novel.txt"), &big)?;

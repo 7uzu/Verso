@@ -10,6 +10,28 @@
 //! filters cached metadata in memory and `sort` orders books.
 
 pub mod app_work;
+#[cfg(feature = "audio")]
+pub mod audio;
+/// Without the `audio` feature nothing is classified as audio; these keep the
+/// matches over `BookFormat` free of `cfg`.
+#[cfg(not(feature = "audio"))]
+mod audio {
+    use super::Metadata;
+    use std::path::Path;
+
+    pub fn magic(_name: &str, _first: &[u8]) -> bool {
+        false
+    }
+    pub fn read(path: &Path) -> anyhow::Result<Metadata> {
+        read_metadata(path)
+    }
+    pub fn read_metadata(path: &Path) -> anyhow::Result<Metadata> {
+        anyhow::bail!("Unsupported book format: {}", path.display())
+    }
+    pub fn read_metadata_from_reader<R: std::io::Read + std::io::Seek>(_reader: R) -> anyhow::Result<Metadata> {
+        anyhow::bail!("Unsupported book format")
+    }
+}
 pub mod collections;
 pub mod comic;
 pub mod covers;
@@ -158,6 +180,7 @@ pub fn read_metadata(path: &std::path::Path) -> anyhow::Result<Metadata> {
         Some(format::BookFormat::Comic) => comic::read(path),
         Some(format::BookFormat::Fb2) => fb2::read(path),
         Some(format::BookFormat::Text) => text::read(path),
+        Some(format::BookFormat::Audio) => audio::read(path),
         None => anyhow::bail!("Unsupported book format: {}", path.display()),
     }
 }
@@ -168,7 +191,9 @@ pub fn read_synopsis(path: &std::path::Path) -> anyhow::Result<Option<String>> {
         Some(format::BookFormat::Epub) => epub::synopsis(path),
         Some(format::BookFormat::Markdown) => crate::markdown::synopsis(path),
         Some(format::BookFormat::Fb2) => fb2::synopsis(path),
-        Some(format::BookFormat::Pdf | format::BookFormat::Comic | format::BookFormat::Text) => Ok(None),
+        Some(
+            format::BookFormat::Pdf | format::BookFormat::Comic | format::BookFormat::Text | format::BookFormat::Audio,
+        ) => Ok(None),
         None => anyhow::bail!("Unsupported book format: {}", path.display()),
     }
 }

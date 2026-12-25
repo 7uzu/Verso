@@ -138,8 +138,9 @@ pub fn sample(path: &Path) -> Result<String> {
         Some(BookFormat::Epub) => sample_with(path, LIMITS),
         Some(BookFormat::Markdown) => crate::markdown::sample_text(path, SAMPLE_LIMIT),
         Some(BookFormat::Pdf) => Ok(truncate(crate::document::pdf::sample_text(path, SAMPLE_LIMIT)?)),
-        // Pictures only: the language is the one ComicInfo.xml names, if any.
-        Some(BookFormat::Comic) => Ok(String::new()),
+        // Pictures or sound only: the language is the one the metadata names,
+        // if any.
+        Some(BookFormat::Comic | BookFormat::Audio) => Ok(String::new()),
         Some(BookFormat::Fb2) => Ok(truncate(super::fb2::sample(path, SAMPLE_LIMIT)?)),
         Some(BookFormat::Text) => Ok(truncate(super::text::sample(path, SAMPLE_LIMIT)?)),
         None => anyhow::bail!("Unsupported book format: {}", path.display()),

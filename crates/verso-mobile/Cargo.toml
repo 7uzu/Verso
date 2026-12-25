@@ -19,7 +19,7 @@ thiserror = "2"
 unicode-script = { workspace = true }
 unicode-segmentation = "1.13.3"
 uniffi = "0.33.0"
-verso-core = { path = "../verso-core" }
+verso-core = { path = "../verso-core", features = ["audio"] }
 verso-update = { path = "../verso-update", default-features = false }
 
 [dev-dependencies]

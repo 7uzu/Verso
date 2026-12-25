@@ -10,11 +10,17 @@
 //! so the folder is registered once ([`StoreBooksFolder`]), as
 //! `library::source` registers providers, rather than passed along.
 //!
+//! Audiobook files are books only in an app that plays them: they need the
+//! `audio` feature and a registered [`AudioBooks`], which a `Store` holds
+//! while `CoreConfig::allow_audio` is set. Registered process-wide, like the
+//! store folder, so scans, imports and every other path-only check agree.
+//!
 //! [`TextFiles`] is the rule for which `.txt` files are books, so READMEs,
 //! licences and notes stay out of the library.
 
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A book format Verso can index, inspect, and open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -28,6 +34,51 @@ pub enum BookFormat {
     Fb2,
     /// Plain text (`.txt`).
     Text,
+    /// An audiobook: `.m4b`, `.m4a`, `.mp3`, `.opus`, `.ogg` or `.flac`.
+    /// Only classified where [`AudioBooks`] is registered.
+    Audio,
+}
+
+/// Audio extensions (lowercase) and the names Details shows for them.
+#[cfg(feature = "audio")]
+const AUDIO_EXTENSIONS: [(&str, &str); 6] =
+    [("m4b", "M4B"), ("m4a", "M4A"), ("mp3", "MP3"), ("opus", "OPUS"), ("ogg", "OGG"), ("flac", "FLAC")];
+
+/// The label of `name`'s audio extension, when audio files are books here.
+#[cfg(feature = "audio")]
+fn audio_label(name: &str) -> Option<&'static str> {
+    if AUDIO_BOOKS.load(Ordering::Relaxed) == 0 {
+        return None;
+    }
+    let (stem, ext) = name.rsplit_once('.')?;
+    let (_, label) = AUDIO_EXTENSIONS.iter().find(|(known, _)| ext.eq_ignore_ascii_case(known))?;
+    (!stem.is_empty()).then_some(*label)
+}
+
+#[cfg(not(feature = "audio"))]
+fn audio_label(_name: &str) -> Option<&'static str> {
+    None
+}
+
+/// The live [`AudioBooks`] registrations.
+static AUDIO_BOOKS: AtomicUsize = AtomicUsize::new(0);
+
+/// Audio files are books while this lives. Does nothing without the `audio`
+/// feature.
+#[must_use = "audio files are books only while this lives"]
+pub struct AudioBooks(());
+
+impl AudioBooks {
+    pub fn register() -> Self {
+        AUDIO_BOOKS.fetch_add(1, Ordering::Relaxed);
+        Self(())
+    }
+}
+
+impl Drop for AudioBooks {
+    fn drop(&mut self) {
+        AUDIO_BOOKS.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// Extensions and their formats, longest first so `fb2.zip` wins over a bare
@@ -127,8 +178,10 @@ impl BookFormat {
     pub fn from_path(path: &Path) -> Option<Self> {
         // A known extension first: a store book's name has none, and this
         // keeps the store folder's lookup off the common path.
-        match matched(path.file_name()?.to_str()?) {
+        let name = path.file_name()?.to_str()?;
+        match matched(name) {
             Some((_, format)) => Some(format),
+            None if audio_label(name).is_some() => Some(Self::Audio),
             None => is_store_book(path).then_some(Self::Epub),
         }
     }
@@ -147,6 +200,7 @@ impl BookFormat {
             Self::Comic => "cbz",
             Self::Fb2 => "fb2",
             Self::Text => "txt",
+            Self::Audio => "m4b",
         }
     }
 
@@ -159,19 +213,22 @@ impl BookFormat {
             Self::Comic => "CBZ",
             Self::Fb2 => "FB2",
             Self::Text => "TXT",
+            Self::Audio => "AUDIO",
         }
     }
 
     /// The name of the format of the book at `path`, a comic by its own
     /// extension (CBZ or CBT). A store book is an EPUB by its place.
     pub fn label(path: &Path) -> Option<&'static str> {
-        let Some((ext, format)) = matched(path.file_name()?.to_str()?) else {
-            return is_store_book(path).then(|| Self::Epub.name());
+        let name = path.file_name()?.to_str()?;
+        let Some((ext, format)) = matched(name) else {
+            return audio_label(name).or_else(|| is_store_book(path).then(|| Self::Epub.name()));
         };
         Some(if format == Self::Comic && ext.eq_ignore_ascii_case("cbt") { "CBT" } else { format.name() })
     }
 
-    /// All recognized extensions (lowercase, without leading dot).
+    /// All ebook extensions (lowercase, without leading dot); audio is not
+    /// among them.
     #[cfg_attr(not(test), allow(dead_code))]
     pub const ALL_EXTENSIONS: [&'static str; 10] =
         ["epub", "md", "markdown", "pdf", "cbz", "cbt", "fb2", "fbz", "fb2.zip", "txt"];

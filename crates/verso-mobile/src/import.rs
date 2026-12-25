@@ -84,6 +84,7 @@ fn invalid_detail(format: InvalidFormat) -> &'static str {
         InvalidFormat::Fb2 => "not a valid FB2 book",
         InvalidFormat::NotText => "not a text file",
         InvalidFormat::NotMarkdown => "not valid UTF-8 Markdown",
+        InvalidFormat::Audio => "not a valid audio file",
     }
 }
 

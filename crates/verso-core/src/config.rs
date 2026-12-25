@@ -40,6 +40,9 @@ pub struct CoreConfig {
     pub library_folders: Vec<PathBuf>,
     /// Which `.txt` files are books.
     pub text_files: TextFiles,
+    /// List and accept audiobook files (`BookFormat::Audio`); needs the
+    /// `audio` feature. Read once, when the store is made.
+    pub allow_audio: bool,
     /// List the device store's DRM-free books, where
     /// [`CorePaths::store_books`](crate::paths::CorePaths) names a folder.
     pub show_store_books: bool,

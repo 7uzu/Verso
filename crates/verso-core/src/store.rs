@@ -21,7 +21,7 @@ use crate::document::Position;
 use crate::host::Host;
 use crate::library::LibraryIndex;
 use crate::library::collections::normalize;
-use crate::library::format::StoreBooksFolder;
+use crate::library::format::{AudioBooks, StoreBooksFolder};
 use crate::library::home::LibraryScope;
 use crate::lock::MutexExt;
 use crate::paths::CorePaths;
@@ -388,6 +388,9 @@ pub struct Store {
     /// Registers `CorePaths::store_books` for as long as a clone lives, so its
     /// books read as EPUBs from their paths alone.
     _store_books: Option<std::sync::Arc<StoreBooksFolder>>,
+    /// Makes audio files books for as long as a clone lives
+    /// (`CoreConfig::allow_audio`).
+    _audio_books: Option<std::sync::Arc<AudioBooks>>,
     services: Services,
     pub(crate) dictionary_folder_revision: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// The one free-space reservation uploads and catalogue downloads share
@@ -465,6 +468,7 @@ impl Store {
     /// services.
     pub fn new(paths: std::sync::Arc<CorePaths>, config: SharedConfig, host: Option<std::sync::Arc<dyn Host>>) -> Self {
         Self {
+            _audio_books: config.get().allow_audio.then(|| std::sync::Arc::new(AudioBooks::register())),
             _store_books: registered_store_books(&paths),
             paths,
             config,
@@ -1193,6 +1197,7 @@ impl Store {
             library_folders: paths.library_folders.clone(),
             text_files: Default::default(),
             show_store_books: true,
+            allow_audio: false,
             stretch_covers: false,
             catalog_folder: None,
             progress_sync: Default::default(),
