@@ -2470,6 +2470,27 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun aLateHandoffDoesNotInterruptReadingOn() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val gate = CompletableDeferred<Unit>()
+        core.onReader = {
+            it.handoffOffer = heard
+            it.beforeHandoff = { gate.await() }
+        }
+        viewModel.open("book", screen)
+        advanceUntilIdle()
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        viewModel.endSlide()
+        advanceUntilIdle()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.handoff)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun readingOnAnswersTheAudiobooksPlaceAndAChosenPassageAsksForNone() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
@@ -2496,6 +2517,11 @@ class ReaderViewModelTest {
 
         val passage = openLinked(core, viewModel, startPosition = "/p[3]")
         assertTrue(passage.handoffAsks.isEmpty())
+        viewModel.open("book", screen, switching = true)
+        advanceUntilIdle()
+        assertNotNull(viewModel.state.value.handoff)
+        viewModel.jumpToPassage("/p[3]")
+        assertNull(viewModel.state.value.handoff)
         viewModel.viewModelScope.cancel()
     }
 
@@ -2538,7 +2564,7 @@ class ReaderViewModelTest {
     fun theAudiobookToSwitchToFollowsTheLinkAndItsFile() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
-        open(core, viewModel)
+        openLinked(core, viewModel)
         assertNull(viewModel.state.value.audiobook)
         fun link(available: Boolean) {
             core.companions.books["audio"] = BookItem(
@@ -2550,9 +2576,11 @@ class ReaderViewModelTest {
         link(available = true)
         advanceUntilIdle()
         assertEquals("audio", viewModel.state.value.audiobook)
+        assertNotNull(viewModel.state.value.handoff)
         link(available = false)
         advanceUntilIdle()
         assertNull(viewModel.state.value.audiobook, "its file is missing")
+        assertNull(viewModel.state.value.handoff)
         viewModel.viewModelScope.cancel()
     }
 

@@ -57,7 +57,12 @@ class CompanionViewModel(private val core: VersoCore) : ViewModel() {
             combine(_state.map { it.bookId }.distinctUntilChanged(), library) { id, _ -> id }.collectLatest { id ->
                 if (id == null) return@collectLatest
                 val info = core.companions.companion(id, CompanionConsumer.Details) ?: return@collectLatest
-                _state.update { if (it.bookId == id) it.copy(info = info) else it }
+                _state.update { state ->
+                    if (state.bookId != id) state else state.copy(
+                        info = info,
+                        picker = state.picker.takeIf { info.side != null && info.companion == null },
+                    )
+                }
             }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -71,7 +76,7 @@ class CompanionViewModel(private val core: VersoCore) : ViewModel() {
                     if (state.bookId != id || picker?.query != query) return@update state
                     state.copy(
                         picker = picker.copy(
-                            result = result?.takeIf { it.error == null } ?: picker.result,
+                            result = result?.takeIf { it.error == null },
                             failed = result == null || result.error != null,
                         ),
                     )
@@ -82,7 +87,9 @@ class CompanionViewModel(private val core: VersoCore) : ViewModel() {
 
     /** Book Details shows [bookId]. */
     fun show(bookId: String) {
-        _state.update { if (it.bookId == bookId) it else CompanionUiState(bookId = bookId, failure = it.failure) }
+        _state.update {
+            if (it.bookId == bookId) it else CompanionUiState(bookId = bookId, busy = it.busy, failure = it.failure)
+        }
     }
 
     fun openPicker() {
@@ -90,7 +97,10 @@ class CompanionViewModel(private val core: VersoCore) : ViewModel() {
     }
 
     fun setQuery(query: String) {
-        _state.update { state -> state.copy(picker = state.picker?.copy(query = query)) }
+        _state.update { state ->
+            val picker = state.picker ?: return@update state
+            if (picker.query == query) state else state.copy(picker = CompanionPickerState(query))
+        }
     }
 
     fun closePicker() {

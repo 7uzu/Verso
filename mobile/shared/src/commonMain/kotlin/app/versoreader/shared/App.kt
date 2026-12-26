@@ -2023,8 +2023,14 @@ private fun PlayerDestination(
             onCoverColors = settingsViewModel::setPlayerCoverColor,
             onPlayOrPause = playerViewModel::playOrPause,
             onJump = playerViewModel::jumpTo,
-            onSkipBack = audioPlayer::skipBack,
-            onSkipForward = audioPlayer::skipForward,
+            onSkipBack = {
+                playerViewModel.dismissHandoff()
+                audioPlayer.skipBack()
+            },
+            onSkipForward = {
+                playerViewModel.dismissHandoff()
+                audioPlayer.skipForward()
+            },
             onPreviousChapter = playerViewModel::previousChapter,
             onNextChapter = playerViewModel::nextChapter,
             onReturn = playerViewModel::goBack,

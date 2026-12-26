@@ -768,11 +768,13 @@ class FakeReaderSession(
 
     /** What [handoff] answers, and how it was asked. */
     var handoffOffer: ReaderHandoff? = null
+    var beforeHandoff: suspend () -> Unit = {}
     val handoffAsks = mutableListOf<Boolean>()
     var handoffsAccepted = 0
 
     override suspend fun handoff(switching: Boolean): ReaderHandoff? {
         handoffAsks += switching
+        beforeHandoff()
         return handoffOffer
     }
 

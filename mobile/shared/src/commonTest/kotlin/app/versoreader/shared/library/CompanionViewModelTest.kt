@@ -70,6 +70,13 @@ class CompanionViewModelTest {
     fun aSuggestionIsLinkedAndUnlinkedAgain() = runTest(dispatcher) {
         val core = core()
         val viewModel = shown(core)
+        viewModel.openPicker()
+        advanceUntilIdle()
+        core.companions.pairs.value = listOf(CompanionPair("ebook", "other", auto = true))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.picker, "already linked during the scan")
+        core.companions.pairs.value = emptyList()
+        advanceUntilIdle()
         viewModel.link("audio")
         advanceUntilIdle()
         assertEquals(listOf(CompanionPair("ebook", "audio")), core.companions.pairs.value)
@@ -107,6 +114,7 @@ class CompanionViewModelTest {
         advanceUntilIdle()
         assertEquals(2, viewModel.state.value.picker?.result?.total)
         viewModel.setQuery("oth")
+        assertNull(viewModel.state.value.picker?.result, "old choices must not stay tappable")
         advanceUntilIdle()
         assertEquals(listOf("other"), viewModel.state.value.picker?.result?.books?.map { it.book.id })
 

@@ -90,10 +90,12 @@ class FakeAudioSession(
 
     /** What [handoff] answers, and how it was asked. */
     var handoffOffer: AudioHandoff? = null
+    var beforeHandoff: suspend () -> Unit = {}
     val handoffAsks = mutableListOf<Boolean>()
 
     override suspend fun handoff(switching: Boolean): AudioHandoff? {
         handoffAsks += switching
+        beforeHandoff()
         return handoffOffer.takeIf { !closed }
     }
 

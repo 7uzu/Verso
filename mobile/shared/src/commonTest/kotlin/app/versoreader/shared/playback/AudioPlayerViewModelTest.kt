@@ -196,13 +196,17 @@ class AudioPlayerViewModelTest {
         viewModel.dismissHandoff()
         assertEquals(AudioPoint(0, 0) to null, player.position() to viewModel.state.value.returnTo)
 
+        viewModel.jumpTo(AudioPoint(0, 15_000))
+        player.play()
+        assertTrue(player.state.value!!.active)
         viewModel.switchTo("a")
+        assertFalse(player.state.value!!.active)
         assertEquals(listOf(false, true), session.handoffAsks, "it is open already")
         viewModel.goToHandoff()
         assertEquals(AudioPoint(0, 40_000), player.position())
         assertNull(viewModel.state.value.handoff)
         viewModel.goBack()
-        assertEquals(AudioPoint(0, 0), player.position())
+        assertEquals(AudioPoint(0, 15_000), player.position())
     }
 
     @Test
@@ -217,8 +221,10 @@ class AudioPlayerViewModelTest {
         assertNull(viewModel.state.value.handoff)
         assertTrue(session.seeks.isEmpty())
 
+        session.beforeHandoff = { delay(100) }
         viewModel.switchTo("a")
         viewModel.nextChapter()
+        advanceTimeBy(200)
         assertNull(viewModel.state.value.handoff)
     }
 
@@ -242,6 +248,8 @@ class AudioPlayerViewModelTest {
         viewModel.show()
         assertEquals(listOf(false, false), session.handoffAsks)
         assertNotNull(viewModel.state.value.handoff)
+        core.companions.unlink("a")
+        assertNull(viewModel.state.value.handoff)
     }
 
     @Test

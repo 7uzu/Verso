@@ -132,7 +132,6 @@ class AudioPlayerViewModel(
             combine(player.state.map { it?.bookId }, core.audio) { id, session -> session?.takeIf { it.bookId == id } }
                 .distinctUntilChanged()
                 .collect { session ->
-                    asking?.cancel()
                     dismissHandoff()
                     if (session == null) return@collect
                     if (session.bookId != placed) askHandoff(session, switching = session.bookId == switchedTo)
@@ -147,6 +146,11 @@ class AudioPlayerViewModel(
                     if (bookId == null) return@collectLatest
                     val info = core.companions.companion(bookId, CompanionConsumer.Player) ?: return@collectLatest
                     val ebook = info.companion?.book?.takeIf { it.available }?.id
+                    val previous = _state.value.ebook
+                    if (previous != null && previous != ebook) {
+                        dismissHandoff()
+                        readSince = false
+                    }
                     _state.update { it.copy(ebook = ebook) }
                 }
         }
@@ -154,7 +158,6 @@ class AudioPlayerViewModel(
             core.reader.filterNotNull().collect { reader ->
                 if (reader.bookId != _state.value.ebook) return@collect
                 readSince = true
-                asking?.cancel()
                 dismissHandoff()
             }
         }
@@ -182,6 +185,11 @@ class AudioPlayerViewModel(
 
     /** As [open], for a listener who comes from the book's ebook: its place is offered also when it is behind. */
     fun switchTo(bookId: String) {
+        if (player.state.value?.bookId == bookId) {
+            player.pause()
+            player.dismissFinish()
+        }
+        placed = null
         val open = session()?.takeIf { it.bookId == bookId }
         if (open != null) askHandoff(open, switching = true) else switchedTo = bookId
         open(bookId)
@@ -190,7 +198,7 @@ class AudioPlayerViewModel(
     /** Plays a book from [at], or from where it stands, and shows it. */
     fun play(bookId: String, at: AudioPoint? = null) {
         if (at != null) {
-            asking?.cancel()
+            switchedTo = null
             dismissHandoff()
             readSince = false
             placed = bookId.takeIf { session()?.bookId != bookId }
@@ -246,19 +254,20 @@ class AudioPlayerViewModel(
         jumpTo(at)
     }
 
-    fun previousChapter() = jump(player::previousChapter)
+    fun previousChapter() = jump(command = player::previousChapter)
 
-    fun nextChapter() = jump(player::nextChapter)
+    fun nextChapter() = jump(command = player::nextChapter)
 
-    private fun jump(command: () -> Unit) {
+    private fun jump(handoff: Boolean = false, command: () -> Unit) {
         val before = player.state.value ?: return
         val from = before.copy(at = player.position() ?: before.at)
+        dismissHandoff()
         command()
         val to = player.position() ?: return
         // Several jumps in search of a place still lead back to where the listening was.
-        val origin = _state.value.returnTo ?: returnPlace(from)
-        // Whoever goes somewhere has answered the ebook's place too.
-        _state.update { it.copy(returnTo = origin.takeUnless { near(origin.at, to, from.tracks) }, handoff = null) }
+        // A handoff always returns to the place where it was accepted.
+        val origin = if (handoff) returnPlace(from) else _state.value.returnTo ?: returnPlace(from)
+        _state.update { it.copy(returnTo = origin.takeUnless { !handoff && near(origin.at, to, from.tracks) }) }
         forgetting?.cancel()
         forgetting = viewModelScope.launch {
             listenedOn()
@@ -279,7 +288,6 @@ class AudioPlayerViewModel(
 
     /** Asks where the linked ebook is, and offers it until the listener answers or listens on. */
     private fun askHandoff(session: AudioSession, switching: Boolean) {
-        asking?.cancel()
         dismissHandoff()
         readSince = false
         asking = viewModelScope.launch {
@@ -300,15 +308,19 @@ class AudioPlayerViewModel(
     /** Goes to the ebook's place, with a way back. */
     fun goToHandoff() {
         val offer = _state.value.handoff ?: return
-        jumpTo(offer.place.at)
+        jump(handoff = true) { player.seekTo(offer.place.at) }
     }
 
     /** Stays at this place. */
-    fun dismissHandoff() = _state.update { it.copy(handoff = null) }
+    fun dismissHandoff() {
+        asking?.cancel()
+        _state.update { it.copy(handoff = null) }
+    }
 
     /** Back to where the listening was before the jump. */
     fun goBack() {
         val place = _state.value.returnTo ?: return
+        dismissHandoff()
         dismissReturn()
         player.seekTo(place.at)
     }

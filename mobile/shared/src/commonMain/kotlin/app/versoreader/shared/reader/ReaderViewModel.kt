@@ -703,6 +703,7 @@ class ReaderViewModel(
     private suspend fun handleOpen(request: OpenRequest) {
         val existing = core.reader.value
         if (existing != null && existing.bookId == request.bookId && !leaving) {
+            if (request.start != null || request.reread) dismissHandoff()
             request.start?.let { existing.jumpToPosition(it, ReaderJump.Passage) }
             // Before binding: no page of this open is presented until then.
             if (request.reread) existing.startReread()
@@ -1157,6 +1158,7 @@ class ReaderViewModel(
     fun jumpToPassage(startPosition: String) {
         if (startPosition.isEmpty()) return
         val session = prepareJump() ?: return
+        dismissHandoff()
         session.jumpToPosition(startPosition, ReaderJump.Passage)
         finishJump()
     }
@@ -1165,6 +1167,7 @@ class ReaderViewModel(
     fun selectAnnotation(item: AnnotationItem) {
         if (item.startPosition.isEmpty() && item.page == null) return
         val session = prepareJump() ?: return
+        dismissHandoff()
         if (item.startPosition.isNotEmpty()) {
             session.jumpToPosition(item.startPosition, ReaderJump.Passage)
         } else {
@@ -1585,6 +1588,8 @@ class ReaderViewModel(
         val session = prepareJump() ?: return
         finishJump()
         untouched = true
+        // The sync jump is the starting page for the deferred handoff.
+        handoffPage = null
         viewModelScope.launch { session.acceptSyncOffer() }
     }
 
@@ -1640,7 +1645,6 @@ class ReaderViewModel(
 
     /** Stays on this page. */
     fun dismissHandoff() {
-        if (_state.value.handoff == null) return
         handoffJob?.cancel()
         handoffAsk = null
         _state.update { it.copy(handoff = null) }
@@ -1650,9 +1654,10 @@ class ReaderViewModel(
     private fun onPagePresented(session: ReaderSession, key: PageKey) {
         val before = handoffPage ?: key
         handoffPage = key
-        if (_state.value.handoff == null) return
+        val switching = handoffAsk ?: return
+        if (_state.value.syncOffer != null) return
         if (before.generation != key.generation) {
-            handoffAsk?.let { lookForHandoff(session, it) }
+            if (_state.value.handoff != null) lookForHandoff(session, switching)
         } else if (before.page != key.page && annotationController.ui.value.selection == null) {
             dismissHandoff()
         }
@@ -2748,6 +2753,8 @@ class ReaderViewModel(
             combine(core.companions.pairs, core.library.librarySnapshot) { _, _ -> }.collectLatest {
                 val info = core.companions.companion(session.bookId, CompanionConsumer.Reader) ?: return@collectLatest
                 val audiobook = info.companion?.book?.takeIf { it.available }?.id
+                val previous = _state.value.audiobook
+                if (previous != null && previous != audiobook) dismissHandoff()
                 _state.update { it.copy(audiobook = audiobook) }
             }
         }
