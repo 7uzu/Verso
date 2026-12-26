@@ -3,10 +3,15 @@ package app.versoreader.shared.playback
 import app.versoreader.shared.core.AudioChapter
 import app.versoreader.shared.core.AudioPoint
 import app.versoreader.shared.core.AudioSource
+import app.versoreader.shared.core.AudioSyncOffer
 import app.versoreader.shared.core.AudioTrack
 import app.versoreader.shared.core.PlaybackState
 import app.versoreader.shared.core.SleepTimerState
+import app.versoreader.shared.core.Strings
+import app.versoreader.shared.design.nowSeconds
 import app.versoreader.shared.library.clock
+import app.versoreader.shared.reader.OfferSource
+import app.versoreader.shared.reader.SyncCardCopy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -61,5 +66,35 @@ class AudioPlayerScreenTest {
         assertEquals(listOf(0.5f, 1.25f, 3f), listOf(0.1f, 1.2400001f, 3.2f).map(::snapSpeed))
         assertEquals(listOf("0:05", "14:22", "1:02:05"), listOf(5_900L, 862_000L, 3_725_000L).map(::clock))
         assertEquals(listOf("1", "1.5", "1.25", "0.75", "3"), listOf(1f, 1.5f, 1.25f, 0.75f, 3f).map(::speedText))
+    }
+
+    @Test
+    fun playerSyncOfferFormatsStorytellerPositionAndSanitizesChapter() {
+        val strings = object : Strings {
+            override val code = "en"
+            override val name = "English"
+            override fun t(id: String) = id
+            override fun fmt(id: String, args: Map<String, String>) = id
+            override fun count(id: String, count: Long) = when (id) {
+                "sync-ago-minutes" -> "$count min ago"
+                else -> "$id:$count"
+            }
+        }
+        val fiveMinAgoMs = (nowSeconds() - 300) * 1000L
+        val offer = PlayerSyncOffer(
+            offer = AudioSyncOffer(
+                timestampMs = fiveMinAgoMs,
+                chapter = "Chapter\u0007 Two",
+                progress = 5_000,
+                at = AudioPoint(0, 85_000L),
+            ),
+            place = ReturnPlace(AudioPoint(0, 85_000L), chapterMs = 85_000L, chapterIndex = null, chapterTitle = ""),
+        )
+        val built = playerSyncOffer(strings, offer)
+        assertEquals(OfferSource.Device, built.source)
+        val card = built.copy as SyncCardCopy
+        assertEquals("\u2068Storyteller\u2069", card.device)
+        assertEquals("1:25 · \u2068Chapter Two\u2069 · 5 min ago", card.details)
+        assertEquals("\u2068Storyteller\u2069 · 1:25 · \u2068Chapter Two\u2069 · 5 min ago", card.title)
     }
 }

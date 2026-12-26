@@ -137,10 +137,11 @@ internal fun SettingsSearchScreen(
     limits: TextSettingsLimits? = null,
     goal: StatsGoal? = null,
     sync: SyncPageData = SyncPageData(),
+    storyteller: StorytellerPageData = StorytellerPageData(),
 ) {
     val strings = LocalStrings.current
-    val entries = remember(strings, settings, fonts, origin, language, version, discovery, limits, goal, sync) {
-        settingsSearchEntries(strings, settings, fonts, origin, language, version, discovery, limits, goal, sync)
+    val entries = remember(strings, settings, fonts, origin, language, version, discovery, limits, goal, sync, storyteller) {
+        settingsSearchEntries(strings, settings, fonts, origin, language, version, discovery, limits, goal, sync, storyteller)
     }
     val results = remember(entries, query) { searchSettings(entries, query) }
     val popular = remember(entries) { popularSettings(entries) }

@@ -143,6 +143,8 @@ class SettingsActions(
     val onField: (String, String) -> Unit = { _, _ -> },
     /** Test connection, with the password from its field. */
     val onSyncTest: (String) -> Unit = {},
+    /** Storyteller sign-in, with the API token or password from its field. */
+    val onStorytellerSignIn: (String) -> Unit = {},
     val onReconnectFolder: (LinkedFolder) -> Unit = {},
     val onUnlinkFolder: (LinkedFolder) -> Unit = {},
 )
@@ -171,10 +173,13 @@ fun SettingsScreen(
     sync: SyncPageData = SyncPageData(),
     focus: Pair<SyncField, Long>? = null,
     onFocusShown: (Long) -> Unit = {},
+    storyteller: StorytellerPageData = StorytellerPageData(),
+    storytellerFocus: Pair<StorytellerField, Long>? = null,
+    onStorytellerFocusShown: (Long) -> Unit = {},
 ) {
     val strings = LocalStrings.current
-    val data = remember(page, settings, fonts, origin, language, version, strings, discovery, limits, goal, sync) {
-        settingsPage(page, settings, fonts, origin, language, version, discovery, limits, goal, sync)
+    val data = remember(page, settings, fonts, origin, language, version, strings, discovery, limits, goal, sync, storyteller) {
+        settingsPage(page, settings, fonts, origin, language, version, discovery, limits, goal, sync, storyteller)
     }
     val listState = rememberLazyListState()
     val reducedMotion = LocalReducedMotion.current
@@ -194,6 +199,13 @@ fun SettingsScreen(
     }
     LaunchedEffect(sync.tested) {
         if (sync.tested?.failed == false) syncPassword = ""
+    }
+    // Same rule for Storyteller's API token / password: kept only in screen state.
+    var storytellerSecret by remember { mutableStateOf("") }
+    LaunchedEffect(storyteller.authMode) { storytellerSecret = "" }
+    LaunchedEffect(storyteller.setup?.signedIn) { storytellerSecret = "" }
+    LaunchedEffect(storyteller.tested) {
+        if (storyteller.tested?.failed == false) storytellerSecret = ""
     }
 
     LaunchedEffect(mark?.token) {
@@ -358,6 +370,13 @@ fun SettingsScreen(
                                             },
                                             focus = focus,
                                             onFocusShown = onFocusShown,
+                                            storytellerSecret = storytellerSecret,
+                                            onStorytellerSecret = { id, value ->
+                                                storytellerSecret = value
+                                                actions.onField(id, "")
+                                            },
+                                            storytellerFocus = storytellerFocus,
+                                            onStorytellerFocusShown = onStorytellerFocusShown,
                                         )
                                     }
                                     if (row is SettingPageRow && index != data.rows.lastIndex) {
@@ -441,7 +460,7 @@ private fun ReadestSignInSheet(readest: ReadestSignIn, actions: SettingsActions)
     }
 }
 
-/** The typed fields of the Server page; the password is the screen's own state. */
+/** The typed fields of the Server and Storyteller pages; secrets live in the screen's own state. */
 @Composable
 private fun SyncFieldRow(
     row: SettingField,
@@ -449,25 +468,59 @@ private fun SyncFieldRow(
     onPassword: (String) -> Unit,
     focus: Pair<SyncField, Long>?,
     onFocusShown: (Long) -> Unit,
+    storytellerSecret: String,
+    onStorytellerSecret: (String, String) -> Unit,
+    storytellerFocus: Pair<StorytellerField, Long>?,
+    onStorytellerFocusShown: (Long) -> Unit,
     actions: SettingsActions,
 ) {
     val strings = LocalStrings.current
-    val field = when (row.id) {
-        SettingIds.SyncAddress -> SyncField.Address
-        SettingIds.SyncUsername -> SyncField.Username
-        else -> SyncField.Password
-    }
+    val isStoryteller = row.id == SettingIds.StorytellerAddress ||
+        row.id == SettingIds.StorytellerUsername ||
+        row.id == SettingIds.StorytellerToken ||
+        row.id == SettingIds.StorytellerPassword
     val requester = remember { FocusRequester() }
-    val token = focus?.takeIf { it.first == field }?.second
-    LaunchedEffect(token) {
-        if (token != null) {
-            requester.requestFocus()
-            onFocusShown(token)
+    if (isStoryteller) {
+        val field = when (row.id) {
+            SettingIds.StorytellerAddress -> StorytellerField.Address
+            SettingIds.StorytellerUsername -> StorytellerField.Username
+            SettingIds.StorytellerToken -> StorytellerField.Token
+            else -> StorytellerField.Password
+        }
+        val token = storytellerFocus?.takeIf { it.first == field }?.second
+        LaunchedEffect(token) {
+            if (token != null) {
+                requester.requestFocus()
+                onStorytellerFocusShown(token)
+            }
+        }
+    } else {
+        val field = when (row.id) {
+            SettingIds.SyncAddress -> SyncField.Address
+            SettingIds.SyncUsername -> SyncField.Username
+            else -> SyncField.Password
+        }
+        val token = focus?.takeIf { it.first == field }?.second
+        LaunchedEffect(token) {
+            if (token != null) {
+                requester.requestFocus()
+                onFocusShown(token)
+            }
         }
     }
     OutlinedTextField(
-        value = if (row.secret) password else row.value,
-        onValueChange = { if (row.secret) onPassword(it) else actions.onField(row.id, it) },
+        value = when {
+            !row.secret -> row.value
+            isStoryteller -> storytellerSecret
+            else -> password
+        },
+        onValueChange = {
+            when {
+                !row.secret -> actions.onField(row.id, it)
+                isStoryteller -> onStorytellerSecret(row.id, it)
+                else -> onPassword(it)
+            }
+        },
         modifier = Modifier.fillMaxWidth().padding(top = Space.s).focusRequester(requester),
         singleLine = true,
         label = { Text(row.name.resolve(strings)) },
@@ -476,14 +529,22 @@ private fun SyncFieldRow(
         keyboardOptions = KeyboardOptions(
             keyboardType = when {
                 row.secret -> KeyboardType.Password
-                row.id == SettingIds.SyncAddress -> KeyboardType.Uri
+                row.id == SettingIds.SyncAddress || row.id == SettingIds.StorytellerAddress -> KeyboardType.Uri
                 else -> KeyboardType.Text
             },
             autoCorrectEnabled = false,
             capitalization = KeyboardCapitalization.None,
             imeAction = ImeAction.Done,
         ),
-        keyboardActions = KeyboardActions(onDone = { actions.onSyncTest(password) }),
+        keyboardActions = KeyboardActions(
+            onDone = {
+                if (isStoryteller) {
+                    actions.onStorytellerSignIn(storytellerSecret)
+                } else {
+                    actions.onSyncTest(password)
+                }
+            },
+        ),
         supportingText = row.hint?.let { text -> { Text(text.resolve(strings)) } },
         shape = Layout.controlShape,
     )
@@ -529,6 +590,10 @@ private fun SettingRowView(
     onPassword: (String) -> Unit,
     focus: Pair<SyncField, Long>?,
     onFocusShown: (Long) -> Unit,
+    storytellerSecret: String,
+    onStorytellerSecret: (String, String) -> Unit,
+    storytellerFocus: Pair<StorytellerField, Long>?,
+    onStorytellerFocusShown: (Long) -> Unit,
 ) {
     val strings = LocalStrings.current
     when (row) {
@@ -546,7 +611,18 @@ private fun SettingRowView(
                 },
             )
         }
-        is SettingField -> SyncFieldRow(row, password, onPassword, focus, onFocusShown, actions)
+        is SettingField -> SyncFieldRow(
+            row = row,
+            password = password,
+            onPassword = onPassword,
+            focus = focus,
+            onFocusShown = onFocusShown,
+            storytellerSecret = storytellerSecret,
+            onStorytellerSecret = onStorytellerSecret,
+            storytellerFocus = storytellerFocus,
+            onStorytellerFocusShown = onStorytellerFocusShown,
+            actions = actions,
+        )
         is SettingSwitch -> {
             VersoToggle(
                 title = row.name.resolve(strings),
@@ -650,9 +726,12 @@ private fun SettingRowView(
                 showArrow = false,
                 alert = row.alert,
                 onClick = {
-                    // Test connection reads the password straight from its
-                    // field, which is the only place it is ever kept.
-                    if (row.id == SettingIds.SyncTest) actions.onSyncTest(password) else actions.onAction(row.id)
+                    // Secret fields are kept only in screen state.
+                    when (row.id) {
+                        SettingIds.SyncTest -> actions.onSyncTest(password)
+                        SettingIds.StorytellerSignIn -> actions.onStorytellerSignIn(storytellerSecret)
+                        else -> actions.onAction(row.id)
+                    }
                 },
             )
         }

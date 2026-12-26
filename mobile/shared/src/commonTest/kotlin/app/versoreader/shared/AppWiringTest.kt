@@ -30,6 +30,7 @@ import app.versoreader.shared.reader.ReaderViewModel
 import app.versoreader.shared.reader.testSelection
 import app.versoreader.shared.settings.SettingIds
 import app.versoreader.shared.settings.SettingsViewModel
+import app.versoreader.shared.settings.StorytellerSettingsViewModel
 import app.versoreader.shared.settings.SyncSettingsViewModel
 import app.versoreader.shared.stats.StatsViewModel
 import app.versoreader.shared.test.FakeFileSaver
@@ -138,6 +139,7 @@ class AppWiringTest {
         val libraryVm = LibraryViewModel(core, SettingsStore(core))
         val settingsVm = SettingsViewModel(core, FakeLanguagePlatform())
         val syncVm = SyncSettingsViewModel(core)
+        val storytellerVm = StorytellerSettingsViewModel(core)
         val notesVm = NotesViewModel(core, FakeSharing(), FakeFileSaver())
         val statsVm = StatsViewModel(core)
         val dictionariesVm = DictionariesViewModel(core) { BatteryReading(percent = 80, charging = false) }
@@ -160,6 +162,7 @@ class AppWiringTest {
                         libraryViewModel = libraryVm,
                         settingsViewModel = settingsVm,
                         syncViewModel = syncVm,
+                        storytellerViewModel = storytellerVm,
                         notesState = notesVm.state.value,
                         notesViewModel = notesVm,
                         statsState = statsVm.state.value,

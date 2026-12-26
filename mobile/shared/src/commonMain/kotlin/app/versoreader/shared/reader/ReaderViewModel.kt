@@ -619,6 +619,15 @@ class ReaderViewModel(
             core.dictionaries.lookupResults.collect(::onLookupResult)
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var wasSignedIn = core.storyteller.setup.value?.signedIn == true
+            core.storyteller.setup.map { it?.signedIn == true }.distinctUntilChanged().collect { signedIn ->
+                if (wasSignedIn && !signedIn && _state.value.syncOffer?.device == "Storyteller") {
+                    bound?.let { onSyncOffer(it, null) } ?: _state.update { it.copy(syncOffer = null) }
+                }
+                wasSignedIn = signedIn
+            }
+        }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             var seen = core.stats.changes.value.resets
             core.stats.changes.collect { change ->
                 if (change.resets == seen) return@collect

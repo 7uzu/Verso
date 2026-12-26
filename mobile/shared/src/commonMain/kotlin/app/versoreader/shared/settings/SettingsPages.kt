@@ -25,6 +25,10 @@ import app.versoreader.shared.core.ReadestSignIn
 import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.StatsGoal
+import app.versoreader.shared.core.StorytellerProblem
+import app.versoreader.shared.core.StorytellerSetup
+import app.versoreader.shared.core.StorytellerSyncOffer
+import app.versoreader.shared.core.StorytellerSyncStatus
 import app.versoreader.shared.core.SyncMatching
 import app.versoreader.shared.core.SyncOffer
 import app.versoreader.shared.core.SyncProblem
@@ -70,6 +74,7 @@ enum class SettingsPage(val id: String) {
     Highlights("highlights"),
     Sync("sync"),
     SyncServer("sync-server"),
+    Storyteller("storyteller"),
     Audio("audio"),
 }
 
@@ -371,6 +376,42 @@ data class SyncTestResult(
     val failed: Boolean get() = problem != null || message != null
 }
 
+/** How the user signs in to Storyteller. */
+enum class StorytellerAuthMode(val value: String) {
+    Token("token"),
+    Password("password"),
+}
+
+internal fun storytellerAuthModeFromValue(value: String): StorytellerAuthMode? =
+    StorytellerAuthMode.entries.firstOrNull { it.value == value }
+
+/** The field a Storyteller form or connection error names, so the screen can focus it. */
+enum class StorytellerField { Address, Token, Username, Password }
+
+/** What the last Storyteller sign-in or connection test answered; null [problem] and [message] means it worked. */
+data class StorytellerTestResult(
+    val problem: StorytellerProblem?,
+    val field: StorytellerField? = null,
+    val message: SettingText? = null,
+) {
+    val failed: Boolean get() = problem != null || message != null
+}
+
+/** The current Storyteller state for building and searching the Storyteller settings page. */
+data class StorytellerPageData(
+    /** Null until saved credentials were read. */
+    val setup: StorytellerSetup? = null,
+    val status: StorytellerSyncStatus = StorytellerSyncStatus(),
+    val offers: List<StorytellerSyncOffer> = emptyList(),
+    val authMode: StorytellerAuthMode = StorytellerAuthMode.Token,
+    /** Typed server address; null keeps the saved one. */
+    val address: String? = null,
+    /** Typed username for password sign-in. */
+    val username: String = "",
+    val tested: StorytellerTestResult? = null,
+    val busy: Boolean = false,
+)
+
 /** The current chosen-folder and discovery state for building and searching its rows. */
 data class DiscoverySettings(
     val folders: List<LinkedFolder> = emptyList(),
@@ -509,6 +550,19 @@ internal object SettingIds {
     const val SyncReadestForget = "sync-readest-sign-out-anyway"
     const val SyncReadestDismiss = "sync-readest-dismiss"
     const val SyncServerNote = "sync-server-note"
+    const val StorytellerNote = "storyteller-note"
+    const val StorytellerAuthPaused = "storyteller-auth-paused"
+    const val StorytellerAuthMode = "storyteller-auth-mode"
+    const val StorytellerAddress = "storyteller-address"
+    const val StorytellerToken = "storyteller-token"
+    const val StorytellerUsername = "storyteller-username"
+    const val StorytellerPassword = "storyteller-password"
+    const val StorytellerSignIn = "storyteller-sign-in"
+    const val StorytellerServerInfo = "storyteller-server-info"
+    const val StorytellerTest = "storyteller-test"
+    const val StorytellerSyncOn = "storyteller-sync-on"
+    const val StorytellerSyncNow = "storyteller-sync-now"
+    const val StorytellerSignOut = "storyteller-sign-out"
 }
 
 internal const val SOURCE_URL = "https://github.com/ShaderCompilation/Verso"
@@ -939,9 +993,15 @@ fun settingsPage(
     goal: StatsGoal? = null,
     /** Progress sync's setup and last result, for the Sync pages. */
     sync: SyncPageData = SyncPageData(),
+    /** Storyteller's setup and sync status, for the Storyteller page. */
+    storyteller: StorytellerPageData = StorytellerPageData(),
 ): SettingsPageData =
     when (page) {
-        SettingsPage.Root -> SettingsPageData(page, key("settings-title"), rootRows(settings, language, discovery, sync))
+        SettingsPage.Root -> SettingsPageData(
+            page,
+            key("settings-title"),
+            rootRows(settings, language, discovery, sync, storyteller),
+        )
         SettingsPage.HomeAndLibrary -> SettingsPageData(
             page, key("settings-home-library"), homeAndLibraryRows(settings, discovery, goal),
         )
@@ -995,6 +1055,7 @@ fun settingsPage(
         SettingsPage.Search -> SettingsPageData(page, key("settings-search"), emptyList())
         SettingsPage.Sync -> SettingsPageData(page, key("sync-title"), syncRows(sync, settings))
         SettingsPage.SyncServer -> SettingsPageData(page, key("sync-server"), syncServerRows(sync))
+        SettingsPage.Storyteller -> SettingsPageData(page, key("storyteller-title"), storytellerRows(storyteller))
         SettingsPage.Audio -> SettingsPageData(page, key("settings-audio"), settings?.let(::audioRows).orEmpty())
     }
 
@@ -1003,6 +1064,7 @@ private fun rootRows(
     language: AppLanguageState,
     discovery: DiscoverySettings,
     sync: SyncPageData,
+    storyteller: StorytellerPageData,
 ): List<SettingRow> = listOf(
     SettingPageRow(
         id = SettingsPage.Reading.id,
@@ -1060,6 +1122,15 @@ private fun rootRows(
         alert = sync.setup?.username != null && sync.status.loginRejected,
         words = "settings-words-sync",
         target = SettingsTarget.Page(SettingsPage.Sync),
+    ),
+    SettingPageRow(
+        id = SettingsPage.Storyteller.id,
+        name = key("storyteller-title"),
+        value = storytellerRootValue(storyteller),
+        icon = SettingIcon.Globe,
+        alert = storyteller.setup?.signedIn == true && storyteller.status.authPaused,
+        words = "settings-words-storyteller",
+        target = SettingsTarget.Page(SettingsPage.Storyteller),
     ),
     SettingPageRow(
         id = SettingsPage.HelpAndAbout.id,
@@ -1518,6 +1589,201 @@ internal fun syncAddressHint(address: String): SettingText? {
     if (rest.isEmpty()) return key("sync-address-scheme")
     if (trimmed.startsWith("http:", ignoreCase = true)) return key("sync-address-http")
     return null
+}
+
+/** What the Settings root shows for Storyteller. */
+private fun storytellerRootValue(storyteller: StorytellerPageData): SettingText {
+    val setup = storyteller.setup
+    if (setup == null || !setup.signedIn) return key("storyteller-not-set")
+    if (storyteller.status.authPaused) return key("storyteller-auth-paused-short")
+    return key(if (setup.syncEnabled) "storyteller-connected" else "storyteller-connected-sync-off")
+}
+
+/** The Storyteller page: server setup, API token or password sign-in, test, sync and sign-out. */
+private fun storytellerRows(storyteller: StorytellerPageData): List<SettingRow> {
+    val setup = storyteller.setup
+    if (setup == null) {
+        return listOf(SettingNote(SettingIds.StorytellerNote, key("storyteller-note-not-set")))
+    }
+    val rows = mutableListOf<SettingRow>()
+    if (!setup.signedIn) {
+        rows += SettingNote(SettingIds.StorytellerNote, key("storyteller-note-not-set"))
+        rows += SettingHeading("storyteller-heading-sign-in", key("sync-heading-sign-in"))
+        rows += storytellerSignInRows(storyteller, setup.address)
+        return rows
+    }
+    if (storyteller.status.authPaused) {
+        rows += SettingNote(SettingIds.StorytellerAuthPaused, key("storyteller-auth-paused-note"))
+    }
+    rows += SettingHeading("storyteller-heading-account", key("sync-heading-account"))
+    val displayAddress = isolateBidi(safeDisplayName(setup.address))
+    rows += SettingInfo(
+        id = SettingIds.StorytellerServerInfo,
+        name = key("storyteller-address"),
+        value = SettingText.Raw(displayAddress),
+        icon = SettingIcon.Globe,
+        words = "settings-words-storyteller-address",
+    )
+    rows += SettingAction(
+        id = SettingIds.StorytellerTest,
+        name = key("sync-test"),
+        icon = SettingIcon.CircleCheck,
+        value = storyteller.tested?.let(::storytellerTestText) ?: key("storyteller-test-hint"),
+        enabled = !storyteller.busy,
+        alert = storyteller.tested?.failed == true,
+        words = "settings-words-storyteller-test",
+    )
+    rows += SettingAction(
+        id = SettingIds.StorytellerSignOut,
+        name = key("sync-sign-out"),
+        icon = SettingIcon.Close,
+        enabled = !storyteller.busy,
+        words = "settings-words-storyteller-sign-out",
+    )
+    rows += SettingHeading("storyteller-heading-sync", key("storyteller-heading-sync"))
+    rows += SettingSwitch(
+        id = SettingIds.StorytellerSyncOn,
+        name = key("storyteller-sync-label"),
+        checked = setup.syncEnabled,
+        hint = key(if (setup.syncEnabled) "storyteller-sync-on-hint" else "storyteller-sync-off-hint"),
+        icon = SettingIcon.Cloud,
+        words = "settings-words-storyteller-sync",
+    )
+    if (setup.syncEnabled) {
+        rows += SettingAction(
+            id = SettingIds.StorytellerSyncNow,
+            name = key("sync-now"),
+            icon = SettingIcon.Refresh,
+            value = storytellerSyncStatusText(storyteller),
+            enabled = !storyteller.busy,
+            alert = storyteller.status.authPaused || storyteller.status.lastProblem != null,
+            words = "settings-words-sync-now",
+        )
+    }
+    if (storyteller.status.authPaused) {
+        rows += SettingHeading("storyteller-heading-reauth", key("storyteller-heading-reauth"))
+        rows += storytellerSignInRows(storyteller, setup.address)
+    }
+    return rows
+}
+
+private fun storytellerSignInRows(storyteller: StorytellerPageData, savedAddress: String): List<SettingRow> {
+    val address = storyteller.address ?: savedAddress
+    val rows = mutableListOf<SettingRow>(
+        SettingChoice(
+            id = SettingIds.StorytellerAuthMode,
+            name = key("storyteller-auth-mode"),
+            options = listOf(
+                SettingChoiceOption(StorytellerAuthMode.Token.value, key("storyteller-auth-token")),
+                SettingChoiceOption(StorytellerAuthMode.Password.value, key("storyteller-auth-password")),
+            ),
+            selected = storyteller.authMode.value,
+            words = "settings-words-storyteller-auth",
+        ),
+        SettingField(
+            id = SettingIds.StorytellerAddress,
+            name = key("storyteller-address"),
+            value = address,
+            placeholder = SettingText.Raw("https://"),
+            hint = syncAddressHint(address),
+            words = "settings-words-storyteller-address",
+        ),
+    )
+    when (storyteller.authMode) {
+        StorytellerAuthMode.Token -> {
+            rows += SettingField(
+                id = SettingIds.StorytellerToken,
+                name = key("storyteller-token"),
+                value = "",
+                hint = key("storyteller-token-hint"),
+                secret = true,
+                words = "settings-words-storyteller-token",
+            )
+        }
+        StorytellerAuthMode.Password -> {
+            rows += SettingField(
+                id = SettingIds.StorytellerUsername,
+                name = key("sync-username"),
+                value = storyteller.username,
+                words = "settings-words-sync-username",
+            )
+            rows += SettingField(
+                id = SettingIds.StorytellerPassword,
+                name = key("sync-password"),
+                value = "",
+                secret = true,
+                words = "settings-words-sync-password",
+            )
+        }
+    }
+    rows += SettingAction(
+        id = SettingIds.StorytellerSignIn,
+        name = key("storyteller-sign-in"),
+        icon = SettingIcon.CircleCheck,
+        value = storyteller.tested?.let(::storytellerTestText) ?: key("storyteller-sign-in-hint"),
+        enabled = !storyteller.busy,
+        alert = storyteller.tested?.failed == true,
+        words = "settings-words-storyteller-auth",
+    )
+    return rows
+}
+
+/** What the last Storyteller sign-in or connection test answered. */
+internal fun storytellerTestText(result: StorytellerTestResult): SettingText = result.message
+    ?: result.problem?.let(::storytellerProblemText)
+    ?: key("storyteller-test-connected")
+
+/** A Storyteller problem in the reader's words. */
+internal fun storytellerProblemText(problem: StorytellerProblem): SettingText = when (problem) {
+    StorytellerProblem.NoAddress -> key("sync-address-required")
+    StorytellerProblem.AddressSpaces -> key("sync-address-spaces")
+    StorytellerProblem.AddressScheme -> key("sync-address-scheme")
+    StorytellerProblem.AddressHasLogin -> key("sync-address-login")
+    StorytellerProblem.AddressInvalid -> key("storyteller-address-invalid")
+    StorytellerProblem.BadLogin -> key("storyteller-problem-bad-login")
+    StorytellerProblem.SignedOut -> key("storyteller-problem-signed-out")
+    StorytellerProblem.LoginRejected -> key("storyteller-problem-login")
+    StorytellerProblem.NotAllowed -> key("storyteller-problem-not-allowed")
+    StorytellerProblem.SyncOff -> key("storyteller-problem-sync-off")
+    is StorytellerProblem.Busy -> key("sync-problem-busy")
+    StorytellerProblem.Offline -> key("sync-problem-offline")
+    StorytellerProblem.Unreachable -> key("sync-problem-unreachable")
+    StorytellerProblem.NotSecure -> key("storyteller-problem-not-secure")
+    StorytellerProblem.Redirected -> key("storyteller-problem-redirected")
+    StorytellerProblem.NotStoryteller -> key("storyteller-problem-not-server")
+    StorytellerProblem.NotFound -> key("storyteller-problem-not-found")
+    is StorytellerProblem.ServerStatus -> key("sync-problem-status", "code" to problem.code.toString())
+    StorytellerProblem.TooLarge -> key("storyteller-problem-too-large")
+    StorytellerProblem.NoSpace -> key("storyteller-problem-no-space")
+    StorytellerProblem.BadFile -> key("storyteller-problem-bad-file")
+    StorytellerProblem.Unsupported -> key("storyteller-problem-unsupported")
+    StorytellerProblem.Storage -> key("storyteller-problem-storage")
+    StorytellerProblem.Cancelled -> key("storyteller-problem-cancelled")
+}
+
+/** The Storyteller Sync now row's live status summary. */
+private fun storytellerSyncStatusText(storyteller: StorytellerPageData): SettingText = SettingText.Computed { strings ->
+    val status = storyteller.status
+    val newer = when {
+        storyteller.offers.isEmpty() -> null
+        storyteller.offers.size == 1 -> key("sync-last-newer-one").resolve(strings)
+        else -> strings.count("sync-last-newer-many", storyteller.offers.size.toLong())
+    }
+    val pending = status.pendingCount.takeIf { it > 0 }?.let {
+        strings.count("storyteller-sync-pending", it.toLong())
+    }
+    val base = when {
+        status.authPaused -> key("storyteller-sync-auth-paused").resolve(strings)
+        status.lastProblem != null -> storytellerProblemText(status.lastProblem).resolve(strings)
+        pending != null -> pending
+        else -> key("storyteller-sync-ready").resolve(strings)
+    }
+    val parts = buildList {
+        add(base)
+        if (pending != null && base != pending && !status.authPaused) add(pending)
+        if (newer != null) add(newer)
+    }
+    parts.joinToString(" ")
 }
 
 

@@ -177,6 +177,8 @@ import app.versoreader.shared.settings.SettingsSearchScreen
 import app.versoreader.shared.settings.SettingsTarget
 import app.versoreader.shared.settings.SettingsUiState
 import app.versoreader.shared.settings.SettingsViewModel
+import app.versoreader.shared.settings.StorytellerPageData
+import app.versoreader.shared.settings.StorytellerSettingsViewModel
 import app.versoreader.shared.settings.SyncPageData
 import app.versoreader.shared.settings.SyncSettingsViewModel
 import app.versoreader.shared.settings.TextPreviewData
@@ -421,6 +423,10 @@ private fun AppContent(
         key = "sync:$coreKey",
         factory = viewModelFactory { initializer { SyncSettingsViewModel(core) } },
     )
+    val storytellerViewModel: StorytellerSettingsViewModel = viewModel(
+        key = "storyteller:$coreKey",
+        factory = viewModelFactory { initializer { StorytellerSettingsViewModel(core) } },
+    )
     val notesViewModel: NotesViewModel = viewModel(
         key = "notes:$coreKey",
         factory = viewModelFactory { initializer { NotesViewModel(core, sharing, fileSaver) } },
@@ -461,6 +467,7 @@ private fun AppContent(
     val translationState by readerViewModel.translation.collectAsState()
     val settingsState by settingsViewModel.state.collectAsState()
     val syncState by syncViewModel.state.collectAsState()
+    val storytellerState by storytellerViewModel.state.collectAsState()
     val phoneSettings by settingsViewModel.settings.collectAsState()
     val availableFonts by settingsViewModel.fonts.collectAsState()
     val textLimits by settingsViewModel.limits.collectAsState()
@@ -516,6 +523,7 @@ private fun AppContent(
         libraryViewModel = libraryViewModel,
         settingsViewModel = settingsViewModel,
         syncViewModel = syncViewModel,
+        storytellerViewModel = storytellerViewModel,
         notesState = notesState,
         notesViewModel = notesViewModel,
         statsState = statsState,
@@ -1042,6 +1050,8 @@ private fun AppContent(
                             statsViewModel = statsViewModel,
                             syncState = syncState,
                             syncViewModel = syncViewModel,
+                            storytellerState = storytellerState,
+                            storytellerViewModel = storytellerViewModel,
                             linkOpener = linkOpener,
                             onLinkFailed = { linkFailed = true },
                         )
@@ -1141,7 +1151,8 @@ private fun AppContent(
                                                 },
                                                 onDismissUnreadable = discoveryViewModel::dismissUnreadable,
                                                 onOpenHomeSearch = homeViewModel::openSearch,
-                                                syncRejected = syncState.status.loginRejected,
+                                                syncRejected = syncState.status.loginRejected ||
+                                                    (storytellerState.setup?.signedIn == true && storytellerState.status.authPaused),
                                                 audioPlayer = audioPlayer,
                                             )
                                         }
@@ -1562,6 +1573,7 @@ internal fun AppNoticeEffects(
     libraryViewModel: LibraryViewModel,
     settingsViewModel: SettingsViewModel,
     syncViewModel: SyncSettingsViewModel,
+    storytellerViewModel: StorytellerSettingsViewModel,
     notesState: NotesUiState,
     notesViewModel: NotesViewModel,
     statsState: StatsUiState,
@@ -1575,6 +1587,7 @@ internal fun AppNoticeEffects(
 ) {
     val settingsNotice by settingsViewModel.notice.collectAsState()
     val syncNotice by syncViewModel.notice.collectAsState()
+    val storytellerNotice by storytellerViewModel.notice.collectAsState()
     val finishNotice by readerViewModel.finishNotice.collectAsState()
     val currentReaderVisible by rememberUpdatedState(readerVisible)
     val currentPlayerVisible by rememberUpdatedState(playerVisible)
@@ -1626,6 +1639,12 @@ internal fun AppNoticeEffects(
         actionSnackbar.currentSnackbarData?.dismiss()
         actionSnackbar.showSnackbar(notice.message.resolve(currentStrings), duration = SnackbarDuration.Short)
         syncViewModel.noticeShown(notice.id)
+    }
+    LaunchedEffect(storytellerNotice?.id) {
+        val notice = storytellerNotice ?: return@LaunchedEffect
+        actionSnackbar.currentSnackbarData?.dismiss()
+        actionSnackbar.showSnackbar(notice.message.resolve(currentStrings), duration = SnackbarDuration.Short)
+        storytellerViewModel.noticeShown(notice.id)
     }
     LaunchedEffect(notesState.notice?.id) {
         val notice = notesState.notice ?: return@LaunchedEffect
@@ -1700,12 +1719,15 @@ private fun AppSettingsDestination(
     statsViewModel: StatsViewModel,
     syncState: SyncPageData,
     syncViewModel: SyncSettingsViewModel,
+    storytellerState: StorytellerPageData,
+    storytellerViewModel: StorytellerSettingsViewModel,
     linkOpener: LinkOpener,
     onLinkFailed: () -> Unit,
 ) {
     val textDraft by settingsViewModel.textDraft.collectAsState()
     val marginDraft by settingsViewModel.marginDraft.collectAsState()
     val syncFocus by syncViewModel.focus.collectAsState()
+    val storytellerFocus by storytellerViewModel.focus.collectAsState()
     val settingsOrigin = settingsState.origin.copy(
         readingDirection = readerState.layout?.direction
             ?: settingsState.origin.readingDirection,
@@ -1716,7 +1738,7 @@ private fun AppSettingsDestination(
     )
     val settingsActions = remember(
         settingsViewModel, dictionariesViewModel, discoveryViewModel,
-        readerViewModel, statsViewModel, syncViewModel,
+        readerViewModel, statsViewModel, syncViewModel, storytellerViewModel,
     ) {
         SettingsActions(
             onBack = settingsViewModel::back,
@@ -1726,7 +1748,7 @@ private fun AppSettingsDestination(
                 if (rowId == SettingIds.ReadingDirection) {
                     readingDirectionFromSettingValue(value)
                         ?.let(readerViewModel::setReadingDirection)
-                } else if (!syncViewModel.onChoice(rowId, value)) {
+                } else if (!syncViewModel.onChoice(rowId, value) && !storytellerViewModel.onChoice(rowId, value)) {
                     settingsViewModel.onChoice(rowId, value)
                 }
             },
@@ -1745,7 +1767,7 @@ private fun AppSettingsDestination(
                 }
             },
             onToggle = { rowId, value ->
-                if (!syncViewModel.onToggle(rowId, value)) {
+                if (!syncViewModel.onToggle(rowId, value) && !storytellerViewModel.onToggle(rowId, value)) {
                     settingsViewModel.onToggle(rowId, value)
                 }
             },
@@ -1759,11 +1781,16 @@ private fun AppSettingsDestination(
                     SettingIds.DailyGoal -> statsViewModel.editGoal()
                     SettingIds.ResetReading -> settingsViewModel.resetReading()
                     SettingIds.FixedReset -> settingsViewModel.resetFixedDefaults()
-                    else -> syncViewModel.onAction(id)
+                    else -> if (!syncViewModel.onAction(id)) storytellerViewModel.onAction(id)
                 }
             },
-            onField = syncViewModel::fieldEdited,
+            onField = { rowId, value ->
+                if (!storytellerViewModel.fieldEdited(rowId, value)) {
+                    syncViewModel.fieldEdited(rowId, value)
+                }
+            },
             onSyncTest = syncViewModel::testConnection,
+            onStorytellerSignIn = storytellerViewModel::signIn,
             onReconnectFolder = discoveryViewModel::reconnectFolder,
             onUnlinkFolder = discoveryViewModel::askUnlink,
         )
@@ -1783,6 +1810,7 @@ private fun AppSettingsDestination(
                 limits = textLimits,
                 goal = statsState.goal,
                 sync = syncState,
+                storyteller = storytellerState,
             )
             SettingsPage.Typeface -> TypefacePage(
                 fonts = availableFonts,
@@ -1833,6 +1861,9 @@ private fun AppSettingsDestination(
                 sync = syncState,
                 focus = syncFocus,
                 onFocusShown = syncViewModel::focusShown,
+                storyteller = storytellerState,
+                storytellerFocus = storytellerFocus,
+                onStorytellerFocusShown = storytellerViewModel::focusShown,
                 textPreview = readerState.layout?.let { layout ->
                     if (
                         settingsOrigin.fromReader &&
@@ -2085,6 +2116,8 @@ private fun PlayerDestination(
             onDismissReturn = playerViewModel::dismissReturn,
             onHandoffGo = playerViewModel::goToHandoff,
             onHandoffStay = playerViewModel::dismissHandoff,
+            onSyncGo = playerViewModel::goToSyncOffer,
+            onSyncStay = playerViewModel::dismissSyncOffer,
             onBookmark = playerViewModel::addBookmark,
             onUndoBookmark = playerViewModel::undoBookmark,
             onNoticeShown = playerViewModel::noticeShown,

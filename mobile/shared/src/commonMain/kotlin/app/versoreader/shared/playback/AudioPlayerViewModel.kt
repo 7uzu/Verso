@@ -8,6 +8,7 @@ import app.versoreader.shared.core.AudioFinish
 import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.AudioPoint
 import app.versoreader.shared.core.AudioSession
+import app.versoreader.shared.core.AudioSyncOffer
 import app.versoreader.shared.core.AudioTrack
 import app.versoreader.shared.core.CompanionConsumer
 import app.versoreader.shared.core.HandoffMatch
@@ -53,6 +54,9 @@ data class ReturnPlace(
 /** Where the linked ebook is, offered in the open audiobook. */
 data class PlayerHandoff(val place: ReturnPlace, val matched: HandoffMatch)
 
+/** A newer remote Storyteller position offered in the open audiobook. */
+data class PlayerSyncOffer(val offer: AudioSyncOffer, val place: ReturnPlace)
+
 /** A short message over the player, shown once. */
 data class PlayerNotice(
     val id: Long,
@@ -66,6 +70,8 @@ data class AudioPlayerUiState(
     /** Book details were opened from the player, which returns once they close. */
     val showsDetails: Boolean = false,
     val returnTo: ReturnPlace? = null,
+    /** Newer remote Storyteller position; takes priority over [handoff]. */
+    val syncOffer: PlayerSyncOffer? = null,
     /** The linked ebook's place, until it is answered. */
     val handoff: PlayerHandoff? = null,
     /** The linked ebook's id, while it is there to switch to. */
@@ -100,6 +106,9 @@ class AudioPlayerViewModel(
     private var noting: Job? = null
     private var asking: Job? = null
 
+    /** Deferred companion handoff request while a Storyteller sync offer is active. */
+    private var handoffAsk: Boolean? = null
+
     /** The book opening for a listener who comes from its ebook. */
     private var switchedTo: String? = null
 
@@ -117,12 +126,14 @@ class AudioPlayerViewModel(
         viewModelScope.launch {
             player.state.map { it?.bookId }.distinctUntilChanged().collect { bookId ->
                 listing?.cancel()
+                handoffAsk = null
                 _state.update {
                     if (bookId == null) {
                         AudioPlayerUiState()
                     } else {
                         it.withoutSheet().copy(
-                            returnTo = null, ebook = null, notice = null, bookmarks = null, bookmarksFailed = false,
+                            returnTo = null, syncOffer = null, ebook = null, notice = null,
+                            bookmarks = null, bookmarksFailed = false,
                         )
                     }
                 }
@@ -138,6 +149,31 @@ class AudioPlayerViewModel(
                     placed = null
                     switchedTo = null
                 }
+        }
+        viewModelScope.launch {
+            combine(player.state.map { it?.bookId }, core.audio) { id, session -> session?.takeIf { it.bookId == id } }
+                .distinctUntilChanged()
+                .collectLatest { session ->
+                    if (session == null) {
+                        _state.update { it.copy(syncOffer = null) }
+                        return@collectLatest
+                    }
+                    session.syncOffer.collect { offer -> onSyncOffer(session, offer) }
+                }
+        }
+        viewModelScope.launch {
+            var wasSignedIn = core.storyteller.setup.value?.signedIn == true
+            core.storyteller.setup.map { it?.signedIn == true }.distinctUntilChanged().collect { signedIn ->
+                if (wasSignedIn && !signedIn) {
+                    val active = session()
+                    if (active != null) {
+                        onSyncOffer(active, null)
+                    } else {
+                        _state.update { it.copy(syncOffer = null) }
+                    }
+                }
+                wasSignedIn = signedIn
+            }
         }
         viewModelScope.launch {
             val open = player.state.map { it?.bookId }.distinctUntilChanged()
@@ -288,10 +324,18 @@ class AudioPlayerViewModel(
 
     /** Asks where the linked ebook is, and offers it until the listener answers or listens on. */
     private fun askHandoff(session: AudioSession, switching: Boolean) {
-        dismissHandoff()
+        asking?.cancel()
+        handoffAsk = switching
         readSince = false
+        _state.update { it.copy(handoff = null) }
+        if (_state.value.syncOffer != null) return
         asking = viewModelScope.launch {
-            val offer = session.handoff(switching) ?: return@launch
+            val offer = session.handoff(switching)
+            if (offer == null) {
+                handoffAsk = null
+                return@launch
+            }
+            if (_state.value.syncOffer != null) return@launch
             val state = player.state.value?.takeIf { it.bookId == session.bookId } ?: return@launch
             // The player may not have the chapters yet that the session answered by.
             val there = state.copy(
@@ -305,6 +349,46 @@ class AudioPlayerViewModel(
         }
     }
 
+    private fun onSyncOffer(session: AudioSession, offer: AudioSyncOffer?) {
+        val before = _state.value.syncOffer
+        val mapped = offer?.let {
+            val state = player.state.value?.takeIf { s -> s.bookId == session.bookId }
+            val there = (state ?: PlaybackState(session.bookId)).copy(
+                at = it.at,
+                tracks = state?.tracks?.ifEmpty { session.opened.value?.tracks.orEmpty() }
+                    ?: session.opened.value?.tracks.orEmpty(),
+                chapters = session.chapters.value?.list ?: state?.chapters.orEmpty(),
+            )
+            PlayerSyncOffer(it, returnPlace(there))
+        }
+        if (mapped != null) asking?.cancel()
+        _state.update { it.copy(syncOffer = mapped, handoff = it.handoff.takeIf { mapped == null }) }
+        if (before != null && mapped == null) {
+            handoffAsk?.let { askHandoff(session, it) }
+        }
+    }
+
+    /** Goes to the Storyteller remote position, pushing the previous spot to the Return pill. */
+    fun goToSyncOffer() {
+        val session = session() ?: return
+        if (_state.value.syncOffer == null) return
+        viewModelScope.launch {
+            val target = session.acceptSyncOffer() ?: return@launch
+            if (player.state.value?.bookId != session.bookId) return@launch
+            _state.update { it.copy(syncOffer = null) }
+            jump(handoff = true) { player.seekTo(target) }
+        }
+    }
+
+    /** Stays at this place and dismisses the Storyteller sync offer. */
+    fun dismissSyncOffer() {
+        val session = session() ?: return
+        if (_state.value.syncOffer == null) return
+        viewModelScope.launch {
+            session.dismissSyncOffer()
+        }
+    }
+
     /** Goes to the ebook's place, with a way back. */
     fun goToHandoff() {
         val offer = _state.value.handoff ?: return
@@ -314,6 +398,7 @@ class AudioPlayerViewModel(
     /** Stays at this place. */
     fun dismissHandoff() {
         asking?.cancel()
+        handoffAsk = null
         _state.update { it.copy(handoff = null) }
     }
 

@@ -9,6 +9,7 @@ import app.versoreader.shared.core.AudioKind
 import app.versoreader.shared.core.AudioOpened
 import app.versoreader.shared.core.AudioPoint
 import app.versoreader.shared.core.AudioSource
+import app.versoreader.shared.core.AudioSyncOffer
 import app.versoreader.shared.core.AudioTrack
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.CompanionPair
@@ -17,6 +18,7 @@ import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.OpenAudioResult
 import app.versoreader.shared.core.PlaybackProblem
 import app.versoreader.shared.core.PlaybackStatus
+import app.versoreader.shared.core.StorytellerSetup
 import app.versoreader.shared.test.FakeAudioBackend
 import app.versoreader.shared.test.FakeAudioSession
 import app.versoreader.shared.test.FakeLanguagePlatform
@@ -366,5 +368,53 @@ class AudioPlayerViewModelTest {
         viewModel.setOwnSpeed(false)
         assertEquals(1.5f, player.state.value?.speed)
         assertNull(session.speeds.last())
+    }
+
+    @Test
+    fun storytellerSyncOfferPrioritizesOverHandoffSeeksWithReturnPillAndCancelsOnSignOut() = screen { player, viewModel ->
+        core.storyteller.setup.value = StorytellerSetup(address = "https://st.example", signedIn = true)
+        val session = chaptered()
+        session.handoffOffer = AudioHandoff("ebook", HandoffMatch.Chapter, "Two", 6_600, AudioPoint(0, 50_000))
+        viewModel.play("a")
+        assertNotNull(viewModel.state.value.handoff)
+
+        // Incoming Storyteller sync offer takes priority over companion handoff.
+        val offer = AudioSyncOffer(
+            timestampMs = 1_700_000_005_000L,
+            chapter = "Two",
+            progress = 7_500,
+            at = AudioPoint(0, 45_000),
+        )
+        session.syncOffer.value = offer
+        assertEquals(offer, viewModel.state.value.syncOffer?.offer)
+        assertNull(viewModel.state.value.handoff, "sync offer takes priority over handoff")
+
+        // Accepting seeks the player and pushes the previous spot to ReaderReturnPill.
+        val before = player.position()
+        viewModel.goToSyncOffer()
+        assertEquals(1, session.syncOffersAccepted)
+        assertNull(viewModel.state.value.syncOffer)
+        assertEquals(AudioPoint(0, 45_000), player.position())
+        assertEquals(before, viewModel.state.value.returnTo?.at)
+
+        // Dismissing clears the sync offer without moving playback.
+        val second = AudioSyncOffer(
+            timestampMs = 1_700_000_010_000L,
+            chapter = "Two",
+            progress = 9_000,
+            at = AudioPoint(0, 55_000),
+        )
+        session.syncOffer.value = second
+        assertEquals(second, viewModel.state.value.syncOffer?.offer)
+        viewModel.dismissSyncOffer()
+        assertEquals(1, session.syncOffersDismissed)
+        assertNull(viewModel.state.value.syncOffer)
+        assertEquals(AudioPoint(0, 45_000), player.position())
+
+        // Sign-out cancels any in-flight Storyteller sync offer.
+        session.syncOffer.value = second
+        assertEquals(second, viewModel.state.value.syncOffer?.offer)
+        core.storyteller.signOut()
+        assertNull(viewModel.state.value.syncOffer)
     }
 }

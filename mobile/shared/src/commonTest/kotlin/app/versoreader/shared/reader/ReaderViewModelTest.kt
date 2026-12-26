@@ -2872,6 +2872,67 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun storytellerSyncOfferAcceptDismissAndSignOutCancellationWorkInReader() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        core.storyteller.setup.value = app.versoreader.shared.core.StorytellerSetup(
+            address = "https://st.example",
+            signedIn = true,
+        )
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = openLinked(core, viewModel)
+        advanceUntilIdle()
+        assertNotNull(viewModel.state.value.handoff)
+
+        // Incoming Storyteller sync offer defers companion handoff.
+        val offer = ReaderSyncOffer(SyncOfferForm.Card, "Storyteller", 1_700_000_000, 5_000, "62", "43")
+        session.emit(ReaderEvent.SyncOffer(offer))
+        advanceUntilIdle()
+        assertEquals(offer, viewModel.state.value.syncOffer)
+        assertNull(viewModel.state.value.handoff, "sync offer takes priority over handoff")
+
+        // Accepting asks the session to jump and offers Return pill once the session reports Back.
+        session.backAvailable = true
+        session.returnHistoryState = ReturnHistory(places = 1, page = 0, label = "43", turns = 0)
+        viewModel.goToSyncOffer()
+        session.emit(ReaderEvent.Back(canGoBack = true))
+        session.emit(ReaderEvent.SyncOffer(null))
+        advanceUntilIdle()
+        assertEquals(listOf("accept"), session.syncAnswers)
+        assertNull(viewModel.state.value.syncOffer)
+        assertEquals("43", viewModel.state.value.returnHistory.label)
+
+        // Dismissing sends false to the session.
+        session.emit(ReaderEvent.SyncOffer(offer))
+        advanceUntilIdle()
+        viewModel.dismissSyncOffer()
+        session.emit(ReaderEvent.SyncOffer(null))
+        advanceUntilIdle()
+        assertEquals(listOf("accept", "dismiss"), session.syncAnswers)
+
+        // Storyteller sign-out cancels an in-flight Storyteller sync offer, but leaves KOSync offers intact.
+        session.emit(ReaderEvent.SyncOffer(offer))
+        advanceUntilIdle()
+        assertEquals(offer, viewModel.state.value.syncOffer)
+        core.storyteller.signOut()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.syncOffer)
+
+        // Non-Storyteller (KOSync) offer is untouched by Storyteller sign-out.
+        core.storyteller.setup.value = app.versoreader.shared.core.StorytellerSetup(
+            address = "https://st.example",
+            signedIn = true,
+        )
+        advanceUntilIdle()
+        val kosync = ReaderSyncOffer(SyncOfferForm.Card, "Kindle", 1_700_000_000, 5_000, "62", "43")
+        session.emit(ReaderEvent.SyncOffer(kosync))
+        advanceUntilIdle()
+        core.storyteller.signOut()
+        advanceUntilIdle()
+        assertEquals(kosync, viewModel.state.value.syncOffer)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun aLateHandoffDoesNotInterruptReadingOn() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())

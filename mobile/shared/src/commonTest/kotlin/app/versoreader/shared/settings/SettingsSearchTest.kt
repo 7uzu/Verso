@@ -11,6 +11,7 @@ import app.versoreader.shared.core.LinkedStep
 import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.StatsGoal
 import app.versoreader.shared.core.StatsGoalKind
+import app.versoreader.shared.core.StorytellerSetup
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.Dispatchers
@@ -253,6 +254,23 @@ class SettingsSearchTest {
             "settings-words-home-library" to "statistics, daily goal, covers, files, folders, books, storage, library",
             "discovery-title" to "Files and discovery",
             "settings-words-files-discovery" to "import, scan, add books, folder, storage, files, discovery, skipped, unlink, reconnect, originals, copies",
+            "storyteller-title" to "Storyteller",
+            "storyteller-not-set" to "Not set",
+            "storyteller-connected" to "Connected",
+            "storyteller-auth-mode" to "Sign-in method",
+            "storyteller-auth-token" to "API token",
+            "storyteller-auth-password" to "Username and password",
+            "storyteller-address" to "Server address",
+            "storyteller-token" to "API token",
+            "storyteller-sign-in" to "Sign in",
+            "storyteller-sync-label" to "Sync reading and listening position",
+            "settings-words-storyteller" to "storyteller, server, readaloud, audiobook, sync, library, token, self-hosted",
+            "settings-words-storyteller-auth" to "login, sign in, token, api token, password, username, sso, oidc",
+            "settings-words-storyteller-address" to "server, url, address, host, storyteller",
+            "settings-words-storyteller-token" to "api token, key, secret, credentials, full access",
+            "settings-words-storyteller-sync" to "position, place, progress, sync, storyteller",
+            "settings-words-storyteller-sign-out" to "account, login, log out, disconnect, remove",
+            "settings-words-storyteller-test" to "check, login, connect, test, storyteller",
             "discovery-finding" to "Finding books · { \$count } found",
             "discovery-add-folder" to "Choose a folder",
             "discovery-rescan" to "Scan folders again",
@@ -366,6 +384,7 @@ class SettingsSearchTest {
                 "storage|discovery-add-folder",
                 "storage|discovery-originals", "storage|discovery-copies",
                 "dictionaries|", "sync|", "sync-server|", "sync-server|sync-service",
+                "storyteller|",
                 "about|", "guide|", "about|version", "license|", "license|source",
                 "credits|", "credits|source",
             ),
@@ -429,12 +448,29 @@ class SettingsSearchTest {
                 "storage|", "storage|discovery-add-folder", "storage|discovery-originals",
                 "storage|discovery-copies",
                 "dictionaries|", "sync|", "sync-server|", "sync-server|sync-service",
+                "storyteller|",
                 "about|", "guide|", "about|version",
                 "license|", "license|source", "credits|", "credits|source",
             ),
             loading.map { it.key },
         )
         assertTrue(searchSettings(loading, "size").isEmpty())
+
+        // Storyteller settings entries are searchable both signed out and signed in.
+        val storytellerSignedOut = settingsSearchEntries(
+            TestStrings(), settings, limits = core.settings.textLimits,
+            storyteller = StorytellerPageData(setup = StorytellerSetup()),
+        )
+        assertTrue("storyteller|" in searchSettings(storytellerSignedOut, "storyteller").map { it.key })
+        assertTrue("storyteller|storyteller-token" in searchSettings(storytellerSignedOut, "api token").map { it.key })
+        val storytellerSignedIn = settingsSearchEntries(
+            TestStrings(), settings, limits = core.settings.textLimits,
+            storyteller = StorytellerPageData(
+                setup = StorytellerSetup(address = "https://st.example", signedIn = true, syncEnabled = true),
+            ),
+        )
+        assertTrue("storyteller|storyteller-sync-on" in searchSettings(storytellerSignedIn, "storyteller").map { it.key })
+        assertTrue("storyteller|storyteller-sign-out" in searchSettings(storytellerSignedIn, "disconnect").map { it.key })
     }
 
     @Test

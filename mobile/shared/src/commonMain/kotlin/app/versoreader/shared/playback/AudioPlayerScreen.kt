@@ -103,8 +103,11 @@ import app.versoreader.shared.library.timeLeft
 import app.versoreader.shared.reader.OfferSource
 import app.versoreader.shared.reader.PlaceOffer
 import app.versoreader.shared.reader.ReaderReturnPill
+import app.versoreader.shared.reader.SyncCardCopy
 import app.versoreader.shared.reader.SyncOfferHost
 import app.versoreader.shared.reader.handoffCopy
+import app.versoreader.shared.reader.syncDeviceName
+import app.versoreader.shared.reader.syncOfferAgo
 import coil3.ImageLoader
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -188,6 +191,30 @@ internal fun playerOffer(strings: Strings, handoff: PlayerHandoff) = PlaceOffer(
     ),
 )
 
+/** A remote Storyteller listening position in the overlay's words. */
+internal fun playerSyncOffer(strings: Strings, sync: PlayerSyncOffer): PlaceOffer {
+    val device = syncDeviceName("Storyteller")
+    val place = clock(sync.place.chapterMs)
+    val chapter = sync.place.chapterTitle
+        .ifBlank { safeDisplayName(sync.offer.chapter.trim()) }
+        .takeIf { it.isNotBlank() }
+        ?.let(::isolateBidi)
+    val ago = syncOfferAgo(strings, sync.offer.timestampMs / 1000L)
+    val details = listOfNotNull(place, chapter, ago).joinToString(" · ").ifEmpty { null }
+    val title = listOfNotNull(device, details).joinToString(" · ").ifEmpty { strings.t("sync-offer-newer") }
+    return PlaceOffer(
+        source = OfferSource.Device,
+        id = listOf(sync.offer.timestampMs, sync.offer.at, sync.offer.progress, sync.offer.chapter),
+        copy = SyncCardCopy(
+            device = device,
+            details = details,
+            here = null,
+            title = title,
+            announcement = title,
+        ),
+    )
+}
+
 /** What the player asks of the app. */
 class AudioPlayerActions(
     val onCollapse: () -> Unit,
@@ -208,6 +235,9 @@ class AudioPlayerActions(
     /** Goes to the linked ebook's place, or stays at this one. */
     val onHandoffGo: () -> Unit,
     val onHandoffStay: () -> Unit,
+    /** Goes to a remote Storyteller position, or stays at this one. */
+    val onSyncGo: () -> Unit = {},
+    val onSyncStay: () -> Unit = {},
     val onBookmark: () -> Unit,
     val onUndoBookmark: (String) -> Unit,
     val onNoticeShown: (Long) -> Unit,
@@ -325,11 +355,13 @@ private fun PlayerPage(
 @Composable
 private fun PlayerOverlay(state: AudioPlayerUiState, actions: AudioPlayerActions, modifier: Modifier) {
     val strings = LocalStrings.current
+    val hasSync = state.syncOffer != null
     Column(modifier.padding(vertical = Space.s), horizontalAlignment = Alignment.CenterHorizontally) {
         SyncOfferHost(
-            offer = state.handoff?.let { playerOffer(strings, it) },
-            onAccept = actions.onHandoffGo,
-            onStay = actions.onHandoffStay,
+            offer = state.syncOffer?.let { playerSyncOffer(strings, it) }
+                ?: state.handoff?.let { playerOffer(strings, it) },
+            onAccept = if (hasSync) actions.onSyncGo else actions.onHandoffGo,
+            onStay = if (hasSync) actions.onSyncStay else actions.onHandoffStay,
         )
         // An open sheet shows it instead.
         PlayerNotices(state.notice.takeIf { state.sheet == null }, actions, Modifier)

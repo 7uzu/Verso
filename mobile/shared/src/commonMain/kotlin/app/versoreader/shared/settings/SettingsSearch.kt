@@ -184,6 +184,7 @@ internal fun settingsSearchEntries(
     limits: TextSettingsLimits? = null,
     goal: StatsGoal? = null,
     sync: SyncPageData = SyncPageData(),
+    storyteller: StorytellerPageData = StorytellerPageData(),
 ): List<SettingsSearchEntry> {
     val entries = mutableListOf<SettingsSearchEntry>()
     val seen = mutableSetOf(SettingsPage.Root.id)
@@ -230,7 +231,7 @@ internal fun settingsSearchEntries(
 
     fun addPage(page: SettingsPage, parentPath: List<String>, groupIcon: SettingIcon?, linkRow: SettingPageRow) {
         if (!seen.add(page.id)) return
-        val data = settingsPage(page, settings, fonts, origin, language, version, discovery, limits, goal, sync)
+        val data = settingsPage(page, settings, fonts, origin, language, version, discovery, limits, goal, sync, storyteller)
         val extraKeywords = if (page == SettingsPage.Typeface) {
             typefaceChoices(fonts, settings?.typography?.font.orEmpty()).map { it.name }
         } else {
@@ -252,7 +253,10 @@ internal fun settingsSearchEntries(
         }
     }
 
-    val root = settingsPage(SettingsPage.Root, settings, fonts, origin, language, version, discovery, limits, sync = sync)
+    val root = settingsPage(
+        SettingsPage.Root, settings, fonts, origin, language, version, discovery, limits,
+        sync = sync, storyteller = storyteller,
+    )
     for (row in root.rows) {
         if (row !is SettingPageRow) continue
         when (val target = row.target) {

@@ -197,6 +197,10 @@ class SettingsViewModel(
     fun openAudio() =
         show(SettingsPage.Audio, SettingsOrigin())
 
+    /** Opens Storyteller directly, used when Library or a prompt sends the reader there. */
+    fun openStoryteller() =
+        show(SettingsPage.Storyteller, SettingsOrigin())
+
     /** Opens Home and Library directly, used by Home's weekly card menu. */
     fun openHomeAndLibrary() =
         show(SettingsPage.HomeAndLibrary, SettingsOrigin())
