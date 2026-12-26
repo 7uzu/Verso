@@ -104,6 +104,8 @@ fun BookActionsSheets(
     /** The chosen folders by the path Folders shows them under, for a root's menu. */
     linkedRoots: Map<String, LinkedFolder> = emptyMap(),
     onUnlinkFolder: (LinkedFolder) -> Unit = {},
+    /** The audiobook that plays now: its menu offers Pause, through [onListen] too. */
+    playingBookId: String? = null,
 ) {
     when (val sheet = state.sheet) {
         null -> Unit
@@ -115,7 +117,7 @@ fun BookActionsSheets(
             val percent = ((progress + 50) / 100).coerceIn(0, 100)
             val audiobook = book.audio?.kind == AudioKind.Audiobook
             val readLabel = if (audiobook) {
-                tr(listenLabelId(book.status, progress))
+                tr(if (book.id == playingBookId) "audio-pause" else listenLabelId(book.status, progress))
             } else if (progress > 0) {
                 tr("book-details-resume", mapOf("percent" to percent.toString()))
             } else {

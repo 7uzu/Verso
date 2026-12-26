@@ -401,7 +401,8 @@ private fun MediaFilterChip(media: LibraryMediaFilter, gutter: Dp, onClear: () -
         label = tr(mediaLabelId(media)),
         icon = UiIcons.Close,
         modifier = Modifier.padding(horizontal = gutter),
-        filled = true,
+        // Tonal, as a filled one under the tabs looks like a second chosen tab.
+        trailingIcon = true,
         description = tr(
             if (media == LibraryMediaFilter.Audiobooks) "library-media-on-audiobooks" else "library-media-on-books",
         ),
@@ -920,6 +921,7 @@ private fun LibraryContent(
                         BookGridItem(
                             book = book,
                             filled = fill?.itemFilled() ?: true,
+                            squareSlot = state.media == LibraryMediaFilter.Audiobooks,
                             imageLoader = imageLoader,
                             showSeriesBadges = showSeriesBadges,
                             showFormatBadges = showFormatBadges,
@@ -1466,6 +1468,7 @@ private fun SelectionTick(selected: Boolean) {
 private fun BookGridItem(
     book: BookItem,
     filled: Boolean,
+    squareSlot: Boolean,
     imageLoader: ImageLoader,
     showSeriesBadges: Boolean,
     showFormatBadges: Boolean,
@@ -1507,7 +1510,7 @@ private fun BookGridItem(
             },
         ),
     ) {
-        CoverSlot(book, Modifier.fillMaxWidth()) {
+        CoverSlot(book, Modifier.fillMaxWidth(), square = squareSlot) {
             if (filled) {
                 BookCover(
                     coverKey = book.coverKey,

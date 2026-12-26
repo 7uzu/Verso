@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
@@ -31,7 +32,8 @@ private const val SHELF_ASPECT = 2f / 3f
 /**
  * The room of a tall cover, [modifier]'s width or height, holding a [book]'s cover and what is
  * laid on it, so tiles of both shapes line up. A square cover is as wide as the slot and stands
- * on its bottom, or sits where [alignment] says.
+ * on its bottom, or sits where [alignment] says. With [square] the room is square, for a list of
+ * audiobooks: a readaloud's tall cover is as high as it.
  */
 @Composable
 internal fun CoverSlot(
@@ -39,11 +41,16 @@ internal fun CoverSlot(
     modifier: Modifier,
     alignment: Alignment = Alignment.BottomCenter,
     matchHeight: Boolean = false,
+    square: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    Box(modifier.aspectRatio(SHELF_ASPECT, matchHeight), contentAlignment = alignment) {
+    Box(modifier.aspectRatio(if (square) 1f else SHELF_ASPECT, matchHeight), contentAlignment = alignment) {
         Box(
-            if (book.squareCover) Modifier.fillMaxWidth().aspectRatio(1f) else Modifier.fillMaxSize(),
+            when {
+                book.squareCover -> Modifier.fillMaxWidth().aspectRatio(1f)
+                square -> Modifier.fillMaxHeight().aspectRatio(SHELF_ASPECT, matchHeightConstraintsFirst = true)
+                else -> Modifier.fillMaxSize()
+            },
             content = content,
         )
     }

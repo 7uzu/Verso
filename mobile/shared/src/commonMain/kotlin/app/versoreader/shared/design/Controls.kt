@@ -295,6 +295,7 @@ fun VersoActionChip(
     icon: ImageVector,
     modifier: Modifier = Modifier,
     filled: Boolean = false,
+    trailingIcon: Boolean = filled,
     description: String? = null,
     onClick: () -> Unit,
 ) {
@@ -316,9 +317,9 @@ fun VersoActionChip(
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 // A chosen one ends in its cross; the others start with their plus.
-                if (!filled) Icon(icon, contentDescription = null, Modifier.size(16.dp))
+                if (!trailingIcon) Icon(icon, contentDescription = null, Modifier.size(16.dp))
                 Text(label, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight(650)))
-                if (filled) Icon(icon, contentDescription = null, Modifier.size(16.dp))
+                if (trailingIcon) Icon(icon, contentDescription = null, Modifier.size(16.dp))
             }
         }
     }

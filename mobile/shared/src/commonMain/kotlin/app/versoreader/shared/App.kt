@@ -174,7 +174,9 @@ import app.versoreader.shared.stats.StatsSheets
 import app.versoreader.shared.stats.StatsUiState
 import app.versoreader.shared.stats.StatsViewModel
 import coil3.ImageLoader
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 
 /** Whether movement is off: by the Animations setting, the phone or the debug mode. */
 val LocalReducedMotion = staticCompositionLocalOf { false }
@@ -1720,6 +1722,10 @@ private fun AppOverlays(
     DisplayStrings {
         StatsSheets(statsState, statsActions, showDays = showStatsDays)
     }
+    // The player's state changes twice a second, this only with what plays.
+    val playingBookId by remember(audioPlayer) {
+        audioPlayer.state.map { state -> state?.takeIf { it.active }?.bookId }.distinctUntilChanged()
+    }.collectAsState(audioPlayer.state.value?.takeIf { it.active }?.bookId)
     BookActionsSheets(
         state = bookActionsState,
         imageLoader = imageLoader,
@@ -1728,10 +1734,15 @@ private fun AppOverlays(
         onOpenDetails = { book, fromHome ->
             libraryViewModel.openBook(book, fromHome = fromHome)
         },
+        playingBookId = playingBookId,
         onListen = { book, fromDetails, fromHome ->
-            audioPlayer.play(book.id)
-            // Its details pause it, and tell why when it can't play.
-            if (!fromDetails) libraryViewModel.openBook(book, fromHome = fromHome)
+            if (book.id == playingBookId) {
+                audioPlayer.pause()
+            } else {
+                audioPlayer.play(book.id)
+                // Its details pause it, and tell why when it can't play.
+                if (!fromDetails) libraryViewModel.openBook(book, fromHome = fromHome)
+            }
         },
         onOpenGroup = libraryViewModel::openGroup,
         onSearchInGroup = libraryViewModel::searchInGroup,

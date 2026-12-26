@@ -13,7 +13,7 @@
 //! - Book sort applies everywhere except inside a series, which stays in
 //!   series order.
 //! - A media filter leaves out the other kind everywhere, groups it empties
-//!   included.
+//!   included. Folders and collections with no books at all stay.
 //! - A search query is scoped to the current folder or group path (including
 //!   nested books) and matches filenames too, like [`SearchCache`].
 
@@ -171,6 +171,8 @@ struct GroupCandidate {
     read: Option<u32>,
     special_last: bool,
     covers: Vec<GroupCover>,
+    /// It has no books of any kind, as one just made.
+    empty: bool,
 }
 
 /// Whether book `i` is part of a listing: there, and of the filtered kind.
@@ -257,14 +259,16 @@ fn from_group(
         read,
         special_last: special && group.key.is_empty(),
         covers,
+        empty: false,
     }
 }
 
 /// Orders `groups`. Under a media filter, those with nothing of that kind are
-/// left out; with none, empty folders and collections stay.
+/// left out, but not those with no books at all: a new folder or collection
+/// must show where it was made.
 fn sort_groups(mut groups: Vec<GroupCandidate>, order: GroupOrder, media: MediaFilter) -> Vec<GroupSummary> {
     if media != MediaFilter::All {
-        groups.retain(|group| group.count > 0);
+        groups.retain(|group| group.count > 0 || group.empty);
     }
     groups.sort_by(|a, b| {
         a.special_last
@@ -416,6 +420,7 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
             let mut candidates = Vec::with_capacity(children.len());
             for child in children {
                 let mut indices = folder_subtree(context.collections, &child);
+                let empty = !indices.iter().any(|&i| shown(context.index, MediaFilter::All, i));
                 indices.retain(|&i| shown(context.index, request.media, i));
                 let (count, added, read) = recent_info(books, context.ranks, indices.iter().copied());
                 let covers = sample_covers(books, indices.into_iter());
@@ -437,6 +442,7 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
                     read,
                     special_last: false,
                     covers,
+                    empty,
                 });
             }
             let groups = sort_groups(candidates, book_group_order(request.sort), request.media);
@@ -538,6 +544,7 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
                             read,
                             special_last: false,
                             covers,
+                            empty: false,
                         });
                     }
                     let groups = sort_groups(candidates, book_group_order(request.sort), request.media);
@@ -612,6 +619,7 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
                         series_order: false,
                     };
                 }
+                let all = collections_by_id(context.index, MediaFilter::All);
                 let mut candidates = Vec::with_capacity(context.user_collections.len());
                 for collection in context.user_collections {
                     let indices = collection_indices(collection, &by_id, books);
@@ -626,6 +634,7 @@ pub fn listing(context: &Context<'_>, request: &Request<'_>, search: &mut Search
                         read,
                         special_last: false,
                         covers,
+                        empty: collection_indices(collection, &all, books).is_empty(),
                     });
                 }
                 let groups = sort_groups(candidates, group_order(request.group_sort), request.media);
@@ -1372,8 +1381,12 @@ mod tests {
                 [&[], &[0, 2, 1, 1, 1], &[2, 1, 1, 1], &[1, 1, 2, 1], &[3, 2], &[4, 1], &[0, 2, 1]],
                 &[0, 1, 2, 3, 4],
             ),
-            (MediaFilter::Books, [&[], &[1, 1, 1], &[1, 1, 1], &[1, 1, 1], &[2, 1], &[2, 1], &[1, 1]], &[0, 2, 4]),
-            (MediaFilter::Audiobooks, [&[], &[1, 1, 1], &[1, 1, 1], &[1, 1, 1], &[2, 1], &[3], &[1]], &[1, 3, 4]),
+            (
+                MediaFilter::Books,
+                [&[], &[0, 1, 1, 1], &[1, 1, 1], &[1, 1, 1], &[2, 1], &[2, 1], &[0, 1, 1]],
+                &[0, 2, 4],
+            ),
+            (MediaFilter::Audiobooks, [&[], &[0, 1, 1, 1], &[1, 1, 1], &[1, 1, 1], &[2, 1], &[3], &[0, 1]], &[1, 3, 4]),
         ];
         for (media, per_tab, members) in cases {
             for (tab, expected) in tabs.into_iter().zip(per_tab) {

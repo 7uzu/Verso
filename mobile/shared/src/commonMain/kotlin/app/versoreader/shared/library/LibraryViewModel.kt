@@ -315,7 +315,9 @@ class LibraryViewModel(
     init {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             val saved = settingsStore.load()?.libraryMedia ?: return@launch
-            if (!mediaPicked && saved != _state.value.media) showMedia(saved)
+            if (mediaPicked || saved == _state.value.media) return@launch
+            // Before the first request it only has to be remembered; after it, one refresh is due anyway.
+            if (showMedia(saved)) changes.request()
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             core.library.libraryEvents.collect { event -> onLibraryEvent(event) }
@@ -1040,12 +1042,16 @@ class LibraryViewModel(
     fun setMedia(media: LibraryMediaFilter) {
         mediaPicked = true
         if (media == _state.value.media) return
-        showMedia(media)
+        if (showMedia(media)) refreshListing()
         viewModelScope.launch { settingsStore.edit { it.copy(libraryMedia = media) } }
     }
 
-    private fun showMedia(media: LibraryMediaFilter) {
-        // Nothing listed under the old filter may stay on screen, selected or cached.
+    /** Whether a listing was asked for before, so that a new one is needed. */
+    private fun showMedia(media: LibraryMediaFilter): Boolean {
+        val listed = listingSequence > 0
+        // Nothing listed under the old filter may stay on screen, selected or cached, or still arrive.
+        if (listed) listingSequence++
+        listingJob?.cancel()
         staleTabs += LibraryBrowse.entries
         scrollPositions.clear()
         _state.update {
@@ -1061,8 +1067,7 @@ class LibraryViewModel(
                 selectedGroupKeys = emptySet(),
             )
         }
-        // A saved filter that arrives before the first request only has to be remembered.
-        if (listingSequence > 0) refreshListing()
+        return listed
     }
 
     /** Changes the group order for the current view; other views keep their own. */
