@@ -142,6 +142,7 @@ enum Phase {
 
 struct Session {
     book: Book,
+    readaloud: verso_core::document::thread::Readaloud,
     /// A PDF or comic: pages of their own, so text settings and theme
     /// colours don't apply.
     fixed: bool,

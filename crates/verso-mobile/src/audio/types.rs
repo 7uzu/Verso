@@ -30,7 +30,7 @@ pub enum AudioSource {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct AudioTrack {
     pub source: AudioSource,
-    /// The file's name in a folder audiobook, unique in the book; empty for a
+    /// The folder filename or EPUB entry path, unique in the book. Empty for a
     /// single file.
     pub name: String,
     /// From the file's tags; may be empty.
@@ -51,8 +51,7 @@ pub struct AudioPoint {
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct AudioOpened {
     pub kind: AudioKind,
-    /// In playing order. Empty for a readaloud, whose narration can't be
-    /// listed yet.
+    /// In playing order.
     pub tracks: Vec<AudioTrack>,
     /// Of the whole book; 0 when unknown.
     pub duration_ms: u64,

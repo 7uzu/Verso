@@ -8,6 +8,7 @@ use crate::document::PageLink;
 
 #[derive(Clone, Debug)]
 pub struct Page {
+    pub cue_rects: CueRects,
     pub generation: u64,
     pub number: usize,
     /// The part of a PDF page shown, of `parts` in its view; books have

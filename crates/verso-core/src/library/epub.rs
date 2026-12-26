@@ -274,7 +274,7 @@ pub(super) fn open(path: &Path) -> Result<ZipArchive<BufReader<source::Reader>>>
     open_reader(source::open(path)?)
 }
 
-fn open_reader<R: Read + Seek>(reader: R) -> Result<ZipArchive<BufReader<R>>> {
+pub(crate) fn open_reader<R: Read + Seek>(reader: R) -> Result<ZipArchive<BufReader<R>>> {
     let zip = ZipArchive::new(BufReader::with_capacity(BUFFER, reader))?;
     ensure!(zip.len() <= 50_000, "too many EPUB entries");
     Ok(zip)
@@ -292,6 +292,32 @@ pub(super) fn package<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(String
     let package_path = resolve("", rootfile.attr("full-path"))?;
     let package = xml(&entry(zip, &package_path, XML_LIMIT)?)?;
     Ok((package_path, package))
+}
+
+/// The order crengine assigns fragment numbers, including non-linear items
+/// and skipping unresolved references. An overlay may span several items.
+#[cfg(feature = "audio")]
+pub(crate) fn overlay_spine<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(HashMap<String, usize>, Vec<String>)> {
+    let (base, package) = package(zip)?;
+    let mut items = package.find("manifest").context("missing manifest")?.items_by_id();
+    // crengine only adds manifest entries with both fields to its id table.
+    items.retain(|id, item| !id.is_empty() && !item.attr("href").is_empty());
+    let spine = package.find("spine").context("missing spine")?;
+    let mut chapters = HashMap::new();
+    let mut overlays = Vec::new();
+    let mut seen = HashSet::new();
+    for (index, item) in spine.all("itemref").filter_map(|r| items.get(r.attr("idref"))).enumerate() {
+        let path = resolve(&base, item.attr("href"))?;
+        chapters.entry(path).or_insert(index);
+        let id = item.attr("media-overlay").trim();
+        if !id.is_empty() {
+            let path = resolve(&base, items.get(id).context("missing media overlay")?.attr("href"))?;
+            if seen.insert(path.clone()) {
+                overlays.push(path);
+            }
+        }
+    }
+    Ok((chapters, overlays))
 }
 
 /// Reads package metadata from an EPUB archive without filling an empty title
@@ -988,7 +1014,7 @@ pub mod tests {
         let mut zip = zip::ZipWriter::new(std::fs::File::create(path)?);
         let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         for (name, data) in [
-            ("META-INF/container.xml", br#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>"#.as_slice()),
+            ("META-INF/container.xml", br#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#.as_slice()),
             ("OPS/book.opf", opf.as_bytes()),
         ].into_iter().chain(extra.iter().copied()) {
             zip.start_file(name, options)?;

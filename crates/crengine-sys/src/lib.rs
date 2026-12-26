@@ -2,6 +2,10 @@
 //! Hand-written: the interface is small. See that header for what each
 //! function does. Use crengine from one thread at a time.
 
+#[cfg(feature = "audio")]
+mod epub;
+#[cfg(feature = "audio")]
+pub use epub::ResolvedId;
 use std::os::raw::{c_char, c_int, c_longlong};
 
 // `verso_cre_selection_text` fields.
@@ -154,6 +158,28 @@ unsafe extern "C" {
         capacity: c_int,
     ) -> c_int;
     pub fn verso_cre_annotation_geometry(doc: *mut VersoCreDoc, page: c_int, kept: c_int) -> c_int;
+    #[cfg(feature = "audio")]
+    pub fn verso_cre_resolve_id(doc: *mut VersoCreDoc, spine: c_int, id: *const c_char, last: *mut c_int) -> c_int;
+    #[cfg(feature = "audio")]
+    pub fn verso_cre_id_geometry(doc: *mut VersoCreDoc, page: c_int, spine: c_int, id: *const c_char) -> c_int;
+    #[cfg(feature = "audio")]
+    pub fn verso_cre_nearest_id(
+        doc: *mut VersoCreDoc,
+        position: *const c_char,
+        spine: *mut c_int,
+        buf: *mut c_char,
+        len: c_int,
+    ) -> c_int;
+    #[cfg(feature = "audio")]
+    pub fn verso_cre_page_ids(doc: *mut VersoCreDoc, page: c_int) -> c_int;
+    #[cfg(feature = "audio")]
+    pub fn verso_cre_page_id(
+        doc: *mut VersoCreDoc,
+        index: c_int,
+        spine: *mut c_int,
+        buf: *mut c_char,
+        len: c_int,
+    ) -> c_int;
     pub fn verso_cre_page_opening(doc: *mut VersoCreDoc, start: *const c_char, max_chars: c_int) -> c_int;
     pub fn verso_cre_page_opening_text(doc: *mut VersoCreDoc, field: c_int, buf: *mut c_char, len: c_int) -> c_int;
     pub fn verso_cre_page_opening_offset(doc: *mut VersoCreDoc) -> c_longlong;

@@ -277,6 +277,7 @@ impl Books {
         self.reader.as_mut().unwrap().reading_mark(saved.reading_mark.clone());
         self.worker.send(Command::Hinting(font_hinting));
         self.worker.send(Command::Open {
+            readaloud: Default::default(),
             generation: self.generation,
             path,
             language,

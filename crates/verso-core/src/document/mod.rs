@@ -16,6 +16,8 @@
 pub mod background;
 mod crengine;
 pub mod pdf;
+#[cfg(feature = "audio")]
+pub mod readaloud;
 pub mod thread;
 pub mod typography;
 

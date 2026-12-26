@@ -577,6 +577,9 @@ impl Ctx {
 
     fn shim(&self, cre: &Path, link: &mut Vec<&'static str>) {
         let mut b = self.crengine_cpp(cre);
+        if cfg!(feature = "audio") {
+            b.define("VERSO_AUDIO", None);
+        }
         b.file(PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("shim/verso_cre.cpp"));
         b.compile("verso_cre_shim");
         link.push("verso_cre_shim");

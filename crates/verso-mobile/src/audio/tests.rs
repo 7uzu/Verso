@@ -1,5 +1,5 @@
 //! The session over real files: MP3s made here, and a readaloud made from the
-//! reader's fixture. Its narration isn't listed yet, so tests give it a track.
+//! reader's fixture.
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -62,12 +62,26 @@ fn readaloud(books: &Path) {
         entry.read_to_end(&mut bytes).unwrap();
         if name == "book.opf" {
             let opf = String::from_utf8(bytes).unwrap();
-            bytes = opf.replace(r#"<item id="one""#, r#"<item id="one" media-overlay="smil""#).into_bytes();
+            bytes = opf
+                .replace(
+                    "</manifest>",
+                    r#"<item id="smil" href="one.smil" media-type="application/smil+xml"/></manifest>"#,
+                )
+                .replace(r#"<item id="one""#, r#"<item id="one" media-overlay="smil""#)
+                .into_bytes();
         }
         let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
         to.start_file(name, stored).unwrap();
         to.write_all(&bytes).unwrap();
     }
+    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    to.start_file("one.smil", stored).unwrap();
+    to.write_all(
+        br#"<smil><body><par><text src="one.xhtml"/><audio src="one.mp3" clipEnd="60s"/></par></body></smil>"#,
+    )
+    .unwrap();
+    to.start_file("one.mp3", stored).unwrap();
+    to.write_all(&mp3_bytes(&[], &[], FRAMES)).unwrap();
     to.finish().unwrap();
 }
 
@@ -113,9 +127,7 @@ pub(crate) fn play(app: &App, id: &str) -> (Arc<AudioSession>, AudioOpened) {
     let session = app.open_audio(id.to_owned()).unwrap();
     let book = opened(&session);
     if book.kind == AudioKind::Readaloud {
-        let source = AudioSource::File { path: "one.mp3".into() };
-        session.state.lock_unpoisoned().tracks =
-            vec![AudioTrack { source, name: "one.mp3".into(), title: String::new(), duration_ms: 60_000 }].into();
+        assert_eq!((book.tracks[0].name.as_str(), book.tracks[0].duration_ms), ("one.mp3", 60_000));
     }
     (session, book)
 }

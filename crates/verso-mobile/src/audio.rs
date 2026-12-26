@@ -103,7 +103,6 @@ struct Session {
     phase: Phase,
     events: Vec<AudioEvent>,
     writer: Option<Writer>,
-    /// Empty for a readaloud: its tracks aren't known yet.
     tracks: Arc<[AudioTrack]>,
     /// Each track's length, from its file or else the player; 0 when unknown.
     /// Apart from `tracks`, whose lengths decide what progress is saved.

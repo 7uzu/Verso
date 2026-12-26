@@ -350,6 +350,7 @@ fn opens_draws_and_relays_out_a_book() {
     {
         // Text to crengine, which opens anything it doesn't know as text.
         let _audio = crate::library::format::AudioBooks::register();
+        super::readaloud::checks(&engine, &layout);
         let audio = cache_dir.join("a.mp3");
         std::fs::create_dir_all(&cache_dir).unwrap();
         std::fs::write(&audio, "not a page").unwrap();

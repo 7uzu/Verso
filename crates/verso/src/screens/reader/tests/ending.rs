@@ -245,6 +245,7 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
             grid: false,
             part_at: None,
             annotation_revision: 0,
+            cue_rects: Default::default(),
             contrast: 0,
             hinting: Default::default(),
             dark: false,

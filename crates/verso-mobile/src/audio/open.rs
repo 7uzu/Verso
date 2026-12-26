@@ -105,12 +105,22 @@ impl Seek for Stoppable<'_> {
     }
 }
 
-fn tracks(book: &Book, kind: AudioKind) -> Vec<AudioTrack> {
-    if kind == AudioKind::Readaloud {
-        return Vec::new();
-    }
+fn tracks(book: &Book, store: &Store, stop: &AtomicBool) -> anyhow::Result<Vec<AudioTrack>> {
     let source = |path: PathBuf| AudioSource::File { path: path.display().to_string() };
-    match &book.audio {
+    if book.metadata.has_readaloud {
+        let timeline = verso_core::audio::smil::SmilTimeline::load(&store.paths().cache, book, stop)?;
+        return Ok(timeline
+            .tracks
+            .into_iter()
+            .map(|t| AudioTrack {
+                source: source(book.path.clone()),
+                name: t.path,
+                title: String::new(),
+                duration_ms: t.duration_ms,
+            })
+            .collect());
+    }
+    Ok(match &book.audio {
         Some(folder) => folder
             .tracks
             .iter()
@@ -127,7 +137,7 @@ fn tracks(book: &Book, kind: AudioKind) -> Vec<AudioTrack> {
             title: String::new(),
             duration_ms: book.metadata.duration_ms,
         }],
-    }
+    })
 }
 
 /// `tracks` as places find them.
@@ -174,6 +184,17 @@ impl Files {
             return;
         }
         let linked = source::is_linked(&self.book.path);
+        let there = if self.book.audio.is_some() { self.book.path.is_dir() } else { self.book.path.is_file() };
+        if !linked && !there {
+            let detail = format!("{} isn't there", self.book.path.display());
+            return self.bridge.post_always(Note::LoadFailed(AudioFailure::Missing, detail));
+        }
+        self.tracks = match tracks(&self.book, &self.store, &self.stop) {
+            Ok(tracks) => tracks,
+            Err(error) => {
+                return self.bridge.post_always(Note::LoadFailed(AudioFailure::Unavailable, format!("{error:#}")));
+            }
+        };
         if linked {
             for track in 0..self.tracks.len() {
                 let Some(source) = self.links.audio_source(&track_path(&self.book, track)) else {
@@ -182,11 +203,6 @@ impl Files {
                 };
                 self.tracks[track].source = source;
             }
-        }
-        let there = if self.book.audio.is_some() { self.book.path.is_dir() } else { self.book.path.is_file() };
-        if !linked && !there {
-            let detail = format!("{} isn't there", self.book.path.display());
-            return self.bridge.post_always(Note::LoadFailed(AudioFailure::Missing, detail));
         }
         // As in the reader: only an unreadable record is an error.
         let saved = match self.store.book_state_to_edit(&self.book.id) {
@@ -209,6 +225,13 @@ impl Files {
             return self.bridge.post_always(Note::LoadFailed(reason, detail));
         }
         self.chapters = vec![None; self.tracks.len()];
+        if self.book.metadata.has_readaloud {
+            // Its audio is inside the EPUB. Never scan the archive as an MP3.
+            self.chapters.fill(Some(Vec::new()));
+            self.bridge.post_always(Note::Loaded(Box::new(saved), self.tracks.clone()));
+            self.post_chapters(true);
+            return;
+        }
         self.unread = (0..self.tracks.len()).rev().filter(|&track| track != first).collect();
         if !self.tracks.is_empty() {
             self.unread.push(first);
@@ -341,7 +364,6 @@ impl AudioSession {
     ) -> Result<Arc<Self>, MobileError> {
         let bridge = Arc::new(Bridge::new(waker));
         let stop = Arc::new(AtomicBool::new(false));
-        let tracks = tracks(&book, kind);
         let opened_at = store.book_saves();
         let removal = Removal { store: store.worker_clone(), book_id: book.id.clone(), opened_at };
         let mut files = Files {
@@ -350,7 +372,7 @@ impl AudioSession {
             book: book.clone(),
             bridge: bridge.clone(),
             stop: stop.clone(),
-            tracks: tracks.clone(),
+            tracks: Vec::new(),
             opened_at,
             chapters: Vec::new(),
             room: MAX_CHAPTERS,
@@ -388,8 +410,8 @@ impl AudioSession {
             phase: Phase::Loading,
             events: Vec::new(),
             writer: None,
-            lengths: tracks.iter().map(|track| track.duration_ms).collect(),
-            tracks: tracks.into(),
+            lengths: Vec::new(),
+            tracks: Arc::default(),
             chapters: Chapters::new(Arc::default()),
             chapters_read: false,
             status: ReadStatus::default(),
@@ -421,6 +443,7 @@ impl Session {
     pub(super) fn note(&mut self, note: Note) {
         match note {
             Note::Loaded(saved, tracks) if self.phase == Phase::Loading => {
+                self.lengths = tracks.iter().map(|t| t.duration_ms).collect();
                 self.tracks = tracks.into();
                 self.open(&saved);
             }

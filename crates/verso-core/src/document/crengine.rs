@@ -440,6 +440,8 @@ impl CreEngine {
             bail!("crengine could not create a document view");
         }
         let mut doc = CreDocument {
+            #[cfg(feature = "audio")]
+            readaloud: None,
             raw,
             stats: OpenStats::default(),
             width: layout.width,
@@ -560,6 +562,8 @@ pub struct OpenStats {
 }
 
 pub struct CreDocument {
+    #[cfg(feature = "audio")]
+    pub(super) readaloud: super::thread::Readaloud,
     raw: *mut sys::VersoCreDoc,
     pub stats: OpenStats,
     /// The page size in pixels.
@@ -587,6 +591,12 @@ pub struct CreDocument {
 }
 
 impl CreDocument {
+    #[cfg(feature = "audio")]
+    pub(super) fn epub(&mut self) -> &mut sys::VersoCreDoc {
+        // A CreDocument owns a non-null handle from construction until Drop.
+        unsafe { &mut *self.raw }
+    }
+
     fn prop(&mut self, key: &CStr) -> String {
         read_string(|buf, len| unsafe { sys::verso_cre_get_prop(self.raw, key.as_ptr(), buf, len) }).unwrap_or_default()
     }
@@ -1596,7 +1606,7 @@ impl CreDocument {
     }
 
     /// The screen rectangles of the last select or annotation geometry.
-    fn selection_rects(&self) -> Result<Vec<crate::geom::Rect>> {
+    pub(super) fn selection_rects(&self) -> Result<Vec<crate::geom::Rect>> {
         let n = unsafe { sys::verso_cre_selection_rects(self.raw, std::ptr::null_mut(), 0) };
         anyhow::ensure!((0..=10000).contains(&n), "invalid selection rectangles");
         let mut rects = vec![sys::VersoCreRect::default(); n as usize];

@@ -46,6 +46,19 @@ mod placement;
 mod pool;
 mod render;
 
+// Empty types keep a common construction API when workspace builds unify
+// features. A reader with audio disabled stores nothing for these fields.
+#[cfg(feature = "audio")]
+pub type Readaloud = Option<Arc<crate::audio::smil::SmilTimeline>>;
+#[cfg(feature = "audio")]
+pub type CueRects = Vec<super::readaloud::ReadaloudCueGeometry>;
+#[cfg(not(feature = "audio"))]
+#[derive(Default)]
+pub struct Readaloud;
+#[cfg(not(feature = "audio"))]
+#[derive(Clone, Debug, Default)]
+pub struct CueRects;
+
 use super::background::{self, BackgroundLayout, Job};
 use super::pdf::{self, PdfDocument, PdfView};
 use super::{
@@ -168,6 +181,7 @@ pub enum Command {
     },
     CancelSearch,
     Open {
+        readaloud: Readaloud,
         generation: u64,
         path: PathBuf,
         /// The library's language for the book, for hyphenation when the
@@ -1112,9 +1126,27 @@ impl EngineLoop {
                     self.out.send(Reply::Selection { request, result });
                 }
             }
-            Command::Open { generation, path, language, layout, typography, page, colors, position, progress, pdf } => {
+            Command::Open {
+                readaloud,
+                generation,
+                path,
+                language,
+                layout,
+                typography,
+                page,
+                colors,
+                position,
+                progress,
+                pdf,
+            } => {
                 self.generation = generation;
                 let lost = self.open(path, &language, layout, &typography, &page, colors, &position, progress, pdf)?;
+                #[cfg(feature = "audio")]
+                if let Some(Book::Cre(doc)) = self.doc.as_mut() {
+                    doc.readaloud = readaloud;
+                }
+                #[cfg(not(feature = "audio"))]
+                let _ = readaloud;
                 self.finish_open_or_layout(true, lost)?;
             }
             Command::Layout {

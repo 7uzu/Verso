@@ -159,6 +159,7 @@ fn opening_the_guide_leaves_the_book_under_settings() {
                 grid: false,
                 part_at: None,
                 annotation_revision: 0,
+                cue_rects: Default::default(),
                 contrast: 0,
                 hinting: Default::default(),
                 dark: false,

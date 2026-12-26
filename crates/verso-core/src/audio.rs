@@ -3,3 +3,4 @@
 //! audiobook. Reading audio files is `library::audio`.
 
 pub mod handoff;
+pub mod smil;

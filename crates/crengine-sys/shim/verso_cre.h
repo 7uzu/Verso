@@ -425,6 +425,18 @@ int verso_cre_annotation_page(VersoCreDoc *doc, int page, int *ids, int *kept, i
 // (verso_cre_selection_rects, verso_cre_selection_lines), without the
 // select's text and endpoints. Returns the rectangle count, or -1.
 int verso_cre_annotation_geometry(VersoCreDoc *doc, int page, int kept);
+#ifdef VERSO_AUDIO
+// EPUB ids are local to a spine item. An empty id names the whole fragment.
+// Returns the first screen or -1. Read endpoints with selection_text.
+int verso_cre_resolve_id(VersoCreDoc *doc, int spine, const char *id, int *last);
+// Like annotation_geometry, leaves rectangles and lines in the selection.
+int verso_cre_id_geometry(VersoCreDoc *doc, int page, int spine, const char *id);
+// The innermost enclosing id, or the first following one in this fragment.
+int verso_cre_nearest_id(VersoCreDoc *doc, const char *position, int *spine, char *buf, int len);
+// Enumerate ids intersecting the screen, including enclosing elements.
+int verso_cre_page_ids(VersoCreDoc *doc, int page);
+int verso_cre_page_id(VersoCreDoc *doc, int index, int *spine, char *buf, int len);
+#endif
 
 /* Page bookmarks. The current page's opening words: from where the page
  * starts (the reading position's XPointer) to the end of the last whole word

@@ -257,6 +257,7 @@ pub(super) enum Job {
 
 /// What the book opens with, read from disk.
 pub(super) struct Loaded {
+    readaloud: verso_core::document::thread::Readaloud,
     verified: Option<Book>,
     saved: BookState,
     seed: Option<ReadingSpeed>,
@@ -329,11 +330,20 @@ fn load(store: &Store, library: &Library, book: &Book, stop: &AtomicBool) -> Not
     } else if !book.path.is_file() {
         return Note::LoadFailed(ReaderFailure::Missing, format!("{} isn't there", book.path.display()));
     }
+    let current = verified.as_ref().unwrap_or(book);
+    let mut readaloud = None;
+    if current.metadata.has_readaloud {
+        match verso_core::audio::smil::SmilTimeline::load(&store.paths().cache, current, stop) {
+            Ok(timeline) => readaloud = Some(Arc::new(timeline)),
+            Err(error) => log::warn!("reading without narration: {error:#}"),
+        }
+    }
     // Only an unreadable record is an error; one that doesn't parse is set
     // aside and the book opens fresh, as on the Kindle.
     match store.book_state_to_edit(&book.id) {
         Ok(saved) => Note::Loaded(Box::new(Loaded {
             verified,
+            readaloud,
             saved: saved.unwrap_or_default(),
             seed: store.reading_speed(),
             source: held,
@@ -477,6 +487,7 @@ impl ReaderSession {
         let language = BookLanguage::new(book.metadata.language.clone(), book.metadata.title.clone());
         let lease = thread.lease();
         let session = Session {
+            readaloud: None,
             lease,
             fixed,
             store,
@@ -595,7 +606,8 @@ impl Session {
     }
 
     /// Gives the book to the book thread, at its saved place.
-    fn open(&mut self, Loaded { verified, saved, seed, source }: Loaded) {
+    fn open(&mut self, Loaded { verified, saved, seed, source, readaloud }: Loaded) {
+        self.readaloud = readaloud;
         if let Some(book) = verified {
             self.language = BookLanguage::new(book.metadata.language.clone(), book.metadata.title.clone());
             self.book = book;
@@ -666,6 +678,7 @@ impl Session {
         let page = self.effective_page_layout();
         self.layout_two_pages = page.two_pages;
         self.send(Command::Open {
+            readaloud: self.readaloud.clone(),
             generation: self.cache.generation,
             path: self.book.path.clone(),
             language: self.language.resolve(),

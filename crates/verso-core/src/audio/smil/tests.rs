@@ -1,0 +1,118 @@
+//! A two-chapter EPUB also used in the single-threaded engine checks.
+use super::*;
+use std::fs::File;
+
+const OPF: &str = r#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Spoken</dc:title></metadata>
+<manifest><item id="invalid"/><item id="a" href="one.xhtml" media-type="application/xhtml+xml" media-overlay="m"/>
+<item id="b" href="two.xhtml" media-type="application/xhtml+xml" media-overlay="m"/>
+<item id="m" href="narration.smil" media-type="application/smil+xml"/>
+<item id="audio" href="caf%C3%A9.mp3" media-type="audio/mpeg"/></manifest>
+<spine><itemref idref="invalid"/><itemref idref="missing"/><itemref idref="a"/><itemref idref="missing"/><itemref idref="b"/></spine></package>"#;
+const SMIL: &str = r#"<smil xmlns="http://www.w3.org/ns/SMIL"><head><metadata><title>One &amp; Two</title></metadata></head>
+<body><seq><par><text src="one.xhtml#s1"/><audio src="caf%C3%A9.mp3" clipBegin="500ms" clipEnd="12.5s"/></par>
+<par><text src="two.xhtml#%731"/><audio src="café.mp3" clipBegin="00:12.5" clipEnd="0:00:15.1"/></par>
+<par><text src="two.xhtml"/><audio src="café.mp3" clipBegin="15.1" clipEnd="1min"/></par></seq></body></smil>"#;
+
+pub(crate) fn fixture(path: &Path) -> SmilTimeline {
+    let chapter = |text: &str| {
+        format!(
+            r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter</title></head>
+        <body><p>Introduction.</p><p id="s1">{}</p></body></html>"#,
+            text.repeat(100)
+        )
+    };
+    epub::tests::fixture(
+        path,
+        OPF,
+        &[
+            ("OPS/one.xhtml", chapter("First sentence. ").as_bytes()),
+            ("OPS/two.xhtml", chapter("Second sentence. ").as_bytes()),
+            ("OPS/narration.smil", SMIL.as_bytes()),
+            ("OPS/café.mp3", b"audio"),
+        ],
+    )
+    .unwrap();
+    let file = File::open(path).unwrap();
+    let size = file.metadata().unwrap().len();
+    compile(file, size, &AtomicBool::new(false)).unwrap().index()
+}
+
+#[test]
+fn spine_order_fragmentless_clips_and_shared_zip_track() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.epub");
+    let timeline = fixture(&path);
+    assert_eq!(timeline.tracks.len(), 1);
+    let track = &timeline.tracks[0];
+    assert!(track.deflated && track.offset > 0 && track.size == 5);
+    assert_eq!((track.path.as_str(), track.duration_ms), ("OPS/café.mp3", 60000));
+    assert_eq!(timeline.indices(0, "s1"), [0]);
+    assert_eq!(timeline.indices(1, "s1"), [1]);
+    assert_eq!(timeline.indices(1, ""), [2]);
+    assert_eq!(
+        timeline.cues.iter().map(|c| (c.begin_ms, c.end_ms.unwrap())).collect::<Vec<_>>(),
+        [(500, 12500), (12500, 15100), (15100, 60000)]
+    );
+    assert!(compile(File::open(&path).unwrap(), track.offset, &AtomicBool::new(false)).is_err());
+}
+
+#[test]
+fn streaming_accepts_large_overlays_and_declared_encodings() {
+    let mut builder = Builder::default();
+    builder.chapters.insert("café.xhtml".into(), 0);
+    let par = r#"<par><text src="café.xhtml#s"/><audio src="a.mp3"/></par>"#;
+    let xml = format!(r#"<?xml version="1.0" encoding="windows-1252"?><smil><body>{}</body></smil>"#, par.repeat(7000));
+    let (bytes, _, _) = encoding_rs::WINDOWS_1252.encode(&xml);
+    builder.parse("m.smil", &bytes).unwrap();
+    assert_eq!(builder.timeline.cues.len(), 7000);
+    let xml = format!(r#"<?xml version="1.0" encoding="UTF-16"?><smil><body>{par}</body></smil>"#);
+    let utf16: Vec<_> = [255, 254].into_iter().chain(xml.encode_utf16().flat_map(u16::to_le_bytes)).collect();
+    builder.parse("m.smil", &utf16).unwrap();
+}
+
+#[test]
+fn malformed_external_and_oversized_overlays_fail() {
+    let mut builder = Builder::default();
+    builder.chapters.insert("one.xhtml".into(), 0);
+    builder.chapters.insert("two.xhtml".into(), 1);
+    for bad in [
+        SMIL.replace("</seq>", ""),
+        SMIL.replace("</body>", "</body><body/>"),
+        SMIL.replace("12.5s", "1:70"),
+        SMIL.replace("caf%C3%A9.mp3", "https://example.org/a"),
+        SMIL.replace("one.xhtml", "//example.org/a"),
+        SMIL.replace("<seq>", &"<seq>".repeat(33)).replace("</seq>", &"</seq>".repeat(33)),
+        format!(r#"<!DOCTYPE smil [<!ENTITY x SYSTEM "file:///etc/passwd">]>{SMIL}"#),
+    ] {
+        assert!(builder.parse("m.smil", bad.as_bytes()).is_err(), "{bad}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("big.epub");
+    epub::tests::fixture(&path, OPF, &[("OPS/narration.smil", &vec![b' '; MAX_FILE as usize + 1])]).unwrap();
+    let error = compile(File::open(path).unwrap(), u64::MAX, &AtomicBool::new(false)).unwrap_err();
+    assert!(error.to_string().contains("exceeds"));
+}
+
+#[test]
+fn cache_requires_matching_stamp_and_evicts_least_recently_used() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.epub");
+    let timeline = fixture(&path);
+    let stamp = source::stamp(&path).unwrap();
+    let a = cache::Cache::new(dir.path(), "a");
+    let b = cache::Cache::new(dir.path(), "b");
+    a.write(&stamp, &timeline).unwrap();
+    b.write(&stamp, &timeline).unwrap();
+    assert!(a.read(&Stamp::default()).is_none());
+    let folder = dir.path().join("smil");
+    let mut size = 0;
+    for entry in std::fs::read_dir(&folder).unwrap() {
+        let file = File::open(entry.unwrap().path()).unwrap();
+        size = file.metadata().unwrap().len();
+        file.set_modified(std::time::UNIX_EPOCH).unwrap();
+    }
+    assert_eq!(a.read(&stamp).unwrap().cues.len(), 3);
+    cache::trim(&folder, size).unwrap();
+    assert!(a.read(&stamp).is_some() && b.read(&stamp).is_none());
+}

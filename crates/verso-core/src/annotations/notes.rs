@@ -306,7 +306,7 @@ impl Notes {
             self.read(store);
             self.saves = Some(saves);
         }
-        self.name(library);
+        self.name(store, library);
     }
 
     /// Whether a commit happened since the manifests were read.
@@ -364,7 +364,7 @@ impl Notes {
         self.skipped = skipped;
     }
 
-    fn name(&mut self, library: &[Book]) {
+    fn name(&mut self, store: &Store, library: &[Book]) {
         let mut by_key: HashMap<&str, &Book> = HashMap::new();
         for book in library {
             let key = if book.annotation_id.is_empty() { &book.id } else { &book.annotation_id };
@@ -391,9 +391,7 @@ impl Notes {
                     folded: fold(&format!("{title}\n{authors}")),
                     title,
                     authors,
-                    tracks: found.map_or_else(Vec::new, |b| {
-                        super::audio::known_tracks(b).iter().map(|t| (t.name.to_owned(), t.duration_ms)).collect()
-                    }),
+                    tracks: found.map_or_else(Vec::new, |b| super::audio::known_tracks(store, b)),
                 })
             })
             .collect();

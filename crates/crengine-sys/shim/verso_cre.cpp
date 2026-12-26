@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <string.h>
 #include <vector>
+#include <unordered_set>
 #include <algorithm>
 #include <climits>
 #include <chrono>
@@ -36,6 +37,9 @@
 enum class SearchMarks { Ignore, Exact, Prefix };
 
 struct VersoCreDoc {
+#ifdef VERSO_AUDIO
+    std::vector<std::pair<int, lString32>> page_ids;
+#endif
     LVDocView *view;
     lString8 css;
     lString8 color_css;
@@ -3247,3 +3251,110 @@ int verso_cre_link_text(VersoCreDoc *doc, int field, char *buf, int len) {
     })
 }
 } // extern "C"
+
+#ifdef VERSO_AUDIO
+static bool epub_target(VersoCreDoc *doc, int spine, const char *id, VersoCreDoc::Annotation &a) {
+    if (spine < 0 || !id) return false;
+    lString32 key = cs32("_doc_fragment_") + fmt::decimal(spine);
+    if (*id) key += cs32("_ ") + Utf8ToUnicode(id);
+    auto dom = doc->view->getDocument();
+    auto node = dom->getNodeById(dom->getAttrValueIndex(key.c_str()));
+    if (!node) return false;
+    auto first = node->getFirstTextChild(true);
+    auto last = node->getLastTextChild();
+    // An image-only element still has a page, even without selectable text.
+    a.start = ldomXPointerEx(first ? first : node, 0);
+    a.end = last ? ldomXPointerEx(last, last->getText().length()) : a.start;
+    a.painted = true;
+    return true;
+}
+
+int verso_cre_resolve_id(VersoCreDoc *doc, int spine, const char *id, int *last) {
+    GUARD(-1, {
+        VersoCreDoc::Annotation a;
+        if (!epub_target(doc, spine, id, a)) return -1;
+        doc->selection_start = a.start.toString();
+        doc->selection_end = a.end.toString();
+        return annotation_pages(doc->view, a, last);
+    })
+}
+
+int verso_cre_id_geometry(VersoCreDoc *doc, int page, int spine, const char *id) {
+    GUARD(-1, {
+        clear_geometry(doc);
+        VersoCreDoc::Annotation a;
+        if (page != doc->view->getCurPage() || !epub_target(doc, spine, id, a)) return -1;
+        auto visible = page_range(doc, page);
+        if (visible.isNull() || a.start.compare(a.end) >= 0) return -1;
+        ldomXRange range(a.start, a.end);
+        page_geometry(doc, range, *visible, true);
+        return (int)doc->selection_rects.size();
+    })
+}
+
+static bool epub_id(ldomNode *node, int &spine, lString32 &id) {
+    if (!node->isElement()) return false;
+    auto key = node->getAttributeValue(attr_id);
+    if (!key.startsWith(U"_doc_fragment_")) return false;
+    int i = 14;
+    spine = 0;
+    while (i < key.length() && key[i] >= '0' && key[i] <= '9') {
+        if (spine > 1000000) return false;
+        spine = spine * 10 + key[i++] - '0';
+    }
+    if (i == 14) return false;
+    if (i == key.length()) id.clear();
+    else if (i + 2 < key.length() && key[i] == '_' && key[i+1] == ' ') id = key.substr(i+2);
+    else return false;
+    return true;
+}
+
+int verso_cre_nearest_id(VersoCreDoc *doc, const char *position, int *spine, char *buf, int len) {
+    GUARD(-1, {
+        if (!position || !spine) return -1;
+        ldomXPointerEx p = doc->view->getDocument()->createXPointer(Utf8ToUnicode(position));
+        if (p.isNull()) return -1;
+        int fragment = -1;
+        do {
+            for (auto n = p.getNode(); n; n = n->getParentNode()) {
+                lString32 id;
+                if (!epub_id(n, *spine, id)) continue;
+                if (fragment >= 0 && fragment != *spine) {
+                    *spine = fragment;
+                    return copy_utf8(lString32(), buf, len);
+                }
+                if (!id.empty()) return copy_utf8(id, buf, len);
+                fragment = *spine;
+                break;
+            }
+        } while (p.nextTextOrImage());
+        return fragment < 0 ? -1 : copy_utf8(lString32(), buf, len);
+    })
+}
+
+int verso_cre_page_ids(VersoCreDoc *doc, int page) {
+    GUARD(-1, {
+        doc->page_ids.clear();
+        auto visible = page_range(doc, page);
+        if (visible.isNull()) return 0;
+        ldomXPointerEx p = visible->getStart();
+        std::unordered_set<ldomNode *> seen;
+        do {
+            for (auto n = p.getNode(); n && seen.insert(n).second; n = n->getParentNode()) {
+                int spine;
+                lString32 id;
+                if (epub_id(n, spine, id)) doc->page_ids.emplace_back(spine, id);
+            }
+        } while (p.nextTextOrImage() && p.compare(visible->getEnd()) <= 0);
+        return (int)doc->page_ids.size();
+    })
+}
+
+int verso_cre_page_id(VersoCreDoc *doc, int index, int *spine, char *buf, int len) {
+    GUARD(-1, {
+        if (!spine || index < 0 || index >= (int)doc->page_ids.size()) return -1;
+        *spine = doc->page_ids[index].first;
+        return copy_utf8(doc->page_ids[index].second, buf, len);
+    })
+}
+#endif

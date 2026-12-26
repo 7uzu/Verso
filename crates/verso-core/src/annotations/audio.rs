@@ -31,10 +31,22 @@ pub(super) fn lenient_file<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Str
     Ok(Value::deserialize(d)?.as_str().map(str::to_owned))
 }
 
-/// The tracks an audiobook's places are found in; none for other books,
-/// whose bookmarks keep their saved places.
-pub fn known_tracks(book: &Book) -> Vec<Track<'_>> {
-    if book.format() == Some(BookFormat::Audio) { crate::store::audio::tracks(book) } else { Vec::new() }
+/// The same stable names used by the player. A cache miss leaves a
+/// readaloud bookmark at its saved index until the next open.
+pub fn known_tracks(store: &Store, book: &Book) -> Vec<(String, u64)> {
+    if book.format() == Some(BookFormat::Audio) {
+        crate::store::audio::tracks(book).iter().map(|t| (t.name.to_owned(), t.duration_ms)).collect()
+    } else {
+        #[cfg(feature = "audio")]
+        if book.metadata.has_readaloud {
+            return crate::audio::smil::cached_tracks(&store.paths().cache, book)
+                .into_iter()
+                .map(|t| (t.path, t.duration_ms))
+                .collect();
+        }
+        let _ = store;
+        Vec::new()
+    }
 }
 
 /// A time into a track as shown: "14:22", or "1:04:22" from an hour on.
@@ -199,7 +211,8 @@ pub fn set_note(store: &Store, book: &Book, since: u64, id: &str, note: Option<&
 /// `book`'s audio bookmarks in playing order, each with its track and time
 /// (`Annotation::audio_position`).
 pub fn list(store: &Store, book: &Book) -> Result<Vec<(Annotation, usize, u64)>> {
-    let tracks = known_tracks(book);
+    let known = known_tracks(store, book);
+    let tracks: Vec<_> = known.iter().map(|(name, duration_ms)| Track { name, duration_ms: *duration_ms }).collect();
     let records = Collection::load(store, key(book))?.records;
     let mut marks: Vec<_> =
         records.into_iter().filter_map(|a| a.audio_position(&tracks).map(|(track, ms)| (a, track, ms))).collect();

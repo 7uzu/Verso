@@ -1,0 +1,88 @@
+//! A page keeps its own clipped geometry. The timeline survives layout
+//! changes, but no rectangles or page numbers are kept on the document.
+use super::{CreDocument, Position, TextLine, TextRange};
+use crate::geom::Rect;
+
+#[derive(Debug, Clone)]
+pub struct ReadaloudCueGeometry {
+    /// Multiple clips may point to the same element. Store its shape once.
+    pub cues: Vec<usize>,
+    pub rects: Vec<Rect>,
+    pub lines: Vec<Option<TextLine>>,
+}
+
+#[derive(Debug)]
+pub struct Target {
+    pub range: TextRange,
+    pub first_page: usize,
+    pub last_page: usize,
+}
+
+impl CreDocument {
+    pub fn resolve_id(&mut self, spine: usize, id: &str) -> Option<Target> {
+        let found = self.epub().resolve_id(spine, id)?;
+        Some(Target {
+            range: TextRange { start: Position(found.start), end: Position(found.end) },
+            first_page: found.first_page,
+            last_page: found.last_page,
+        })
+    }
+
+    pub fn nearest_id(&mut self, position: &Position) -> Option<(usize, String)> {
+        self.epub().nearest_id(&position.0)
+    }
+
+    pub fn id_geometry(&mut self, page: usize, spine: usize, id: &str) -> Option<(Vec<Rect>, Vec<Option<TextLine>>)> {
+        if self.epub().id_geometry(page, spine, id)? == 0 {
+            return None;
+        }
+        Some((self.selection_rects().ok()?, self.selection_lines()))
+    }
+
+    pub(super) fn cue_rects(&mut self, page: usize) -> Vec<ReadaloudCueGeometry> {
+        let Some(timeline) = self.readaloud.clone() else { return Vec::new() };
+        self.epub()
+            .page_ids(page)
+            .into_iter()
+            .filter_map(|(spine, id)| {
+                let cues = timeline.indices(spine, &id);
+                if cues.is_empty() {
+                    return None;
+                }
+                let (rects, lines) = self.id_geometry(page, spine, &id)?;
+                Some(ReadaloudCueGeometry { cues: cues.to_vec(), rects, lines })
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+pub(super) fn checks(engine: &super::CreEngine, layout: &super::Layout) {
+    use super::{Document, Layout, PageLayout, typography::Typography};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("spoken.epub");
+    let timeline = std::sync::Arc::new(crate::audio::smil::tests::fixture(&path));
+    for two_pages in [false, true] {
+        let layout = Layout { width: if two_pages { 1200 } else { 600 }, ..layout.clone() };
+        let pages = PageLayout { two_pages, ..Default::default() };
+        let mut doc = engine.open(&path, &layout, Some((&Typography::default(), &pages))).unwrap();
+        assert_eq!(doc.two_pages(), two_pages);
+        doc.readaloud = Some(timeline.clone());
+        let a = doc.resolve_id(0, "s1").unwrap();
+        let b = doc.resolve_id(1, "s1").unwrap();
+        assert_ne!(a.range, b.range);
+        assert_eq!(doc.nearest_id(&a.range.start), Some((0, "s1".into())));
+        assert_eq!(doc.nearest_id(&b.range.start), Some((1, "s1".into())));
+        let whole = doc.resolve_id(1, "").unwrap();
+        assert_eq!(doc.nearest_id(&whole.range.start), Some((1, "s1".into())));
+        assert!(whole.first_page <= b.first_page && whole.last_page >= b.last_page);
+        doc.go_to_page(b.first_page);
+        doc.draw(&mut vec![255; (layout.width * layout.height) as usize], layout.width as usize, false).unwrap();
+        let cues = doc.cue_rects(b.first_page);
+        for index in [1, 2] {
+            let shape = cues.iter().find(|g| g.cues.contains(&index)).unwrap();
+            assert!(!shape.rects.is_empty());
+            assert_eq!(shape.lines.len(), shape.rects.len());
+        }
+    }
+}

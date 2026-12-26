@@ -125,6 +125,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     let bigger = Typography { size_pt: 16.0, ..base.clone() };
     let open = |generation, path: &std::path::Path, typography: &Typography, position: Position| {
         worker.send(Command::Open {
+            readaloud: Default::default(),
             generation,
             path: path.to_owned(),
             language: String::new(),
@@ -251,6 +252,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         });
     };
     worker.send(Command::Open {
+        readaloud: Default::default(),
         generation: 61,
         path: book.to_owned(),
         language: String::new(),
@@ -445,6 +447,37 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     until(&is_page);
     assert!(turn(12).pixels == own.pixels, "a mode sent between books applies to the next");
     worker.send(Command::Hinting(FontHinting::Automatic)); // the engine's mode is the process's
+
+    #[cfg(feature = "audio")]
+    {
+        let spoken = dir.path().join("spoken.epub");
+        let timeline = crate::audio::smil::tests::fixture(&spoken);
+        worker.send(Command::Open {
+            readaloud: Some(std::sync::Arc::new(timeline)),
+            generation: 13,
+            path: spoken,
+            language: String::new(),
+            layout: layout.clone(),
+            typography: base.clone(),
+            page: page.clone(),
+            colors: None,
+            position: Position::default(),
+            progress: 0,
+            pdf: None,
+        });
+        let drawn = |generation| {
+            let replies = until(&is_page);
+            let Some(Reply::Page(page)) = replies.last() else { panic!("no page") };
+            assert_eq!(page.generation, generation);
+            assert_eq!(page.cue_rects[0].cues, [0]);
+            page.cue_rects[0].rects.clone()
+        };
+        let initial = drawn(13);
+        relayout(14, &bigger, &Position::default(), false);
+        worker.send(Command::Page { generation: 13, number: 1, part: 0, dark: false, prefetch: false });
+        assert_ne!(initial, drawn(14));
+        assert_eq!(turn(14).generation, 14);
+    }
 }
 
 /// Trying text settings in partial layout ends where a clean full layout
