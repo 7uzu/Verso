@@ -24,6 +24,11 @@ fn shelf() -> Shelf {
         let chapters = [("First chapter", 0), ("Second chapter", 20_000)];
         std::fs::write(books.join(AUDIO), audio::mp3_bytes(&tags, &chapters, FRAMES)).unwrap();
     });
+    link(&shelf);
+    shelf
+}
+
+fn link(shelf: &Shelf) {
     let library = shelf.app.library().unwrap();
     let ids = [shelf.id(EBOOK), shelf.id(AUDIO)];
     // The scan's own link may be on its way; either is as good.
@@ -31,7 +36,6 @@ fn shelf() -> Shelf {
     crate::library::tests::wait_event(&library, |event| {
         matches!(event, crate::library::LibraryEvent::CompanionEdited { error: None, .. })
     });
-    shelf
 }
 
 fn asked(session: &ReaderSession, switching: bool) -> Option<ReaderHandoff> {
@@ -132,6 +136,9 @@ fn the_reader_is_offered_the_chapter_and_place_listened_to_and_goes_there_when_a
     assert!(present(&session, &moved(&session, page.page)));
     assert_eq!(asked(&session, false), None);
     assert!(asked(&session, true).is_some());
+    shelf.app.store.unlink_book(&shelf.id(EBOOK)).unwrap();
+    assert_eq!(asked(&session, true), None);
+    assert!(!session.accept_handoff().unwrap(), "a newer answer takes the offer back");
     close(&session);
 }
 
@@ -157,6 +164,15 @@ fn the_player_is_offered_the_page_read_live_or_as_it_was_left() {
     used_at(&shelf, EBOOK, u64::MAX / 2);
     let synced = asked_audio(&session, true).unwrap();
     assert_eq!(synced.matched, HandoffMatch::Progress);
+    let id = shelf.id(EBOOK);
+    let mut at_end = shelf.app.store.book_state_to_edit(&id).unwrap().unwrap();
+    at_end.progress = 10_000;
+    shelf.app.store.save_book(&id, &at_end).unwrap();
+    assert_eq!(asked_audio(&session, true), None, "at its end, though not finished");
+    // Deleted and added again, it is a book never read.
+    shelf.app.store.remove_book(&id).unwrap();
+    link(&shelf);
+    assert_eq!(asked_audio(&session, true), None);
     audio::close(&session);
 }
 

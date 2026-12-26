@@ -196,4 +196,7 @@ fn unknown_lengths_and_missing_chapters_still_give_a_place() {
     assert_eq!(TextOutline::new(&[], None, Hidden::none(), 0).find(&spot), None);
     // Places come from saved files.
     AudioOutline::new(&unknown.tracks, &unknown.chapters).spot(1, u64::MAX);
+    let endless = Audio::new(&[("One", u64::MAX), ("One", u64::MAX)]);
+    let spot = endless.outline().spot(1, u64::MAX);
+    assert_eq!(endless.outline().find(&spot).unwrap().place.track_index, 1);
 }

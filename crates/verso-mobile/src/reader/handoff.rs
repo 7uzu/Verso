@@ -61,6 +61,9 @@ impl Session {
 
     pub(super) fn handoff_found(&mut self, request_id: u64, found: Option<Found>) {
         let without = self.handoff.found(request_id, found);
+        if without.is_some() {
+            self.offered = None;
+        }
         self.no_handoff(without);
     }
 

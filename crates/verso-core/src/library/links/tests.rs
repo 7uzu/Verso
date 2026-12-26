@@ -17,6 +17,7 @@ fn book(path: &str, title: &str, author: &str) -> Book {
     book.id = path.trim_start_matches('/').to_owned();
     book.metadata.title = title.into();
     book.metadata.authors = author.into();
+    book.metadata.audio_version = crate::library::epub::READALOUD_VERSION;
     book
 }
 fn with(mut book: Book, edit: impl FnOnce(&mut crate::library::Metadata)) -> Book {
@@ -130,11 +131,13 @@ fn only_books_that_fit_no_third_one_are_linked_by_themselves() {
 #[test]
 fn a_pass_runs_again_only_after_a_compared_field_changed() {
     let (dir, store) = store();
-    let mut library = index(&[book("/a.epub", "Dune", "F H"), book("/a.m4b", "Dun", "F H")]);
+    // An EPUB from before overlays were looked for may be a readaloud.
+    let unchecked = with(book("/a.epub", "Dune", "F H"), |m| m.audio_version = 0);
+    let mut library = index(&[unchecked, book("/a.m4b", "Dune", "F H")]);
     let mut matcher = Matcher::default();
     let mut pass = |library: &LibraryIndex| store.auto_link(&mut matcher, library, store.book_saves()).unwrap().len();
     assert_eq!(pass(&library), 0);
-    library.books[1].metadata.title = "Dune".into();
+    library.books[0].metadata.audio_version = crate::library::epub::READALOUD_VERSION;
     assert_eq!(pass(&library), 1);
     std::fs::remove_file(dir.path().join(FILE)).unwrap();
     library.books[1].cover = crate::library::Cover::Ready("key".into());

@@ -10,10 +10,11 @@
 //!   of the app, gives a `Spot` with its chapter ([`Places`]). Without one, or
 //!   when its record was read or synced further since, the saved progress
 //!   serves, by percentage alone.
-//! - **When not.** No companion, no place in it, or a finished one; a place too
-//!   close to the one here to tell apart ([`Found::is_worth`]). Unless the
-//!   reader is `switching` books, neither a place behind this one, nor any of a
-//!   companion used before this book was: who read on here has answered.
+//! - **When not.** No companion, no place in it, or one finished or at its
+//!   end; a place too close to the one here to tell apart
+//!   ([`Found::is_worth`]). Unless the reader is `switching` books, neither a
+//!   place behind this one, nor any of a companion used before this book was:
+//!   who read on here has answered.
 
 use std::sync::{Arc, Mutex, Weak};
 
@@ -123,13 +124,15 @@ impl Ask {
         if (saved.finished && !saved.rereading) || (!self.switching && saved.last_opened <= used) {
             return None;
         }
-        let current = |known: &Known| known.left_at.is_none_or(|left| saved.last_opened <= left);
+        // A record without a place is of a book deleted and added again since.
+        let current = |known: &Known| known.left_at.is_none_or(|left| saved.has_place() && saved.last_opened <= left);
         let known = self.known.into_iter().find(|known| known.book_id == from && current(known));
         let spot = match known {
             Some(known) => known.spot,
             None => saved.has_place().then(|| Spot::at_progress(saved.progress))?,
         };
-        Some(Found { from, spot, switching: self.switching })
+        // Marked unfinished, a book may still be at its end.
+        (spot.progress() < 10_000).then_some(Found { from, spot, switching: self.switching })
     }
 }
 

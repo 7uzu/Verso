@@ -75,7 +75,7 @@ impl Session {
             let Handoff { place, matched, chapter, progress } = outline.find(&found.spot)?;
             // At the beginning by default, a book never played is in no chapter.
             let same = self.started && outline.find(&here).is_some_and(|now| now.chapter == chapter);
-            let total: u64 = self.lengths.iter().sum();
+            let total = self.lengths.iter().fold(0u64, |sum, &ms| sum.saturating_add(ms));
             let step = (STEP_MS * 10_000).checked_div(total).unwrap_or(MAX_STEP).min(MAX_STEP) as u32;
             found.is_worth(matched, here.progress(), progress, step, same).then(|| AudioHandoff {
                 from: found.from.clone(),

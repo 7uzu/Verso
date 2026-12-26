@@ -35,7 +35,9 @@
 //!
 //! A readaloud takes no part: it is text and audio in one, with a place in each
 //! already, and next to a plain copy of the book it would only make every
-//! match ambiguous. Nor does a comic, whose audiobook has the novel's words.
+//! match ambiguous. An EPUB not yet looked at for overlays may be one, so it
+//! isn't linked by itself until then. Nor does a comic take part, whose
+//! audiobook has the novel's words.
 
 mod matching;
 pub(crate) mod names;

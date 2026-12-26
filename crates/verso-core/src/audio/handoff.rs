@@ -317,7 +317,7 @@ impl<'a> AudioOutline<'a> {
     /// empty while they aren't read.
     pub fn new(tracks: &'a [Track<'a>], chapters: &'a [BookChapter]) -> Self {
         let mut outline = Self { tracks, chapters, sections: Vec::new(), named: Vec::new() };
-        let total = tracks.iter().map(|t| Some(t.duration_ms).filter(|ms| *ms > 0)).sum::<Option<u64>>();
+        let total = total_ms(tracks.iter().map(|t| t.duration_ms));
         for (i, chapter) in chapters.iter().enumerate() {
             let key = if chapter.named { ChapterKey::new(&chapter.title, true) } else { ChapterKey::default() };
             match (outline.sections.last_mut(), outline.named.last()) {
@@ -340,7 +340,7 @@ impl<'a> AudioOutline<'a> {
 
     /// The length of these chapters; None when one's is unknown.
     fn length(&self, section: &Range<usize>) -> Option<u64> {
-        self.chapters[section.clone()].iter().map(|c| Some(c.duration_ms).filter(|ms| *ms > 0)).sum()
+        total_ms(self.chapters[section.clone()].iter().map(|c| c.duration_ms))
     }
 
     /// The chapter playing `position_ms` into `track`.
@@ -359,7 +359,7 @@ impl<'a> AudioOutline<'a> {
         {
             let section = &self.sections[i];
             let fraction = self.length(section).map(|length| {
-                let before: u64 = self.chapters[section.start..at].iter().map(|c| c.duration_ms).sum();
+                let before = self.length(&(section.start..at)).unwrap_or(0);
                 let into = position_ms - self.chapters[at].start_ms;
                 ((before as f64 + into as f64) / length as f64).min(1.0)
             });
@@ -399,8 +399,7 @@ impl<'a> AudioOutline<'a> {
     /// The inverse of [`AudioPosition::new`]'s progress: by time, or with every
     /// track the same while a length is unknown.
     fn at_share(&self, share: f64) -> Option<(usize, u64)> {
-        if self.tracks.iter().all(|t| t.duration_ms > 0) {
-            let total: u64 = self.tracks.iter().map(|t| t.duration_ms).sum();
+        if let Some(total) = total_ms(self.tracks.iter().map(|t| t.duration_ms)) {
             let tracks = self.tracks.iter().enumerate().map(|(i, t)| (i, 0, t.duration_ms));
             return walk(tracks, (total as f64 * share) as u64);
         }
@@ -412,16 +411,22 @@ impl<'a> AudioOutline<'a> {
     }
 }
 
+/// The length of them all, as far as it can be counted: files may claim any.
+/// None when one is unknown.
+fn total_ms(lengths: impl IntoIterator<Item = u64>) -> Option<u64> {
+    lengths.into_iter().try_fold(0u64, |sum, ms| (ms > 0).then(|| sum.saturating_add(ms)))
+}
+
 /// The track and time `into` these pieces (track, start and length), or their
 /// end.
 fn walk(pieces: impl Iterator<Item = (usize, u64, u64)>, mut into: u64) -> Option<(usize, u64)> {
     let mut end = None;
     for (track, start, length) in pieces {
         if into < length || length == 0 {
-            return Some((track, start + into));
+            return Some((track, start.saturating_add(into)));
         }
         into -= length;
-        end = Some((track, start + length));
+        end = Some((track, start.saturating_add(length)));
     }
     end
 }

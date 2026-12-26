@@ -20,7 +20,7 @@
 use super::names::{People, Span, Title, series, series_number, similarity};
 use super::{Links, Pair, Side, side};
 use crate::dictionary::languages::{all_languages, native_name, normalize_language};
-use crate::library::{Book, LibraryIndex, source};
+use crate::library::{Book, LibraryIndex, epub, source};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
@@ -61,6 +61,8 @@ struct Entry {
     number: Option<Span>,
     /// The folder it is in, and a folder audiobook's own.
     folders: Vec<PathBuf>,
+    /// An EPUB not yet looked at for being a readaloud, which takes no part.
+    unchecked: bool,
 }
 
 /// What the library's books are compared by, kept between questions.
@@ -85,7 +87,7 @@ impl Matcher {
         for (side, book) in books() {
             let m = &book.metadata;
             (side, &book.id, &book.path, &m.identifier, &m.title, &m.authors, &m.creators).hash(&mut hash);
-            (&m.narrator, &m.language, &m.series, &m.series_index).hash(&mut hash);
+            (&m.narrator, &m.language, &m.series, &m.series_index, epub::readaloud_outdated(book)).hash(&mut hash);
         }
         for book in &index.books {
             book.id.hash(&mut hash);
@@ -101,7 +103,7 @@ impl Matcher {
     }
 
     /// The pairs that are certainly one book: each fits the other and no third
-    /// book, whether that one is linked or refused.
+    /// book, whether that one is linked, refused or still unchecked.
     pub(super) fn certain(&self) -> Vec<Pair> {
         let mut by_title: HashMap<&str, Vec<usize>> = HashMap::new();
         let mut by_main: HashMap<&str, Vec<usize>> = HashMap::new();
@@ -132,7 +134,7 @@ impl Matcher {
             fits[e] += 1;
             fits[a] += 1;
         }
-        pairs.retain(|&(e, a)| fits[e] == 1 && fits[a] == 1);
+        pairs.retain(|&(e, a)| fits[e] == 1 && fits[a] == 1 && !self.entries[e].unchecked);
         let pair = |(e, a): (usize, usize)| Pair {
             ebook_id: self.entries[e].id.clone(),
             audio_id: self.entries[a].id.clone(),
@@ -202,6 +204,7 @@ impl Entry {
             language: languages.entry(m.language.clone()).or_insert_with(|| language(&m.language)).clone(),
             number: series_number(&m.series_index),
             folders,
+            unchecked: epub::readaloud_outdated(book),
         }
     }
 

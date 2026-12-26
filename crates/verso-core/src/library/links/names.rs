@@ -17,6 +17,8 @@ use unicode_normalization::char::is_combining_mark;
 
 /// The most characters read of one title or name.
 const MAX_CHARS: usize = 256;
+/// The most authors read of one book.
+const MAX_CREATORS: usize = 64;
 
 #[rustfmt::skip]
 const CHAPTER: &[&str] = &[
@@ -240,6 +242,11 @@ fn number(words: &[String]) -> Option<(Span, usize)> {
     Some(((position, position), taken))
 }
 
+/// "of 3" at the start of `words`.
+fn of_total(words: &[String]) -> bool {
+    matches!(words, [of, n, ..] if matches!(of.as_str(), "of" | "из" | "von" | "de") && digits(n).is_some())
+}
+
 /// "Book 2", "Part 1 of 3" or "2. Band" at the start of `words`: the word, its
 /// number, and how many words it takes.
 fn numbered(words: &[String]) -> Option<(&str, Span, usize)> {
@@ -248,10 +255,8 @@ fn numbered(words: &[String]) -> Option<(&str, Span, usize)> {
     if marks(first)
         && let Some((span, taken)) = number(&words[1..])
     {
-        let rest = &words[1 + taken..];
-        let total =
-            matches!(rest, [of, n, ..] if matches!(of.as_str(), "of" | "из" | "von" | "de") && digits(n).is_some());
-        return Some((first, span, 1 + taken + if total { 2 } else { 0 }));
+        let total = if of_total(&words[1 + taken..]) { 2 } else { 0 };
+        return Some((first, span, 1 + taken + total));
     }
     let second = words.get(1).filter(|word| AFTER_NUMBER.contains(&word.as_str()))?;
     // "2 Buch 3" is read as "Buch 3".
@@ -288,6 +293,13 @@ impl Title {
                 .collect();
             let (mut piece, mut i, mut marked) = (Vec::new(), 0, false);
             while i < words.len() {
+                // "(1 of 3)" is a part too.
+                if let Some(span) = digits(&words[i]).filter(|_| of_total(&words[i + 1..])) {
+                    title.part.get_or_insert(span);
+                    marked = true;
+                    i += 3;
+                    continue;
+                }
                 match numbered(&words[i..]) {
                     Some((word, span, taken)) if !CHAPTER.contains(&word) => {
                         let slot = if PART.contains(&word) { &mut title.part } else { &mut title.volume };
@@ -437,7 +449,7 @@ impl People {
     /// who is left out while someone else is named.
     pub fn authors(m: &Metadata) -> Self {
         let mut people = Self::default();
-        for creator in &m.creators {
+        for creator in m.creators.iter().take(MAX_CREATORS) {
             people.add(&creator.name);
         }
         if people.names.is_empty() {
@@ -614,6 +626,7 @@ mod tests {
             ("Mistborn Book 1: The Final Empire", "mistborn the final empire", Some("mistborn"), at(1), None),
             ("Dune: Part Two", "dune", None, None, at(2)),
             ("It, Part 1 of 3", "it", None, None, at(1)),
+            ("Oathbringer (2 of 3)", "oathbringer", None, None, at(2)),
             ("Henry IV", "henry", None, at(4), None),
             ("Malcolm X", "malcolm x", None, None, None),
             ("1984", "1984", None, None, None),
