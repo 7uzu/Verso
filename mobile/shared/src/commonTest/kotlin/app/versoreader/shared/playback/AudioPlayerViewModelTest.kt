@@ -24,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -199,7 +200,15 @@ class AudioPlayerViewModelTest {
         viewModel.collapse()
         assertNull(notice(), "it would show again over the next book")
 
-        session.close()
+        core.openAudioResult = null
+        session.beforeAdding = {
+            viewModel.open("b")
+            delay(1_000)
+        }
+        viewModel.addBookmark()
+        advanceTimeBy(1_001)
+        assertNull(notice(), "the player shows another book by now")
+        core.audio.value?.close()
         viewModel.addBookmark()
         assertEquals("reader-error-bookmark-failed" to null, notice())
     }

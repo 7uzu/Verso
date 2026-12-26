@@ -122,8 +122,7 @@ data class NotesUiState(
     val scoped: ScopedNotes? = null,
     /** The export preview, when its sheet is up. */
     val export: NotesExportState = NotesExportState(),
-    /** Cover keys by library id, from the latest library snapshot. */
-    /** The library's books by id, for the rows' covers. */
+    /** The latest library snapshot's books by id, for the rows' covers. */
     val covers: Map<String, BookItem> = emptyMap(),
     /** A short message to show once; the app's notice host takes it. */
     val notice: NotesNotice? = null,

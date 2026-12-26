@@ -45,6 +45,9 @@ class FakeAudioSession(
     val marks = mutableListOf<AudioBookmark>()
     private var markSequence = 0
 
+    /** Runs before a bookmark is added, as something else may happen meanwhile. */
+    var beforeAdding: suspend () -> Unit = {}
+
     fun emit(event: AudioEvent) {
         eventChannel.trySend(event)
     }
@@ -91,6 +94,7 @@ class FakeAudioSession(
         marks.filter { it.track == track && it.positionMs / 1000 == positionMs / 1000 }
 
     override suspend fun addBookmark(track: Int, positionMs: Long): AudioBookmarkChange {
+        beforeAdding()
         if (closed) return AudioBookmarkChange.Failed
         val mark = at(track, positionMs).firstOrNull()
             ?: AudioBookmark("audio-${++markSequence}", track, positionMs).also { marks += it }

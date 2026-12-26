@@ -53,9 +53,10 @@ import app.versoreader.shared.core.AudioChapter
 import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.AudioPoint
 import app.versoreader.shared.core.AudioTrack
+import app.versoreader.shared.core.PlaybackState
 import app.versoreader.shared.core.SleepTimer
 import app.versoreader.shared.core.SleepTimerState
-import app.versoreader.shared.core.chapterAt
+import app.versoreader.shared.core.chapterLength
 import app.versoreader.shared.design.DropdownMenuItem
 import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
@@ -69,6 +70,7 @@ import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoRange
 import app.versoreader.shared.design.VersoSheet
 import app.versoreader.shared.design.VersoToggle
+import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.safeDisplayName
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.library.clock
@@ -85,10 +87,10 @@ internal data class ChapterRow(
     val start: AudioPoint,
 )
 
-internal fun chapterRows(chapters: List<AudioChapter>, tracks: List<AudioTrack>): List<ChapterRow> = chapters.map {
-    val start = AudioPoint(it.track, it.startMs)
-    ChapterRow(safeDisplayName(it.title), chapterAt(chapters, tracks, start)?.durationMs ?: it.durationMs, start)
-}
+internal fun chapterRows(chapters: List<AudioChapter>, tracks: List<AudioTrack>): List<ChapterRow> =
+    chapters.mapIndexed { index, it ->
+        ChapterRow(safeDisplayName(it.title), chapterLength(chapters, tracks, index), AudioPoint(it.track, it.startMs))
+    }
 
 /** The speeds offered beside the slider. */
 internal val SPEED_PRESETS = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
@@ -143,15 +145,22 @@ internal fun PlayerSheetHost(
 
 private data class Chapters(val rows: List<ChapterRow>, val current: Int?)
 
+/** What the rows are made of. */
+private data class ChapterSource(val chapters: List<AudioChapter>, val tracks: List<AudioTrack>)
+
+private fun chapterSource(state: PlaybackState?) = ChapterSource(state?.chapters.orEmpty(), state?.tracks.orEmpty())
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ListsSheet(player: AudioPlayer, ui: AudioPlayerUiState, initial: PlayerSheet, actions: PlayerSheetActions) {
     var tab by rememberSaveable { mutableStateOf(initial) }
-    val chapters by remember(player) {
-        player.state.map { state ->
-            state?.let { Chapters(chapterRows(it.chapters, it.tracks), it.chapter?.index) } ?: Chapters(emptyList(), null)
-        }.distinctUntilChanged()
-    }.collectAsState(Chapters(emptyList(), null))
+    // A book may have thousands: the rows are made anew only when the chapters change, not with the place.
+    val source by remember(player) { player.state.map(::chapterSource).distinctUntilChanged() }
+        .collectAsState(chapterSource(player.state.value))
+    val rows = remember(source) { chapterRows(source.chapters, source.tracks) }
+    val current by remember(player) { player.state.map { it?.chapter?.index }.distinctUntilChanged() }
+        .collectAsState(player.state.value?.chapter?.index)
+    val chapters = Chapters(rows, current)
     ModalBottomSheet(
         onDismissRequest = actions.onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -292,7 +301,7 @@ private fun BookmarkRow(mark: AudioBookmark, onJump: () -> Unit, onEdit: () -> U
             // The place as Notes says it.
             val time = clock(mark.positionMs)
             Text(
-                if (chapter.isBlank()) time else "$time · $chapter",
+                if (chapter.isBlank()) time else "$time · ${isolateBidi(chapter)}",
                 style = MaterialTheme.typography.bodyLarge,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,

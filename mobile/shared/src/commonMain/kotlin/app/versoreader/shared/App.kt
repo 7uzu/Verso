@@ -643,6 +643,8 @@ private fun AppContent(
             statsViewModel.close()
             settingsViewModel.close()
             libraryViewModel.closeDetails()
+            // One book's Notes would lie over the reader.
+            notesViewModel.closeScoped()
         }
         openBook(book)
         importViewModel.openBookHandled()
@@ -814,6 +816,8 @@ private fun AppContent(
                             onOpenGroup = { browse, path ->
                                 tab = Tab.Library
                                 playerViewModel.collapse()
+                                // Details opened from the player may have a reader under them.
+                                if (readerViewModel.state.value.visible) readerViewModel.leave()
                                 libraryViewModel.openFromDetails(browse, path)
                             },
                             onMoreActions = {
@@ -861,6 +865,7 @@ private fun AppContent(
                             settingsViewModel = settingsViewModel,
                             notesViewModel = notesViewModel,
                             libraryViewModel = libraryViewModel,
+                            readerViewModel = readerViewModel,
                             phoneSettings = phoneSettings,
                             imageLoader = imageLoader,
                             appearance = palette.toAppearancePalette(),
@@ -1924,6 +1929,7 @@ private fun PlayerDestination(
     settingsViewModel: SettingsViewModel,
     notesViewModel: NotesViewModel,
     libraryViewModel: LibraryViewModel,
+    readerViewModel: ReaderViewModel,
     phoneSettings: PhoneSettings?,
     imageLoader: ImageLoader,
     appearance: AppearancePalette,
@@ -1933,19 +1939,26 @@ private fun PlayerDestination(
     onNext: (String) -> Unit,
 ) {
     val state by playerViewModel.state.collectAsState()
-    val actions = remember(core, audioPlayer, playerViewModel, settingsViewModel, notesViewModel, libraryViewModel) {
+    val actions = remember(
+        core, audioPlayer, playerViewModel, settingsViewModel, notesViewModel, libraryViewModel, readerViewModel,
+    ) {
         AudioPlayerActions(
             onCollapse = playerViewModel::collapse,
             onDetails = {
                 val book = audioPlayer.state.value?.let { core.library.listedBook(it.bookId) }
-                if (book != null && libraryViewModel.state.value.detailsBook?.id == book.id) {
-                    // They are what the player was opened from.
-                    playerViewModel.collapse()
-                } else if (book != null) {
+                if (book != null) {
                     // A book's Notes under the player would lie over its details.
                     notesViewModel.closeScoped()
-                    playerViewModel.showDetails()
-                    libraryViewModel.openBook(book)
+                    if (libraryViewModel.state.value.detailsBook?.id != book.id) {
+                        playerViewModel.showDetails()
+                        libraryViewModel.openBook(book)
+                    } else if (readerViewModel.state.value.visible) {
+                        // They are open, but under the reader.
+                        playerViewModel.showDetails()
+                    } else {
+                        // They are what the player was opened from.
+                        playerViewModel.collapse()
+                    }
                 }
             },
             onCoverColors = settingsViewModel::setPlayerCoverColor,

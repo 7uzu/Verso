@@ -346,8 +346,9 @@ class SessionAudioPlayer(
         book.stoppedAt = null
         if (book.wanted) start(book) else publish(book)
         book.scope.launch {
-            // The session says so once for each finish it makes, and never for one made before.
-            session.finish.collect { undo -> if (undo != null) _finished.value = AudioFinish(book.id, undo) }
+            // The session says so once for each finish it makes, and never for one made before. It may
+            // say so only after listening went on, which leaves the finish behind.
+            session.finish.collect { undo -> if (undo != null && book.ended) _finished.value = AudioFinish(book.id, undo) }
         }
         book.scope.launch {
             session.chapters.collect {

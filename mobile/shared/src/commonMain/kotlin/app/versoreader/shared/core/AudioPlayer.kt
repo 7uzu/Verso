@@ -178,9 +178,13 @@ private fun atSpeed(ms: Long, speed: Float): Long = (ms.coerceAtLeast(0) / speed
 internal fun chapterAt(chapters: List<AudioChapter>, tracks: List<AudioTrack>, at: AudioPoint): ChapterPosition? {
     val index = chapters.indexOfLast { it.track < at.track || (it.track == at.track && it.startMs <= at.positionMs) }
     val chapter = chapters.getOrNull(index)?.takeIf { it.track == at.track } ?: return null
-    // To the next one, as a chapter read from tags may say otherwise.
-    val end = chapters.getOrNull(index + 1)?.takeIf { it.track == at.track }?.startMs
-        ?: tracks.getOrNull(at.track)?.durationMs ?: 0
-    val duration = if (end > chapter.startMs) end - chapter.startMs else chapter.durationMs
-    return ChapterPosition(index, chapter, at.positionMs - chapter.startMs, duration)
+    return ChapterPosition(index, chapter, at.positionMs - chapter.startMs, chapterLength(chapters, tracks, index))
+}
+
+/** How long the chapter at [index] is: to the next one, as a chapter read from tags may say otherwise. 0 when unknown. */
+internal fun chapterLength(chapters: List<AudioChapter>, tracks: List<AudioTrack>, index: Int): Long {
+    val chapter = chapters[index]
+    val end = chapters.getOrNull(index + 1)?.takeIf { it.track == chapter.track }?.startMs
+        ?: tracks.getOrNull(chapter.track)?.durationMs ?: 0
+    return if (end > chapter.startMs) end - chapter.startMs else chapter.durationMs
 }

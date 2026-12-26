@@ -580,7 +580,6 @@ private fun PlayerTotal(text: String) = Text(
 )
 
 /** One of the scrubber's times, which screen readers have from the scrubber. */
-
 @Composable
 private fun PlayerTime(text: String) = Text(
     text = text,

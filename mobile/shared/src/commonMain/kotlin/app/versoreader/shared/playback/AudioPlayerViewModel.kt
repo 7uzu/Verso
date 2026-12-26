@@ -215,7 +215,10 @@ class AudioPlayerViewModel(
         viewModelScope.launch {
             // One already at this second answers as added; Undo must not take that away.
             val before = session.bookmarks()?.map { it.id }
-            when (val change = session.addBookmark(at.track, at.positionMs)) {
+            val change = session.addBookmark(at.track, at.positionMs)
+            // Over another book opened meanwhile, Undo would look for the bookmark there.
+            if (player.state.value?.bookId != session.bookId) return@launch
+            when (change) {
                 is AudioBookmarkChange.Added ->
                     notify("reader-bookmark-added", change.id.takeIf { before != null && it !in before })
                 else -> notify(BOOKMARK_FAILED)
@@ -224,7 +227,7 @@ class AudioPlayerViewModel(
     }
 
     fun undoBookmark(id: String) {
-        val session = core.audio.value ?: return notify(UNDO_FAILED)
+        val session = session() ?: return notify(UNDO_FAILED)
         viewModelScope.launch {
             if (session.removeBookmark(id) != AudioBookmarkChange.Removed) notify(UNDO_FAILED)
         }

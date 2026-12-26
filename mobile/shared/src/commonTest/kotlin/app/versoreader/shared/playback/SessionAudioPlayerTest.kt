@@ -240,6 +240,7 @@ class SessionAudioPlayerTest {
         player.seekTo(AudioPoint(0, 5_000))
         assertNull(player.finished.value, "listening goes on")
         session.finish.value = FinishUndo("a", finishedAt = 3)
+        assertNull(player.finished.value, "told only after listening went on")
         player.close()
         assertNull(player.finished.value)
 
