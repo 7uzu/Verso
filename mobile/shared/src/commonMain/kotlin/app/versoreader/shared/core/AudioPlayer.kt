@@ -24,12 +24,15 @@ interface AudioPlayer {
      */
     fun play(bookId: String, at: AudioPoint? = null)
 
-    /** Goes on after a pause, a little earlier when it was long; starts over after the end, and tries again after a problem. */
+    /**
+     * Goes on after a pause, a little earlier when it was long; starts over after the end, and tries again
+     * after a problem. While another app has the sound for a moment, it asks for it back.
+     */
     fun play()
 
     fun pause()
 
-    /** Jumps within the open book, playing or not. */
+    /** Jumps within the open book, playing or not. One that failed opens anew there, and plays if it did. */
     fun seekTo(at: AudioPoint)
 
     /** Jumps by the steps of the settings, also into the track before or after. */

@@ -55,6 +55,10 @@ class FakeAudioBackend : AudioBackend {
 
     override fun play() {
         wanted = true
+        if (interrupted) {
+            interrupted = false
+            listener?.onInterrupted(false)
+        }
         settle()
     }
 

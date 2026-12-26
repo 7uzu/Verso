@@ -15,6 +15,7 @@ import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.LibraryListing
 import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySnapshot
+import app.versoreader.shared.core.LocaleInfo
 import app.versoreader.shared.core.OpenAudioResult
 import app.versoreader.shared.core.PlaybackProblem
 import app.versoreader.shared.core.PlaybackStatus
@@ -22,6 +23,7 @@ import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.test.FakeAudioBackend
 import app.versoreader.shared.test.FakeAudioSession
+import app.versoreader.shared.test.FakeLanguagePlatform
 import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -44,11 +46,12 @@ import kotlin.test.assertTrue
 class SessionAudioPlayerTest {
     private val core = FakeVersoCore()
     private val backend = FakeAudioBackend()
+    private val languages = FakeLanguagePlatform()
 
     private fun TestScope.player() =
-        SessionAudioPlayer(core, backend, CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler))) {
-            currentTime
-        }
+        SessionAudioPlayer(
+            core, backend, languages, CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)),
+        ) { currentTime }
 
     private val session get() = core.audio.value as FakeAudioSession
 
@@ -134,9 +137,17 @@ class SessionAudioPlayerTest {
         assertEquals(PlaybackStatus.Playing, player.state.value?.status)
         assertEquals(AudioPoint(0, 25_000), session.heard.last(), "it went back as after a pause")
 
+        // Whoever has the sound may keep it, so Play asks for it.
+        backend.playTo(30_000)
+        backend.interrupt(true)
+        advanceTimeBy(100_000)
+        player.play()
+        assertEquals(PlaybackStatus.Playing, player.state.value?.status)
+        assertEquals(AudioPoint(0, 25_000), session.heard.last(), "once")
+
         backend.stop()
         assertEquals(PlaybackStatus.Paused, player.state.value?.status)
-        assertEquals(2, session.pauses.size)
+        assertEquals(3, session.pauses.size)
         assertFalse(backend.sounding)
     }
 
@@ -285,6 +296,62 @@ class SessionAudioPlayerTest {
     }
 
     @Test
+    fun aJumpGetsAFailedBookPastADamagedTrack() = runTest {
+        linkedBook(place = null)
+        val player = player()
+        player.play("linked")
+        backend.nextTrack()
+        backend.fail(PlaybackProblem.Damaged)
+
+        val next = linkedBook(place = AudioPoint(1, 0))
+        backend.slow = true
+        player.nextChapter()
+        assertEquals(PlaybackStatus.Loading, player.state.value?.status, "it played when it failed")
+        assertEquals(AudioPoint(2, 0), backend.at)
+        assertTrue(next.seeks.isEmpty(), "not reached yet")
+        backend.land()
+        assertEquals(PlaybackStatus.Playing, player.state.value?.status)
+        assertNull(player.state.value?.problem)
+        assertEquals(listOf(AudioPoint(2, 0)), next.seeks)
+
+        // Paused, it stays paused, and Play tries the place of the last jump again.
+        player.pause()
+        player.seekTo(AudioPoint(1, 10_000))
+        backend.fail(PlaybackProblem.Damaged)
+        val last = linkedBook(place = AudioPoint(2, 0))
+        player.skipBack()
+        assertEquals(PlaybackStatus.Paused, player.state.value?.status)
+        backend.fail(PlaybackProblem.Damaged)
+        assertEquals(AudioPoint(0, 55_000), player.state.value?.at)
+        assertTrue(last.seeks.isEmpty() && last.pauses.isEmpty())
+        linkedBook(place = AudioPoint(2, 0))
+        player.play()
+        backend.land()
+        assertEquals(PlaybackStatus.Playing, player.state.value?.status)
+        assertEquals(AudioPoint(0, 55_000), backend.at)
+    }
+
+    @Test
+    fun aFailedBookKeepsShowingItsPlaceWhenItFailsAgain() = runTest {
+        linkedBook(place = null)
+        val player = player()
+        player.play("linked")
+        backend.nextTrack()
+        backend.playTo(20_000)
+        backend.fail(PlaybackProblem.Missing)
+
+        val again = linkedBook(place = AudioPoint(1, 20_000))
+        again.opened.value = null
+        player.play()
+        assertEquals(AudioPoint(1, 20_000), player.state.value?.at, "also while it opens")
+        again.emit(AudioEvent.OpenFailed(AudioFailure.Missing, ""))
+        runCurrent()
+        assertEquals(PlaybackStatus.Failed, player.state.value?.status)
+        assertEquals(AudioPoint(1, 20_000), player.state.value?.at)
+        assertTrue(again.heard.isEmpty() && again.pauses.isEmpty() && again.seeks.isEmpty(), "the saved one stays")
+    }
+
+    @Test
     fun aBookThatDoesNotOpenKeepsItsMessage() = runTest {
         val session = linkedBook()
         session.opened.value = null
@@ -374,10 +441,14 @@ class SessionAudioPlayerTest {
                 emptyList(),
             ).takeIf { ++asked > 2 }
         }
+        // Nor has a screen found out the language.
+        core.locales += LocaleInfo("de", "Deutsch")
+        languages.phoneTags = listOf("de-AT")
         val player = player()
         val played = async { player.playLast() }
         assertTrue(played.await())
         assertEquals("last", player.state.value?.bookId)
+        assertEquals("de", core.appliedLanguages.last())
         assertTrue(backend.sounding)
 
         player.close()

@@ -21,6 +21,7 @@ interface AudioBackend {
     /** Replaces what was loaded. Reads only [tracks], and makes no sound before [play]. */
     fun load(tracks: List<AudioSource>, start: AudioPoint, sound: Sound)
 
+    /** While another app has the sound for a moment, this takes it back, but not from a phone call. */
     fun play()
     fun pause()
     fun seekTo(at: AudioPoint)

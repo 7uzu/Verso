@@ -10,6 +10,7 @@ import app.versoreader.shared.core.AudioSession
 import app.versoreader.shared.core.AudioSource
 import app.versoreader.shared.core.AudioTrack
 import app.versoreader.shared.core.BookStatus
+import app.versoreader.shared.core.LanguagePlatform
 import app.versoreader.shared.core.LibraryMediaFilter
 import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibraryQuerySource
@@ -20,6 +21,7 @@ import app.versoreader.shared.core.PlaybackProblem
 import app.versoreader.shared.core.PlaybackState
 import app.versoreader.shared.core.PlaybackStatus
 import app.versoreader.shared.core.VersoCore
+import app.versoreader.shared.core.resolveAppLanguage
 import app.versoreader.shared.covers.CoverLoader
 import app.versoreader.shared.i18n.safeDisplayName
 import kotlinx.coroutines.CoroutineScope
@@ -54,6 +56,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - A book ends here when its session does: opened in the reader, deleted, or replaced.
  * - [stoppedAt][Book.stoppedAt] tells how long a pause was. A jump clears it, as the listener chose
  *   that place exactly; a book opened at its saved place counts as paused for long.
+ * - A failed book stays, with its message and place, until Play or a jump opens it anew ([reopen]).
  *
  * [scope] runs on the main thread, without dispatching when already there. [clock] is in
  * milliseconds and counts the time the device sleeps.
@@ -61,6 +64,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class SessionAudioPlayer(
     private val core: VersoCore,
     private val backend: AudioBackend,
+    private val languages: LanguagePlatform,
     private val scope: CoroutineScope,
     private val clock: () -> Long,
 ) : AudioPlayer, AudioBackend.Listener {
@@ -75,17 +79,21 @@ class SessionAudioPlayer(
         var chapters = emptyList<AudioChapter>()
         var ownSpeed: Float? = null
 
-        /** Where to start until the backend has the book, and where it was once it failed. */
-        var at: AudioPoint? = null
+        /** A place the listener chose that isn't reached yet: a jump still being read, or where to open. */
+        var asked: AudioPoint? = null
+        val landing get() = asked != null
+
+        /** Where it failed, shown until the backend has the book again. */
+        var failedAt = AudioPoint(0, 0)
+
+        /** Was to play when it failed. */
+        var resumes = false
         var loaded = false
 
         /** Should play: the last thing asked for, and nothing stopped it since. */
         var wanted = true
         var sounding = false
         var interrupted = false
-
-        /** A jump still being read. */
-        var landing = false
         var jumps = 0
 
         /** The audio stands at the end of the last track; [ended] when it played out. */
@@ -123,30 +131,53 @@ class SessionAudioPlayer(
 
     override fun play(bookId: String, at: AudioPoint?) {
         val open = book
-        if (open != null && open.id == bookId && open.problem == null) {
+        if (open != null && open.id == bookId) {
+            // Before the jump, which opens a failed one anew as it was.
+            open.resumes = true
             if (at != null) seekTo(at)
             play()
             return
         }
         open?.let { leave(it) }
-        val next = Book(bookId)
-        next.at = at
+        begin(Book(bookId).also { it.asked = at })
+    }
+
+    private fun begin(next: Book) {
         book = next
         backend.listener = this
         publish(next)
         next.opening = next.scope.launch { open(next) }
     }
 
+    /** Opens a failed book again, at [at] or its saved place. Its files may have been listed again since. */
+    private fun reopen(failed: Book, at: AudioPoint?, plays: Boolean) {
+        leave(failed)
+        begin(
+            Book(failed.id).also {
+                it.title = failed.title
+                it.authors = failed.authors
+                it.tracks = failed.tracks
+                it.chapters = failed.chapters
+                it.ownSpeed = failed.ownSpeed
+                it.jumps = failed.jumps
+                it.failedAt = failed.failedAt
+                it.asked = at
+                it.wanted = plays
+            },
+        )
+    }
+
     override fun play() {
         val book = book
         when {
             book == null -> scope.launch { playLast() }
-            // Its files may have been listed again since, so it opens anew.
-            book.problem != null -> play(book.id)
+            book.problem != null -> reopen(book, book.asked, plays = true)
             !book.wanted -> {
                 book.wanted = true
                 if (book.loaded) start(book) else publish(book)
             }
+            // Who has the sound may never give it back.
+            book.interrupted -> backend.play()
         }
     }
 
@@ -158,12 +189,12 @@ class SessionAudioPlayer(
     }
 
     override fun seekTo(at: AudioPoint) {
-        val book = book?.takeIf { it.problem == null } ?: return
-        if (!book.loaded) {
-            book.at = at
-            return publish(book)
+        val book = book ?: return
+        if (book.problem != null) {
+            book.jumps++
+            return reopen(book, at, book.resumes)
         }
-        jump(book, at)
+        if (book.loaded) jump(book, at) else book.asked = at
         publish(book)
     }
 
@@ -172,18 +203,18 @@ class SessionAudioPlayer(
     override fun skipForward() = skip { it.skipForwardSecs }
 
     private fun skip(seconds: (PhoneSettings) -> Int) {
-        val book = book?.takeIf { it.loaded } ?: return
+        val book = book?.takeIf { it.tracks.isNotEmpty() } ?: return
         val step = seconds(core.settings.current.value ?: return)
         seekTo(moved(place(book), step * 1_000L, book.tracks))
     }
 
     override fun previousChapter() {
-        val book = book?.takeIf { it.loaded } ?: return
+        val book = book?.takeIf { it.tracks.isNotEmpty() } ?: return
         seekTo(previousStart(place(book), book.chapters, book.tracks))
     }
 
     override fun nextChapter() {
-        val book = book?.takeIf { it.loaded } ?: return
+        val book = book?.takeIf { it.tracks.isNotEmpty() } ?: return
         nextStart(place(book), book.chapters, book.tracks)?.let(::seekTo)
     }
 
@@ -206,6 +237,9 @@ class SessionAudioPlayer(
 
     override suspend fun playLast(): Boolean {
         if (book == null) {
+            // The app's screens do this, but a headset starts the app without them.
+            val settings = core.settings.current.value ?: core.settings.load()
+            resolveAppLanguage(core, languages, settings?.language)
             val query = LibraryQuery(sort = LibrarySort.RecentlyRead, media = LibraryMediaFilter.Audiobooks)
             val listing = withTimeoutOrNull(LIBRARY_WAIT_MS) {
                 var found = core.library.libraryListing(query, LibraryQuerySource.Player)
@@ -277,7 +311,7 @@ class SessionAudioPlayer(
         if (opened.tracks.isEmpty()) return failed(book, PlaybackProblem.Unsupported)
         book.tracks = opened.tracks
         book.ownSpeed = opened.speed
-        val asked = book.at
+        val asked = book.asked
         val start = within(book, asked ?: opened.place ?: AudioPoint(0, 0))
         val back = if (asked == null) rewindMs(Long.MAX_VALUE, core.settings.current.value?.autoRewindSecs ?: 0) else 0
         backend.load(book.tracks.map { it.source }, start.earlier(back), sound(book))
@@ -288,7 +322,7 @@ class SessionAudioPlayer(
         if (book.wanted) start(book) else publish(book)
         book.scope.launch {
             session.chapters.collect {
-                book.chapters = it?.list.orEmpty()
+                book.chapters = it?.list ?: book.chapters
                 publish(book)
             }
         }
@@ -344,9 +378,10 @@ class SessionAudioPlayer(
         book.atEnd = false
         book.ended = false
         book.stoppedAt = null
-        book.landing = true
         book.jumps++
-        backend.seekTo(within(book, at))
+        val to = within(book, at)
+        book.asked = to
+        backend.seekTo(to)
     }
 
     override fun onReady() {
@@ -356,7 +391,7 @@ class SessionAudioPlayer(
     }
 
     private fun landed(book: Book) {
-        book.landing = false
+        book.asked = null
         val (track, position) = backend.at
         val duration = backend.durationMs
         save(book) { seeked(track, position, duration) }
@@ -432,7 +467,7 @@ class SessionAudioPlayer(
         val book = sounded() ?: return
         val linked = book.tracks.any { it.source is AudioSource.Document }
         if (linked && problem != PlaybackProblem.Damaged) core.linked.scanAgain(book.id)
-        book.at = place(book)
+        remember(book)
         book.wanted = false
         // The backend tells that the sound stopped only after this, when nobody listens to it.
         book.sounding = false
@@ -442,7 +477,7 @@ class SessionAudioPlayer(
 
     /** It never came to play, or its session broke. */
     private fun failed(book: Book, problem: PlaybackProblem) {
-        book.at = place(book)
+        remember(book)
         book.opening?.cancel()
         silence(book)
         book.problem = problem
@@ -451,6 +486,13 @@ class SessionAudioPlayer(
         book.loaded = false
         unload()
         publish(book)
+    }
+
+    private fun remember(failing: Book) {
+        // Its session may break after its track did.
+        if (failing.problem != null) return
+        failing.failedAt = place(failing)
+        failing.resumes = failing.wanted
     }
 
     /** Remembers when it stopped and tells the session, whatever the reason was. */
@@ -522,7 +564,7 @@ class SessionAudioPlayer(
     private fun sounded(): Book? = book?.takeIf { it.loaded && it.problem == null }
 
     private fun place(book: Book): AudioPoint =
-        if (book.loaded && book.problem == null) backend.at else book.at ?: AudioPoint(0, 0)
+        if (book.loaded && book.problem == null) backend.at else book.asked ?: book.failedAt
 
     private fun within(book: Book, at: AudioPoint): AudioPoint {
         if (at.track > book.tracks.lastIndex) return AudioPoint(book.tracks.lastIndex, 0)

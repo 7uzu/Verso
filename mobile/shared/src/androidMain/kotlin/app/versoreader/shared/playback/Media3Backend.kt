@@ -97,14 +97,20 @@ class Media3Backend(private val context: Context, private val player: () -> Audi
     }
 
     override fun play() {
+        val exo = exo
+        val interrupted = exo != null && exo.playWhenReady &&
+            exo.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
         // Android puts off the sound until a phone call ends. ExoPlayer takes that for a yes, and the
         // book would go on unheard.
         val mode = context.getSystemService(AudioManager::class.java).mode
         if (mode == AudioManager.MODE_RINGTONE || mode == AudioManager.MODE_IN_CALL) {
-            listener?.onStopped()
+            // One the call interrupted goes on after it.
+            if (!interrupted) listener?.onStopped()
             return
         }
         hold()
+        // ExoPlayer waits for the sound to come back, and asks for it only after a pause.
+        if (interrupted) exo.pause()
         exo?.play()
     }
 

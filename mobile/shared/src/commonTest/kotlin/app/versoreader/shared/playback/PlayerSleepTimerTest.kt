@@ -7,6 +7,7 @@ import app.versoreader.shared.core.AudioOpened
 import app.versoreader.shared.core.AudioPoint
 import app.versoreader.shared.core.AudioSource
 import app.versoreader.shared.core.AudioTrack
+import app.versoreader.shared.core.EnglishLanguagePlatform
 import app.versoreader.shared.core.OpenAudioResult
 import app.versoreader.shared.core.PlaybackStatus
 import app.versoreader.shared.core.SleepTimerState
@@ -53,7 +54,7 @@ class PlayerSleepTimerTest {
         core.settings.load()
         core.settings.update(core.settings.phoneSettings.copy(sleepShakeExtend = shake, autoRewindSecs = 0))
         fun scope() = CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler))
-        player = SessionAudioPlayer(core, backend, scope()) { currentTime }
+        player = SessionAudioPlayer(core, backend, EnglishLanguagePlatform, scope()) { currentTime }
         timer = PlayerSleepTimer(player, core.settings.current, shakes, scope()) { currentTime }
         val session = FakeAudioSession("book")
         session.opened.value = AudioOpened(

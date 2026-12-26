@@ -186,7 +186,8 @@ class VersoApplication : Application(), AudioPlaybackHost {
         if (::playerSleepTimer.isInitialized) playerSleepTimer.dispose()
         if (::sessionPlayer.isInitialized) sessionPlayer.dispose()
         sessionPlayer = SessionAudioPlayer(
-            opened, audioBackend, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), SystemClock::elapsedRealtime,
+            opened, audioBackend, languagePlatform,
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), SystemClock::elapsedRealtime,
         )
         playerSleepTimer = PlayerSleepTimer(
             sessionPlayer, opened.settings.current, AndroidShakeSource(this),

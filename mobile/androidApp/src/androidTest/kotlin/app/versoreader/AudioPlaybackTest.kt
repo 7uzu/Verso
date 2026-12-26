@@ -4,6 +4,8 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.ParcelFileDescriptor
 import android.view.KeyEvent
 import androidx.core.content.FileProvider
@@ -55,6 +57,18 @@ class AudioPlaybackTest {
         player.reaches(PlaybackStatus.Paused)
         press(KeyEvent.KEYCODE_MEDIA_PLAY)
         player.reaches(PlaybackStatus.Playing)
+
+        // As another app that never gives the sound back.
+        val audio = context.getSystemService(AudioManager::class.java)
+        val other = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setOnAudioFocusChangeListener {}.build()
+        audio.requestAudioFocus(other)
+        try {
+            player.reaches(PlaybackStatus.Interrupted)
+            press(KeyEvent.KEYCODE_MEDIA_PLAY)
+            player.reaches(PlaybackStatus.Playing)
+        } finally {
+            audio.abandonAudioFocusRequest(other)
+        }
 
         assertTrue("saved", withContext(Dispatchers.Main) { player.close() })
         while (notifications().isNotEmpty()) delay(50)
