@@ -297,6 +297,8 @@ fn home_and_action_state_survive_restart() {
 
 #[test]
 fn home_book_populates_status_progress_pinned_and_hidden_on_book_item() {
+    // Audio files count as books only while an app that plays them is open.
+    let (_dir, _app) = test_app(TestWaker::new());
     let book = Book {
         path: PathBuf::from("/books/b1.epub"),
         id: "b1".into(),

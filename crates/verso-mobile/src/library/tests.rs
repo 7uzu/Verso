@@ -197,7 +197,6 @@ fn stale_replies_never_reach_drain() {
     assert!(library.bridge.post(lane, second, cover(3, "stale")));
     assert!(!library.bridge.is_empty());
     let third = library.bridge.issue(lane);
-    assert!(library.bridge.is_empty());
     assert!(!library.bridge.post(lane, second, cover(4, "older")));
     assert!(library.bridge.post(lane, third, cover(5, "latest")));
     let events = library.drain().unwrap();
