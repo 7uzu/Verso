@@ -10,10 +10,6 @@ import app.versoreader.shared.core.AudioPoint
 import app.versoreader.shared.core.AudioSession
 import app.versoreader.shared.core.AudioTrack
 import app.versoreader.shared.core.LibrarySnapshot
-import app.versoreader.shared.core.NotesEditResult
-import app.versoreader.shared.core.NotesQuery
-import app.versoreader.shared.core.NotesScope
-import app.versoreader.shared.core.NotesShow
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.PlaybackState
 import app.versoreader.shared.core.PlaybackStatus
@@ -68,6 +64,8 @@ data class AudioPlayerUiState(
     /** The open book's, in playing order; null until they are read. */
     val bookmarks: List<AudioBookmark>? = null,
     val bookmarksFailed: Boolean = false,
+    /** The bookmark whose note is being written, over the sheet. */
+    val editing: AudioBookmark? = null,
     /** The finish page over the player; null without a finish that waits to be looked at. */
     val finish: ReaderFinish? = null,
 )
@@ -88,6 +86,7 @@ class AudioPlayerViewModel(
 
     private var forgetting: Job? = null
     private var listing: Job? = null
+    private var noting: Job? = null
     private var notices = 0L
 
     /** The book to show again after Android ended the app; null when the player isn't open. */
@@ -101,7 +100,7 @@ class AudioPlayerViewModel(
                     if (bookId == null) {
                         AudioPlayerUiState()
                     } else {
-                        it.copy(returnTo = null, sheet = null, notice = null, bookmarks = null, bookmarksFailed = false)
+                        it.withoutSheet().copy(returnTo = null, notice = null, bookmarks = null, bookmarksFailed = false)
                     }
                 }
             }
@@ -148,17 +147,24 @@ class AudioPlayerViewModel(
     }
 
     /** Back to where the player was opened from; the audio stays as it is. A notice cut short doesn't come back. */
-    fun collapse() = _state.update { it.copy(visible = false, showsDetails = false, sheet = null, notice = null) }
+    fun collapse() = _state.update { it.withoutSheet().copy(visible = false, showsDetails = false, notice = null) }
 
     /** The book's details open over the player. */
-    fun showDetails() = _state.update { it.copy(showsDetails = true, sheet = null, notice = null) }
+    fun showDetails() = _state.update { it.withoutSheet().copy(showsDetails = true, notice = null) }
+
+    /** Settings open over the player; as in [collapse], a notice cut short doesn't come back. */
+    fun leaveForSettings() = _state.update { it.withoutSheet().copy(notice = null) }
 
     fun openSheet(sheet: PlayerSheet) {
         _state.update { it.copy(sheet = sheet) }
         if (sheet == PlayerSheet.Chapters || sheet == PlayerSheet.Bookmarks) loadBookmarks()
     }
 
-    fun closeSheet() = _state.update { it.copy(sheet = null) }
+    fun closeSheet() = _state.update { it.withoutSheet() }
+
+    fun editNote(mark: AudioBookmark) = _state.update { it.copy(editing = mark) }
+
+    fun closeNote() = _state.update { it.copy(editing = null) }
 
     fun playOrPause() {
         if (player.state.value?.active == true) player.pause() else player.play()
@@ -230,6 +236,8 @@ class AudioPlayerViewModel(
         val session = session() ?: return notify(UNDO_FAILED)
         viewModelScope.launch {
             if (session.removeBookmark(id) != AudioBookmarkChange.Removed) notify(UNDO_FAILED)
+            // Undo can be tapped over the list.
+            if (_state.value.sheet != null) loadBookmarks()
         }
     }
 
@@ -244,17 +252,21 @@ class AudioPlayerViewModel(
         }
     }
 
-    /** A blank note takes the note away. Notes edits it, as it does from its own lists. */
-    fun setBookmarkNote(id: String, note: String) {
-        val bookId = player.state.value?.bookId ?: return
-        viewModelScope.launch {
-            val key = core.notes.entries(
-                NotesQuery(NotesScope.LibraryBook(bookId), NotesShow.Bookmarks), limit = 1,
-            )?.book?.key
-            val cleaned = note.trim().takeIf { it.isNotEmpty() }
-            val edited = key?.let { core.notes.setNote(it, id, cleaned) }
-            if (edited !is NotesEditResult.Edited) notify(EDIT_FAILED)
-            loadBookmarks()
+    /** Saves the note being written; a blank one takes it away. The draft stays until it is saved. */
+    fun setBookmarkNote(note: String) {
+        val id = _state.value.editing?.id ?: return
+        // A second tap would ask for the record the first one replaces.
+        if (noting?.isActive == true) return
+        val session = session() ?: return notify(EDIT_FAILED)
+        noting = viewModelScope.launch {
+            val change = session.setBookmarkNote(id, note.trim().takeIf { it.isNotEmpty() })
+            if (player.state.value?.bookId != session.bookId) return@launch
+            if (change == AudioBookmarkChange.Edited) {
+                _state.update { if (it.editing?.id == id) it.copy(editing = null) else it }
+                loadBookmarks()
+            } else {
+                notify(EDIT_FAILED)
+            }
         }
     }
 
@@ -304,7 +316,7 @@ class AudioPlayerViewModel(
             coverKey = book?.coverKey,
             listening = FinishedListening(player.state.value?.durationMs ?: 0),
         )
-        _state.update { it.copy(finish = page, sheet = null) }
+        _state.update { it.withoutSheet().copy(finish = page) }
         fun put(change: (ReaderFinish) -> ReaderFinish) =
             _state.update { it.copy(finish = it.finish?.let(change)) }
         val notes = session()?.bookmarks()?.isNotEmpty() == true
@@ -340,6 +352,8 @@ class AudioPlayerViewModel(
         const val RETURN_MS = 60_000L
     }
 }
+
+private fun AudioPlayerUiState.withoutSheet() = copy(sheet = null, editing = null)
 
 private fun returnPlace(state: PlaybackState): ReturnPlace {
     val chapter = state.chapter

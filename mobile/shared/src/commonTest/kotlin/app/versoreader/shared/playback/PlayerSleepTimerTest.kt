@@ -232,6 +232,7 @@ class PlayerSleepTimerTest {
         player.seekTo(AudioPoint(1, 59_000))
         player.nextChapter()
         assertNull(running.leftSecs, "its duration isn't known yet")
+        assertFalse(running.canExtend, "nothing comes after the last chapter")
         backend.durationMs = 30_000
         pass(500)
         assertEquals(30, running.leftSecs)
@@ -291,6 +292,7 @@ class PlayerSleepTimerTest {
     fun extendingAChapterGoesOnToTheNextOnesEnd() = runTest {
         open()
         timer.startAtChapterEnd()
+        assertTrue(running.canExtend)
         timer.extend()
         assertEquals(60, running.leftSecs)
         pass(60_000)

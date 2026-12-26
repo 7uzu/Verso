@@ -401,7 +401,7 @@ fun VersoScreenHeader(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun <T> VersoChoices(
-    options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit,
+    options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, enabled: Boolean = true,
 ) {
     val fontScale = LocalDensity.current.fontScale
     // The group is one control; its segments sit 2 dp inside its fill.
@@ -409,7 +409,7 @@ fun <T> VersoChoices(
     val group = Modifier.fillMaxWidth().selectableGroup()
         .versoControlFill(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 2.dp)
     val segment: @Composable (T, Modifier) -> Unit = { option, modifier ->
-        Chip(label(option), option == selected, modifier, true, Layout.itemShape, inset) { onSelect(option) }
+        Chip(label(option), option == selected, modifier, enabled, Layout.itemShape, inset) { onSelect(option) }
     }
     if (fontScale > 1.15f) {
         // Let large labels keep their whole words; chips wrap to a new line

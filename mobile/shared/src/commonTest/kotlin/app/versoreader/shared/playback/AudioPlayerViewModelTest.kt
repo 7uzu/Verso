@@ -11,8 +11,6 @@ import app.versoreader.shared.core.AudioSource
 import app.versoreader.shared.core.AudioTrack
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.LibrarySnapshot
-import app.versoreader.shared.core.NotesBook
-import app.versoreader.shared.core.NotesEntries
 import app.versoreader.shared.core.OpenAudioResult
 import app.versoreader.shared.core.PlaybackProblem
 import app.versoreader.shared.core.PlaybackStatus
@@ -194,8 +192,11 @@ class AudioPlayerViewModelTest {
         val added = session.marks.last()
         assertEquals(AudioPoint(0, 40_000), AudioPoint(added.track, added.positionMs))
         assertEquals("reader-bookmark-added" to added.id, notice())
+        viewModel.openSheet(PlayerSheet.Bookmarks)
         viewModel.undoBookmark(added.id)
         assertEquals(listOf("old"), session.marks.map { it.id })
+        assertEquals(listOf("old"), viewModel.state.value.bookmarks?.map { it.id }, "Undo is offered over the list too")
+        viewModel.closeSheet()
         viewModel.addBookmark()
         viewModel.collapse()
         assertNull(notice(), "it would show again over the next book")
@@ -247,12 +248,23 @@ class AudioPlayerViewModelTest {
         assertEquals(AudioPoint(0, 40_000), player.position())
         assertNotNull(viewModel.state.value.returnTo)
 
-        viewModel.setBookmarkNote("old", " new ")
-        core.notes.answer(1, NotesEntries(book = NotesBook("key", "a", true, "a", "")))
-        core.notes.answer(2, null)
-        assertEquals(Triple("key", "old", "new"), core.notes.noteChanges.single())
+        viewModel.openSheet(PlayerSheet.Bookmarks)
+        viewModel.editNote(session.marks.single())
+        session.saves = false
+        viewModel.setBookmarkNote(" new ")
         assertEquals("notes-edit-failed", viewModel.state.value.notice?.messageId)
-        viewModel.removeBookmark("old")
+        assertEquals("old", viewModel.state.value.editing?.id, "the draft stays")
+        viewModel.leaveForSettings()
+        assertNull(viewModel.state.value.notice, "it would show again on return")
+        viewModel.openSheet(PlayerSheet.Bookmarks)
+        viewModel.editNote(session.marks.single())
+        session.saves = true
+        viewModel.setBookmarkNote(" new ")
+        assertNull(viewModel.state.value.editing)
+        val noted = session.marks.single()
+        assertEquals("new", noted.note)
+        assertEquals(listOf(noted), viewModel.state.value.bookmarks)
+        viewModel.removeBookmark(noted.id)
         assertEquals(emptyList(), viewModel.state.value.bookmarks)
     }
 

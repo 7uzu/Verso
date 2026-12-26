@@ -108,8 +108,7 @@ class PlayerSleepTimer(
         }
         val running = timer ?: return
         val book = player.state.value ?: return
-        // After the last chapter comes nothing.
-        if (running.chosenMs == null && target(running, book).track > book.tracks.lastIndex) return
+        if (!canExtend(running, book)) return
         begin(running.again())
     }
 
@@ -181,7 +180,7 @@ class PlayerSleepTimer(
 
     private fun hold(timer: Timer, book: PlaybackState) {
         listen(false)
-        tell(timer, if (timer.chosenMs != null) timer.leftMs else timer.from?.let { chapterLeft(timer, book) })
+        tell(timer, book, if (timer.chosenMs != null) timer.leftMs else timer.from?.let { chapterLeft(timer, book) })
     }
 
     private fun playing(timer: Timer, book: PlaybackState, now: Long, passed: Long): Long? {
@@ -195,7 +194,7 @@ class PlayerSleepTimer(
             timer.fading = false
             setLevel(1f)
             listen(false)
-            tell(timer, left)
+            tell(timer, book, left)
             return TICK_MS
         }
         if (left <= 0) {
@@ -207,7 +206,7 @@ class PlayerSleepTimer(
         // as loud again as a fade is at that time.
         setLevel(if (timer.fading) maxOf(level * left / (left + passed), left.toFloat() / FADE_MS) else 1f)
         listen(left <= SHAKE_BEFORE_MS)
-        tell(timer, left)
+        tell(timer, book, left)
         return when {
             left <= FADE_MS -> minOf(left, FADE_STEP_MS)
             left <= SHAKE_BEFORE_MS -> minOf(left - FADE_MS, TICK_MS)
@@ -269,9 +268,13 @@ class PlayerSleepTimer(
     private fun target(timer: Timer, book: PlaybackState): AudioPoint =
         chapterEnd(timer.from ?: book.at, timer.further, book.chapters, book.tracks)
 
-    private fun tell(timer: Timer, leftMs: Long?) {
+    /** After the last chapter comes nothing. */
+    private fun canExtend(timer: Timer, book: PlaybackState) =
+        timer.chosenMs != null || target(timer, book).track <= book.tracks.lastIndex
+
+    private fun tell(timer: Timer, book: PlaybackState, leftMs: Long?) {
         val seconds = leftMs?.let { ((it + 999) / 1_000).toInt() }
-        _state.value = SleepTimerState.Running(seconds, timer.chosenMs == null, timer.fading)
+        _state.value = SleepTimerState.Running(seconds, timer.chosenMs == null, timer.fading, canExtend(timer, book))
     }
 
     private fun setLevel(level: Float) {

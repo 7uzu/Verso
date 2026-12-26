@@ -401,10 +401,12 @@ class SessionAudioPlayerTest {
         session.opened.value = null
         val player = player()
         player.play("linked")
+        assertEquals(false, player.state.value?.canSetOwnSpeed, "not while it opens")
         session.emit(AudioEvent.OpenFailed(AudioFailure.Access, ""))
         runCurrent()
         assertEquals(PlaybackProblem.Access, player.state.value?.problem)
         assertNull(backend.tracks)
+        assertEquals(false, player.state.value?.canSetOwnSpeed, "nor once it failed")
 
         // A readaloud has no tracks to play yet.
         linkedBook().let { it.opened.value = it.opened.value?.copy(kind = AudioKind.Readaloud, tracks = emptyList()) }
@@ -418,6 +420,7 @@ class SessionAudioPlayerTest {
         val player = player()
         player.setVolume(0.5f)
         player.play("linked")
+        assertEquals(true, player.state.value?.canSetOwnSpeed)
         assertEquals(0.5f, backend.volume)
         assertEquals(Sound(1.5f), backend.sound)
         val settings = assertNotNull(core.settings.current.value)

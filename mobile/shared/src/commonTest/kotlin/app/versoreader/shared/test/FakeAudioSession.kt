@@ -115,6 +115,13 @@ class FakeAudioSession(
         return AudioBookmarkChange.Removed
     }
 
+    override suspend fun setBookmarkNote(id: String, note: String?): AudioBookmarkChange {
+        val index = marks.indexOfFirst { it.id == id }
+        if (closed || !saves || index < 0) return AudioBookmarkChange.Failed
+        marks[index] = marks[index].copy(id = "audio-${++markSequence}", note = note)
+        return AudioBookmarkChange.Edited
+    }
+
     override suspend fun close(): Boolean {
         if (!closed) {
             closed = true

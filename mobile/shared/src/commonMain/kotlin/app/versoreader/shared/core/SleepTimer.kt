@@ -43,6 +43,8 @@ sealed interface SleepTimerState {
         val chapterEnd: Boolean,
         /** The sound is going down. */
         val fading: Boolean = false,
+        /** False where [SleepTimer.extend] has nothing to add: it runs to the end of the book. */
+        val canExtend: Boolean = true,
     ) : SleepTimerState
 
     /** The timer paused the book just now: [SleepTimer.extend] or a shake still plays on. */

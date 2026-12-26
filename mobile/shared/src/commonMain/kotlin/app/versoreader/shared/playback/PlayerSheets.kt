@@ -54,6 +54,7 @@ import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.AudioPoint
 import app.versoreader.shared.core.AudioTrack
 import app.versoreader.shared.core.PlaybackState
+import app.versoreader.shared.core.PlaybackStatus
 import app.versoreader.shared.core.SleepTimer
 import app.versoreader.shared.core.SleepTimerState
 import app.versoreader.shared.core.chapterLength
@@ -113,7 +114,9 @@ internal fun sleepMinutes(typed: String): Int? = typed.toIntOrNull()?.takeIf { i
 class PlayerSheetActions(
     val onDismiss: () -> Unit,
     val onJump: (AudioPoint) -> Unit,
-    val onSetNote: (String, String) -> Unit,
+    val onEditNote: (AudioBookmark) -> Unit,
+    val onCloseNote: () -> Unit,
+    val onSetNote: (String) -> Unit,
     val onRemoveBookmark: (String) -> Unit,
     val capNote: (String) -> String,
     val onSpeed: (Float) -> Unit,
@@ -134,12 +137,16 @@ internal fun PlayerSheetHost(
     options: PlayerOptions,
     timer: SleepTimer,
     actions: PlayerSheetActions,
+    /** The player's notice, which the open sheet would hide; null without one. */
+    notice: (@Composable () -> Unit)?,
 ) {
+    // As a sheet's footer it stays in view below what scrolls.
+    val footer: (@Composable ColumnScope.() -> Unit)? = notice?.let { show -> { show() } }
     when (ui.sheet) {
         null -> Unit
-        PlayerSheet.Chapters, PlayerSheet.Bookmarks -> ListsSheet(player, ui, ui.sheet, actions)
-        PlayerSheet.Speed -> SpeedSheet(player, options, actions)
-        PlayerSheet.SleepTimer -> SleepSheet(player, options, timer, actions)
+        PlayerSheet.Chapters, PlayerSheet.Bookmarks -> ListsSheet(player, ui, ui.sheet, actions, notice)
+        PlayerSheet.Speed -> SpeedSheet(player, options, actions, footer)
+        PlayerSheet.SleepTimer -> SleepSheet(player, options, timer, actions, footer)
     }
 }
 
@@ -152,7 +159,13 @@ private fun chapterSource(state: PlaybackState?) = ChapterSource(state?.chapters
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ListsSheet(player: AudioPlayer, ui: AudioPlayerUiState, initial: PlayerSheet, actions: PlayerSheetActions) {
+private fun ListsSheet(
+    player: AudioPlayer,
+    ui: AudioPlayerUiState,
+    initial: PlayerSheet,
+    actions: PlayerSheetActions,
+    notice: (@Composable () -> Unit)?,
+) {
     var tab by rememberSaveable { mutableStateOf(initial) }
     // A book may have thousands: the rows are made anew only when the chapters change, not with the place.
     val source by remember(player) { player.state.map(::chapterSource).distinctUntilChanged() }
@@ -189,7 +202,18 @@ private fun ListsSheet(player: AudioPlayer, ui: AudioPlayerUiState, initial: Pla
             } else {
                 BookmarkList(ui.bookmarks, ui.bookmarksFailed, actions)
             }
+            // The note's editor lies over this sheet and shows it itself.
+            if (ui.editing == null) notice?.invoke()
         }
+    }
+    ui.editing?.let { mark ->
+        NoteEditorSheet(
+            note = mark.note,
+            capNote = actions.capNote,
+            onDismiss = actions.onCloseNote,
+            onSave = actions.onSetNote,
+            notice = { notice?.invoke() },
+        )
     }
 }
 
@@ -250,28 +274,16 @@ private fun ColumnScope.BookmarkList(bookmarks: List<AudioBookmark>?, failed: Bo
     if (failed) return SheetNotice(tr("player-bookmarks-failed"))
     if (bookmarks == null) return SheetNotice(tr("audio-loading"))
     if (bookmarks.isEmpty()) return SheetNotice(tr("player-no-bookmarks"))
-    var editing by remember { mutableStateOf<AudioBookmark?>(null) }
     var removing by remember { mutableStateOf<AudioBookmark?>(null) }
     LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
         itemsIndexed(bookmarks, key = { _, it -> it.id }) { _, mark ->
             BookmarkRow(
                 mark,
                 onJump = { actions.onJump(AudioPoint(mark.track, mark.positionMs)) },
-                onEdit = { editing = mark },
+                onEdit = { actions.onEditNote(mark) },
                 onRemove = { if (mark.note.isNullOrBlank()) actions.onRemoveBookmark(mark.id) else removing = mark },
             )
         }
-    }
-    editing?.let { mark ->
-        NoteEditorSheet(
-            note = mark.note,
-            capNote = actions.capNote,
-            onDismiss = { editing = null },
-            onSave = {
-                editing = null
-                actions.onSetNote(mark.id, it)
-            },
-        )
     }
     removing?.let { mark ->
         VersoConfirmation(
@@ -338,15 +350,24 @@ private fun BookmarkRow(mark: AudioBookmark, onJump: () -> Unit, onEdit: () -> U
     }
 }
 
-private data class Speed(val value: Float, val own: Boolean)
+private data class Speed(val value: Float, val own: Boolean, val canSetOwn: Boolean)
+
+private fun speedOf(state: PlaybackState?) =
+    Speed(state?.speed ?: 1f, state?.ownSpeed == true, state?.canSetOwnSpeed == true)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SpeedSheet(player: AudioPlayer, options: PlayerOptions, actions: PlayerSheetActions) {
-    val speed by remember(player) {
-        player.state.map { Speed(it?.speed ?: 1f, it?.ownSpeed == true) }.distinctUntilChanged()
-    }.collectAsState(player.state.value.let { Speed(it?.speed ?: 1f, it?.ownSpeed == true) })
-    VersoSheet(tr("player-speed-title"), tr("common-close"), actions.onDismiss) {
+private fun SpeedSheet(
+    player: AudioPlayer,
+    options: PlayerOptions,
+    actions: PlayerSheetActions,
+    footer: (@Composable ColumnScope.() -> Unit)?,
+) {
+    val speed by remember(player) { player.state.map(::speedOf).distinctUntilChanged() }
+        .collectAsState(speedOf(player.state.value))
+    // The book's own speed waits until it is loaded; the phone's doesn't.
+    val settable = !speed.own || speed.canSetOwn
+    VersoSheet(tr("player-speed-title"), tr("common-close"), actions.onDismiss, footer = footer) {
         VersoRange(
             label = tr("settings-audio-speed"),
             value = speed.value,
@@ -354,12 +375,14 @@ private fun SpeedSheet(player: AudioPlayer, options: PlayerOptions, actions: Pla
             step = 0,
             valueText = { tr("player-speed-value", mapOf("speed" to speedText(snapSpeed(it)))) },
             onChange = { actions.onSpeed(snapSpeed(it)) },
+            enabled = settable,
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             SPEED_PRESETS.forEach { preset ->
                 VersoChip(
                     tr("player-speed-value", mapOf("speed" to speedText(preset))),
                     selected = snapSpeed(speed.value) == preset,
+                    enabled = settable,
                 ) { actions.onSpeed(preset) }
             }
         }
@@ -371,6 +394,7 @@ private fun SpeedSheet(player: AudioPlayer, options: PlayerOptions, actions: Pla
                 selected = speed.own,
                 label = { if (it) thisBook else allBooks },
                 onSelect = actions.onOwnSpeed,
+                enabled = speed.canSetOwn,
             )
             Text(
                 if (speed.own) {
@@ -398,12 +422,21 @@ private fun SpeedSheet(player: AudioPlayer, options: PlayerOptions, actions: Pla
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SleepSheet(player: AudioPlayer, options: PlayerOptions, timer: SleepTimer, actions: PlayerSheetActions) {
+private fun SleepSheet(
+    player: AudioPlayer,
+    options: PlayerOptions,
+    timer: SleepTimer,
+    actions: PlayerSheetActions,
+    footer: (@Composable ColumnScope.() -> Unit)?,
+) {
     val state by timer.state.collectAsState()
+    val ended by remember(player) {
+        player.state.map { it?.status == PlaybackStatus.Ended }.distinctUntilChanged()
+    }.collectAsState(player.state.value?.status == PlaybackStatus.Ended)
     val chapters by remember(player) {
         player.state.map { it?.chapters?.isNotEmpty() == true }.distinctUntilChanged()
     }.collectAsState(player.state.value?.chapters?.isNotEmpty() == true)
-    VersoSheet(tr("player-sleep-timer"), tr("common-close"), actions.onDismiss) {
+    VersoSheet(tr("player-sleep-timer"), tr("common-close"), actions.onDismiss, footer = footer) {
         when (val now = state) {
             SleepTimerState.Off -> Unit
             is SleepTimerState.Running -> {
@@ -427,7 +460,7 @@ private fun SleepSheet(player: AudioPlayer, options: PlayerOptions, timer: Sleep
                         textAlign = TextAlign.Center,
                     )
                 }
-                VersoButton(tr("player-sleep-extend"), onClick = timer::extend)
+                if (now.canExtend) VersoButton(tr("player-sleep-extend"), onClick = timer::extend)
                 VersoButton(tr("player-sleep-off"), secondary = true, onClick = timer::cancel)
             }
             SleepTimerState.JustPaused -> {
@@ -442,19 +475,32 @@ private fun SleepSheet(player: AudioPlayer, options: PlayerOptions, timer: Sleep
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary,
             )
+            if (ended) {
+                Text(
+                    tr("player-sleep-ended"),
+                    Modifier.padding(bottom = Space.xs),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 SLEEP_PRESETS.forEach { minutes ->
-                    VersoChip(tr("player-sleep-minutes", mapOf("minutes" to minutes.toString())), selected = false) {
+                    VersoChip(
+                        tr("player-sleep-minutes", mapOf("minutes" to minutes.toString())),
+                        selected = false,
+                        enabled = !ended,
+                    ) {
                         timer.start(minutes)
                     }
                 }
                 VersoChip(
                     tr(if (chapters) "player-sleep-end-chapter" else "player-sleep-end-track"),
                     selected = (state as? SleepTimerState.Running)?.chapterEnd == true,
+                    enabled = !ended,
                 ) { timer.startAtChapterEnd() }
             }
         }
-        CustomTime(timer)
+        CustomTime(timer, enabled = !ended)
         VersoToggle(
             tr("settings-audio-shake"), options.shakeExtend,
             hint = tr("settings-audio-shake-hint"), onChange = actions.onShakeExtend,
@@ -463,22 +509,23 @@ private fun SleepSheet(player: AudioPlayer, options: PlayerOptions, timer: Sleep
 }
 
 @Composable
-private fun CustomTime(timer: SleepTimer) {
+private fun CustomTime(timer: SleepTimer, enabled: Boolean) {
     var typed by rememberSaveable { mutableStateOf("") }
     val minutes = sleepMinutes(typed)
-    val start = { minutes?.let(timer::start) ?: Unit }
+    val start = { minutes?.takeIf { enabled }?.let(timer::start) ?: Unit }
     Row(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
             value = typed,
             onValueChange = { typed = it.filter(Char::isDigit).take(3) },
             modifier = Modifier.weight(1f),
+            enabled = enabled,
             shape = Layout.controlShape,
             label = { Text(tr("player-sleep-custom")) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { start() }),
         )
-        TextButton(onClick = start, enabled = minutes != null, shape = Layout.controlShape) {
+        TextButton(onClick = start, enabled = enabled && minutes != null, shape = Layout.controlShape) {
             Text(tr("player-sleep-start"))
         }
     }

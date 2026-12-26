@@ -273,7 +273,7 @@ impl Files {
                 let own = self.chapters[track].as_deref().unwrap_or_default();
                 bookmark_chapter(&self.book, own, track, place.position_ms)
             }
-            Work::List | Work::Remove(_) => String::new(),
+            Work::List | Work::Remove(_) | Work::Note { .. } => String::new(),
         };
         reply.answer(work.run(&self.store, &self.book, self.opened_at, chapter).note(request_id));
     }

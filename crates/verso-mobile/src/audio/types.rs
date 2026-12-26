@@ -93,6 +93,8 @@ pub enum AudioBookmarkChange {
         id: String,
     },
     Removed,
+    /// The note was saved; the bookmark has a new id.
+    Edited,
     /// One there has a note: ask, then toggle `confirmed`.
     Confirm,
     /// Nothing was changed: it couldn't be saved, or the book is closed or gone.

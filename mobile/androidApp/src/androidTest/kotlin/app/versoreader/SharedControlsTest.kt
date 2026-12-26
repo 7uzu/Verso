@@ -71,7 +71,7 @@ class SharedControlsTest {
         ActivityScenario.launch(GalleryActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContent {
-                    VersoTheme { VersoChoices(labels, labels.first(), { it }) {} }
+                    VersoTheme { VersoChoices(labels, labels.first(), { it }, {}) }
                 }
             }
             val bounds = labels.map { label -> Rect().also { control(label).getBoundsInScreen(it) } }

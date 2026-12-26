@@ -145,6 +145,7 @@ class AppWiringTest {
 
         var readerVisible by mutableStateOf(true)
         var tab by mutableStateOf(Tab.Notes)
+        var playerVisible by mutableStateOf(true)
 
         try {
             runHeadless(
@@ -167,6 +168,7 @@ class AppWiringTest {
                         dictionariesViewModel = dictionariesVm,
                         readerVisible = readerVisible,
                         readerViewModel = readerVm,
+                        playerVisible = playerVisible,
                         tab = tab,
                     )
                 },
@@ -188,6 +190,11 @@ class AppWiringTest {
 
                 // Switching from Notes to Home must wake snapshotFlow and show the undo snackbar.
                 tab = Tab.Home
+                Snapshot.sendApplyNotifications()
+                advanceUntilIdle()
+                assertNull(snackbar.currentSnackbarData, "the player lies over Home")
+
+                playerVisible = false
                 Snapshot.sendApplyNotifications()
                 advanceUntilIdle()
                 val shown = snackbar.currentSnackbarData

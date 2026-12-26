@@ -1229,6 +1229,8 @@ internal fun NoteEditorSheet(
     capNote: (String) -> String,
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
+    /** Shown above the button: what the sheet would otherwise hide. */
+    notice: @Composable () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // Not by the id: an edit still under way gives the entry a new one, and the draft must stay.
@@ -1252,6 +1254,7 @@ internal fun NoteEditorSheet(
                 minLines = 3,
                 maxLines = 6,
             )
+            notice()
             Button(onClick = { onSave(text) }, shape = Layout.controlShape, modifier = Modifier.fillMaxWidth()) {
                 Text(tr("common-done"))
             }

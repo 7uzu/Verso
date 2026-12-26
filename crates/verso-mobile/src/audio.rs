@@ -253,6 +253,11 @@ impl AudioSession {
         self.request("AudioSession::remove_bookmark", |s, request| s.bookmark(request, Some(Work::Remove(id))))
     }
 
+    /// Sets a bookmark's note; none or blank takes it away (`BookmarkChanged`).
+    pub fn set_bookmark_note(&self, id: String, note: Option<String>) -> Result<u64, MobileError> {
+        self.request("AudioSession::set_bookmark_note", |s, request| s.bookmark(request, Some(Work::Note { id, note })))
+    }
+
     /// Writes everything and lets the book go; `Closed` says how it went.
     pub fn close_book(&self) -> Result<(), MobileError> {
         self.with("AudioSession::close_book", |s| s.end(Moment::now()))

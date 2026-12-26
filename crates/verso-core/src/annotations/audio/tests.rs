@@ -103,6 +103,16 @@ fn toggling_a_folder_audiobook_adds_at_another_time_and_removes_at_the_same() ->
     }
     assert_eq!(listed(), all[1..]);
 
+    // A note replaces the record; not of one that is gone, nor while a reader holds the book.
+    let kept = all[1].0.clone();
+    let note = |id: &str, text| set_note(&store, &book, 0, id, Some(text)).unwrap();
+    let hold = store.annotation_owners().hold("dune");
+    assert_eq!(note(&kept, "held"), None);
+    drop(hold);
+    assert_eq!((note(&early, "gone"), note(&kept, " spice ")), (None, Some(())));
+    let noted = list(&store, &book)?.pop().unwrap().0;
+    assert_eq!((noted.note.as_deref(), noted.id == kept), (Some("spice"), false));
+
     // Not once the book was deleted, unless it is there again.
     let since = store.book_saves();
     store.remove_book(&book.id)?;

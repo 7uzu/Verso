@@ -527,6 +527,7 @@ player-speed-all = All books
 player-speed-own-hint = Only this book has this speed. The others play at { $speed }×.
 player-speed-all-hint = For every book without a speed of its own.
 player-sleep-after = Pause after
+player-sleep-ended = The book has ended. Play it to set a timer.
 player-sleep-instead = Start again with
 player-sleep-minutes = { $minutes } min
 player-sleep-end-chapter = End of chapter

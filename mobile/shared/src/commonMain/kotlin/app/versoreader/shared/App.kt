@@ -501,6 +501,7 @@ private fun AppContent(
         dictionariesState = dictionariesState,
         dictionariesViewModel = dictionariesViewModel,
         readerVisible = readerState.visible,
+                playerVisible = playerState.visible,
         readerViewModel = readerViewModel,
         tab = tab,
     )
@@ -1483,12 +1484,14 @@ internal fun AppNoticeEffects(
     dictionariesViewModel: DictionariesViewModel,
     readerVisible: Boolean,
     readerViewModel: ReaderViewModel,
+    playerVisible: Boolean,
     tab: Tab,
 ) {
     val settingsNotice by settingsViewModel.notice.collectAsState()
     val syncNotice by syncViewModel.notice.collectAsState()
     val finishNotice by readerViewModel.finishNotice.collectAsState()
     val currentReaderVisible by rememberUpdatedState(readerVisible)
+    val currentPlayerVisible by rememberUpdatedState(playerVisible)
     val currentTab by rememberUpdatedState(tab)
     LaunchedEffect(bookActionsState.notice?.id) {
         val notice = bookActionsState.notice ?: return@LaunchedEffect
@@ -1572,8 +1575,8 @@ internal fun AppNoticeEffects(
     LaunchedEffect(finishNotice?.bookId) {
         val undo = finishNotice ?: return@LaunchedEffect
         // The notice belongs to Home or Library: it waits for one of them, then shows once.
-        snapshotFlow { currentReaderVisible to currentTab }
-            .first { (visible, front) -> !visible && (front == Tab.Home || front == Tab.Library) }
+        snapshotFlow { Triple(currentReaderVisible, currentPlayerVisible, currentTab) }
+            .first { (reader, player, front) -> !reader && !player && (front == Tab.Home || front == Tab.Library) }
         val title = core.library.librarySnapshot.value?.books?.firstOrNull { it.id == undo.bookId }?.title
         val message = if (title.isNullOrBlank()) {
             currentStrings.t("finish-marked-finished-unknown")
@@ -1974,10 +1977,15 @@ private fun PlayerDestination(
             onUndoBookmark = playerViewModel::undoBookmark,
             onNoticeShown = playerViewModel::noticeShown,
             onSheet = playerViewModel::openSheet,
-            onAudioSettings = settingsViewModel::openAudio,
+            onAudioSettings = {
+                playerViewModel.leaveForSettings()
+                settingsViewModel.openAudio()
+            },
             sheets = PlayerSheetActions(
                 onDismiss = playerViewModel::closeSheet,
                 onJump = playerViewModel::jumpFromSheet,
+                onEditNote = playerViewModel::editNote,
+                onCloseNote = playerViewModel::closeNote,
                 onSetNote = playerViewModel::setBookmarkNote,
                 onRemoveBookmark = playerViewModel::removeBookmark,
                 capNote = notesViewModel::capNote,

@@ -373,7 +373,19 @@ fn bookmarks_are_added_listed_toggled_and_removed() {
     };
     assert_eq!(list(&session), [(0, 2_000, "Ch. 1".into()), (1, 4_000, "Ch. 2".into())]);
     assert_eq!(changed(&session, session.toggle_bookmark(0, 2_000, false)), AudioBookmarkChange::Removed);
-    assert_eq!(changed(&session, session.remove_bookmark(late)), AudioBookmarkChange::Removed);
+    let note = session.set_bookmark_note(late.clone(), Some("spice".into()));
+    assert_eq!(changed(&session, note), AudioBookmarkChange::Edited);
+    let request = session.bookmarks().unwrap();
+    let mut noted = String::new();
+    wait(&session, |event| match event {
+        AudioEvent::Bookmarks { request_id, bookmarks: Some(marks) } if *request_id == request => {
+            noted = marks.iter().find(|mark| mark.note.as_deref() == Some("spice")).unwrap().id.clone();
+            true
+        }
+        _ => false,
+    });
+    assert_eq!(changed(&session, session.set_bookmark_note(late, None)), AudioBookmarkChange::Failed);
+    assert_eq!(changed(&session, session.remove_bookmark(noted)), AudioBookmarkChange::Removed);
     assert_eq!(list(&session), []);
     // Asked for right before the close, it is still done.
     let last = session.add_bookmark(0, 0).unwrap();

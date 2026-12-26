@@ -181,6 +181,21 @@ pub fn remove(store: &Store, book: &Book, since: u64, id: &str) -> Result<Option
     })
 }
 
+/// Sets the note of audio bookmark `id` (blank removes it): a new record in its
+/// place. None where [`toggle`] does nothing, and when it is gone.
+pub fn set_note(store: &Store, book: &Book, since: u64, id: &str, note: Option<&str>) -> Result<Option<()>> {
+    let found = edit(store, book, since, |c, _| {
+        let Some(old) = c.records.iter().find(|a| a.id == id && a.is_audio()) else { return (false, false) };
+        let note = note.and_then(super::capped_note);
+        if note == old.note {
+            return (true, false);
+        }
+        let new = old.with_note(note);
+        (true, c.replace(id, new))
+    })?;
+    Ok(found.filter(|&found| found).map(drop))
+}
+
 /// `book`'s audio bookmarks in playing order, each with its track and time
 /// (`Annotation::audio_position`).
 pub fn list(store: &Store, book: &Book) -> Result<Vec<(Annotation, usize, u64)>> {

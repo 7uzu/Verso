@@ -20,6 +20,7 @@ pub(super) enum Work {
     Add(AudioPlace),
     Toggle { place: AudioPlace, confirmed: bool },
     Remove(String),
+    Note { id: String, note: Option<String> },
 }
 
 /// What [`Work`] answers.
@@ -63,12 +64,14 @@ impl Work {
             }
             Self::Remove(id) => audio::remove(store, book, since, &id)
                 .map(|removed| removed.map(|()| Done::Change(AudioBookmarkChange::Removed))),
+            Self::Note { id, note } => audio::set_note(store, book, since, &id, note.as_deref())
+                .map(|noted| noted.map(|()| Done::Change(AudioBookmarkChange::Edited))),
         };
         match done {
             Ok(Some(done)) => done,
             // Deleted: no reader can hold the book while this session has its turn.
             Ok(None) => {
-                log::warn!("no bookmark change: {} is gone", book.id);
+                log::warn!("no bookmark change: {} or the bookmark is gone", book.id);
                 failed
             }
             Err(e) => {

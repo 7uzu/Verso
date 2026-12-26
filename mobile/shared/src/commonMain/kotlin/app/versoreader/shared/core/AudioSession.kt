@@ -68,6 +68,9 @@ interface AudioSession {
     /** Removes a bookmark, also one with a note. */
     suspend fun removeBookmark(id: String): AudioBookmarkChange
 
+    /** Sets a bookmark's note; null takes it away. The bookmark gets a new id. */
+    suspend fun setBookmarkNote(id: String, note: String?): AudioBookmarkChange
+
     /** Saves and closes the book; true once everything is written. */
     suspend fun close(): Boolean
 }
@@ -141,6 +144,7 @@ data class AudioBookmark(
 sealed interface AudioBookmarkChange {
     data class Added(val id: String) : AudioBookmarkChange
     data object Removed : AudioBookmarkChange
+    data object Edited : AudioBookmarkChange
 
     /** One there has a note: ask, then toggle confirmed. */
     data object Confirm : AudioBookmarkChange

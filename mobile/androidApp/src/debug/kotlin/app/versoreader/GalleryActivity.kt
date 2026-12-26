@@ -110,7 +110,7 @@ private fun Gallery(reading: FontFamily, mode: InterfaceMode, setMode: (Interfac
     }
     when (panel) {
         Panel.Goal -> VersoSheet("Daily goal", "Close", dismiss) {
-            VersoChoices(listOf("Off", "Time", "Pages"), goal, { it }) { goal = it }
+            VersoChoices(listOf("Off", "Time", "Pages"), goal, { it }, { goal = it })
             Text(
                 "Streaks update with your goal. Home shows today’s progress after you start reading.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,

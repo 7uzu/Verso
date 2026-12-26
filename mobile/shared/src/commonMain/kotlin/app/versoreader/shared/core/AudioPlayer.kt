@@ -131,6 +131,8 @@ data class PlaybackState(
     val speed: Float = 1f,
     /** The speed is this book's own. */
     val ownSpeed: Boolean = false,
+    /** The book is loaded, so [AudioPlayer.setSpeed] can give it a speed of its own. */
+    val canSetOwnSpeed: Boolean = false,
     val problem: PlaybackProblem? = null,
     /** The place couldn't be written; Verso keeps trying. */
     val saveFailed: Boolean = false,

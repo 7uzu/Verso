@@ -222,7 +222,10 @@ internal fun AudioPlayerScreen(
     MaterialTheme(colorScheme = scheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             PlayerPage(player, view, book, state, options, imageLoader, timer, actions)
-            PlayerSheetHost(player, state, options, timer, actions.sheets)
+            PlayerSheetHost(
+                player, state, options, timer, actions.sheets,
+                notice = state.notice?.let { notice -> { PlayerNotices(notice, actions, Modifier.fillMaxWidth()) } },
+            )
         }
     }
 }
@@ -408,7 +411,8 @@ private fun CoverPane(
                     closeLabel = tr("player-return-close"),
                 )
             }
-            PlayerNotices(state.notice, actions, Modifier.align(Alignment.TopCenter))
+            // An open sheet shows it instead.
+            PlayerNotices(state.notice.takeIf { state.sheet == null }, actions, Modifier.align(Alignment.TopCenter))
         }
     }
 }

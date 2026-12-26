@@ -623,6 +623,7 @@ class SessionAudioPlayer(
             chapters = book.chapters,
             speed = sound(book).speed,
             ownSpeed = book.ownSpeed != null,
+            canSetOwnSpeed = book.loaded && book.session != null,
             problem = book.problem,
             saveFailed = book.saveFailed,
             jumps = book.jumps,

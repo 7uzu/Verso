@@ -102,6 +102,9 @@ internal class AndroidAudioSession(
     override suspend fun removeBookmark(id: String): AudioBookmarkChange =
         request("remove_bookmark", changes) { it.removeBookmark(id) }
 
+    override suspend fun setBookmarkNote(id: String, note: String?): AudioBookmarkChange =
+        request("set_bookmark_note", changes) { it.setBookmarkNote(id, note) }
+
     override suspend fun close(): Boolean {
         // Nothing posted: the app is closing, which saves the book itself.
         val posted = dispatcher.post { handle?.let { attempt("close_book", Unit) { it.closeBook() } } }
@@ -239,6 +242,7 @@ private fun RustAudioBookmark.toModel() = AudioBookmark(
 private fun RustAudioBookmarkChange.toModel(): AudioBookmarkChange = when (this) {
     is RustAudioBookmarkChange.Added -> AudioBookmarkChange.Added(id)
     RustAudioBookmarkChange.Removed -> AudioBookmarkChange.Removed
+    RustAudioBookmarkChange.Edited -> AudioBookmarkChange.Edited
     RustAudioBookmarkChange.Confirm -> AudioBookmarkChange.Confirm
     RustAudioBookmarkChange.Failed -> AudioBookmarkChange.Failed
 }
