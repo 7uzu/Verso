@@ -216,6 +216,9 @@ interface LinkedFolders {
         automatic: Boolean = false,
     )
 
+    /** Lists the folders of a book again whose files can't be read as listed. Never waits. */
+    fun scanAgain(bookId: String)
+
     /** Stops scanning and reading what was found. The next scan or app start goes on. */
     fun stopLinkedScan()
 

@@ -43,6 +43,8 @@ pub(crate) enum Lane {
     HomeQuery,
     /// A folder query for the file manager's destination chooser.
     FilesQuery,
+    /// The audio player's query for the book listened to last.
+    PlayerQuery,
     /// Stats: one book's page.
     Details,
     /// Book details, one lane per consumer so none drops another's.

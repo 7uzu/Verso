@@ -2,7 +2,9 @@ package app.versoreader
 
 import android.app.ActivityManager
 import android.app.Application
+import android.app.PendingIntent
 import android.content.Intent
+import android.os.SystemClock
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -13,6 +15,7 @@ import app.versoreader.shared.core.AndroidLanguagePlatform
 import app.versoreader.shared.core.AndroidNetworkMonitor
 import app.versoreader.shared.core.AndroidSharing
 import app.versoreader.shared.core.AndroidVersoCore
+import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.BatteryMonitor
 import app.versoreader.shared.core.LanguagePlatform
 import app.versoreader.shared.core.Sharing
@@ -20,6 +23,9 @@ import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.covers.CoverLoader
 import app.versoreader.shared.covers.versoImageLoader
 import app.versoreader.shared.imports.AndroidImporter
+import app.versoreader.shared.playback.AudioPlaybackHost
+import app.versoreader.shared.playback.Media3Backend
+import app.versoreader.shared.playback.SessionAudioPlayer
 import app.versoreader.shared.reader.AndroidLinkOpener
 import app.versoreader.shared.reader.AndroidPageDecoder
 import app.versoreader.shared.reader.LinkOpener
@@ -33,13 +39,31 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /** Holds the bridge objects in app scope, never in an activity. */
-class VersoApplication : Application() {
+class VersoApplication : Application(), AudioPlaybackHost {
     private val coreLock = Any()
     private var androidCore: AndroidVersoCore? = null
     private var activeStorage: StorageDirs? = null
 
     val core: VersoCore
         get() = ensureCore()
+
+    private lateinit var sessionPlayer: SessionAudioPlayer
+
+    /** The one player of the app, for the main thread; it plays on without an activity. */
+    override val audioPlayer: AudioPlayer
+        get() {
+            ensureCore()
+            return sessionPlayer
+        }
+    override val audioBackend by lazy { Media3Backend(this) { audioPlayer } }
+    override val notificationIcon: Int get() = R.drawable.ic_notification
+    override val openApp: PendingIntent
+        get() = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
 
     lateinit var importer: AndroidImporter
         private set
@@ -96,6 +120,8 @@ class VersoApplication : Application() {
             }
 
             override fun onStop(owner: LifecycleOwner) {
+                if (androidCore == null) return
+                appScope.launch(Dispatchers.Main.immediate) { audioPlayer.flush() }
                 val session = androidCore?.reader?.value ?: return
                 appScope.launch { session.background() }
             }
@@ -145,6 +171,10 @@ class VersoApplication : Application() {
         )
         androidCore = opened
         activeStorage = desired
+        if (::sessionPlayer.isInitialized) sessionPlayer.dispose()
+        sessionPlayer = SessionAudioPlayer(
+            opened, audioBackend, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), SystemClock::elapsedRealtime,
+        )
         coverLoader = CoverLoader(opened)
         imageLoader = versoImageLoader(this, coverLoader)
         _coreGeneration.value += 1

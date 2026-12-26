@@ -167,8 +167,12 @@ internal class AndroidLinkedFolders(
         if (linkedScan.value.unread > 0) scanner?.onRead(0, emptyList(), ImportError.WorkerGone)
     }
 
-    /** Lists the folders of a book whose file changed; until then it stays refused. */
-    fun scanAgain(bookId: String) {
+    /** Until its folders are listed, a book whose file changed stays refused. */
+    override fun scanAgain(bookId: String) {
+        dispatcher.post { scanFoldersOf(bookId) }
+    }
+
+    private fun scanFoldersOf(bookId: String) {
         val folders = try {
             library?.linkedFoldersOf(bookId)?.map { it.toModel() }
         } catch (e: MobileException) {

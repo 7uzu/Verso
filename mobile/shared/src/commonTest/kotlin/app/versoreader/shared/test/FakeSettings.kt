@@ -22,10 +22,12 @@ import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.TypographySettings
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class FakeSettings : Settings {
     /** The current settings returned by [load] and replaced by [update]. */
     var phoneSettings: PhoneSettings = defaultPhoneSettings()
+    override val current = MutableStateFlow<PhoneSettings?>(null)
     val updates = mutableListOf<PhoneSettings>()
     /** Counts resets, so an older Undo does nothing (as in Rust). */
     private var resetSequence = 0L
@@ -34,12 +36,13 @@ class FakeSettings : Settings {
 
     var unreadable = false
 
-    override suspend fun load(): PhoneSettings? = phoneSettings.takeUnless { unreadable }
+    override suspend fun load(): PhoneSettings? = phoneSettings.takeUnless { unreadable }?.also { current.value = it }
 
     override suspend fun update(settings: PhoneSettings): PhoneSettings? {
         updates += settings
         phoneSettings = settings
         updateGate?.await()
+        current.value = settings
         return settings
     }
 

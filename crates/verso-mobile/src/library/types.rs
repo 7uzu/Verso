@@ -279,6 +279,8 @@ pub enum LibraryQuerySource {
     Home,
     /// Destination folder lists for the file manager, separate from the main Library view.
     Files,
+    /// The audiobook a play button goes on with while none is open.
+    Player,
 }
 impl LibraryQuerySource {
     pub(super) fn lane(self) -> Lane {
@@ -286,6 +288,7 @@ impl LibraryQuerySource {
             Self::Library => Lane::LibraryQuery,
             Self::Home => Lane::HomeQuery,
             Self::Files => Lane::FilesQuery,
+            Self::Player => Lane::PlayerQuery,
         }
     }
 }

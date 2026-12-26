@@ -81,6 +81,12 @@ class FakeLinkedFolders : LinkedFolders {
         linkedScanAutomatic += automatic
     }
 
+    val scannedAgain = mutableListOf<String>()
+
+    override fun scanAgain(bookId: String) {
+        scannedAgain += bookId
+    }
+
     override fun stopLinkedScan() {
         stopLinkedScans += 1
     }

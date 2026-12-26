@@ -120,6 +120,25 @@
             </intent-filter>
         </activity>
 
+        <!-- Not exported: the media controls reach its session through Android, see the class. -->
+        <service
+            android:name="app.versoreader.shared.playback.VersoAudioService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+
+        <!-- A headset's play button after Android ended the app; only Android sends this. -->
+        <receiver
+            android:name="androidx.media3.session.MediaButtonReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

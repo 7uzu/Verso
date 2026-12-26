@@ -1,7 +1,12 @@
 package app.versoreader.shared.core
 
+import kotlinx.coroutines.flow.StateFlow
+
 /** The saved phone settings. Logins and keys are in [Credentials], never here. */
 interface Settings {
+    /** The settings as loaded or saved last; null before that. */
+    val current: StateFlow<PhoneSettings?>
+
     /** The saved settings, resolved and normalized; null if unavailable. */
     suspend fun load(): PhoneSettings?
 

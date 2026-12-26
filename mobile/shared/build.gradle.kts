@@ -119,6 +119,8 @@ kotlin {
         }
         androidMain.dependencies {
             implementation(libs.androidx.core)
+            implementation(libs.media3.exoplayer)
+            implementation(libs.media3.session)
             implementation("net.java.dev.jna:jna:" + libs.versions.jna.get() + "@aar")
         }
     }

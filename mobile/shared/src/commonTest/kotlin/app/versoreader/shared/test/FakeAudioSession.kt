@@ -38,6 +38,7 @@ class FakeAudioSession(
     val pauses = mutableListOf<AudioPoint>()
     val seeks = mutableListOf<AudioPoint>()
     val speeds = mutableListOf<Float?>()
+    var endings = 0
     var flushCalls = 0
     var closed = false
         private set
@@ -63,6 +64,7 @@ class FakeAudioSession(
     }
 
     override suspend fun ended(durationMs: Long): Boolean {
+        endings++
         if (finish.value == null) finish.value = FinishUndo(bookId, finishedAt = 1)
         return saves
     }

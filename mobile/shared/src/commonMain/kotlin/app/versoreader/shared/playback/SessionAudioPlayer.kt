@@ -1,0 +1,602 @@
+package app.versoreader.shared.playback
+
+import app.versoreader.shared.core.AudioChapter
+import app.versoreader.shared.core.AudioEvent
+import app.versoreader.shared.core.AudioFailure
+import app.versoreader.shared.core.AudioKind
+import app.versoreader.shared.core.AudioPlayer
+import app.versoreader.shared.core.AudioPoint
+import app.versoreader.shared.core.AudioSession
+import app.versoreader.shared.core.AudioSource
+import app.versoreader.shared.core.AudioTrack
+import app.versoreader.shared.core.BookStatus
+import app.versoreader.shared.core.LibraryMediaFilter
+import app.versoreader.shared.core.LibraryQuery
+import app.versoreader.shared.core.LibraryQuerySource
+import app.versoreader.shared.core.LibrarySort
+import app.versoreader.shared.core.OpenAudioResult
+import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.PlaybackProblem
+import app.versoreader.shared.core.PlaybackState
+import app.versoreader.shared.core.PlaybackStatus
+import app.versoreader.shared.core.VersoCore
+import app.versoreader.shared.covers.CoverLoader
+import app.versoreader.shared.i18n.safeDisplayName
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * The rules of listening, the same on every platform: [backend] makes the sound, and the book's
+ * [AudioSession] keeps the place, the status and the time listened.
+ *
+ * - The session hears only of places that really played or that a jump reached. It is told when sound
+ *   starts, every [REPORT_MS] while it goes on, at each new track and at every stop. Its calls are
+ *   made in the order things happened ([save] starts each before returning).
+ * - A book ends here when its session does: opened in the reader, deleted, or replaced.
+ * - [stoppedAt][Book.stoppedAt] tells how long a pause was. A jump clears it, as the listener chose
+ *   that place exactly; a book opened at its saved place counts as paused for long.
+ *
+ * [scope] runs on the main thread, without dispatching when already there. [clock] is in
+ * milliseconds and counts the time the device sleeps.
+ */
+class SessionAudioPlayer(
+    private val core: VersoCore,
+    private val backend: AudioBackend,
+    private val scope: CoroutineScope,
+    private val clock: () -> Long,
+) : AudioPlayer, AudioBackend.Listener {
+    private inner class Book(val id: String) {
+        val scope = CoroutineScope(this@SessionAudioPlayer.scope.run { coroutineContext + SupervisorJob(coroutineContext.job) })
+        var opening: Job? = null
+        var session: AudioSession? = null
+        var title = ""
+        var authors = ""
+        var cover: ByteArray? = null
+        var tracks = emptyList<AudioTrack>()
+        var chapters = emptyList<AudioChapter>()
+        var ownSpeed: Float? = null
+
+        /** Where to start until the backend has the book, and where it was once it failed. */
+        var at: AudioPoint? = null
+        var loaded = false
+
+        /** Should play: the last thing asked for, and nothing stopped it since. */
+        var wanted = true
+        var sounding = false
+        var interrupted = false
+
+        /** A jump still being read. */
+        var landing = false
+
+        /** The audio stands at the end of the last track; [ended] when it played out. */
+        var atEnd = false
+        var ended = false
+        var stoppedAt: Long? = null
+
+        /** The last place told to the session while it plays; null once told that it stopped. */
+        var heard: AudioPoint? = null
+        var heardWhen = 0L
+        var ticks: Job? = null
+        var stall: Job? = null
+        var problem: PlaybackProblem? = null
+        var saveFailed = false
+
+        val status: PlaybackStatus
+            get() = when {
+                problem != null -> PlaybackStatus.Failed
+                ended -> PlaybackStatus.Ended
+                !wanted -> PlaybackStatus.Paused
+                interrupted -> PlaybackStatus.Interrupted
+                sounding -> PlaybackStatus.Playing
+                else -> PlaybackStatus.Loading
+            }
+    }
+
+    private var book: Book? = null
+    private var volume = 1f
+    private var shown: List<Any?>? = null
+
+    private val _state = MutableStateFlow<PlaybackState?>(null)
+    override val state: StateFlow<PlaybackState?> = _state.asStateFlow()
+    private val _saves = MutableSharedFlow<String>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    override val saves: SharedFlow<String> = _saves.asSharedFlow()
+
+    override fun play(bookId: String, at: AudioPoint?) {
+        val open = book
+        if (open != null && open.id == bookId && open.problem == null) {
+            if (at != null) seekTo(at)
+            play()
+            return
+        }
+        open?.let { leave(it) }
+        val next = Book(bookId)
+        next.at = at
+        book = next
+        backend.listener = this
+        publish(next)
+        next.opening = next.scope.launch { open(next) }
+    }
+
+    override fun play() {
+        val book = book
+        when {
+            book == null -> scope.launch { playLast() }
+            // Its files may have been listed again since, so it opens anew.
+            book.problem != null -> play(book.id)
+            !book.wanted -> {
+                book.wanted = true
+                if (book.loaded) start(book) else publish(book)
+            }
+        }
+    }
+
+    override fun pause() {
+        val book = book?.takeIf { it.wanted } ?: return
+        book.wanted = false
+        if (book.loaded) backend.pause()
+        stopped(book)
+    }
+
+    override fun seekTo(at: AudioPoint) {
+        val book = book?.takeIf { it.problem == null } ?: return
+        if (!book.loaded) {
+            book.at = at
+            return publish(book)
+        }
+        jump(book, at)
+        publish(book)
+    }
+
+    override fun skipBack() = skip { -it.skipBackSecs }
+
+    override fun skipForward() = skip { it.skipForwardSecs }
+
+    private fun skip(seconds: (PhoneSettings) -> Int) {
+        val book = book?.takeIf { it.loaded } ?: return
+        val step = seconds(core.settings.current.value ?: return)
+        seekTo(moved(place(book), step * 1_000L, book.tracks))
+    }
+
+    override fun previousChapter() {
+        val book = book?.takeIf { it.loaded } ?: return
+        seekTo(previousStart(place(book), book.chapters, book.tracks))
+    }
+
+    override fun nextChapter() {
+        val book = book?.takeIf { it.loaded } ?: return
+        nextStart(place(book), book.chapters, book.tracks)?.let(::seekTo)
+    }
+
+    override fun setSpeed(speed: Float?) {
+        val book = book ?: return
+        val session = book.session?.takeIf { book.loaded } ?: return
+        if (speed?.isNaN() == true) return
+        book.ownSpeed = speed?.coerceIn(SLOWEST, FASTEST)
+        session.setSpeed(book.ownSpeed)
+        backend.setSound(sound(book))
+        publish(book)
+    }
+
+    override fun setVolume(volume: Float) {
+        this.volume = volume.coerceIn(0f, 1f)
+        if (book?.loaded == true) backend.setVolume(this.volume)
+    }
+
+    override fun position(): AudioPoint? = book?.let(::place)
+
+    override suspend fun playLast(): Boolean {
+        if (book == null) {
+            val query = LibraryQuery(sort = LibrarySort.RecentlyRead, media = LibraryMediaFilter.Audiobooks)
+            val listing = withTimeoutOrNull(LIBRARY_WAIT_MS) {
+                var found = core.library.libraryListing(query, LibraryQuerySource.Player)
+                while (found == null) {
+                    delay(LIBRARY_RETRY_MS)
+                    found = core.library.libraryListing(query, LibraryQuerySource.Player)
+                }
+                found
+            }
+            val last = listing?.books?.firstOrNull {
+                it.available && it.status == BookStatus.Reading && it.audio?.kind == AudioKind.Audiobook
+            }
+            // Another one may have been opened meanwhile.
+            if (book == null) play((last ?: return false).id)
+        } else {
+            play()
+        }
+        val playing = book ?: return false
+        playing.opening?.join()
+        return book === playing && playing.problem == null
+    }
+
+    override suspend fun flush(): Boolean {
+        val book = book ?: return true
+        if (book.sounding && !book.landing) report(book)
+        return save(book) { flush() }.await()
+    }
+
+    override suspend fun close(): Boolean {
+        val book = book ?: return true
+        silence(book)
+        book.scope.cancel()
+        val closed = save(book) { close() }
+        gone(book)
+        return closed.await()
+    }
+
+    /** Lets the backend go without saving, once the core is closed, which saves the open book itself. */
+    fun dispose() {
+        scope.launch {
+            book?.let(::gone)
+            scope.cancel()
+        }
+    }
+
+    private suspend fun open(book: Book) {
+        if (core.settings.current.value == null) core.settings.load()
+        var result = core.openAudio(book.id)
+        withTimeoutOrNull(LIBRARY_WAIT_MS) {
+            while (result == OpenAudioResult.NotReady) {
+                delay(LIBRARY_RETRY_MS)
+                result = core.openAudio(book.id)
+            }
+        }
+        val session = when (val answer = result) {
+            is OpenAudioResult.Opened -> answer.session
+            OpenAudioResult.UnknownBook -> return failed(book, PlaybackProblem.Missing)
+            OpenAudioResult.NotReady, is OpenAudioResult.Failed -> return failed(book, PlaybackProblem.Failed)
+        }
+        book.session = session
+        book.scope.launch { session.events.collect { on(book, it) } }
+        core.library.librarySnapshot.value?.books?.firstOrNull { it.id == book.id }?.let {
+            book.title = safeDisplayName(it.title)
+            book.authors = safeDisplayName(it.authors)
+        }
+        publish(book)
+        val opened = session.opened.filterNotNull().first()
+        // A readaloud's narration can't be listed yet.
+        if (opened.tracks.isEmpty()) return failed(book, PlaybackProblem.Unsupported)
+        book.tracks = opened.tracks
+        book.ownSpeed = opened.speed
+        val asked = book.at
+        val start = within(book, asked ?: opened.place ?: AudioPoint(0, 0))
+        val back = if (asked == null) rewindMs(Long.MAX_VALUE, core.settings.current.value?.autoRewindSecs ?: 0) else 0
+        backend.load(book.tracks.map { it.source }, start.earlier(back), sound(book))
+        backend.setVolume(volume)
+        book.loaded = true
+        // A pause asked for meanwhile stopped nothing.
+        book.stoppedAt = null
+        if (book.wanted) start(book) else publish(book)
+        book.scope.launch {
+            session.chapters.collect {
+                book.chapters = it?.list.orEmpty()
+                publish(book)
+            }
+        }
+        book.scope.launch {
+            combine(core.settings.current, core.strings) { settings, _ -> settings }.collect {
+                backend.setSound(sound(book))
+                publish(book)
+            }
+        }
+        book.scope.launch {
+            book.cover = CoverLoader(core).loadPlayer(book.id)
+            publish(book)
+        }
+    }
+
+    private fun on(book: Book, event: AudioEvent) {
+        when (event) {
+            is AudioEvent.OpenFailed -> failed(book, event.reason.toProblem())
+            is AudioEvent.SaveFailed -> {
+                book.saveFailed = true
+                publish(book)
+            }
+            AudioEvent.SaveRecovered -> {
+                book.saveFailed = false
+                publish(book)
+            }
+            AudioEvent.WorkerGone -> failed(book, PlaybackProblem.Failed)
+            is AudioEvent.Closed -> {
+                if (event.saved) _saves.tryEmit(book.id)
+                book.session = null
+                // One that failed stays, with its message.
+                if (book.problem == null) gone(book)
+            }
+        }
+    }
+
+    /** Goes on from where it stands, or over from the start after the end. */
+    private fun start(book: Book) {
+        if (book.atEnd && !book.ended) return finish(book)
+        if (book.ended) jump(book, AudioPoint(0, 0)) else rewind(book)
+        backend.play()
+        publish(book)
+    }
+
+    private fun rewind(book: Book) {
+        val stopped = book.stoppedAt ?: return
+        book.stoppedAt = null
+        val back = rewindMs(clock() - stopped, core.settings.current.value?.autoRewindSecs ?: 0)
+        if (back > 0) backend.seekTo(backend.at.earlier(back))
+    }
+
+    private fun jump(book: Book, at: AudioPoint) {
+        book.atEnd = false
+        book.ended = false
+        book.stoppedAt = null
+        book.landing = true
+        backend.seekTo(within(book, at))
+    }
+
+    override fun onReady() {
+        val book = sounded()?.takeIf { it.landing } ?: return
+        landed(book)
+        publish(book)
+    }
+
+    private fun landed(book: Book) {
+        book.landing = false
+        val (track, position) = backend.at
+        val duration = backend.durationMs
+        save(book) { seeked(track, position, duration) }
+        if (book.heard != null) book.heard = backend.at
+    }
+
+    override fun onSound(on: Boolean) {
+        val book = sounded() ?: return
+        book.sounding = on
+        book.stall?.cancel()
+        book.ticks?.cancel()
+        if (on) {
+            if (book.landing) landed(book)
+            book.stoppedAt = null
+            report(book)
+            book.ticks = book.scope.launch { tick(book) }
+        } else if (book.wanted && !book.interrupted) {
+            // Waiting for its file isn't listening.
+            book.stall = book.scope.launch {
+                delay(STALL_MS)
+                tellStopped(book)
+            }
+        }
+        publish(book)
+    }
+
+    private suspend fun tick(book: Book) {
+        while (true) {
+            delay(TICK_MS)
+            if (!book.landing && clock() - book.heardWhen >= REPORT_MS) report(book)
+            publish(book)
+        }
+    }
+
+    override fun onNextTrack() {
+        val book = sounded() ?: return
+        if (book.sounding) report(book)
+        publish(book)
+    }
+
+    override fun onInterrupted(on: Boolean) {
+        val book = sounded() ?: return
+        book.interrupted = on
+        if (on) stopped(book) else if (book.wanted) rewind(book)
+        publish(book)
+    }
+
+    override fun onStopped() {
+        val book = sounded() ?: return
+        book.wanted = false
+        stopped(book)
+    }
+
+    override fun onEnd() {
+        val book = sounded() ?: return
+        book.atEnd = true
+        if (book.landing) landed(book)
+        // A jump to the end while paused finishes nothing until it is played.
+        if (book.wanted) finish(book) else publish(book)
+    }
+
+    private fun finish(book: Book) {
+        silence(book)
+        book.ended = true
+        book.stoppedAt = null
+        book.heard = null
+        val duration = backend.durationMs
+        save(book) { ended(duration) }
+        publish(book)
+    }
+
+    override fun onProblem(problem: PlaybackProblem) {
+        val book = sounded() ?: return
+        val linked = book.tracks.any { it.source is AudioSource.Document }
+        if (linked && problem != PlaybackProblem.Damaged) core.linked.scanAgain(book.id)
+        book.at = place(book)
+        book.wanted = false
+        book.problem = if (linked && problem == PlaybackProblem.Missing) PlaybackProblem.Changed else problem
+        stopped(book)
+    }
+
+    /** It never came to play, or its session broke. */
+    private fun failed(book: Book, problem: PlaybackProblem) {
+        book.at = place(book)
+        book.opening?.cancel()
+        silence(book)
+        book.problem = problem
+        // Tracks it can't play still opened a session.
+        save(book) { close() }
+        book.loaded = false
+        backend.unload()
+        publish(book)
+    }
+
+    /** Remembers when it stopped and tells the session, whatever the reason was. */
+    private fun stopped(book: Book) {
+        book.stoppedAt = book.stoppedAt ?: clock()
+        tellStopped(book)
+        publish(book)
+    }
+
+    private fun tellStopped(book: Book) {
+        book.stall?.cancel()
+        book.ticks?.cancel()
+        val heard = book.heard ?: return
+        book.heard = null
+        // A jump that didn't arrive was never heard.
+        val at = if (book.landing) heard else place(book)
+        val duration = if (book.landing || !book.loaded) 0 else backend.durationMs
+        save(book) { paused(at.track, at.positionMs, duration) }
+    }
+
+    private fun report(book: Book) {
+        val at = backend.at
+        book.heard = at
+        book.heardWhen = clock()
+        book.session?.playing(at.track, at.positionMs, backend.durationMs)
+    }
+
+    /** Stops the sound for good, without a status to go back to. */
+    private fun silence(book: Book) {
+        book.wanted = false
+        if (book.loaded) backend.pause()
+        if (!book.atEnd) tellStopped(book)
+        book.stall?.cancel()
+        book.ticks?.cancel()
+    }
+
+    /** Saves and closes a book another one replaces, before that one opens. */
+    private fun leave(book: Book) {
+        silence(book)
+        book.scope.cancel()
+        save(book) { close() }
+    }
+
+    private fun gone(book: Book) {
+        book.scope.cancel()
+        if (this.book !== book) return
+        this.book = null
+        shown = null
+        _state.value = null
+        backend.unload()
+    }
+
+    /**
+     * Makes the call before it returns, so calls stay in order, and tells once it is written. It
+     * goes on when who asked for it is gone, as the service is after a close.
+     */
+    private fun save(book: Book, write: suspend AudioSession.() -> Boolean): Deferred<Boolean> =
+        scope.async(start = CoroutineStart.UNDISPATCHED) {
+            val session = book.session ?: return@async true
+            session.write().also { if (it) _saves.tryEmit(book.id) }
+        }
+
+    /** The backend may still tell of the book before, while the next one opens. */
+    private fun sounded(): Book? = book?.takeIf { it.loaded && it.problem == null }
+
+    private fun place(book: Book): AudioPoint =
+        if (book.loaded && book.problem == null) backend.at else book.at ?: AudioPoint(0, 0)
+
+    private fun within(book: Book, at: AudioPoint): AudioPoint {
+        if (at.track > book.tracks.lastIndex) return AudioPoint(book.tracks.lastIndex, 0)
+        val duration = book.tracks[at.track.coerceAtLeast(0)].durationMs
+        val position = at.positionMs.coerceIn(0, if (duration > 0) duration else Long.MAX_VALUE)
+        return AudioPoint(at.track.coerceAtLeast(0), position)
+    }
+
+    private fun sound(book: Book): Sound {
+        val settings = core.settings.current.value ?: return Sound(book.ownSpeed ?: 1f)
+        return Sound(book.ownSpeed ?: settings.playbackSpeed, settings.skipSilence, settings.volumeBoost)
+    }
+
+    private fun publish(book: Book) {
+        if (this.book !== book) return
+        val at = place(book)
+        if (book.loaded && book.problem == null) learnDuration(book, at.track, backend.durationMs)
+        val state = PlaybackState(
+            bookId = book.id,
+            title = book.title,
+            authors = book.authors,
+            status = book.status,
+            tracks = book.tracks,
+            at = at,
+            chapters = book.chapters,
+            speed = sound(book).speed,
+            ownSpeed = book.ownSpeed != null,
+            problem = book.problem,
+            saveFailed = book.saveFailed,
+        )
+        _state.value = state
+        if (book.loaded) show(book, state)
+    }
+
+    private fun learnDuration(book: Book, track: Int, durationMs: Long) {
+        val known = book.tracks.getOrNull(track) ?: return
+        if (known.durationMs > 0 || durationMs <= 0) return
+        book.tracks = book.tracks.toMutableList().also { it[track] = known.copy(durationMs = durationMs) }
+    }
+
+    /** Gives the media controls their texts, only when one changed. */
+    private fun show(book: Book, state: PlaybackState) {
+        val strings = core.strings.value ?: return
+        val settings = core.settings.current.value ?: return
+        val subtitle = state.problem?.let { strings.t(it.messageId) }
+            ?: state.chapter?.chapter?.title?.let(::safeDisplayName)
+            ?: state.authors
+        val next = listOf(state.title, subtitle, book.cover, strings, settings.skipBackSecs, settings.skipForwardSecs)
+        if (next == shown) return
+        shown = next
+        val controls = ControlTexts(
+            channel = strings.t("audio-notifications"),
+            play = strings.t("audio-play"),
+            pause = strings.t("audio-pause"),
+            skipBack = strings.count("audio-skip-back", settings.skipBackSecs.toLong()),
+            skipForward = strings.count("audio-skip-forward", settings.skipForwardSecs.toLong()),
+            skipBackSecs = settings.skipBackSecs,
+            skipForwardSecs = settings.skipForwardSecs,
+        )
+        backend.show(NowPlaying(state.title, subtitle, book.cover, controls))
+    }
+
+    private companion object {
+        const val TICK_MS = 500L
+
+        /** Listening time is lost when this is a minute or more. */
+        const val REPORT_MS = 5_000L
+        const val STALL_MS = 2_000L
+
+        /** The library's index is read soon after the app starts. */
+        const val LIBRARY_WAIT_MS = 15_000L
+        const val LIBRARY_RETRY_MS = 250L
+        const val SLOWEST = 0.5f
+        const val FASTEST = 3f
+    }
+}
+
+private fun AudioPoint.earlier(ms: Long) = copy(positionMs = (positionMs - ms).coerceAtLeast(0))
+
+private fun AudioFailure.toProblem() = when (this) {
+    AudioFailure.Missing -> PlaybackProblem.Missing
+    AudioFailure.StateUnreadable -> PlaybackProblem.StateUnreadable
+    AudioFailure.Access -> PlaybackProblem.Access
+    AudioFailure.Changed -> PlaybackProblem.Changed
+    AudioFailure.Unavailable -> PlaybackProblem.Unavailable
+}

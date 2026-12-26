@@ -117,6 +117,7 @@ internal fun LibraryQuerySource.toRust(): RustLibraryQuerySource = when (this) {
     LibraryQuerySource.Library -> RustLibraryQuerySource.LIBRARY
     LibraryQuerySource.Home -> RustLibraryQuerySource.HOME
     LibraryQuerySource.Files -> RustLibraryQuerySource.FILES
+    LibraryQuerySource.Player -> RustLibraryQuerySource.PLAYER
 }
 
 internal fun DetailsConsumer.toRust(): RustDetailsConsumer = when (this) {

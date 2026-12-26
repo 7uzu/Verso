@@ -1,5 +1,8 @@
 package app.versoreader.shared.core
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import uniffi.verso_mobile.App
 import uniffi.verso_mobile.MobileException
 import uniffi.verso_mobile.fixedPageLimits as rustFixedPageLimits
@@ -13,9 +16,12 @@ internal class AndroidSettings(
     private val dispatcher: BridgeDispatcher,
     private val app: () -> App?,
 ) : Settings {
+    private val currentFlow = MutableStateFlow<PhoneSettings?>(null)
+    override val current: StateFlow<PhoneSettings?> = currentFlow.asStateFlow()
+
     override suspend fun load(): PhoneSettings? = dispatcher.call {
         try {
-            app()?.settings()?.toModel()
+            app()?.settings()?.toModel()?.also { currentFlow.value = it }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "settings failed: $e")
             null
@@ -24,7 +30,7 @@ internal class AndroidSettings(
 
     override suspend fun update(settings: PhoneSettings): PhoneSettings? = dispatcher.call {
         try {
-            app()?.updateSettings(settings.toRust())?.toModel()
+            app()?.updateSettings(settings.toRust())?.toModel()?.also { currentFlow.value = it }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "update_settings failed: $e")
             null

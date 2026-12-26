@@ -443,6 +443,30 @@ import-error-io = Verso couldn't read this file.
 import-error-worker-gone = The library stopped. Reopen Verso and try importing the book again.
 import-error-unreadable = Verso couldn't open this file. Try importing it again.
 
+audio-error-missing = This audiobook's file is missing. It may have been moved or deleted.
+audio-error-state-unreadable = Verso couldn't read your place in this audiobook. Close Verso and try again.
+audio-error-access = Verso can no longer read this audiobook's folder. Choose the folder again to give access.
+audio-error-changed = This audiobook's files changed. Verso is checking their folder. Try again in a moment.
+audio-error-unavailable = Verso couldn't read this audiobook. Check that its storage is connected, then try again.
+audio-error-damaged = Verso couldn't play this file. It may be damaged or in a format this phone can't play.
+audio-error-unsupported = Verso can't play this book yet.
+audio-error-failed = Something went wrong while playing. Try again.
+
+# The media controls in the notification and on the lock screen.
+audio-notifications = Audiobook playback
+audio-play = Play
+audio-pause = Pause
+audio-skip-back =
+    { $count ->
+        [one] Skip back { $count } second
+       *[other] Skip back { $count } seconds
+    }
+audio-skip-forward =
+    { $count ->
+        [one] Skip forward { $count } second
+       *[other] Skip forward { $count } seconds
+    }
+
 reader-error-drm = This book is DRM-protected, so Verso can't open it. Verso opens DRM-free books only.
 reader-error-audiobook = Verso can't play audiobooks yet.
 reader-error-password = This PDF needs a password, so Verso can't open it.

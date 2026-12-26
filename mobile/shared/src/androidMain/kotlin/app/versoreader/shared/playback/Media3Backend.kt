@@ -1,0 +1,301 @@
+package app.versoreader.shared.playback
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.audiofx.LoudnessEnhancer
+import android.os.IBinder
+import android.os.Looper
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.RenderersFactory
+import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.flac.FlacExtractor
+import androidx.media3.extractor.mp3.Mp3Extractor
+import androidx.media3.extractor.mp4.FragmentedMp4Extractor
+import androidx.media3.extractor.mp4.Mp4Extractor
+import androidx.media3.extractor.ogg.OggExtractor
+import androidx.media3.extractor.text.SubtitleParser
+import androidx.media3.extractor.ts.AdtsExtractor
+import app.versoreader.shared.core.AudioPlayer
+import app.versoreader.shared.core.AudioPoint
+import app.versoreader.shared.core.AudioSource
+import app.versoreader.shared.core.PlaybackProblem
+import app.versoreader.shared.core.VersoLog
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * [AudioBackend] over ExoPlayer. ExoPlayer asks for the sound itself (speech, so another app's short
+ * sound pauses it instead of playing over it) and stops when headphones are unplugged; this only
+ * tells of it. It lives as long as the app, and [VersoAudioService] shows its [SessionPlayer] to the
+ * system. The service is bound while a book is loaded, so it stays through a long pause, and Media3
+ * makes it a foreground service while it plays.
+ *
+ * [player] hears what the media controls ask for.
+ */
+@OptIn(UnstableApi::class)
+class Media3Backend(private val context: Context, private val player: () -> AudioPlayer) : AudioBackend {
+    override var listener: AudioBackend.Listener? = null
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var exo: ExoPlayer? = null
+    private var session: SessionPlayer? = null
+    private var service: VersoAudioService? = null
+    private var bound = false
+    private var enhancer: LoudnessEnhancer? = null
+    private var coverJob: Job? = null
+    private var cover: ByteArray? = null
+    private var coverSource: ByteArray? = null
+
+    /** What the media controls show; null before the first. */
+    internal var shown: NowPlaying? = null
+        private set
+    var loaded = false
+        private set
+
+    override val at: AudioPoint
+        get() = exo?.let { AudioPoint(it.currentMediaItemIndex, it.currentPosition.coerceAtLeast(0)) } ?: AudioPoint(0, 0)
+
+    override val durationMs: Long
+        get() = exo?.duration?.takeIf { it != C.TIME_UNSET } ?: 0
+
+    override fun load(tracks: List<AudioSource>, start: AudioPoint, sound: Sound) {
+        val exo = exo()
+        loaded = true
+        exo.playWhenReady = false
+        val sources = tracks.mapIndexed { index, track ->
+            ProgressiveMediaSource.Factory(TrackDataSource.Factory(context, track), EXTRACTORS)
+                // The source above knows what to open. The item, which controllers see, doesn't say it.
+                .createMediaSource(MediaItem.Builder().setMediaId("$index").setUri("track:$index").build())
+        }
+        exo.setMediaSources(sources, start.track, start.positionMs)
+        setSound(sound)
+        exo.prepare()
+        hold()
+    }
+
+    override fun play() {
+        hold()
+        exo?.play()
+        // Denied the sound (during a call), it stays paused and may tell nothing.
+        if (exo?.playWhenReady == false) listener?.onStopped()
+    }
+
+    override fun pause() {
+        exo?.pause()
+    }
+
+    override fun seekTo(at: AudioPoint) {
+        exo?.seekTo(at.track, at.positionMs)
+    }
+
+    override fun setSound(sound: Sound) {
+        val exo = exo ?: return
+        exo.setPlaybackSpeed(sound.speed)
+        exo.skipSilenceEnabled = sound.skipSilence
+        try {
+            if (sound.boost && enhancer == null) {
+                enhancer = LoudnessEnhancer(exo.audioSessionId).apply { setTargetGain(BOOST_MILLIBELS) }
+            }
+            enhancer?.enabled = sound.boost
+        } catch (e: RuntimeException) {
+            // Some phones have no such effect.
+            VersoLog.w("Audio", "volume boost failed: $e")
+        }
+    }
+
+    override fun setVolume(volume: Float) {
+        exo?.volume = volume
+    }
+
+    override fun show(playing: NowPlaying) {
+        shown = playing
+        if (playing.cover !== coverSource) {
+            coverSource = playing.cover
+            cover = null
+            coverJob?.cancel()
+            coverJob = playing.cover?.let { png ->
+                scope.launch {
+                    cover = withContext(Dispatchers.Default) { smallCover(png) }
+                    showMetadata()
+                }
+            }
+        }
+        showMetadata()
+        service?.onControls(playing.controls)
+    }
+
+    private fun showMetadata() {
+        val playing = shown ?: return
+        session?.metadata = MediaMetadata.Builder()
+            .setTitle(playing.title)
+            .setArtist(playing.subtitle)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
+            .setArtworkData(cover, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+            .build()
+    }
+
+    override fun unload() {
+        loaded = false
+        shown = null
+        coverJob?.cancel()
+        cover = null
+        coverSource = null
+        exo?.run {
+            stop()
+            clearMediaItems()
+        }
+        session?.metadata = MediaMetadata.EMPTY
+        if (bound) context.unbindService(connection)
+        bound = false
+        if (service == null) release() else context.stopService(Intent(context, VersoAudioService::class.java))
+    }
+
+    /** The player for the service's media session. */
+    internal fun attach(service: VersoAudioService): Player {
+        this.service = service
+        exo()
+        return checkNotNull(session)
+    }
+
+    internal fun detach(service: VersoAudioService) {
+        if (this.service !== service) return
+        this.service = null
+        if (!loaded) release()
+    }
+
+    private fun release() {
+        enhancer?.release()
+        enhancer = null
+        exo?.release()
+        exo = null
+        session = null
+    }
+
+    private fun hold() {
+        if (bound) return
+        bound = context.bindService(Intent(context, VersoAudioService::class.java), connection, Context.BIND_AUTO_CREATE)
+        if (!bound) VersoLog.e("Audio", "the playback service can't be bound")
+    }
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) = Unit
+        override fun onServiceDisconnected(name: ComponentName?) = Unit
+    }
+
+    private fun exo(): ExoPlayer = exo ?: ExoPlayer.Builder(context, AUDIO_ONLY(context))
+        .setLooper(Looper.getMainLooper())
+        .setAudioAttributes(
+            AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(),
+            /* handleAudioFocus = */ true,
+        )
+        .setHandleAudioBecomingNoisy(true)
+        .setWakeMode(C.WAKE_MODE_LOCAL)
+        .build()
+        .also {
+            // Set once, so the volume boost stays on the sound when tracks change.
+            it.audioSessionId = Util.generateAudioSessionId(context)
+            it.addListener(events)
+            exo = it
+            session = SessionPlayer(it, player)
+        }
+
+    private val events = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            listener?.onSound(isPlaying)
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) listener?.onReady()
+            // Also said when the last item is taken away.
+            if (playbackState == Player.STATE_ENDED && loaded) listener?.onEnd()
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) listener?.onNextTrack()
+        }
+
+        override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+            listener?.onInterrupted(playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE)
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!playWhenReady && reason != Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) listener?.onStopped()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            VersoLog.w("Audio", "track ${at.track} stopped: ${error.errorCodeName}: ${error.cause}")
+            exo?.pause()
+            listener?.onProblem(error.toProblem())
+        }
+    }
+
+    private companion object {
+        /** Loud enough for quiet recordings; the effect keeps loud ones from distorting. */
+        const val BOOST_MILLIBELS = 900
+
+        /** No other kind of track is read, so a cover or a video in the file costs nothing. */
+        val AUDIO_ONLY = { context: Context ->
+            RenderersFactory { handler, _, audio, _, _ ->
+                arrayOf(MediaCodecAudioRenderer(context, MediaCodecSelector.DEFAULT, handler, audio))
+            }
+        }
+
+        /** The kinds of files the core takes for audiobooks. Pictures in the tags stay unread. */
+        val EXTRACTORS = ExtractorsFactory {
+            arrayOf<Extractor>(
+                Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED, Mp4Extractor.FLAG_DISABLE_ARTWORK_METADATA),
+                FragmentedMp4Extractor(SubtitleParser.Factory.UNSUPPORTED),
+                FlacExtractor(FlacExtractor.FLAG_DISABLE_ARTWORK_METADATA),
+                OggExtractor(),
+                Mp3Extractor(
+                    Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING or Mp3Extractor.FLAG_DISABLE_ARTWORK_METADATA,
+                ),
+                AdtsExtractor(AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING),
+            )
+        }
+    }
+}
+
+private fun PlaybackException.toProblem() = when (errorCode) {
+    PlaybackException.ERROR_CODE_IO_NO_PERMISSION -> PlaybackProblem.Access
+    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> PlaybackProblem.Missing
+    in 2000..2999 -> PlaybackProblem.Unavailable
+    in 3000..4999 -> PlaybackProblem.Damaged
+    else -> PlaybackProblem.Failed
+}
+
+/** The system copies the cover between processes, so it gets a small JPEG. */
+internal fun smallCover(png: ByteArray, side: Int = 512): ByteArray? = try {
+    BitmapFactory.decodeByteArray(png, 0, png.size)?.let { full ->
+        val scale = minOf(1f, side.toFloat() / maxOf(full.width, full.height))
+        val width = (full.width * scale).toInt().coerceAtLeast(1)
+        val height = (full.height * scale).toInt().coerceAtLeast(1)
+        val small = Bitmap.createScaledBitmap(full, width, height, true)
+        ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+    }
+} catch (e: RuntimeException) {
+    VersoLog.w("Audio", "cover for the media controls failed: $e")
+    null
+}

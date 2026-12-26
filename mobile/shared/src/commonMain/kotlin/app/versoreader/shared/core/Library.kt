@@ -58,8 +58,8 @@ enum class LibraryGroupSort { Name, RecentlyRead, RecentlyAdded, MostBooks }
 /** Which library tab is shown. */
 enum class LibraryBrowse { AllBooks, Folders, Authors, Series, Genres, Status, Collections }
 
-/** Which caller a listing belongs to, so Home, Library and file manager queries don't cancel each other. */
-enum class LibraryQuerySource { Library, Home, Files }
+/** Which caller a listing belongs to, so the queries of one don't cancel another's. */
+enum class LibraryQuerySource { Library, Home, Files, Player }
 
 /** One sample book for a group's mosaic or stack preview. */
 data class LibraryGroupCover(
