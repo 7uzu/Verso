@@ -399,6 +399,13 @@ impl Library {
         self.guarded("Library::reload_home", || self.jobs.send(LibraryJob::LoadHome { rebuild: true }))
     }
 
+    /// Shows Home as saved, after a book it has got a new place. Unlike
+    /// [`Self::reload_home`] this reads no book records, so it is cheap enough
+    /// for every pause; a changed status needs the other.
+    pub(crate) fn show_home(&self) {
+        let _ = self.jobs.send(LibraryJob::LoadHome { rebuild: false });
+    }
+
     /// Reads a cached cover PNG (or its small thumbnail) on the job thread.
     pub fn request_cover(&self, key: String, small: bool) -> Result<u64, MobileError> {
         self.guarded("Library::request_cover", || {

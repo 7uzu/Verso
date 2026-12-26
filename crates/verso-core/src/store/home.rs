@@ -51,6 +51,16 @@ impl Store {
         }
     }
 
+    /// Gives the staged books what the library has learned since they were
+    /// opened (a cover, a new path), so their next save doesn't undo it on Home.
+    fn restage(&self, index: &LibraryIndex) {
+        for staged in self.selected_home.lock_unpoisoned().iter_mut() {
+            if let Some(book) = index.books.iter().find(|book| book.id == staged.id) {
+                staged.clone_from(book);
+            }
+        }
+    }
+
     /// The book staged last, before its first position save.
     pub fn selected_home_book(&self) -> Option<Book> {
         self.selected_home.lock_unpoisoned().last().cloned()
@@ -126,6 +136,7 @@ impl Store {
             if *guard != revision {
                 continue;
             }
+            self.restage(index);
             if let Err(error) = self.persist_home(&summary, self.home_summary().as_ref()) {
                 *guard += 1;
                 self.invalidate_home_locked();
@@ -223,6 +234,7 @@ impl Store {
     pub fn refresh_home_metadata(&self, index: &LibraryIndex) -> Result<Option<Summary>> {
         let mut guard = SUMMARY_WRITE.lock_unpoisoned();
         *guard += 1;
+        self.restage(index);
         let Some(original) = self.home_summary() else { return Ok(None) };
         if !original.complete {
             return Ok(None);
@@ -447,6 +459,18 @@ mod tests {
         store.save_book("1", &state(6))?;
         let home = store.home_summary().unwrap();
         assert_eq!(home.books.iter().map(|b| b.book.id.as_str()).collect::<Vec<_>>(), ["1", "2"]);
+
+        // The library changed both while they stayed open: a cover came, then
+        // a file moved. Later saves don't bring the old copies back.
+        let mut index = LibraryIndex { books: vec![book(1), book(2)], ..Default::default() };
+        index.books[1].metadata.title = "Tagged".into();
+        store.rebuild_home_summary(&index)?;
+        store.save_book("2", &state(7))?;
+        assert_eq!(store.home_summary().unwrap().books[0].book.metadata.title, "Tagged");
+        index.books[0].metadata.title = "Retagged".into();
+        store.refresh_home_metadata(&index)?;
+        store.save_book("1", &state(8))?;
+        assert_eq!(store.home_summary().unwrap().books[0].book.metadata.title, "Retagged");
         Ok(())
     }
 

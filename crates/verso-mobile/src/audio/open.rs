@@ -316,6 +316,9 @@ impl Session {
             Note::Record { saved, status_changes } => {
                 if status_changes == self.status_changes {
                     self.status.changed_elsewhere(&saved);
+                } else {
+                    // Read before the session's own change: asked for again.
+                    self.book_saves = u64::MAX;
                 }
             }
             Note::Closed { saved } => self.closed(saved),

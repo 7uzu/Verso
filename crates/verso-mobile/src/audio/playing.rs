@@ -148,13 +148,20 @@ impl Session {
             return self.lost();
         }
         if first && self.phase == Phase::Open {
-            let library = self.library.clone();
-            let _ = writer.flush_then(move |_| {
-                if let Some(library) = library.upgrade() {
-                    let _ = library.reload_home();
-                }
-            });
+            self.reselect_home();
         }
+    }
+
+    /// Home picks its books again once everything queued is written: a new
+    /// book or status can bring in others.
+    fn reselect_home(&self) {
+        let Some(writer) = &self.writer else { return };
+        let library = self.library.clone();
+        let _ = writer.flush_then(move |_| {
+            if let Some(library) = library.upgrade() {
+                let _ = library.reload_home();
+            }
+        });
     }
 
     fn write_stats(&mut self, now: Moment) {
@@ -187,7 +194,7 @@ impl Session {
             if let Err(e) = &result {
                 log::error!("saving the audio place: {e:#}");
             } else if let Some(library) = library.and_then(|library| library.upgrade()) {
-                let _ = library.reload_home();
+                library.show_home();
             }
             reply.answer(answer(result.is_ok()));
         });
@@ -245,6 +252,7 @@ impl Session {
             };
             self.events.push(AudioEvent::Finished { undo });
         }
+        self.reselect_home();
     }
 
     pub(super) fn undo_finish(&mut self, now: u64) -> bool {

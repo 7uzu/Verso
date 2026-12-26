@@ -237,7 +237,15 @@ fn playing_to_the_end_finishes_the_book_and_playing_it_again_rereads_it() {
     let state = saved(&app, &id);
     assert_eq!((state.finished, state.progress, place(&app, &id)), (true, 10_000, Some((1, 6_000))));
     assert_eq!(finish(&session), 0, "it is finished already");
+    let home = |shown: bool| {
+        wait_event(&app.library().unwrap(), |event| match event {
+            LibraryEvent::Home { home } => home.current.as_ref().is_some_and(|b| b.book.id == id) == shown,
+            _ => false,
+        });
+    };
+    home(false);
     assert!(session.undo_finish().unwrap());
+    home(true);
     assert_eq!(finish(&session), 1);
 
     // Marked unfinished in the library while the session is open.
@@ -259,6 +267,21 @@ fn playing_to_the_end_finishes_the_book_and_playing_it_again_rereads_it() {
     assert!(flushed(&session, session.flush()));
     let state = saved(&app, &id);
     assert!(state.finished && state.rereading);
+    assert_eq!(finish(&session), 1);
+    close(&session);
+
+    // Marked unfinished right before the session starts a re-read by itself.
+    let (session, _) = play(&app, &id);
+    session.playing(0, 0, 0).unwrap();
+    let (_, error) = app.store.set_finished(std::slice::from_ref(&id), false, app.store.book_saves(), &|_| None);
+    assert!(error.is_none(), "{error:?}");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while session.state.lock_unpoisoned().status.finished() {
+        session.playing(0, 1_000, 0).unwrap();
+        session.drain().unwrap();
+        assert!(Instant::now() < deadline, "the status never arrived");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     close(&session);
 }
 
