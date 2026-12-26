@@ -19,10 +19,14 @@ import app.versoreader.shared.core.StatsRead
 import app.versoreader.shared.core.StatsSpan
 import app.versoreader.shared.core.StatsTotals
 import app.versoreader.shared.core.VersoCore
+import app.versoreader.shared.library.MergedRefresh
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -261,7 +265,11 @@ data class StatsUiState(
     val notice: StatsNotice? = null,
 )
 
-class StatsViewModel(private val core: VersoCore) : ViewModel() {
+class StatsViewModel(
+    private val core: VersoCore,
+    /** [AudioPlayer.saves][app.versoreader.shared.core.AudioPlayer.saves]. */
+    listened: Flow<String> = emptyFlow(),
+) : ViewModel() {
     private val _state = MutableStateFlow(StatsUiState())
     val state: StateFlow<StatsUiState> = _state.asStateFlow()
 
@@ -291,6 +299,9 @@ class StatsViewModel(private val core: VersoCore) : ViewModel() {
                 if (closed && _state.value.visible) refresh()
             }
         }
+        // Listening is saved at every pause and jump, and a close may tell of it twice.
+        val saved = MergedRefresh(viewModelScope, ::returned)
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { listened.collect { saved.request() } }
         val initial = core.stats.changes.value
         viewModelScope.launch {
             var seen = initial

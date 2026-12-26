@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity() {
                     linkOpener = app.linkOpener,
                     readerDisplay = readerDisplay,
                     battery = app.battery,
+                    audioPlayer = app.audioPlayer,
                     mode = mode,
                     reducedMotion = reducedMotion,
                     onReducedMotion = { stillness = it },

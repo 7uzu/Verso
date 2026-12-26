@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -148,6 +149,18 @@ class HomeViewModelTest {
         assertEquals(false, scan(LinkedScan(failed = 3, error = error, automatic = false)))
         assertEquals(false, scan(LinkedScan(running = true, automatic = false)))
         assertEquals(true, scan(LinkedScan(error = error, automatic = false)))
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun savedListeningRefreshesTheReadingCardOnce() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val saves = MutableSharedFlow<String>(extraBufferCapacity = 4)
+        val viewModel = HomeViewModel(core, saves)
+        saves.tryEmit("book")
+        saves.tryEmit("book")
+        advanceUntilIdle()
+        assertEquals(1, core.stats.homes.pending.size)
         viewModel.viewModelScope.cancel()
     }
 

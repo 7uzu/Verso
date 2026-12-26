@@ -19,12 +19,15 @@ import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.BatteryMonitor
 import app.versoreader.shared.core.LanguagePlatform
 import app.versoreader.shared.core.Sharing
+import app.versoreader.shared.core.SleepTimer
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.covers.CoverLoader
 import app.versoreader.shared.covers.versoImageLoader
 import app.versoreader.shared.imports.AndroidImporter
+import app.versoreader.shared.playback.AndroidShakeSource
 import app.versoreader.shared.playback.AudioPlaybackHost
 import app.versoreader.shared.playback.Media3Backend
+import app.versoreader.shared.playback.PlayerSleepTimer
 import app.versoreader.shared.playback.SessionAudioPlayer
 import app.versoreader.shared.reader.AndroidLinkOpener
 import app.versoreader.shared.reader.AndroidPageDecoder
@@ -54,6 +57,15 @@ class VersoApplication : Application(), AudioPlaybackHost {
         get() {
             ensureCore()
             return sessionPlayer
+        }
+
+    private lateinit var playerSleepTimer: PlayerSleepTimer
+
+    /** Follows [audioPlayer]; for the main thread too. */
+    val sleepTimer: SleepTimer
+        get() {
+            ensureCore()
+            return playerSleepTimer
         }
     override val audioBackend by lazy { Media3Backend(this) { audioPlayer } }
     override val notificationIcon: Int get() = R.drawable.ic_notification
@@ -171,9 +183,14 @@ class VersoApplication : Application(), AudioPlaybackHost {
         )
         androidCore = opened
         activeStorage = desired
+        if (::playerSleepTimer.isInitialized) playerSleepTimer.dispose()
         if (::sessionPlayer.isInitialized) sessionPlayer.dispose()
         sessionPlayer = SessionAudioPlayer(
             opened, audioBackend, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), SystemClock::elapsedRealtime,
+        )
+        playerSleepTimer = PlayerSleepTimer(
+            sessionPlayer, opened.settings.current, AndroidShakeSource(this),
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), SystemClock::elapsedRealtime,
         )
         coverLoader = CoverLoader(opened)
         imageLoader = versoImageLoader(this, coverLoader)

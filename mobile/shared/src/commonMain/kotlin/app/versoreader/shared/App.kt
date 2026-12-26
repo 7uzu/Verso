@@ -46,6 +46,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import app.versoreader.shared.core.AppLanguageState
 import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
+import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.BatteryMonitor
 import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookFont
@@ -190,6 +191,7 @@ fun App(
     linkOpener: LinkOpener,
     readerDisplay: ReaderDisplay,
     battery: BatteryMonitor,
+    audioPlayer: AudioPlayer,
     mode: InterfaceMode? = null,
     /** The phone's own choice; [onReducedMotion] hears what it comes to with the Animations setting. */
     reducedMotion: Boolean = false,
@@ -267,6 +269,7 @@ fun App(
                         linkOpener = linkOpener,
                         readerDisplay = readerDisplay,
                         battery = battery,
+                        audioPlayer = audioPlayer,
                         settingsViewModel = settingsViewModel,
                         currentStrings = currentStrings,
                         viewport = viewport,
@@ -297,6 +300,7 @@ private fun AppContent(
     linkOpener: LinkOpener,
     readerDisplay: ReaderDisplay,
     battery: BatteryMonitor,
+    audioPlayer: AudioPlayer,
     settingsViewModel: SettingsViewModel,
     currentStrings: Strings,
     viewport: ReaderViewport,
@@ -310,7 +314,7 @@ private fun AppContent(
     beginTrace("verso.app")
     val homeViewModel: HomeViewModel = viewModel(
         key = "home:$coreKey",
-        factory = viewModelFactory { initializer { HomeViewModel(core) } },
+        factory = viewModelFactory { initializer { HomeViewModel(core, audioPlayer.saves) } },
     )
     val libraryViewModel: LibraryViewModel = viewModel(
         key = "library:$coreKey",
@@ -380,7 +384,7 @@ private fun AppContent(
     )
     val statsViewModel: StatsViewModel = viewModel(
         key = "stats:$coreKey",
-        factory = viewModelFactory { initializer { StatsViewModel(core) } },
+        factory = viewModelFactory { initializer { StatsViewModel(core, audioPlayer.saves) } },
     )
     // The day may have changed while the app was away.
     LifecycleEventEffect(Lifecycle.Event.ON_START) { statsViewModel.returned() }

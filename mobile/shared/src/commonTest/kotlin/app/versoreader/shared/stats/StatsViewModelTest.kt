@@ -24,6 +24,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -93,6 +94,24 @@ class StatsViewModelTest {
         core.reader.value = null
         advanceUntilIdle()
         assertEquals(2, core.stats.overviewRequests.size, "a hidden screen waits for open()")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun savedListeningRefreshesTheVisibleScreenOnce() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val saves = MutableSharedFlow<String>(extraBufferCapacity = 4)
+        val viewModel = StatsViewModel(core, saves)
+        saves.tryEmit("book")
+        advanceUntilIdle()
+        assertEquals(0, core.stats.overviewRequests.size, "a hidden screen waits for open()")
+        viewModel.open()
+        advanceUntilIdle()
+        // A close may tell twice.
+        saves.tryEmit("book")
+        saves.tryEmit("book")
+        advanceUntilIdle()
+        assertEquals(2, core.stats.overviewRequests.size)
         viewModel.viewModelScope.cancel()
     }
 

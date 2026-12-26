@@ -86,6 +86,7 @@ class SessionAudioPlayer(
 
         /** A jump still being read. */
         var landing = false
+        var jumps = 0
 
         /** The audio stands at the end of the last track; [ended] when it played out. */
         var atEnd = false
@@ -344,6 +345,7 @@ class SessionAudioPlayer(
         book.ended = false
         book.stoppedAt = null
         book.landing = true
+        book.jumps++
         backend.seekTo(within(book, at))
     }
 
@@ -543,6 +545,7 @@ class SessionAudioPlayer(
             ownSpeed = book.ownSpeed != null,
             problem = book.problem,
             saveFailed = book.saveFailed,
+            jumps = book.jumps,
         )
         _state.value = state
         if (book.loaded) show(book, state)

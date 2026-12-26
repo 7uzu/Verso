@@ -9,11 +9,24 @@ import app.versoreader.shared.playback.Sound
 
 /**
  * An [AudioBackend] without sound that tells of changes in the order ExoPlayer does. Time passes only
- * through [playTo]. While [slow], loading and jumps end with [land].
+ * through [playTo], or with [clock] while it sounds, but no track ends by itself. While [slow],
+ * loading and jumps end with [land].
  */
 class FakeAudioBackend : AudioBackend {
     override var listener: AudioBackend.Listener? = null
+
+    /** In milliseconds. */
+    var clock: (() -> Long)? = null
+    private var since = 0L
     override var at = AudioPoint(0, 0)
+        get() {
+            val now = clock?.takeIf { sounding }?.invoke() ?: return field
+            return field.copy(positionMs = field.positionMs + ((now - since) * (sound?.speed ?: 1f)).toLong())
+        }
+        set(value) {
+            field = value
+            since = clock?.invoke() ?: 0
+        }
     override var durationMs = 60_000L
     var slow = false
     var tracks: List<AudioSource>? = null
@@ -67,11 +80,13 @@ class FakeAudioBackend : AudioBackend {
     private fun settle() {
         val sounds = wanted && ready && !interrupted
         if (sounds == sounding) return
+        at = at
         sounding = sounds
         listener?.onSound(sounds)
     }
 
     override fun setSound(sound: Sound) {
+        at = at
         this.sound = sound
     }
 

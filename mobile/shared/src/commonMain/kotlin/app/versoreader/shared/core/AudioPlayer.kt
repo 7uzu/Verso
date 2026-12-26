@@ -110,6 +110,8 @@ data class PlaybackState(
     val problem: PlaybackProblem? = null,
     /** The place couldn't be written; Verso keeps trying. */
     val saveFailed: Boolean = false,
+    /** Counts the jumps since the book opened, to tell one from playing on. */
+    val jumps: Int = 0,
 ) {
     /** It plays or is about to, so the button shows pause. */
     val active: Boolean

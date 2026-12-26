@@ -48,7 +48,7 @@ internal fun moved(from: AudioPoint, byMs: Long, tracks: List<AudioTrack>): Audi
 private fun starts(chapters: List<AudioChapter>, tracks: List<AudioTrack>): List<AudioPoint> =
     if (chapters.isEmpty()) tracks.indices.map { AudioPoint(it, 0) } else chapters.map { AudioPoint(it.track, it.startMs) }
 
-private fun AudioPoint.isAfter(other: AudioPoint) =
+internal fun AudioPoint.isAfter(other: AudioPoint) =
     track > other.track || (track == other.track && positionMs > other.positionMs)
 
 internal fun previousStart(at: AudioPoint, chapters: List<AudioChapter>, tracks: List<AudioTrack>): AudioPoint {
@@ -61,3 +61,28 @@ internal fun previousStart(at: AudioPoint, chapters: List<AudioChapter>, tracks:
 /** Null in the last chapter. */
 internal fun nextStart(at: AudioPoint, chapters: List<AudioChapter>, tracks: List<AudioTrack>): AudioPoint? =
     starts(chapters, tracks).firstOrNull { it.isAfter(at) }
+
+/** Where the chapter at [at] starts, or its track before the first one there. */
+internal fun chapterStart(at: AudioPoint, chapters: List<AudioChapter>): AudioPoint =
+    AudioPoint(at.track, chapters.lastOrNull { it.track == at.track && it.startMs <= at.positionMs }?.startMs ?: 0)
+
+/**
+ * Where the chapter at [at] ends, or the one [further] chapters on: where the next one starts. After
+ * a track's last chapter that is the next track, one past the last track at the end of the book.
+ */
+internal fun chapterEnd(at: AudioPoint, further: Int, chapters: List<AudioChapter>, tracks: List<AudioTrack>): AudioPoint {
+    var end = at
+    repeat(further + 1) {
+        if (end.track > tracks.lastIndex) return end
+        val next = chapters.firstOrNull { it.track == end.track && it.startMs > end.positionMs }
+        end = if (next != null) AudioPoint(end.track, next.startMs) else AudioPoint(end.track + 1, 0)
+    }
+    return end
+}
+
+/** The audio between two places; null when a track on the way has no known duration. */
+internal fun timeBetween(from: AudioPoint, to: AudioPoint, tracks: List<AudioTrack>): Long? {
+    val passed = tracks.subList(from.track, maxOf(from.track, to.track))
+    if (passed.any { it.durationMs <= 0 }) return null
+    return passed.sumOf { it.durationMs } + to.positionMs - from.positionMs
+}
