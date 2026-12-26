@@ -4,10 +4,11 @@
 //! the file is rewritten. Every load and save pushes the core's
 //! [`CoreConfig`].
 //!
-//! The file is backed up, so secrets aren't kept in it: sync's logins and the
-//! DeepL key are in [`crate::credentials`], and [`SavedSettings::set_logins`]
-//! joins the logins to what the core reads. A file from before that may still
-//! hold some until the store has them ([`SavedSettings::forget_secrets`]).
+//! The file is backed up, so secrets aren't kept in it: sync's logins, the
+//! Storyteller token and the DeepL key are in [`crate::credentials`], and
+//! [`SavedSettings::set_logins`] joins sync's to what the core reads. A file
+//! from before that may still hold some until the store has them
+//! ([`SavedSettings::forget_secrets`]).
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1031,6 +1032,9 @@ pub(crate) struct SettingsFile {
     /// Sync was turned off with its switch, so *Test connection* leaves it off.
     /// Written with `progress_sync.on`.
     pub sync_turned_off: bool,
+    /// The Storyteller server signed in to last. It stays when signed out, and
+    /// the token for it is in the secrets.
+    pub storyteller_address: String,
     /// What the daily reading goal counts, with the Kindle's key names; the
     /// other kind's value is kept. Read and written by `Stats`.
     pub daily_goal_kind: GoalKind,
@@ -1141,6 +1145,7 @@ impl Default for SettingsFile {
             progress_sync: SyncConfig::default(),
             sync_auto: false,
             sync_turned_off: false,
+            storyteller_address: String::new(),
             daily_goal_kind: GoalKind::default(),
             daily_reading_goal_mins: 0,
             daily_reading_goal_pages: 0,
@@ -1198,6 +1203,7 @@ impl SettingsFile {
                 server: String::new(),
                 readest: std::mem::take(&mut sync.readest),
             },
+            storyteller: Default::default(),
         }
     }
 
@@ -1352,7 +1358,7 @@ const MAX_PAGE_CHARS: u32 = 5_000;
 const BRIGHTNESS: Steps = Steps::new(25, 100, 1);
 const MAX_BRIGHTNESS: u32 = BRIGHTNESS.max as u32;
 
-const KNOWN_KEYS: [&str; 51] = [
+const KNOWN_KEYS: [&str; 52] = [
     "typography",
     "page_layout",
     "brightness",
@@ -1384,6 +1390,7 @@ const KNOWN_KEYS: [&str; 51] = [
     "progress_sync",
     "sync_auto",
     "sync_turned_off",
+    "storyteller_address",
     "daily_goal_kind",
     "daily_reading_goal_mins",
     "daily_reading_goal_pages",
@@ -1556,6 +1563,9 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     }
                     "sync_turned_off" => {
                         serde_json::from_value(value.clone()).map(|v| settings.sync_turned_off = v).is_ok()
+                    }
+                    "storyteller_address" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.storyteller_address = v).is_ok()
                     }
                     _ => false,
                 };

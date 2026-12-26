@@ -168,6 +168,7 @@ fn folder_routes_keep_root_rules_for_single_and_multiple_roots() {
         metadata_pending: false,
         drm_protected: false,
         audio: None,
+        storyteller: None,
     };
     let index = LibraryIndex {
         version: LibraryIndex::VERSION,
@@ -223,6 +224,7 @@ fn details_folder_maps_linked_and_managed_root_labels_when_multiple_roots_exist(
         metadata_pending: false,
         drm_protected: false,
         audio: None,
+        storyteller: None,
     };
     let managed = make_book("m1", "/books/SciFi/local.epub");
     let linked = make_book("l1", "/verso-linked/store/1-deadbeef/Classics/odyssey.epub");

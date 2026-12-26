@@ -693,14 +693,14 @@ fn escape_quoted(text: &str) -> String {
 /// A scheme, host and port. Default ports are normalized (`http` 80,
 /// `https` 443), so `http://host` and `http://host:80` are one origin.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
-struct Origin {
+pub(crate) struct Origin {
     scheme: String,
     host: String,
     port: u16,
 }
 
 impl Origin {
-    fn parse(url: &str) -> Option<Self> {
+    pub(crate) fn parse(url: &str) -> Option<Self> {
         let (scheme, rest) = url.split_once("://")?;
         let scheme = scheme.to_ascii_lowercase();
         let default_port = match scheme.as_str() {

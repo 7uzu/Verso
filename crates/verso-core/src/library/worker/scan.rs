@@ -508,6 +508,7 @@ fn scan_once(
             metadata_pending,
             drm_protected,
             audio: None,
+            storyteller: None,
         };
         // New books stay available until identities are assigned below.
         book.available = metadata_pending || shows(&book);

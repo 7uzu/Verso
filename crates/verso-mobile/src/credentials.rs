@@ -1,4 +1,5 @@
-//! The phone's secrets: the DeepL API key and progress sync's logins.
+//! The phone's secrets: the DeepL API key, progress sync's logins and the
+//! token for a Storyteller server.
 //!
 //! `settings.json` is backed up, so they have a file of their own in a folder
 //! that never is (Android's `noBackupFilesDir`). Rust reads and writes that
@@ -74,6 +75,19 @@ pub enum Unsealed {
 pub(crate) struct Secrets {
     pub deepl_key: Option<String>,
     pub sync: SyncLogins,
+    pub storyteller: StorytellerLogin,
+}
+
+/// The login of the Storyteller server at `address`, never used for another.
+/// Empty when signed out.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct StorytellerLogin {
+    pub address: String,
+    /// What marks the books downloaded from it.
+    pub server_id: String,
+    /// Made on the server's page, or given for a password, which isn't kept.
+    pub token: String,
 }
 
 /// Progress sync's logins: the login fields of the core's sync config.
@@ -134,7 +148,7 @@ struct Held {
 
 /// What reading the file gave.
 enum Stored {
-    Opened(Secrets),
+    Opened(Box<Secrets>),
     Nothing,
     FailedForNow,
 }
@@ -209,7 +223,7 @@ impl SecretStore {
     fn load_locked(&self) {
         match self.read() {
             Stored::Opened(secrets) => {
-                self.hold(secrets, Known::InStep);
+                self.hold(*secrets, Known::InStep);
                 self.settings.forget_secrets();
                 return;
             }
@@ -290,7 +304,9 @@ impl SecretStore {
         };
         let stored = match unsealed {
             // serde's message can quote the text it stopped at, so it isn't logged.
-            Unsealed::Opened { plain } => serde_json::from_slice(&plain).map_or(Stored::Nothing, Stored::Opened),
+            Unsealed::Opened { plain } => {
+                serde_json::from_slice(&plain).map_or(Stored::Nothing, |s| Stored::Opened(Box::new(s)))
+            }
             Unsealed::Lost => Stored::Nothing,
             Unsealed::FailedForNow if self.count_failure() < GIVE_UP_DAYS => {
                 log::warn!("the saved logins can't be opened for now");

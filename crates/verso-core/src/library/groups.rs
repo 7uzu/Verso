@@ -575,6 +575,7 @@ fn generated(books: usize) -> LibraryIndex {
             metadata_pending: false,
             drm_protected: false,
             audio: None,
+            storyteller: None,
         };
         let author = i % 240;
         let (first, last) = (FIRST[author % FIRST.len()], LAST[author / FIRST.len()]);

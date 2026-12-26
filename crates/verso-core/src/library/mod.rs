@@ -316,6 +316,10 @@ pub struct Book {
     /// and `stamp` the tracks' total ([`audiobook::AudioBookMeta::stamp`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio: Option<Box<audiobook::AudioBookMeta>>,
+    /// The Storyteller book this was downloaded from. It follows the reading
+    /// identity (`id`) through scans, moves and edits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storyteller: Option<crate::storyteller::StorytellerSource>,
 }
 
 impl Book {
@@ -461,6 +465,9 @@ impl LibraryIndex {
             }
             id
         };
+        if book.storyteller.is_none() {
+            book.storyteller = self.books.iter().filter(|b| b.id == book.id).find_map(|b| b.storyteller.clone());
+        }
         // Drop any replaced entry at `book.path` and any unavailable tombstone
         // whose identity moved onto this available book.
         let mut dropped = Vec::new();
@@ -909,6 +916,13 @@ fn assign_ids(books: &mut [Book], previous: &[Book]) {
             id
         });
     }
+    let downloaded: HashMap<&str, _> =
+        previous.iter().filter_map(|o| Some((o.id.as_str(), o.storyteller.as_ref()?))).collect();
+    if !downloaded.is_empty() {
+        for b in books.iter_mut().filter(|b| b.storyteller.is_none()) {
+            b.storyteller = downloaded.get(b.id.as_str()).map(|&source| source.clone());
+        }
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -931,6 +945,7 @@ pub mod selection_tests {
             metadata_pending: false,
             drm_protected: false,
             audio: None,
+            storyteller: None,
         }
     }
 }
@@ -1014,6 +1029,7 @@ mod identity_tests {
             metadata_pending: false,
             drm_protected: false,
             audio: None,
+            storyteller: None,
         }
     }
     #[test]
@@ -1328,6 +1344,7 @@ mod identity_tests {
                 metadata_pending: false,
                 drm_protected: false,
                 audio: None,
+                storyteller: None,
             }
         }
         fn annotation_identity(b: &Book) -> &str {

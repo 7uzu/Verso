@@ -33,4 +33,5 @@ pub mod perf;
 pub mod reader;
 pub mod stats;
 pub mod store;
+pub mod storyteller;
 pub mod sync;

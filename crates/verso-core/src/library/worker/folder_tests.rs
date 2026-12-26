@@ -305,6 +305,7 @@ fn shared_store_handle_reads_current_without_emptying_take_and_adds_without_scan
             metadata_pending: false,
             drm_protected: false,
             audio: None,
+            storyteller: None,
         })
         .expect("book inserted");
     assert_eq!(added.fingerprint, fp);
@@ -779,6 +780,7 @@ fn added_book_gets_cover_without_full_pass_or_orphan_sweep_and_updates_home() ->
             metadata_pending: false,
             drm_protected: false,
             audio: None,
+            storyteller: None,
         })
         .expect("book inserted");
 
@@ -847,6 +849,7 @@ fn replaced_book_removes_old_cover_and_keeps_new_cover() -> Result<()> {
         metadata_pending: false,
         drm_protected: false,
         audio: None,
+        storyteller: None,
     };
     worker.add_book(replacement.clone()).expect("replacement inserted");
     assert!(!store.cover_path(&old_key).exists(), "replaced book's old cover must be removed");

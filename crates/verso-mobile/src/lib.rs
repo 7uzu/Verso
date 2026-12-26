@@ -25,6 +25,7 @@ mod settings;
 mod settings_tests;
 mod source;
 mod stats;
+mod storyteller;
 mod strings;
 mod sync;
 mod turns;
@@ -89,6 +90,10 @@ pub use stats::{
     Stats, StatsBar, StatsBook, StatsBookDetail, StatsBookStatus, StatsCalendar, StatsCalendarDay, StatsCalendarKind,
     StatsDay, StatsDayBook, StatsEvent, StatsGoal, StatsGoalKind, StatsHabits, StatsHome, StatsListened, StatsOverview,
     StatsRead, StatsSession, StatsSpan, StatsTotals,
+};
+pub use storyteller::{
+    Storyteller, StorytellerBook, StorytellerDownload, StorytellerEdition, StorytellerEvent, StorytellerFile,
+    StorytellerProblem, StorytellerRequest, StorytellerSeries, StorytellerSetup, StorytellerStep,
 };
 pub use strings::{LanguageResolution, LocaleInfo, MessagePart, Strings, resolve_language, supported_locales};
 pub use sync::{

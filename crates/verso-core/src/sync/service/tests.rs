@@ -1447,6 +1447,7 @@ fn opened_books_filters_real_store_entries() -> anyhow::Result<()> {
         metadata_pending: false,
         drm_protected: false,
         audio: None,
+        storyteller: None,
     };
     let index = LibraryIndex {
         books: vec![

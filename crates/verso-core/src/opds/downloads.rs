@@ -1343,13 +1343,13 @@ fn build_name(job: &Download, format: BookFormat, server: Option<String>) -> Res
 
 /// Slashes and control characters become spaces, whitespace collapses,
 /// and trailing dots and spaces go (FAT drops them anyway).
-fn clean_stem(raw: &str) -> String {
+pub(crate) fn clean_stem(raw: &str) -> String {
     let replaced: String = raw.chars().map(|c| if c == '/' || c == '\\' || c.is_control() { ' ' } else { c }).collect();
     crate::library::squash(&replaced).trim_end_matches(['.', ' ']).to_owned()
 }
 
 /// `stem.ext`, cut to [`MAX_NAME_BYTES`] at a character boundary.
-fn fit_name(stem: &str, ext: &str) -> String {
+pub(crate) fn fit_name(stem: &str, ext: &str) -> String {
     let budget = MAX_NAME_BYTES.saturating_sub(ext.len() + 1);
     let stem = super::feed::cap_bytes(stem, budget).trim_end_matches(['.', ' ']);
     format!("{stem}.{ext}")

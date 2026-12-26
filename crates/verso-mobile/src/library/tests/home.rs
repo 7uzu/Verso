@@ -315,6 +315,7 @@ fn home_book_populates_status_progress_pinned_and_hidden_on_book_item() {
         metadata_pending: false,
         drm_protected: false,
         audio: None,
+        storyteller: None,
     };
 
     let state = BookState {

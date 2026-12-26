@@ -164,6 +164,7 @@ impl Books {
                 metadata_pending: false,
                 drm_protected: false,
                 audio: None,
+                storyteller: None,
             },
             t,
         )

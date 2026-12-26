@@ -134,6 +134,7 @@ fn stripped(book: &Book) -> Book {
             let tracks = cover.into_iter().collect();
             Box::new(AudioBookMeta { tracks, cover: audio.cover.clone(), ..AudioBookMeta::default() })
         }),
+        storyteller: book.storyteller.clone(),
     }
 }
 

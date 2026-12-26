@@ -32,6 +32,7 @@ use crate::reader::{BookThread, OpenBook, ReaderScreen, ReaderSession};
 use crate::settings::{PhoneSettings, ReadingReset, SavedSettings, settings_error};
 use crate::source::{BookSource, Links};
 use crate::stats::Stats;
+use crate::storyteller::Storyteller;
 use crate::strings::Strings;
 use crate::sync::ProgressSync;
 use crate::turns::Turns;
@@ -220,6 +221,7 @@ pub struct App {
     notes: Mutex<Option<Arc<Notes>>>,
     online: Mutex<Option<Arc<Online>>>,
     sync: Mutex<Option<Arc<ProgressSync>>>,
+    storyteller: Mutex<Option<Arc<Storyteller>>>,
     /// The reader session last opened, for Notes' edits to its book.
     reader: OpenReader,
     /// The book thread, started with the first book and kept: crengine is
@@ -437,6 +439,29 @@ impl App {
         })
     }
 
+    /// The Storyteller server for this app: one per `App`, created lazily and
+    /// reopened only after a panic or `WorkerGone` closed it, its downloads
+    /// going on. `NotReady` as for `sync`. Making it sends nothing.
+    pub fn storyteller(&self) -> Result<Arc<Storyteller>, MobileError> {
+        self.guarded("App::storyteller", || {
+            let mut slot = self.storyteller.lock_unpoisoned();
+            if let Some(storyteller) = slot.as_ref().filter(|storyteller| !storyteller.is_closed()) {
+                return Ok(storyteller.clone());
+            }
+            let secrets = self.secrets.get().filter(|secrets| secrets.is_known()).ok_or(MobileError::NotReady)?;
+            let storyteller = Storyteller::open(
+                &self.store,
+                self.settings.clone(),
+                secrets.clone(),
+                self.network.clone(),
+                self.waker.clone(),
+                slot.as_deref(),
+            )?;
+            *slot = Some(storyteller.clone());
+            Ok(storyteller)
+        })
+    }
+
     /// The stats object for this app: one per `App`, created lazily and
     /// reopened only after a panic closed it.
     pub fn stats(&self) -> Result<Arc<Stats>, MobileError> {
@@ -564,6 +589,7 @@ impl App {
             notes: Mutex::new(None),
             online: Mutex::new(None),
             sync: Mutex::new(None),
+            storyteller: Mutex::new(None),
             reader: Arc::default(),
             book_thread: Mutex::new(None),
             low_ram: AtomicBool::new(false),
