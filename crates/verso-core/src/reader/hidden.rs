@@ -165,6 +165,19 @@ impl Hidden {
         self.ranges.outside(raw)
     }
 
+    /// The raw offset `main` characters into the main text, past any hidden
+    /// range that ends there: the inverse of [`Self::main_offset`].
+    pub fn raw_offset(&self, main: u64) -> u64 {
+        let mut raw = main;
+        for &(start, end) in &self.ranges.spans {
+            if start > raw {
+                break;
+            }
+            raw += end - start;
+        }
+        raw
+    }
+
     /// Main-text character length: `raw_length` minus hidden characters within
     /// `0..raw_length`.
     pub fn main_length(&self, raw_length: u64) -> u64 {
@@ -537,6 +550,10 @@ mod tests {
         // After second range.
         assert_eq!(hidden.main_offset(500), 300);
         assert_eq!(hidden.main_offset(1_000), 800);
+        // And back, past a range that starts there.
+        for (main, raw) in [(0, 0), (99, 99), (100, 200), (200, 300), (300, 500), (800, 1_000)] {
+            assert_eq!(hidden.raw_offset(main), raw);
+        }
 
         assert_eq!(hidden.main_length(1_000), 800);
         assert_eq!(hidden.main_progress(0, 1_000), 0);

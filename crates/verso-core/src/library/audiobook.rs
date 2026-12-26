@@ -206,9 +206,9 @@ fn album_key(album: &str) -> String {
     if key.is_empty() { album.to_lowercase() } else { key }
 }
 
-const CJK_NUMERALS: &str = "〇零一二三四五六七八九十百千两兩";
+pub(super) const CJK_NUMERALS: &str = "〇零一二三四五六七八九十百千两兩";
 
-const NUMBER_WORDS: [&str; 20] = [
+pub(super) const NUMBER_WORDS: [&str; 20] = [
     "one",
     "two",
     "three",

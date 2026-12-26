@@ -5,6 +5,9 @@
 //! This crate never names an app, a platform or a screen.
 
 pub mod annotations;
+/// Playback rules every app that plays audiobooks shares.
+#[cfg(feature = "audio")]
+pub mod audio;
 pub mod clock;
 pub mod config;
 pub mod device;

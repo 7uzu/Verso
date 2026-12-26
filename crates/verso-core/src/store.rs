@@ -3,7 +3,7 @@
 //! The core [`Store`] owns paths under `<data>/` (`library.json`,
 //! `home.json`, `opened.json`, `reading-speed.json`, `books/<id>.json`,
 //! `covers/`, `annotations/`, `dictionaries.json`, `dictionary-folders.json`,
-//! `catalogs.json`, `collections.json`) and the services that work on them, started on first use
+//! `catalogs.json`, `collections.json`, `book-links.json`) and the services that work on them, started on first use
 //! (`Services`). Settings and device state are the app's (`app_store`).
 //! Atomic counters (`catalog_saves`, `book_saves`, `bulk_saves`) keep cached
 //! readers/writers coherent without polling FUSE. Worker clones hold no
@@ -915,6 +915,10 @@ impl Store {
         // The books are gone either way: an unreadable collections file is left as it is.
         if let Err(e) = self.remove_books_from_collections(&ids) {
             log::warn!("removing deleted books from collections: {e}");
+        }
+        #[cfg(feature = "audio")]
+        if let Err(e) = self.remove_books_from_links(&ids) {
+            log::warn!("removing deleted books from book links: {e}");
         }
         result
     }

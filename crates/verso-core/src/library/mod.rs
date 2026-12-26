@@ -5,7 +5,7 @@
 //! `worker` scans configured roots incrementally by `(size, mtime)`, generates
 //! cover and tile thumbnails (`covers`), builds the folder hierarchy
 //! (`collections`) and metadata groups (`groups`, `genres`), prepares sleep pictures (`sleep`) and book sleep
-//! covers (`covers`) and runs off-thread Home/Library warm-up (`home`, `previews`). Each book keeps a stable `id` (preserved across moves), an
+//! covers (`covers`), `links` pairs an ebook with its audiobook, and runs off-thread Home/Library warm-up (`home`, `previews`). Each book keeps a stable `id` (preserved across moves), an
 //! `annotation_id` (content-based), and `legacy_id` for state lookup; `search`
 //! filters cached metadata in memory and `sort` orders books.
 
@@ -69,6 +69,8 @@ pub mod groups;
 pub mod home;
 pub mod intake;
 pub mod language;
+#[cfg(feature = "audio")]
+pub mod links;
 pub mod next;
 pub mod pdf;
 pub mod preview;

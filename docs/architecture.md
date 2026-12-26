@@ -209,6 +209,7 @@ support are checked once per run).
   library.json                 LibraryIndex (v1): book paths, ids, stamps, metadata, covers
   home.json, opened.json       Derived Home summary (v8, ≤64 KiB) and folder-preview ranks (≤256 KiB)
   home-synopsis.json           The Continue reading card's synopsis excerpt (book id, file stamp, plain text, ≤8 KiB), written by its read thread; a mismatch means read again
+  book-links.json              Ebook and audiobook pairs of `audio` builds (v1, by book id, ≤2 MiB): links and pairs the user refused (`library/links.rs`). A missing book keeps its link; `Store::remove_books` drops it
   library-navigation.json      Saved Library view (Browse by), folder or group, and pages
   reading-speed.json           Global seed reading speed (chars/sec)
   books/<id>.json              Authoritative BookState (XPointer or `pdf:<page>[.<part>]`, page, progress, finished, status_at, rereading, did_not_finish, language, reading_speed, reading_info, pdf_view, koreader_seen, sync_seen, wikipedia_language, stats, audio)

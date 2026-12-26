@@ -89,6 +89,8 @@ pub struct BookChapter {
     /// Up to the next chapter or the track's end; 0 when unknown.
     pub duration_ms: u64,
     pub title: String,
+    /// The file names it; otherwise `title` is made from its place ("Ch. 3").
+    pub named: bool,
 }
 
 /// Every chapter of `book` in playing order. `files` are each track's own;
@@ -102,7 +104,8 @@ pub fn book_chapters(book: &Book, files: &[Option<Vec<Chapter>>]) -> Vec<BookCha
         room -= own.len();
         if own.is_empty() && book.audio.is_some() {
             let title = bookmark_chapter(book, &[], track, 0);
-            all.push(BookChapter { track, start_ms: 0, duration_ms: length, title });
+            let named = book.audio.as_ref().and_then(|a| a.tracks.get(track)).is_some_and(|t| !t.title.is_empty());
+            all.push(BookChapter { track, start_ms: 0, duration_ms: length, title, named });
         }
         for (i, chapter) in own.iter().enumerate() {
             let end = own.get(i + 1).map_or(length, |next| next.start_ms);
@@ -111,6 +114,7 @@ pub fn book_chapters(book: &Book, files: &[Option<Vec<Chapter>>]) -> Vec<BookCha
                 start_ms: chapter.start_ms,
                 duration_ms: end.saturating_sub(chapter.start_ms),
                 title: chapter_name(&chapter.title, i + 1),
+                named: !chapter.title.is_empty(),
             });
         }
     }
