@@ -2,6 +2,7 @@ package app.versoreader.shared.imports
 
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.AudioKind
+import app.versoreader.shared.core.AudioLimit
 import app.versoreader.shared.core.BookAudio
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.ImportError
@@ -509,6 +510,8 @@ class ImportViewModelTest {
             ImportError.HiddenText,
             ImportError.Drm,
             ImportError.Video,
+            ImportError.AudioLeftOut(AudioLimit.Files),
+            ImportError.AudioLeftOut(AudioLimit.Names),
             ImportError.Duplicate("book-1"),
             ImportError.NoSpace,
             ImportError.Io("disk full"),

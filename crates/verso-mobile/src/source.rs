@@ -183,7 +183,8 @@ pub struct LinkedFolder {
 }
 
 /// Documents seen in one chosen folder. An incomplete listing only adds and
-/// updates. Only a complete successful one, with every document of the folder,
+/// updates. One that ends a walk also names the `directories` it has in full, and
+/// only adds audio, which its batches left out. Only a complete successful one, with every document of the folder,
 /// can retire what it doesn't have. Submit overlapping folders' complete
 /// listings together, so a move is independent of enumeration order.
 #[derive(Clone, Debug, uniffi::Record)]
@@ -191,11 +192,14 @@ pub struct LinkedListing {
     pub folder: LinkedFolder,
     pub complete: bool,
     pub documents: Vec<LinkedDocument>,
-    /// Relative directory components, including [] for the chosen root on complete walks.
+    /// The folders below the chosen one that were listed with everything in them,
+    /// as names from there down. All of them for a complete listing, with [] for
+    /// the chosen folder itself; none for a batch.
     pub directories: Vec<Vec<String>>,
 }
 
-/// A listed document that didn't get into the library, or a known book whose
+/// A listed document that didn't get into the library, a limit that left some
+/// out ([`ImportError::AudioLeftOut`], with the first name and no document), or a known book whose
 /// document can't be read now (it stays as it was). [`ImportError::Io`] comes
 /// from the provider or its storage and may pass; every other reason lasts
 /// until the document changes.

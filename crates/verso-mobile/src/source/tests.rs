@@ -2,8 +2,8 @@
 use super::*;
 use crate::library::tests::{TestWaker, test_app, wait_event};
 use crate::{
-    App, AppConfig, BookAction, BookItem, HomeSnapshot, Library, LibraryBrowse, LibraryEvent, LibraryGroupSort,
-    LibraryMediaFilter, LibraryQuery, LibraryQuerySource, LibrarySort, MobileError, SizeLimit,
+    App, AppConfig, AudioLimit, BookAction, BookItem, HomeSnapshot, Library, LibraryBrowse, LibraryEvent,
+    LibraryGroupSort, LibraryMediaFilter, LibraryQuery, LibraryQuerySource, LibrarySort, MobileError, SizeLimit,
 };
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
@@ -717,7 +717,7 @@ fn join(library: &Library, listings: Vec<LinkedListing>, retry: bool) -> Batch {
 }
 
 fn part(root: &str, documents: Vec<LinkedDocument>) -> LinkedListing {
-    LinkedListing { complete: false, ..listing(root, documents) }
+    LinkedListing { complete: false, directories: Vec::new(), ..listing(root, documents) }
 }
 
 fn by_id(library: &Library, id: &str) -> Book {

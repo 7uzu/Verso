@@ -8,7 +8,8 @@
 //! A stream stays by name until the reader opens and checks its staged copy.
 //! A folder audiobook is read some tracks at a time, and shown after the last.
 //! An audio file joins once it is read, as it may be a ringtone, and a track
-//! only with a complete listing (`audio`), which tells whether it is a book.
+//! only once its folder and all below it were listed (`audio`), which tells
+//! whether it is a book.
 //!
 //! Whatever fails is reported by itself. A known book leaves only when a
 //! complete listing doesn't have its document.
@@ -31,7 +32,7 @@ use super::audio::{self, AudioFiles, Folders, PartRead, listed_book, on_device};
 use super::{Directory, LinkFailure, LinkedDocument, LinkedFolder, LinkedListing, Links, Route, invalid};
 use crate::import::{self, Unread};
 use crate::library::{BookItem, LinkedBookCheck};
-use crate::{ImportError, LibraryEvent};
+use crate::{AudioLimit, ImportError, LibraryEvent};
 
 /// Books read since the last save are saved together this often, the first at
 /// once: every save writes the whole index.
@@ -80,12 +81,40 @@ pub(super) struct Unfinished {
     late: bool,
 }
 
+/// What a batch lists to its end.
+#[derive(Default)]
+pub(super) struct Listed {
+    /// The chosen folders listed completely.
+    pub complete: HashSet<String>,
+    /// In the others, the folders that are, with everything below them.
+    pub folders: HashMap<String, HashSet<Vec<String>>>,
+}
+
+impl Listed {
+    /// Whether the folder at `folders` below the chosen `uri` is.
+    pub fn has(&self, uri: &str, folders: &[String]) -> bool {
+        self.complete.contains(uri) || self.folders.get(uri).is_some_and(|listed| listed.contains(folders))
+    }
+}
+
+/// The limits of linked audio that left something out, each with the first
+/// name. They are no failure of one document.
+pub(super) type LeftOut = Vec<(AudioLimit, String)>;
+
+pub(super) fn leave_out(left_out: &mut LeftOut, limit: AudioLimit, name: String) {
+    if !left_out.iter().any(|(known, _)| *known == limit) {
+        left_out.push((limit, name));
+    }
+}
+
 /// One document of a batch, however many of the folders list it.
 pub(super) struct Found {
     pub(super) document: LinkedDocument,
     /// The folders that list it, with its place in each.
     pub(super) places: Vec<(String, Vec<String>)>,
     complete: bool,
+    /// Whether only listings that end a walk have it, whose batches had it before.
+    again: bool,
 }
 
 /// A document to read before it can join.
@@ -379,6 +408,7 @@ impl Discovery {
         let sizes: HashSet<u64> = books.values().filter(|b| !b.fingerprint.is_empty()).map(|b| b.stamp.size).collect();
 
         let mut failures = Vec::new();
+        let mut left_out = LeftOut::new();
         let mut leaves = HashSet::new();
         let mut roots = HashSet::new();
         for listing in listings.iter().filter(|l| l.complete) {
@@ -392,10 +422,11 @@ impl Discovery {
                 }
             }
         }
-        let (found, complete) = gather(listings, &mut directory, &mut failures)?;
+        let (found, listed) = gather(listings, &mut directory, &mut failures, &mut left_out)?;
+        let complete = &listed.complete;
         let routed: HashSet<PathBuf> = directory.routes.keys().cloned().collect();
-        let Folders { claimed, changed: mut ready, mut dropped, shown, unread: folders } =
-            audio::update(&links, &found, &complete, &mut directory, &books, &self.text)?;
+        let Folders { claimed, changed: mut ready, mut dropped, shown, unread: folders, mut waiting } =
+            audio::update(&links, &found, &listed, &mut directory, &books, &self.text, &mut left_out)?;
         let singles = directory.routes.iter().filter(|(_, route)| route.audio.is_none());
         let routes: HashMap<Key, PathBuf> = singles.map(|(p, r)| (route_key(r), p.clone())).collect();
         let mut room = audio::room(&directory);
@@ -416,8 +447,13 @@ impl Discovery {
             let prior = routes.get(key).map(|path| (path.clone(), directory.routes[path].clone()));
             let name = found.document.file_name();
             let is_audio = is_audio_name(&name);
-            // Part of a listing doesn't tell what a track belongs to.
-            if prior.is_none() && is_track_name(&name) && !found.complete {
+            // Part of a folder's listing doesn't tell what a track belongs to.
+            let is_known = || found.places.iter().any(|(uri, folders)| listed.has(uri, folders));
+            if is_track_name(&name) {
+                if prior.is_none() && !is_known() {
+                    continue;
+                }
+            } else if found.again {
                 continue;
             }
             let names_only = is_audio && !on_device(&key.0);
@@ -479,7 +515,7 @@ impl Discovery {
             }
             if is_audio && prior.is_none() {
                 if room == 0 {
-                    log::warn!("linked folders: too many audio files, leaving out another");
+                    leave_out(&mut left_out, AudioLimit::Files, document.name);
                     continue;
                 }
                 room -= 1;
@@ -530,7 +566,7 @@ impl Discovery {
             let unrouted = books.values().filter(|b| b.available && !routed.contains(&b.path));
             unlisted.chain(unrouted.map(|b| b.path.clone())).collect()
         };
-        let (mut waiting, mut halted, mut timeouts) = (0, false, 0);
+        let (mut halted, mut timeouts) = (false, 0);
         let mut last: Incoming = Vec::new();
         let mut saved: Option<Instant> = None;
         for Candidate { key, mut route, prior, complete, order } in candidates {
@@ -717,6 +753,13 @@ impl Discovery {
         if recovering && !stopped() && !halted && failures.is_empty() && waiting == 0 {
             links.recovery.lock_unpoisoned().take();
         }
+        failures.extend(left_out.into_iter().map(|(limit, name)| LinkFailure {
+            // Always the same, so that a scan of many batches shows it once.
+            authority: String::new(),
+            id: format!("{limit:?}"),
+            name,
+            error: ImportError::AudioLeftOut { limit },
+        }));
         accepted.sort_by_key(|(order, _)| *order);
         Ok((accepted.iter().filter_map(|(_, p)| books.get(p).copied().cloned()).collect(), failures, waiting))
     }
@@ -1004,21 +1047,25 @@ pub(super) fn retain_empty<'a>(
     }
 }
 
-/// The listed documents, each once, and the folders listed completely.
+/// The listed documents, each once, and the folders listed to their end.
 /// Records the folders in `directory`.
 fn gather(
     listings: Vec<LinkedListing>,
     directory: &mut Arc<Directory>,
     failures: &mut Vec<LinkFailure>,
-) -> Result<(BTreeMap<Key, Found>, HashSet<String>), ImportError> {
-    let mut complete = HashSet::new();
+    left_out: &mut LeftOut,
+) -> Result<(BTreeMap<Key, Found>, Listed), ImportError> {
+    let mut listed = Listed::default();
     let mut found: BTreeMap<Key, Found> = BTreeMap::new();
-    for LinkedListing { folder, complete: whole, documents, .. } in listings {
+    for LinkedListing { folder, complete: whole, documents, directories } in listings {
         if folder.authority.is_empty() || !folder.uri.starts_with(&format!("content://{}/tree/", folder.authority)) {
             return Err(ImportError::InvalidName);
         }
+        let again = !whole && !directories.is_empty();
         if whole {
-            complete.insert(folder.uri.clone());
+            listed.complete.insert(folder.uri.clone());
+        } else if again {
+            listed.folders.entry(folder.uri.clone()).or_default().extend(directories);
         }
         if !directory.folders.contains(&folder) {
             let folders = &mut Arc::make_mut(directory).folders;
@@ -1033,18 +1080,23 @@ fn gather(
                 continue;
             }
             if is_audio_name(&document.file_name()) && !audio::is_bounded(&document) {
-                log::warn!("linked folders: an audio file's name or ID is too long, leaving it out");
+                // The app never tells of hidden files.
+                if !document.name.starts_with('.') {
+                    leave_out(left_out, AudioLimit::Names, document.name);
+                }
                 continue;
             }
             let place = (folder.uri.clone(), document.folders.clone());
-            let found = found.entry(key).or_insert_with(|| Found { document, places: Vec::new(), complete: false });
+            let found =
+                found.entry(key).or_insert_with(|| Found { document, places: Vec::new(), complete: false, again });
             if !found.places.iter().any(|(uri, _)| *uri == place.0) {
                 found.places.push(place);
             }
             found.complete |= whole;
+            found.again &= again;
         }
     }
-    Ok((found, complete))
+    Ok((found, listed))
 }
 
 fn routes_mut(directory: &mut Arc<Directory>) -> &mut BTreeMap<PathBuf, Route> {

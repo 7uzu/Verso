@@ -42,7 +42,7 @@ pub use dictionary::{
     LookupState, PackCatalog, PackCategory, PackError, PackFailure, PackInfo, PackKind, PackStep, PackVariant,
     PackWorking, PacksSnapshot, SetDictionary, dictionary_languages,
 };
-pub use error::{ImportError, MobileError, SizeLimit};
+pub use error::{AudioLimit, ImportError, MobileError, SizeLimit};
 pub use fonts::BookFont;
 pub use library::{
     AudioKind, BookAction, BookActionError, BookAudio, BookDetails, BookFolder, BookItem, BookLink, BookStatus,

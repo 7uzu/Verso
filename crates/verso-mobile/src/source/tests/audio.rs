@@ -104,7 +104,7 @@ fn a_complete_listing_shows_folders_of_tracks_as_one_book_each() {
         files.track("One/only.mp3"),
         files.at("One/ding.mp3", &mp3_bytes(&[], &[], 10), 500),
     ];
-    settle(&library, vec![LinkedListing { complete: false, ..from(PHONE, documents.clone()) }]);
+    settle(&library, vec![LinkedListing { complete: false, directories: vec![], ..from(PHONE, documents.clone()) }]);
     assert_eq!(shown(&library), ["Dune/Text.epub"], "part of a listing groups nothing");
     let file = dir.path().join("files/linked.json");
     let file = if file.exists() { file } else { app.paths.data.join("linked.json") };
@@ -205,6 +205,90 @@ fn a_folder_book_follows_its_tracks_and_keeps_its_identity() {
     settle(&library, vec![from(PHONE, moved[..1].to_vec())]);
     assert_eq!(shown(&library), ["Herbert/Dune I/1.mp3"]);
     assert_ne!(book(&library, "1.mp3").id, first.id);
+}
+
+#[test]
+fn a_folder_that_cant_be_listed_holds_back_only_what_it_may_be_part_of() {
+    let (_dir, _app, files, library) = start();
+    let mut documents = vec![
+        files.track("Dune/1.mp3"),
+        files.track("Dune/2.mp3"),
+        files.track("One/only.mp3"),
+        files.track("Box/a.mp3"),
+        files.track("Box/b.mp3"),
+    ];
+    // Box/closed didn't answer.
+    let partly = |documents: &[LinkedDocument], folders: &[&str]| LinkedListing {
+        complete: false,
+        directories: folders.iter().map(|folder| vec![(*folder).to_owned()]).collect(),
+        ..from(PHONE, documents.to_vec())
+    };
+    settle(&library, vec![partly(&documents, &["Dune", "One"])]);
+    assert_eq!(shown(&library), ["Dune", "One/only.mp3"]);
+    let dune = book(&library, "Dune").id;
+
+    // A folder that may be a known one, moved, waits for a listing that tells.
+    let moved = ["1", "2"].map(|n| files.track(&format!("Herbert/{n}.mp3")));
+    documents.splice(..2, moved);
+    let batch = join(&library, vec![partly(&documents, &["Herbert", "One"])], false);
+    assert_eq!((batch.waiting, shown(&library)), (1, vec!["Dune".into(), "One/only.mp3".into()]));
+    settle(&library, vec![from(PHONE, documents)]);
+    assert_eq!(shown(&library), ["Box", "Herbert", "One/only.mp3"]);
+    assert_eq!(book(&library, "Herbert").id, dune);
+}
+
+#[test]
+fn a_folder_in_two_chosen_ones_is_one_book_until_both_are_without_it() {
+    let (_dir, _app, files, library) = start();
+    let documents = vec![files.track("Books/Dune/1.mp3"), files.track("Books/Dune/2.mp3")];
+    let outer = from(PHONE, documents.clone());
+    let mut inner = from(PHONE, documents);
+    inner.folder.uri = format!("content://{PHONE}/tree/inner");
+    inner.documents.iter_mut().for_each(|document| document.folders = vec!["Dune".into()]);
+    settle(&library, vec![inner.clone(), outer.clone()]);
+    assert_eq!(shown(&library).len(), 1);
+    let dune = book(&library, "Dune");
+    assert_eq!(library.linked_folders_of(dune.id.clone()).unwrap().len(), 2);
+    // Either alone neither copies nor moves it.
+    for listing in [&outer, &inner] {
+        settle(&library, vec![listing.clone()]);
+        assert_eq!(book(&library, "Dune").path, dune.path);
+    }
+    let empty = |listing: &LinkedListing| LinkedListing { documents: Vec::new(), ..listing.clone() };
+    settle(&library, vec![empty(&inner)]);
+    let left = book(&library, "Dune").id;
+    assert_eq!((left.clone(), shown(&library).len()), (dune.id, 1));
+    assert_eq!(library.linked_folders_of(left).unwrap(), std::slice::from_ref(&outer.folder));
+    settle(&library, vec![empty(&outer)]);
+    assert!(shown(&library).is_empty());
+}
+
+#[test]
+fn audio_past_the_limits_is_left_out_and_told_once() {
+    let (_dir, _app, files, library) = start();
+    // Never opened, so no files are needed.
+    let document = |folder: &str, name: &str| LinkedDocument {
+        id: format!("{folder}/{name}"),
+        folders: vec![folder.into()],
+        name: name.into(),
+        size: Some(100),
+        modified_ms: Some(500),
+        mime_type: None,
+    };
+    // 19,999 in all.
+    let mut documents: Vec<_> =
+        (0..19_999).map(|n| document(&format!("Book {:02}", n / 1_000), &format!("{:03}.mp3", n % 1_000))).collect();
+    documents.push(document("Next", "1.mp3"));
+    documents.push(document("Next", "2.mp3"));
+    documents.extend((0..3).map(|n| document("Singles", &format!("{n}.m4b"))));
+    documents.extend((0..3).map(|n| document("Long", &format!("{n}{}.m4b", "x".repeat(2_000)))));
+    let batch = join(&library, vec![from(CLOUD, documents)], false);
+    let told: Vec<_> = batch.failures.iter().map(|failure| (failure.name.len(), failure.error.clone())).collect();
+    let left_out = |limit| ImportError::AudioLeftOut { limit };
+    assert_eq!(told, [(2_005, left_out(AudioLimit::Names)), (4, left_out(AudioLimit::Files))]);
+    assert!(batch.read(&library).len() == 2 && files.total_opens() == 0);
+    let shown = shown(&library);
+    assert_eq!((shown.len(), shown[20].as_str()), (21, "Singles/0.m4b"), "not the tracks of the folder left out");
 }
 
 #[test]

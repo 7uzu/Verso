@@ -37,6 +37,15 @@ pub enum SizeLimit {
     Book,
 }
 
+/// Which limit of the audio files in chosen folders left some out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum AudioLimit {
+    /// More than 20,000 files in all.
+    Files,
+    /// A file name over 1 KB, or a document ID over 8 KB.
+    Names,
+}
+
 /// Why a book import didn't land in the library.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum ImportError {
@@ -56,6 +65,9 @@ pub enum ImportError {
     Drm,
     #[error("video, not audio")]
     Video,
+    /// A limit of linked audio, told once for all it left out.
+    #[error("linked audio left out: {limit:?}")]
+    AudioLeftOut { limit: AudioLimit },
     #[error("already in library: {book_id}")]
     Duplicate { book_id: String },
     #[error("not enough free space")]

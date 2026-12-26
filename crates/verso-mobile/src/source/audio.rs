@@ -2,8 +2,10 @@
 //! and reading their tracks.
 //!
 //! The core decides what makes one book (`verso_core::library::audiobook`).
-//! Here a folder's listing stands in for the disk. Only a complete one can
-//! make, change or drop a book, as part of a folder looks like another book.
+//! Here a folder's listing stands in for the disk. Only one that has all of the
+//! folder and what is below it can make or change a book, as part of a folder
+//! looks like another book. Only a complete listing of the chosen folder can
+//! drop one, or tell that a new one isn't a known one that moved.
 //! The folder gets a [`Route`] with [`AudioFiles`], whose display path is the
 //! folder; its tracks open at the file names below that. It waits hidden until
 //! its tags are read, then [`Discovery::settle_folder`] shows the book in place
@@ -26,10 +28,10 @@ use verso_core::library::worker::audio_folders;
 use verso_core::library::{Book, Metadata, audio, fingerprint, intake, source};
 use verso_core::lock::MutexExt;
 
-use super::discovery::{Discovery, Found, Incoming, Key, tree_key};
+use super::discovery::{Discovery, Found, Incoming, Key, LeftOut, Listed, leave_out, tree_key};
 use super::{Directory, LinkedDocument, Links, Route, stamp_of};
-use crate::ImportError;
 use crate::import::{self, Unread};
+use crate::{AudioLimit, ImportError};
 
 /// The most audio files linked folders add in all. What is there already stays.
 const MAX_FILES: usize = 20_000;
@@ -163,7 +165,7 @@ pub(super) fn listed_book(path: &Path, route: &Route) -> Book {
 /// A listed folder that may be one book.
 struct Group {
     authority: String,
-    /// The complete listings it is in, with its place in each.
+    /// The chosen folders it is in, with its place in each.
     places: Vec<(String, Vec<String>)>,
     files: Vec<LinkedDocument>,
     cover: Option<LinkedDocument>,
@@ -181,10 +183,12 @@ pub(super) struct Folders {
     /// Known books that are as they were.
     pub shown: Vec<PathBuf>,
     pub unread: Vec<PathBuf>,
+    /// Folders that may be known ones, moved: only a complete listing tells.
+    pub waiting: u32,
 }
 
-/// The folders of complete listings with nothing against being one book.
-fn groups(found: &BTreeMap<Key, Found>, complete: &HashSet<String>, text: &TextFiles) -> Vec<Group> {
+/// The folders listed to their end with nothing against being one book.
+fn groups(found: &BTreeMap<Key, Found>, listed: &Listed, text: &TextFiles) -> Vec<Group> {
     type Place<'a> = (&'a str, &'a [String]);
     let mut tracks: BTreeMap<Place, Vec<(&Key, &LinkedDocument)>> = BTreeMap::new();
     let mut covers: HashMap<Place, (usize, &LinkedDocument)> = HashMap::new();
@@ -197,7 +201,7 @@ fn groups(found: &BTreeMap<Key, Found>, complete: &HashSet<String>, text: &TextF
         if rank.is_none() && !is_audio {
             continue;
         }
-        for (uri, folders) in found.places.iter().filter(|(uri, _)| complete.contains(uri)) {
+        for (uri, folders) in found.places.iter().filter(|(uri, folders)| listed.has(uri, folders)) {
             if !folders.iter().all(|name| intake::is_book_folder(name)) {
                 continue;
             }
@@ -284,18 +288,54 @@ fn known_routes(groups: &[Group], directory: &Directory) -> Vec<Option<PathBuf>>
     known
 }
 
-/// Brings `directory`'s folder audiobooks in line with the complete listings
-/// of a batch. Reads nothing: a new or changed one is left to the queue.
+/// The unmatched known folders of which a batch doesn't show whether they are
+/// still there. A new folder with the same files may be one of them.
+struct Unseen<'a> {
+    files: Vec<&'a AudioFiles>,
+    ids: HashSet<(&'a str, &'a str)>,
+}
+
+impl<'a> Unseen<'a> {
+    fn new(directory: &'a Directory, matched: &HashSet<PathBuf>, found: &BTreeMap<Key, Found>) -> Self {
+        let mut unseen = Self { files: Vec::new(), ids: HashSet::new() };
+        for (path, route) in &directory.routes {
+            let Some(audio) = route.audio.as_ref().filter(|audio| audio.files.len() > 1) else { continue };
+            if matched.contains(path) {
+                continue;
+            }
+            unseen.ids.extend(audio.files.iter().map(|file| (route.authority.as_str(), file.id.as_str())));
+            if !audio.files.iter().all(|file| found.contains_key(&(route.authority.clone(), file.id.clone()))) {
+                unseen.files.push(audio);
+            }
+        }
+        unseen
+    }
+
+    /// The same names and sizes are what a fingerprint of the same files needs.
+    fn may_be(&self, group: &Group) -> bool {
+        let same = |audio: &&AudioFiles| {
+            audio.files.len() == group.files.len()
+                && audio.files.iter().zip(&group.files).all(|(a, b)| (a.file_name(), a.size) == (b.file_name(), b.size))
+        };
+        group.files.iter().any(|file| self.ids.contains(&(group.authority.as_str(), file.id.as_str())))
+            || self.files.iter().any(same)
+    }
+}
+
+/// Brings `directory`'s folder audiobooks in line with the listings of a
+/// batch, as far as they go to a folder's end. Reads nothing: a new or changed one is left to the queue.
 pub(super) fn update(
     links: &Links,
     found: &BTreeMap<Key, Found>,
-    complete: &HashSet<String>,
+    listed: &Listed,
     directory: &mut Arc<Directory>,
     books: &HashMap<&Path, &Book>,
     text: &TextFiles,
+    left_out: &mut LeftOut,
 ) -> Result<Folders, ImportError> {
     let mut result = Folders::default();
-    let groups = groups(found, complete, text);
+    let complete = &listed.complete;
+    let groups = groups(found, listed, text);
     let known = known_routes(&groups, directory);
     let mut room = room(directory);
     let matched: HashSet<PathBuf> = known.iter().flatten().cloned().collect();
@@ -329,11 +369,27 @@ pub(super) fn update(
             }
         }
     }
-    for (group, prior) in groups.into_iter().zip(known) {
+    let unseen = Unseen::new(directory, &matched, found);
+    let is_waiting = |(group, prior): (&Group, &Option<PathBuf>)| {
+        prior.is_none() && !group.places.iter().any(|(uri, _)| complete.contains(uri)) && unseen.may_be(group)
+    };
+    let waiting: Vec<bool> = groups.iter().zip(&known).map(is_waiting).collect();
+    for ((group, prior), waiting) in groups.into_iter().zip(known).zip(waiting) {
+        // Its files aren't books of their own either.
+        let ids = |group: &Group| -> Vec<Key> {
+            group.files.iter().map(|file| (group.authority.clone(), file.id.clone())).collect()
+        };
+        if waiting {
+            result.waiting += 1;
+            result.claimed.extend(ids(&group));
+            continue;
+        }
         let old = prior.as_ref().and_then(|path| directory.routes.get(path)).cloned();
         if old.is_none() {
             if group.files.len() > room {
-                log::warn!("linked folders: too many audio files, leaving out a folder of {}", group.files.len());
+                let name = group.places[0].1.last().unwrap_or(&group.files[0].name);
+                leave_out(left_out, AudioLimit::Files, name.clone());
+                result.claimed.extend(ids(&group));
                 continue;
             }
             room -= group.files.len();

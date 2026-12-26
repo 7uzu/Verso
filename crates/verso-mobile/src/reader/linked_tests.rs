@@ -91,7 +91,7 @@ fn link(library: &crate::Library, id: &str, name: &str, mime: Option<&str>) -> S
     let request = library
         .reconcile_links(
             vec![LinkedListing {
-                directories: vec![vec![]],
+                directories: vec![],
                 folder: LinkedFolder {
                     uri: "content://test/tree/root".into(),
                     authority: "test".into(),

@@ -273,6 +273,12 @@ enum class SizeLimit {
     Book,
 }
 
+/** Which limit of the audio files in chosen folders left some out. */
+enum class AudioLimit {
+    Files,
+    Names,
+}
+
 /** Why a book import didn't land in the library. */
 sealed interface ImportError {
     data object InvalidName : ImportError
@@ -287,6 +293,9 @@ sealed interface ImportError {
 
     /** A video where audio was expected. */
     data object Video : ImportError
+
+    /** Told once for all that a limit left out, with the first one's name and no document. */
+    data class AudioLeftOut(val limit: AudioLimit) : ImportError
     data class Duplicate(val bookId: String) : ImportError
     data object NoSpace : ImportError
     data class Io(val detail: String) : ImportError

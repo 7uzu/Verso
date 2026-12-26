@@ -432,6 +432,11 @@ import-error-too-large =
 import-error-hidden-text = Verso doesn't import text files named like README or LICENSE. Try renaming this one.
 import-error-drm = This audiobook is DRM-protected, so Verso can't open it. Verso opens DRM-free books only.
 import-error-video = This file is a video, so Verso can't open it.
+import-error-audio-left-out =
+    { $limit ->
+        [files] Verso takes up to 20,000 audio files from the folders you choose. This one, and any others past that, were left out.
+       *[names] Audio files whose name or location is too long were left out. This is the first one. Try renaming them, then scan again.
+    }
 import-error-duplicate = This book is already in your library.
 import-error-no-space = There isn't enough free space on your device to import this book.
 import-error-io = Verso couldn't read this file.

@@ -71,8 +71,9 @@ class LinkedScannerTest {
         advanceUntilIdle()
 
         assertEquals(listOf(a), library.completed())
-        assertEquals(listOf(emptyList(), listOf("x"), listOf("y")), library.calls.last().single().directories)
-        val documents = library.calls.last().single().documents
+        val whole = library.calls.last().first()
+        assertEquals(listOf(emptyList(), listOf("x"), listOf("y")), whole.directories)
+        val documents = whole.documents
         assertEquals(listOf("1" to emptyList(), "2" to listOf("x")), documents.map { it.id to it.folders })
         assertEquals(LinkedProblem.Partial, scanner.state.value.folders.last().problem)
     }
@@ -103,6 +104,39 @@ class LinkedScannerTest {
             assertEquals(listOf(a), library.completed(), "$problem")
             assertEquals(listOf(null, problem), scanner.state.value.folders.map { it.problem })
             assertFalse(scanner.state.value.running)
+        }
+    }
+
+    @Test
+    fun aFolderThatCantBeListedLeavesTheOthersListedToTheirEnd() = runTest {
+        library.known += a
+        tree.put("a", dir("good"), dir("bad"), file("1"))
+        tree.put("good", dir("below"), file("2"))
+        tree.put("below", file("3"))
+        tree.put("bad", dir("closed"), dir("fine"), file("4"))
+        tree.put("fine", file("5"))
+        tree.throws["closed"] = LinkedProblem.Access
+        val scanner = scanner()
+        scanner.scan(null, retry = false)
+        advanceUntilIdle()
+
+        val last = library.calls.last().single()
+        assertFalse(last.complete)
+        assertEquals(setOf(listOf("good"), listOf("good", "below"), listOf("bad", "fine")), last.directories.toSet())
+        assertEquals(setOf("1", "2", "3", "4", "5"), library.calls.last().ids().toSet())
+    }
+
+    @Test
+    fun aLimitThatLeftFilesOutIsToldOnceAndOnlyWhileItDoes() = runTest {
+        library.known += a
+        tree.put("a", *Array(250) { file("$it") })
+        val scanner = scanner()
+        for ((always, told) in listOf(true to 1, false to 0)) {
+            library.leavesOut = { complete -> always || !complete }
+            scanner.scan(null, retry = false)
+            advanceUntilIdle()
+            assertEquals(told, scanner.state.value.failed)
+            assertEquals(told, scanner.state.value.failures.size)
         }
     }
 
@@ -529,12 +563,15 @@ private class FakeLinkedLibrary : LinkedLibrary {
     /** Documents that only a complete listing decides. */
     val waits = mutableSetOf<String>()
     var fails: ImportError? = null
+
+    /** Whether a limit of linked audio leaves something out of a batch, or of the complete listing. */
+    var leavesOut: (Boolean) -> Boolean = { false }
     var stops = 0
     var reportedFound: (List<LinkedListing>, Boolean) -> Int =
         { listings, _ -> listings.sumOf { it.documents.size } }
     var reportedUnread: Long = 0
 
-    fun completed() = calls.filter { it.first().complete }.flatMap { call -> call.map { it.folder } }
+    fun completed() = calls.flatten().filter { it.complete }.map { it.folder }
 
     override suspend fun folders() = known.toList()
 
@@ -545,9 +582,11 @@ private class FakeLinkedLibrary : LinkedLibrary {
         val failures = listings.flatMap { it.documents }.mapNotNull { document ->
             refuses[document.id]?.let { LinkedFailure("books", document.id, document.name, it) }
         }
-        val waiting = listings.filter { !it.complete }.flatMap { it.documents }.count { it.id in waits }
+        val leftOut = LinkedFailure("", "Files", "${calls.size}.m4b", ImportError.AudioLeftOut(AudioLimit.Files))
+            .takeIf { leavesOut(listings.any { it.complete }) }
+        val waiting = listings.filter { !it.complete && it.directories.isEmpty() }.flatMap { it.documents }.count { it.id in waits }
         return LinkedReply.Saved(
-            failures,
+            failures + listOfNotNull(leftOut),
             waiting,
             reportedFound(listings, listings.any { it.complete }),
             reportedUnread,

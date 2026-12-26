@@ -1,5 +1,6 @@
 package app.versoreader.shared.core
 
+import uniffi.verso_mobile.AudioLimit as RustAudioLimit
 import uniffi.verso_mobile.ImportException
 import uniffi.verso_mobile.AudioKind as RustAudioKind
 import uniffi.verso_mobile.BookAudio as RustBookAudio
@@ -249,6 +250,11 @@ private fun RustSizeLimit.toModel() = when (this) {
     RustSizeLimit.BOOK -> SizeLimit.Book
 }
 
+private fun RustAudioLimit.toModel() = when (this) {
+    RustAudioLimit.FILES -> AudioLimit.Files
+    RustAudioLimit.NAMES -> AudioLimit.Names
+}
+
 internal fun ImportException.toModel(): ImportError = when (this) {
     is ImportException.InvalidName -> ImportError.InvalidName
     is ImportException.UnsupportedFormat -> ImportError.UnsupportedFormat
@@ -258,6 +264,7 @@ internal fun ImportException.toModel(): ImportError = when (this) {
     is ImportException.HiddenText -> ImportError.HiddenText
     is ImportException.Drm -> ImportError.Drm
     is ImportException.Video -> ImportError.Video
+    is ImportException.AudioLeftOut -> ImportError.AudioLeftOut(limit.toModel())
     is ImportException.Duplicate -> ImportError.Duplicate(bookId)
     is ImportException.NoSpace -> ImportError.NoSpace
     is ImportException.Io -> ImportError.Io(detail)

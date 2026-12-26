@@ -45,7 +45,10 @@ data class LinkedDocument(
     val mimeType: String?,
 )
 
-/** Every file a walk saw, each once. It is the whole folder only without a [problem]. */
+/**
+ * Every file a walk saw, each once. It is the whole folder only without a [problem].
+ * [directories] are the folders listed with everything below them: all of them without a problem.
+ */
 internal data class Walked(
     val documents: List<LinkedDocument>,
     val problem: LinkedProblem?,
@@ -64,6 +67,9 @@ internal class TreeWalk(private val tree: LinkedTree, private val folder: Linked
     private val seen = HashSet<String>()
     private val documents = ArrayList<LinkedDocument>()
     private var problem: LinkedProblem? = null
+
+    /** The folders with something in them that wasn't listed, up to the chosen one. */
+    private val unfinished = HashSet<List<String>>()
 
     /** Calls [onFiles] with each folder's files as they arrive. */
     suspend fun run(onFiles: (List<LinkedDocument>) -> Unit): Walked = coroutineScope {
@@ -85,19 +91,24 @@ internal class TreeWalk(private val tree: LinkedTree, private val folder: Linked
             val answer = pending.await()
             if (answer.problem == LinkedProblem.TimedOut || (answer.listing == null && place.id == root)) {
                 problem = answer.problem
+                (listOf(place) + asked.map { it.first } + waiting).forEach(::leave)
                 break
             }
             val listing = answer.listing
             if (listing == null) {
                 note(LinkedProblem.Partial)
+                leave(place)
                 continue
             }
-            listing.problem?.let(::note)
+            listing.problem?.let {
+                note(it)
+                leave(place)
+            }
             directories += place.folders
             take(listing, place, waiting, onFiles)
         }
         coroutineContext.cancelChildren()
-        Walked(documents, problem, directories)
+        Walked(documents, problem, directories.filterNot { it in unfinished })
     }
 
     private fun take(
@@ -124,6 +135,7 @@ internal class TreeWalk(private val tree: LinkedTree, private val folder: Linked
                 waiting += Place(entry.id, place.folders + entry.name)
             } else {
                 note(LinkedProblem.Partial)
+                leave(place)
             }
         }
         if (files.isEmpty()) return
@@ -139,6 +151,11 @@ internal class TreeWalk(private val tree: LinkedTree, private val folder: Linked
 
     private fun note(found: LinkedProblem) {
         if (problem == null) problem = found
+    }
+
+    private fun leave(place: Place) {
+        // A folder that is there already brought its parents along.
+        for (depth in place.folders.size downTo 0) if (!unfinished.add(place.folders.take(depth))) return
     }
 
     private fun isSkipped(name: String) =

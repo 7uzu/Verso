@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import app.versoreader.shared.core.AudioLimit
 import app.versoreader.shared.core.ImportError
 import app.versoreader.shared.core.SizeLimit
 import app.versoreader.shared.design.AlertDialog
@@ -54,6 +55,15 @@ internal fun importErrorSpec(error: ImportError): MessageSpec = when (error) {
     ImportError.HiddenText -> MessageSpec("import-error-hidden-text")
     ImportError.Drm -> MessageSpec("import-error-drm")
     ImportError.Video -> MessageSpec("import-error-video")
+    is ImportError.AudioLeftOut -> MessageSpec(
+        "import-error-audio-left-out",
+        mapOf(
+            "limit" to when (error.limit) {
+                AudioLimit.Files -> "files"
+                AudioLimit.Names -> "names"
+            },
+        ),
+    )
     is ImportError.Duplicate -> MessageSpec("import-error-duplicate")
     ImportError.NoSpace -> MessageSpec("import-error-no-space")
     is ImportError.Io -> MessageSpec("import-error-io")

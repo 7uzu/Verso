@@ -23,6 +23,7 @@ internal class LinkedListing(
     /** Whether [documents] are all there are: what it lacks leaves the library. */
     val complete: Boolean,
     val documents: List<LinkedDocument>,
+    /** At the end of a walk, the folders listed with everything below them; none for a batch. */
     val directories: List<List<String>> = emptyList(),
 )
 
@@ -53,7 +54,8 @@ internal interface LinkedLibrary {
 /**
  * The one owner of scans of the chosen folders. A scan sends each folder's files while it walks,
  * one batch at a time, and then everything again as complete, in one call for all folders: only
- * then can a book that moved between them be told from one that is gone.
+ * then can a book that moved between them be told from one that is gone. A folder that couldn't be
+ * listed in full is sent again too, as incomplete, for the audiobooks in the parts that were.
  *
  * [scope] must run one thing at a time; the state here has no other protection.
  */
@@ -375,16 +377,30 @@ internal class LinkedScanner(
         // A moved book would join as a new one, without its place and highlights. Wait for a scan
         // that can tell, unless the folder is gone or closed to us: that may last.
         val undecided = run.waiting > 0 && run.walks.any { (_, walked) -> walked.problem?.passing == true }
-        if (whole.isEmpty() || undecided) {
+        val decides = whole.isNotEmpty() && !undecided
+        val listings = run.walks.filter { (_, walked) -> walked.problem != LinkedProblem.NotSaved }
+            .map { (folder, walked) ->
+                LinkedListing(folder, decides && walked.problem == null, walked.documents, walked.directories)
+            }
+            .filter { it.complete || (it.directories.isNotEmpty() && it.documents.isNotEmpty()) }
+        if (listings.isEmpty()) {
             stateFlow.update { it.copy(running = false, waiting = run.waiting) }
             return
         }
-        val listings = whole.map { (folder, walked) -> LinkedListing(folder, true, walked.documents, walked.directories) }
         // Files refused before were read again for the batches.
         when (val reply = library.reconcile(listings, false)) {
             is LinkedReply.Saved -> {
                 var failuresChanged = false
-                for (listing in listings) {
+                // What a limit left out belongs to no document. The batches told it, and may be outdated.
+                if (listings.size == run.walks.size && listings.all { it.complete }) {
+                    failures.keys.filter { it.first.isEmpty() }.forEach { key ->
+                        failures.remove(key)
+                        failureFolders.remove(key)
+                        if (failedKeys.remove(key)) failedTotal = (failedTotal - 1).coerceAtLeast(0)
+                        failuresChanged = true
+                    }
+                }
+                for (listing in listings.filter { it.complete }) {
                     listing.documents.forEach {
                         val key = listing.folder.authority to it.id
                         if (failures.remove(key) != null) failuresChanged = true
@@ -395,7 +411,9 @@ internal class LinkedScanner(
                         }
                     }
                 }
-                remember(listings, complete = true)
+                val (complete, partial) = listings.partition { it.complete }
+                remember(complete, complete = true)
+                remember(partial, complete = false)
                 reply.failures.forEach { if (add(it)) failuresChanged = true }
                 stateFlow.update {
                     val left = reply.unread.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
@@ -403,7 +421,8 @@ internal class LinkedScanner(
                     val shown = if (failuresChanged) currentFailures() else it.failures
                     it.copy(
                         running = false,
-                        waiting = reply.waiting,
+                        // The batches' files and the audio sent now.
+                        waiting = if (decides) reply.waiting else run.waiting + reply.waiting,
                         unread = reply.unread,
                         total = total,
                         read = (total - left).coerceIn(0, total),
