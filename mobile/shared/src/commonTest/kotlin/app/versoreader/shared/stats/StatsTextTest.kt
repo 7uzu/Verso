@@ -1,5 +1,6 @@
 package app.versoreader.shared.stats
 
+import app.versoreader.shared.core.StatsBar
 import app.versoreader.shared.core.StatsBook
 import app.versoreader.shared.core.StatsBookFilter
 import app.versoreader.shared.core.StatsBookStatus
@@ -91,6 +92,23 @@ class StatsTextTest {
             sessions = 6,
         )
         assertEquals("↑ 50% vs. last week", strings.comparison(week, StatsMetric.Sessions))
+    }
+
+    @Test
+    fun aWeeksBarsHoldTheListeningOnlyWhereTheGoalLineCountsIt() {
+        // 10:30 read and 24:40 listened: 35 counted, rounded once, as the core judges the goal.
+        val bar = StatsBar("2026-12-14", "2026-12-14", totals(630, 11).copy(listeningSecs = 1480), 1)
+        val week = overview(StatsSpan.Week).copy(bars = listOf(bar), goal = StatsGoal(StatsGoalKind.Time, 30, 0))
+        val counting = week.copy(countsListening = true)
+        assertEquals(35L, counting.barAmount(bar, StatsMetric.Time))
+        assertEquals(24L, counting.barListening(bar, StatsMetric.Time))
+        assertEquals(35L, counting.chartPeak(StatsMetric.Time))
+        assertEquals(30L, counting.goalLine(StatsMetric.Time))
+        // The switch off, another measure or a longer span leaves the bar reading's.
+        assertEquals(11L, week.barAmount(bar, StatsMetric.Time))
+        assertEquals(30L, week.chartPeak(StatsMetric.Time))
+        assertEquals(0L, counting.barListening(bar, StatsMetric.Pages))
+        assertEquals(0L, counting.copy(span = StatsSpan.Month).barListening(bar, StatsMetric.Time))
     }
 
     @Test

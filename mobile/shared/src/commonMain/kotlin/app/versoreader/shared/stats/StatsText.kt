@@ -8,6 +8,7 @@ import app.versoreader.shared.core.StatsCalendar
 import app.versoreader.shared.core.StatsCalendarDay
 import app.versoreader.shared.core.StatsCalendarKind
 import app.versoreader.shared.core.StatsDay
+import app.versoreader.shared.core.StatsGoalKind
 import app.versoreader.shared.core.StatsOverview
 import app.versoreader.shared.core.StatsRead
 import app.versoreader.shared.core.StatsSpan
@@ -39,6 +40,48 @@ internal fun StatsBar.amount(metric: StatsMetric): Long = when (metric) {
     StatsMetric.Time -> totals.minutes
     StatsMetric.Pages -> totals.pages
     StatsMetric.Sessions -> sessions.toLong()
+}
+
+/** What a day amounts to toward a time goal that takes listening in: rounded once, as the core judges it. */
+internal val StatsTotals.countedMinutes: Long
+    get() = (secs + listeningSecs + 30) / 60
+
+/** The goal a line is drawn for: on a week charted in the goal's own measure. */
+internal fun StatsOverview.goalLine(metric: StatsMetric): Long? {
+    val measured = (goal.kind == StatsGoalKind.Time && metric == StatsMetric.Time) ||
+        (goal.kind == StatsGoalKind.Pages && metric == StatsMetric.Pages)
+    return goal.target.toLong().takeIf { span == StatsSpan.Week && measured && it > 0 }
+}
+
+/** A bar's height and the number over it: reading's, or both where the goal line counts both. */
+internal fun StatsOverview.barAmount(bar: StatsBar, metric: StatsMetric): Long =
+    bar.amount(metric) + barListening(bar, metric)
+
+/** The part of [barAmount] stacked as listening; 0 where the bar is reading's alone. */
+internal fun StatsOverview.barListening(bar: StatsBar, metric: StatsMetric): Long =
+    if (countsListening && span == StatsSpan.Week && metric == StatsMetric.Time) {
+        bar.totals.countedMinutes - bar.totals.minutes
+    } else {
+        0
+    }
+
+/** The chart's full height: the tallest bar or the goal line, at least 1. */
+internal fun StatsOverview.chartPeak(metric: StatsMetric): Long =
+    maxOf(1L, goalLine(metric) ?: 0L, bars.maxOfOrNull { barAmount(it, metric) } ?: 0L)
+
+/** What a bar says to a screen reader: its day and figure, taken apart where listening is stacked in it. */
+internal fun Strings.barDescription(overview: StatsOverview, bar: StatsBar, metric: StatsMetric): String {
+    val total = amountText(metric, overview.barAmount(bar, metric))
+    val listening = overview.barListening(bar, metric)
+    val figure = if (listening == 0L) {
+        total
+    } else {
+        fmt(
+            "stats-bar-counted",
+            mapOf("total" to total, "reading" to duration(bar.totals.minutes), "listening" to duration(listening)),
+        )
+    }
+    return "${date(bar.firstDay)} · $figure"
 }
 
 /** The period's figure in the metric's measure; sessions come from its habit count. */

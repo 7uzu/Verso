@@ -4,6 +4,7 @@ import app.versoreader.shared.core.StatsGoalKind
 import app.versoreader.shared.core.StatsHome
 import app.versoreader.shared.core.StatsTotals
 import app.versoreader.shared.core.Strings
+import app.versoreader.shared.stats.countedMinutes
 import app.versoreader.shared.stats.duration
 
 /** What Home's weekly statistics card shows in each state. */
@@ -21,6 +22,8 @@ internal data class HomeReadingDisplay(
     val total: HomeReadingTotal,
     /** Monday to Sunday in the goal's measure, or minutes when there is no goal. */
     val dayAmounts: List<Long>,
+    /** The part of each day's amount that is listening, stacked on the reading; all 0 unless the goal counts it. */
+    val dayListening: List<Long>,
     val todayIndex: Int,
     val goalTarget: Int,
     /** The tallest bar or goal line, at least 1. */
@@ -38,11 +41,14 @@ internal data class HomeReadingDisplay(
  */
 internal fun homeReadingDisplay(home: StatsHome): HomeReadingDisplay {
     val measureTime = home.goal.target == 0 || home.goal.kind == StatsGoalKind.Time
+    // Bars under a goal line that counts listening hold both, so their height is what the goal is judged by.
+    val stacked = home.countsListening && measureTime && !home.listenOnly
     // A listener's bars show the listening, or they would stand empty beside a met goal.
     val amount = { totals: StatsTotals ->
         when {
             !measureTime -> totals.pages
             home.listenOnly -> totals.listeningMinutes
+            stacked -> totals.countedMinutes
             else -> totals.minutes
         }
     }
@@ -55,11 +61,15 @@ internal fun homeReadingDisplay(home: StatsHome): HomeReadingDisplay {
         else -> HomeReadingTotal.StartReading
     }
     val days = List(DAYS_IN_WEEK) { index -> home.days.getOrNull(index)?.let(amount) ?: 0L }
+    val listening = List(DAYS_IN_WEEK) { index ->
+        home.days.getOrNull(index)?.takeIf { stacked }?.let { it.countedMinutes - it.minutes } ?: 0L
+    }
     val maxAmount = maxOf(1L, goal.toLong(), days.maxOrNull() ?: 0L)
     return HomeReadingDisplay(
         useTodayLabel = useToday,
         total = total,
         dayAmounts = days,
+        dayListening = listening,
         todayIndex = home.todayIndex.coerceIn(0, DAYS_IN_WEEK - 1),
         goalTarget = goal,
         maxAmount = maxAmount,

@@ -64,17 +64,21 @@ class HomeReadingTest {
         val met = homeReadingDisplay(
             home(
                 goal = timeGoal,
-                // The core counts listening toward the goal; the bars are reading's.
                 today = day(10),
                 goalDone = 35,
                 goalMetToday = true,
                 week = day(55),
                 daysRead = 2,
-                days = listOf(day(20), day(0), day(35), day(0), day(0), day(0), day(0)),
+                days = listOf(day(20), day(0), day(10).copy(listeningSecs = 1500), day(0), day(0), day(0), day(0)),
                 hasReading = true,
+                countsListening = true,
             ),
         )
         assertEquals(HomeReadingTotal.Goal(StatsGoalKind.Time, 35, 30, true), met.total)
+        // The listening is stacked into the bar, which then reaches over the goal line.
+        assertEquals(listOf(20L, 0L, 35L), met.dayAmounts.take(3))
+        assertEquals(listOf(0L, 0L, 25L), met.dayListening.take(3))
+        assertEquals(35L, met.maxAmount)
         assertEquals(HomeReadingLine("35 min", "✓ Goal met"), strings.homeReadingLine(met))
 
         val pagesGoal = StatsGoal(StatsGoalKind.Pages, 0, 50)
@@ -164,6 +168,7 @@ class HomeReadingTest {
             useTodayLabel = true,
             total = HomeReadingTotal.Goal(StatsGoalKind.Pages, 1, 1, true),
             dayAmounts = List(7) { 0L },
+            dayListening = List(7) { 0L },
             todayIndex = 6,
             goalTarget = 1,
             maxAmount = 1,
@@ -183,6 +188,7 @@ class HomeReadingTest {
         days: List<StatsTotals> = List(7) { StatsTotals(0, 0, 0, null) },
         hasReading: Boolean = false,
         listenOnly: Boolean = false,
+        countsListening: Boolean = false,
         goalDone: Long = 0,
         goalMetToday: Boolean = false,
     ) = StatsHome(
@@ -196,6 +202,7 @@ class HomeReadingTest {
         days = days,
         hasReading = hasReading,
         listenOnly = listenOnly,
+        countsListening = countsListening,
     )
 
     private class TestStrings : Strings {

@@ -1072,12 +1072,18 @@ private fun MiniWeekBars(display: HomeReadingDisplay, maxWidth: Dp) {
                         Modifier.width(barWidth).fillMaxHeight(),
                         contentAlignment = Alignment.BottomCenter,
                     ) {
-                        Box(
-                            Modifier.width(barWidth)
-                                .height(chartHeight * maxOf(2f / chartHeight.value, fraction))
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(colors.primary.copy(alpha = barAlpha)),
-                        )
+                        val height = chartHeight * maxOf(2f / chartHeight.value, fraction)
+                        val listening = display.dayListening[index]
+                        // Listening sits on top of the reading in a lighter shade.
+                        Column(Modifier.width(barWidth).height(height).clip(RoundedCornerShape(6.dp))) {
+                            if (listening > 0) {
+                                Box(
+                                    Modifier.fillMaxWidth().height(height * (listening.toFloat() / amount))
+                                        .background(colors.primary.copy(alpha = barAlpha * 0.5f)),
+                                )
+                            }
+                            Box(Modifier.fillMaxWidth().weight(1f).background(colors.primary.copy(alpha = barAlpha)))
+                        }
                     }
                 }
             }

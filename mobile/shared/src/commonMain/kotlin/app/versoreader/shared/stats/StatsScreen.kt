@@ -1,5 +1,6 @@
 package app.versoreader.shared.stats
 
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -399,20 +400,12 @@ private fun ChartCard(overview: StatsOverview, metric: StatsMetric, actions: Sta
 private fun Chart(overview: StatsOverview, metric: StatsMetric, onDrill: (StatsBar) -> Unit) {
     val strings = LocalStrings.current
     val colors = MaterialTheme.colorScheme
-    val goal = overview.goal
-    val goalLine = if (
-        overview.span == StatsSpan.Week && goal.target > 0 &&
-        ((goal.kind == StatsGoalKind.Time && metric == StatsMetric.Time) ||
-            (goal.kind == StatsGoalKind.Pages && metric == StatsMetric.Pages))
-    ) {
-        goal.target.toLong()
-    } else {
-        null
-    }
-    val amounts = overview.bars.map { it.amount(metric) }
-    val peak = maxOf(1L, goalLine ?: 0L, amounts.maxOrNull() ?: 0L)
+    val goalLine = overview.goalLine(metric)
+    val peak = overview.chartPeak(metric)
+    val stacked = overview.bars.any { overview.barListening(it, metric) > 0 }
+    val listeningColor = colors.primary.copy(alpha = ListeningShade)
     val chartTitle = when (overview.span) {
-        StatsSpan.Week -> "stats-chart-daily"
+        StatsSpan.Week -> if (stacked) "stats-chart-daily-counted" else "stats-chart-daily"
         StatsSpan.Month -> "stats-chart-weekly"
         StatsSpan.Year -> "stats-chart-monthly"
         StatsSpan.AllTime -> "stats-chart-yearly"
@@ -442,9 +435,10 @@ private fun Chart(overview: StatsOverview, metric: StatsMetric, onDrill: (StatsB
             verticalAlignment = Alignment.Bottom,
         ) {
             overview.bars.forEach { bar ->
-                val amount = bar.amount(metric)
+                val amount = overview.barAmount(bar, metric)
+                val listening = overview.barListening(bar, metric)
                 val future = bar.firstDay > overview.todayDay
-                val description = "${strings.date(bar.firstDay)} · ${strings.amountText(metric, amount)}"
+                val description = strings.barDescription(overview, bar, metric)
                 Column(
                     modifier = Modifier.weight(1f).fillMaxHeight()
                         .clickable(enabled = !future, role = Role.Button) { onDrill(bar) }
@@ -463,10 +457,18 @@ private fun Chart(overview: StatsOverview, metric: StatsMetric, onDrill: (StatsB
                         )
                     }
                     val height = (BarArea * (amount.toFloat() / peak.toFloat())).coerceAtLeast(3.dp)
-                    Box(
+                    // Listening sits on top of the reading, both inside the bar's rounded top.
+                    val listened = if (amount == 0L) 0.dp else height * (listening.toFloat() / amount)
+                    Column(
                         Modifier.fillMaxWidth(0.55f).height(height)
-                            .background(colors.primary.copy(alpha = if (future) 0.38f else 1f), RoundedCornerShape(topStart = 9.dp, topEnd = 9.dp)),
-                    )
+                            .clip(RoundedCornerShape(topStart = 9.dp, topEnd = 9.dp)),
+                    ) {
+                        if (listening > 0) Box(Modifier.fillMaxWidth().height(listened).background(listeningColor))
+                        Box(
+                            Modifier.fillMaxWidth().weight(1f)
+                                .background(colors.primary.copy(alpha = if (future) 0.38f else 1f)),
+                        )
+                    }
                     Text(
                         strings.barLabel(overview.span, bar.firstDay, bar.lastDay),
                         style = MaterialTheme.typography.labelSmall,
@@ -478,9 +480,27 @@ private fun Chart(overview: StatsOverview, metric: StatsMetric, onDrill: (StatsB
             }
         }
     }
+    if (stacked) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = Space.s),
+            horizontalArrangement = Arrangement.spacedBy(Space.l, Alignment.CenterHorizontally),
+        ) {
+            LegendKey(tr("stats-reading"), colors.primary)
+            LegendKey(tr("stats-listening"), listeningColor)
+        }
+    }
+}
+
+@Composable
+private fun LegendKey(label: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+        Box(Modifier.size(10.dp).background(color, RoundedCornerShape(3.dp)))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 private val BarArea = 88.dp
+private const val ListeningShade = 0.4f
 
 /** The period's figures: days read, its average, pages, sessions, finishes and pace. */
 @Composable
@@ -626,7 +646,14 @@ private fun Habits(overview: StatsOverview, strings: Strings) {
 @Composable
 private fun RhythmRows(rows: List<Pair<String, Long>>, strings: Strings) {
     val peak = maxOf(1L, rows.maxOfOrNull { it.second } ?: 0L)
-    rows.forEach { (label, secs) ->
+    val style = MaterialTheme.typography.bodySmall
+    val values = rows.map { strings.duration((it.second + 30) / 60) }
+    // One width for every value, so the tracks are equally long and the bars compare.
+    val measurer = rememberTextMeasurer()
+    val valueWidth = with(LocalDensity.current) {
+        (values.maxOfOrNull { measurer.measure(it, style, maxLines = 1).size.width } ?: 0).toDp() + 1.dp
+    }
+    rows.forEachIndexed { index, (label, secs) ->
         Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = Space.xs),
             horizontalArrangement = Arrangement.spacedBy(Space.m),
@@ -639,7 +666,7 @@ private fun RhythmRows(rows: List<Pair<String, Long>>, strings: Strings) {
                 gapSize = 0.dp,
                 drawStopIndicator = {},
             )
-            Text(strings.duration((secs + 30) / 60), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+            Text(values[index], Modifier.width(valueWidth), style = style, textAlign = TextAlign.End, maxLines = 1)
         }
     }
 }

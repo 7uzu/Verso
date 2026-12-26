@@ -143,6 +143,8 @@ data class StatsOverview(
     val books: List<StatsBook>,
     /** Listening is all that was ever recorded: no reading session. */
     val listenOnly: Boolean = false,
+    /** A time goal takes listening in, so a day's bar under its line stands for both. */
+    val countsListening: Boolean = false,
 )
 
 /** Reading for Home's weekly card: the current Monday-first week and today. */
@@ -163,6 +165,8 @@ data class StatsHome(
     val hasReading: Boolean,
     /** As [StatsOverview.listenOnly]. */
     val listenOnly: Boolean = false,
+    /** As [StatsOverview.countsListening]. */
+    val countsListening: Boolean = false,
 )
 
 /** One book's reading. */

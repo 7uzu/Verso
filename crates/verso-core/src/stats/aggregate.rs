@@ -123,13 +123,14 @@ impl Goal {
         Self { listening, ..self }
     }
 
+    /// Whether listening adds to what this goal is judged by.
+    pub fn counts_listening(self) -> bool {
+        self.listening && self.measure == Measure::Time && self.target > 0
+    }
+
     /// What `totals` amount to toward this goal, in its measure.
     pub fn amount(self, totals: &Totals) -> u64 {
-        if self.listening && self.measure == Measure::Time && self.target > 0 {
-            mins(totals.secs + totals.listening_secs)
-        } else {
-            self.measure.amount(totals)
-        }
+        if self.counts_listening() { mins(totals.secs + totals.listening_secs) } else { self.measure.amount(totals) }
     }
 
     /// Whether `totals` reached this goal's target.
@@ -655,12 +656,7 @@ impl History {
             today,
             week: summary.totals,
             days_read: summary.days_read,
-            // A week's bars are days, so each can say what was listened to on it.
-            days: self
-                .bars(period)
-                .iter()
-                .map(|bar| Totals { listening_secs: self.listened_on(bar.first), ..bar.totals })
-                .collect(),
+            days: self.bars(period).iter().map(|bar| bar.totals).collect(),
             today_index: (self.today.0 - period.first.0).clamp(0, 6) as u32,
             has_reading: self.has_reading(),
             goal_met_today: goal.met(&today),
@@ -693,7 +689,8 @@ impl History {
     }
 
     /// Days for a week, calendar rows for a month, months for a year, years
-    /// for All-time.
+    /// for All-time. A week's days also say what was listened to, which the
+    /// longer spans' bars leave at 0.
     pub fn bars(&self, period: Period) -> Vec<Bar> {
         let mut ranges = Vec::new();
         match period.span {
@@ -725,7 +722,10 @@ impl History {
             .map(|(first, last)| Bar {
                 first,
                 last,
-                totals: self.totals(first, last),
+                totals: match period.span {
+                    Span::Week => Totals { listening_secs: self.listened_on(first), ..self.totals(first, last) },
+                    _ => self.totals(first, last),
+                },
                 sessions: self.sessions_between(first, last),
             })
             .collect()
@@ -1525,6 +1525,7 @@ mod tests {
         assert_eq!((weekly.today.secs / 60, weekly.today.listening_secs / 60), (20, 15));
         assert_eq!((weekly.week.secs / 60, weekly.week.listening_secs / 60), (40, 25));
         assert_eq!(weekly.days[1].listening_secs / 60, 10, "each day of the week says its listening");
+        assert_eq!(h.bars(h.period(Span::Week))[1].totals.listening_secs / 60, 10);
         // Listening alone, before any reading, is still in All-time, and
         // stepping reaches it.
         assert_eq!(h.summary(h.period(Span::AllTime)).totals.listening_secs / 60, 85);
