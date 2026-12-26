@@ -104,6 +104,15 @@ class StorytellerSettingsTest {
         ).rows.filterIsInstance<SettingPageRow>().single { it.id == SettingsPage.Storyteller.id }
         assertTrue(rootRow.alert)
         assertEquals("storyteller-auth-paused-short", (rootRow.value as SettingText.Key).id)
+
+        // Rejected/forbidden Test connection while signed in also reveals inline re-auth.
+        val rejectedTest = rows(
+            StorytellerPageData(
+                setup = setup,
+                tested = StorytellerTestResult(StorytellerProblem.NotAllowed, StorytellerField.Token),
+            ),
+        )
+        assertTrue(rejectedTest.any { it.id == SettingIds.StorytellerSignIn })
     }
 
     @Test

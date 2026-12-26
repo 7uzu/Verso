@@ -909,6 +909,7 @@ private fun AppContent(
                             onOpenGroup = { browse, path ->
                                 tab = Tab.Library
                                 playerViewModel.collapse()
+                                storytellerBrowserViewModel.close()
                                 // Details opened from the player may have a reader under them.
                                 if (readerViewModel.state.value.visible) readerViewModel.leave()
                                 libraryViewModel.openFromDetails(browse, path)
@@ -946,6 +947,7 @@ private fun AppContent(
                             playerViewModel.collapse()
                             if (readerViewModel.state.value.visible) readerViewModel.leave()
                             statsViewModel.close()
+                            storytellerBrowserViewModel.close()
                             libraryViewModel.closeDetails()
                             notesViewModel.closeScoped()
                             selectTab(next)
@@ -1009,10 +1011,12 @@ private fun AppContent(
                                     onNext = { id -> openBookId(id, false) },
                                     onHome = {
                                         readerViewModel.leave()
+                                        storytellerBrowserViewModel.close()
                                         selectTab(Tab.Home)
                                     },
                                     onOpenLibrary = {
                                         readerViewModel.leave()
+                                        storytellerBrowserViewModel.close()
                                         selectTab(Tab.Library)
                                     },
                                     onStatistics = {

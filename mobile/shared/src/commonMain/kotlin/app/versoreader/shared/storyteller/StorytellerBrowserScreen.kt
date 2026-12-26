@@ -10,10 +10,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -216,6 +219,7 @@ private fun SignedInBody(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .selectableGroup()
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = gutter, vertical = Space.xs),
             horizontalArrangement = Arrangement.spacedBy(Space.xs),
@@ -257,7 +261,10 @@ private fun SignedInBody(
                         onOpenSettings = actions.onOpenSettings,
                     )
                 }
-                val visibleBooks = state.filteredBooks
+                val visibleBooks = remember(state.books, state.query, state.filter, state.downloaded) {
+                    state.filteredBooks
+                }
+                val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 if (visibleBooks.isEmpty()) {
                     Box(
                         modifier = Modifier.fillMaxSize().padding(horizontal = gutter),
@@ -280,7 +287,7 @@ private fun SignedInBody(
                             start = gutter,
                             end = gutter,
                             top = Space.s,
-                            bottom = Space.xl,
+                            bottom = Space.xl + navBottom,
                         ),
                         verticalArrangement = Arrangement.spacedBy(Space.m),
                     ) {
@@ -389,18 +396,25 @@ private fun StorytellerBookCard(
     onOpenBook: (BookItem) -> Unit,
 ) {
     val strings = LocalStrings.current
-    val title = isolateBidi(safeDisplayName(book.title))
+    val cleanTitle = safeDisplayName(book.title)
+    val title = isolateBidi(cleanTitle)
     val subtitle = book.subtitle?.let { safeDisplayName(it) }?.takeIf { it.isNotEmpty() }?.let(::isolateBidi)
-    val authors = book.authors.mapNotNull { safeDisplayName(it).takeIf(String::isNotEmpty) }
+    val authors = book.authors
+        .mapNotNull { safeDisplayName(it).takeIf(String::isNotEmpty)?.let(::isolateBidi) }
         .joinToString(", ")
         .takeIf { it.isNotEmpty() }
-        ?.let(::isolateBidi)
-    val narrators = book.narrators.mapNotNull { safeDisplayName(it).takeIf(String::isNotEmpty) }
+    val narrators = book.narrators
+        .mapNotNull { safeDisplayName(it).takeIf(String::isNotEmpty)?.let(::isolateBidi) }
         .joinToString(", ")
         .takeIf { it.isNotEmpty() }
-        ?.let { strings.fmt("book-narrator", mapOf("narrator" to isolateBidi(it))) }
+        ?.let { strings.fmt("book-narrator", mapOf("narrator" to it)) }
     val seriesLine = book.series.firstOrNull()?.let(::formatSeries)
     val audiobookOnly = book.audiobook != null && book.readaloud == null && book.ebook == null
+    val coverKey = if (audiobookOnly) {
+        book.audiobook.coverKey
+    } else {
+        book.readaloud?.coverKey ?: book.ebook?.coverKey ?: book.audiobook?.coverKey
+    }
     val coverModifier = if (audiobookOnly) Modifier.size(72.dp) else Modifier.width(64.dp).height(96.dp)
     val editions = book.availableEditions()
 
@@ -420,7 +434,8 @@ private fun StorytellerBookCard(
                     bookUuid = book.uuid,
                     audiobook = audiobookOnly,
                     serverId = serverId,
-                    title = title,
+                    coverKey = coverKey,
+                    title = cleanTitle,
                     imageLoader = imageLoader,
                     modifier = coverModifier,
                 )
@@ -535,7 +550,7 @@ private fun EditionRow(
                     ) {
                         Icon(
                             imageVector = DesignIcons.CircleCheck,
-                            contentDescription = tr("storyteller-browser-downloaded"),
+                            contentDescription = null,
                             modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.primary,
                         )
@@ -674,11 +689,11 @@ internal fun downloadStepText(step: StorytellerStep, strings: Strings): String =
     }
 }
 
-private fun editionDetails(file: StorytellerFile, strings: Strings): String? {
+internal fun editionDetails(file: StorytellerFile, strings: Strings): String? {
     val parts = buildList {
         val ms = file.durationMs
         if (ms != null && ms > 0L) {
-            val mins = ((ms + 30_000L) / 60_000L).coerceAtLeast(1L)
+            val mins = (ms / 60_000L + if (ms % 60_000L >= 30_000L) 1L else 0L).coerceAtLeast(1L)
             add(strings.duration(mins))
         }
         val size = file.size
@@ -689,10 +704,10 @@ private fun editionDetails(file: StorytellerFile, strings: Strings): String? {
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
-private fun formatSeries(series: StorytellerSeries): String? {
+internal fun formatSeries(series: StorytellerSeries): String? {
     val name = safeDisplayName(series.name)
     if (name.isEmpty()) return null
-    val position = series.position?.let { pos ->
+    val position = series.position?.takeIf { it.isFinite() }?.let { pos ->
         val whole = pos.toLong()
         if (pos == whole.toDouble()) whole.toString() else pos.toString()
     }

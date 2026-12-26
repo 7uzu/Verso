@@ -138,6 +138,12 @@ class StorytellerBrowserViewModel(private val core: VersoCore) : ViewModel() {
     private var hasLoaded = false
     private var noticeCounter = 0L
     private val downloadTitles = mutableMapOf<Long, String>()
+    private val finishedDownloads = ArrayDeque<Long>()
+
+    private fun recordFinished(downloadId: Long) {
+        finishedDownloads.addLast(downloadId)
+        while (finishedDownloads.size > 64) finishedDownloads.removeFirst()
+    }
 
     init {
         viewModelScope.launch {
@@ -153,6 +159,7 @@ class StorytellerBrowserViewModel(private val core: VersoCore) : ViewModel() {
                     hasLoaded = false
                     loadedServerId = null
                     downloadTitles.clear()
+                    finishedDownloads.clear()
                     _state.update {
                         it.copy(
                             signedIn = false,
@@ -187,6 +194,12 @@ class StorytellerBrowserViewModel(private val core: VersoCore) : ViewModel() {
         }
         viewModelScope.launch {
             core.storyteller.downloads.collect { list ->
+                val booksByUuid = _state.value.books.associateBy { it.uuid }
+                for (dl in list) {
+                    if (dl.downloadId !in downloadTitles) {
+                        booksByUuid[dl.bookUuid]?.title?.let { downloadTitles[dl.downloadId] = it }
+                    }
+                }
                 val map = list.associateBy { StorytellerEditionKey(it.bookUuid, it.edition) }
                 _state.update { it.copy(downloads = map) }
             }
@@ -202,6 +215,7 @@ class StorytellerBrowserViewModel(private val core: VersoCore) : ViewModel() {
                 } else {
                     buildMap {
                         for (book in snapshot.books) {
+                            if (!book.available) continue
                             val st = book.storyteller ?: continue
                             if (st.serverId == serverId) {
                                 put(StorytellerEditionKey(st.bookUuid, st.edition), book)
@@ -217,13 +231,18 @@ class StorytellerBrowserViewModel(private val core: VersoCore) : ViewModel() {
             core.storyteller.downloadEvents.collect { event ->
                 when (event) {
                     is StorytellerDownloadEvent.Downloaded -> {
+                        recordFinished(event.downloadId)
                         val title = downloadTitles.remove(event.downloadId)
+                            ?: event.bookId?.let { id ->
+                                core.library.librarySnapshot.value?.books?.firstOrNull { it.id == id }?.title
+                            }
                         if (title != null) {
                             val clean = isolateBidi(safeDisplayName(title))
                             emitNotice(key("storyteller-browser-download-done", "title" to clean))
                         }
                     }
                     is StorytellerDownloadEvent.Failed -> {
+                        recordFinished(event.downloadId)
                         downloadTitles.remove(event.downloadId)
                         if (event.problem != StorytellerProblem.Cancelled) {
                             emitNotice(
@@ -267,10 +286,11 @@ class StorytellerBrowserViewModel(private val core: VersoCore) : ViewModel() {
                 is StorytellerCatalogResult.Books -> {
                     hasLoaded = true
                     loadedServerId = expectedServerId
+                    val uniqueBooks = result.books.distinctBy { it.uuid }
                     _state.update {
                         it.copy(
                             loading = false,
-                            books = result.books,
+                            books = uniqueBooks,
                             error = null,
                         )
                     }
@@ -307,7 +327,7 @@ class StorytellerBrowserViewModel(private val core: VersoCore) : ViewModel() {
                     size = file.size,
                 ),
             )
-            if (id != null) {
+            if (id != null && id !in finishedDownloads) {
                 downloadTitles[id] = book.title
             }
         }

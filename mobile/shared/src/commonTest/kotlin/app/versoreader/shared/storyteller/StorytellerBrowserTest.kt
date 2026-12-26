@@ -205,6 +205,13 @@ class StorytellerBrowserTest {
             edition = StorytellerEdition.Audiobook,
             audioKind = AudioKind.Audiobook,
         )
+        val unavailableLocal = localBook(
+            id = "local-missing",
+            title = "Café at the Edge",
+            serverId = "srv-1",
+            bookUuid = catalog[0].uuid,
+            edition = StorytellerEdition.Ebook,
+        ).copy(available = false)
         val otherServerBook = localBook(
             id = "local-other",
             title = "Quiet Pages",
@@ -213,7 +220,7 @@ class StorytellerBrowserTest {
             edition = StorytellerEdition.Ebook,
         )
         core.library.librarySnapshot.value = LibrarySnapshot(
-            books = listOf(readaloudLocal, audioLocal, otherServerBook),
+            books = listOf(readaloudLocal, audioLocal, unavailableLocal, otherServerBook),
             revision = 1L,
             cached = false,
             partial = false,
@@ -226,6 +233,7 @@ class StorytellerBrowserTest {
         val downloaded = vm.state.value.downloaded
         assertEquals(readaloudLocal, downloaded[StorytellerEditionKey(catalog[0].uuid, StorytellerEdition.Readaloud)])
         assertEquals(audioLocal, downloaded[StorytellerEditionKey(catalog[1].uuid, StorytellerEdition.Audiobook)])
+        assertNull(downloaded[StorytellerEditionKey(catalog[0].uuid, StorytellerEdition.Ebook)])
         assertNull(downloaded[StorytellerEditionKey(catalog[2].uuid, StorytellerEdition.Ebook)])
 
         // Verify direct open routing: Readaloud/Ebook -> Reader, Audiobook -> Player, both over StorytellerBrowser.
@@ -312,5 +320,35 @@ class StorytellerBrowserTest {
         vm.refresh()
         advanceUntilIdle()
         assertFalse(vm.state.value.errorNeedsReauth)
+    }
+
+    @Test
+    fun untrustedCatalogDuplicatesAndExtremeMetricsAreHandledSafely() = runTest(dispatcher) {
+        val core = signedInCore()
+        val catalog = sampleCatalog()
+        // Duplicate UUID from a misbehaving server must not crash LazyColumn keyed by uuid.
+        core.storyteller.catalogResult = StorytellerCatalogResult.Books(catalog + catalog[0].copy(title = "Duplicate"))
+        val vm = StorytellerBrowserViewModel(core)
+        vm.open()
+        advanceUntilIdle()
+
+        assertEquals(3, vm.state.value.books.size)
+        assertEquals("Café at the Edge", vm.state.value.books.first().title)
+
+        val strings = object : Strings {
+            override val code = "en"
+            override val name = "English"
+            override fun t(id: String) = id
+            override fun fmt(id: String, args: Map<String, String>) =
+                args.entries.joinToString(",") { "${it.key}=${it.value}" }
+            override fun count(id: String, count: Long) = "$id:$count"
+        }
+        val huge = editionDetails(
+            StorytellerFile(size = 1_000_000_000_000_000_000L, durationMs = Long.MAX_VALUE),
+            strings,
+        )
+        assertNotNull(huge)
+        assertFalse(huge.contains("-"), "huge duration/size must not overflow negative: $huge")
+        assertEquals("\u2068Chronicles\u2069", formatSeries(StorytellerSeries("Chronicles", Double.NaN)))
     }
 }

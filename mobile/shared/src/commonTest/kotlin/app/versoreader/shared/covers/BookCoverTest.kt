@@ -34,4 +34,11 @@ class BookCoverTest {
         assertNull(loader.load("no-such-cover"))
         assertNull(loader.load("no-such-cover", small = true))
     }
+
+    @Test
+    fun storytellerCoverCacheKeyIncludesCoverHash() {
+        val a = storytellerCacheKey(StorytellerCoverKey("u1", false, 320, "srv-1", "sha-a"))
+        val b = storytellerCacheKey(StorytellerCoverKey("u1", false, 320, "srv-1", "sha-b"))
+        assertEquals(false, a == b)
+    }
 }

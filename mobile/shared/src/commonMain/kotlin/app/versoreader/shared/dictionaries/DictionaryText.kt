@@ -44,6 +44,7 @@ internal fun formatSize(bytes: Long): String {
 }
 
 private fun tenths(bytes: Long, unit: Long): String {
-    val rounded = (bytes * 10 + unit / 2) / unit
+    val tenth = unit / 10L
+    val rounded = bytes / tenth + if (bytes % tenth >= tenth / 2L) 1L else 0L
     return "${rounded / 10}.${rounded % 10}"
 }

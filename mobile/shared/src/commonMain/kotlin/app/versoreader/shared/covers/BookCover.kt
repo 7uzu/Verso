@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.LocalReducedMotion
+import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
 import coil3.ImageLoader
 import coil3.PlatformContext
@@ -74,16 +75,17 @@ internal data class PlayerCoverKey(val bookId: String, val key: String)
 
 private fun playerCacheKey(cover: PlayerCoverKey): String = "verso-player-cover:${cover.bookId}:${cover.key}"
 
-/** A Storyteller catalog thumbnail keyed by server, book UUID, shape and requested pixel size. */
+/** A Storyteller catalog thumbnail keyed by server, book UUID, shape, requested size and cover hash. */
 internal data class StorytellerCoverKey(
     val bookUuid: String,
     val audiobook: Boolean,
     val size: Int,
     val serverId: String?,
+    val coverKey: String? = null,
 )
 
-private fun storytellerCacheKey(cover: StorytellerCoverKey): String =
-    "verso-storyteller-cover:${cover.serverId.orEmpty()}:${cover.bookUuid}:${cover.audiobook}:${cover.size}"
+internal fun storytellerCacheKey(cover: StorytellerCoverKey): String =
+    "verso-storyteller-cover:${cover.serverId.orEmpty()}:${cover.bookUuid}:${cover.audiobook}:${cover.size}:${cover.coverKey.orEmpty()}"
 
 private class PlayerCoverKeyer : Keyer<PlayerCoverKey> {
     override fun key(data: PlayerCoverKey, options: Options): String = playerCacheKey(data)
@@ -335,6 +337,7 @@ internal fun StorytellerBookCover(
     bookUuid: String,
     audiobook: Boolean,
     serverId: String?,
+    coverKey: String?,
     title: String,
     imageLoader: ImageLoader,
     modifier: Modifier = Modifier,
@@ -348,8 +351,8 @@ internal fun StorytellerBookCover(
     }
     val context = LocalPlatformContext.current
     val fadeMs = if (LocalReducedMotion.current) 0 else COVER_FADE_MS
-    val request = remember(context, bookUuid, audiobook, serverId, sizePx, fadeMs) {
-        val cover = StorytellerCoverKey(bookUuid, audiobook, sizePx, serverId)
+    val request = remember(context, bookUuid, audiobook, serverId, coverKey, sizePx, fadeMs) {
+        val cover = StorytellerCoverKey(bookUuid, audiobook, sizePx, serverId, coverKey)
         ImageRequest.Builder(context)
             .data(cover)
             .memoryCacheKey(storytellerCacheKey(cover))
@@ -360,7 +363,7 @@ internal fun StorytellerBookCover(
     val error = rememberTitleCoverPainter(title)
     AsyncImage(
         model = request,
-        contentDescription = tr("book-cover", mapOf("title" to title)),
+        contentDescription = tr("book-cover", mapOf("title" to isolateBidi(title))),
         imageLoader = imageLoader,
         modifier = clipped.background(MaterialTheme.colorScheme.surfaceVariant),
         placeholder = null,

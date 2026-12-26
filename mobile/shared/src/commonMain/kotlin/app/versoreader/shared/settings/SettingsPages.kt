@@ -1660,7 +1660,10 @@ private fun storytellerRows(storyteller: StorytellerPageData): List<SettingRow> 
             words = "settings-words-sync-now",
         )
     }
-    if (storyteller.status.authPaused) {
+    val showReauth = storyteller.status.authPaused ||
+        storyteller.tested?.problem == StorytellerProblem.LoginRejected ||
+        storyteller.tested?.problem == StorytellerProblem.NotAllowed
+    if (showReauth) {
         rows += SettingHeading("storyteller-heading-reauth", key("storyteller-heading-reauth"))
         rows += storytellerSignInRows(storyteller, setup.address)
     }
