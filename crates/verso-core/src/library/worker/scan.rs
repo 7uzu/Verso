@@ -7,7 +7,7 @@
 use super::audio_folders::{self, AudioFolder, Settled};
 use super::types::{push_error, working_time};
 use super::*;
-use crate::library::audiobook::{AudioBookMeta, MIN_BOOK_MS, TrackFile, cover_rank, total_stamp};
+use crate::library::audiobook::{AudioBookMeta, TrackFile, cover_rank, is_sound, total_stamp};
 use crate::library::{epub, fingerprint, format};
 pub(super) use fingerprint::Cancelled;
 
@@ -283,7 +283,7 @@ fn identify_moved_folders(
     let missing: HashSet<u64> = previous
         .books
         .iter()
-        .filter(|b| !b.fingerprint.is_empty() && !found.contains(&b.path))
+        .filter(|b| !b.fingerprint.is_empty() && !found.contains(&b.path) && !super::super::source::is_linked(&b.path))
         .filter_map(|b| b.audio.as_deref().map(size))
         .collect();
     for book in books {
@@ -366,7 +366,7 @@ fn scan_once(
     // Readable store books show; the others stay hidden in the index.
     // Ringtones and alerts don't, unless imported.
     let shows = |book: &Book| {
-        let sound = book.audio.is_none() && (1..MIN_BOOK_MS).contains(&book.metadata.duration_ms);
+        let sound = book.audio.is_none() && is_sound(book.metadata.duration_ms);
         !(sound && rules.imports.as_ref().is_none_or(|imports| !book.path.starts_with(imports)))
             && (!is_store(&book.path) || (!book.drm_protected && book.error.is_none()))
     };

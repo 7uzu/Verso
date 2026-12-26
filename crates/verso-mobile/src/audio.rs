@@ -12,7 +12,10 @@
 //!   have their own writer. There is one audio session at a time.
 //! - **Opening.** `Opened` brings the tracks and the saved place; calls before it
 //!   save nothing. Chapters follow as their files are read (`Chapters`), those
-//!   of the track to play first.
+//!   of the track to play first. A linked book's file is checked against its
+//!   listing first (`AudioFailure`), and only files in the phone's own storage
+//!   are read for chapters: another app may download one whole. Closing stops
+//!   a read, so a slow provider never holds up the reader that waits.
 //! - **Places.** Only `playing`, `paused`, `seeked` and `ended` give a place to
 //!   the writer: what was heard, never a seek still loading. `playing` comes
 //!   every few seconds; it queues a place at most every [`SAVE_EVERY`].
@@ -30,7 +33,7 @@ mod bookmarks;
 mod open;
 mod playing;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod types;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

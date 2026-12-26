@@ -121,6 +121,13 @@ pub fn folder(path: &Path) -> Option<(PathBuf, PathBuf)> {
     Some((root, folder))
 }
 
+/// The place of a linked folder audiobook's own folder, as [`folder`] gives
+/// that of the folder around it.
+pub fn own_folder(path: &Path) -> Option<(PathBuf, PathBuf)> {
+    let (root, parent) = folder(path)?;
+    Some((root, parent.join(path.file_name()?)))
+}
+
 /// A chosen folder's display root and the folder path for a linked
 /// directory display path (`/verso-linked/<store>/<tree>/Folder`, without a
 /// slot). None for paths outside the linked space or with non-normal parts.
@@ -433,6 +440,18 @@ impl Drop for Held {
 /// Opens the book at `path`.
 pub fn open(path: &Path) -> io::Result<Reader> {
     if is_linked(path) { SOURCES.open(path) } else { File::open(path).map(Reader::File) }
+}
+
+/// [`open`] for someone who waits until `stop` is set: it takes a reader's place
+/// with the provider, and fails with `Interrupted` then, however slow that is.
+pub fn open_until(path: &Path, stop: &AtomicBool) -> io::Result<Reader> {
+    if !is_linked(path) {
+        return File::open(path).map(Reader::File);
+    }
+    if let Some(file) = SOURCES.held(path)? {
+        return Ok(Reader::Held { file, at: 0 });
+    }
+    seekable(SOURCES.provider(path)?.open(path, Caller::Reader(stop), true)?).map(Reader::File)
 }
 
 /// Opens the book at `path` without calling [`Opener::check`]. For background

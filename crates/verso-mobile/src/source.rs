@@ -6,6 +6,7 @@
 //! old book. Only library.json assigns reading and annotation identities.
 //!
 //! `discovery` takes the listings: it adds documents by name, then reads them.
+//! `audio` finds the folders in them that are one audiobook.
 //! `ops` changes original folders and files through the same provider, then
 //! reconciles the identities it actually finds with the library.
 
@@ -14,7 +15,7 @@ use std::fs::File;
 use std::io;
 use std::os::fd::FromRawFd;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
@@ -28,8 +29,10 @@ use verso_core::store::read_checked;
 
 use crate::{ImportError, import};
 
+mod audio;
 mod discovery;
 mod ops;
+pub(crate) use audio::on_device;
 pub(crate) use discovery::Discovery;
 pub(crate) use ops::FileAction;
 
@@ -278,18 +281,34 @@ struct Route {
     size: u64,
     // During recovery a duplicate fingerprint alone cannot identify a rename.
     previous: Option<PathBuf>,
+    /// Set when this is a folder of audio files (`audio`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    audio: Option<audio::AudioFiles>,
 }
 
 impl Route {
+    /// The document of this folder audiobook's file at `path`.
+    fn file(&self, path: &Path) -> Option<Route> {
+        let document = self.audio.as_ref()?.file(path.file_name()?.to_str()?)?.clone();
+        Some(Route {
+            authority: self.authority.clone(),
+            size: document.size.unwrap_or_default(),
+            document,
+            grants: self.grants.clone(),
+            previous: None,
+            audio: None,
+        })
+    }
+
     /// The stamp the book was added with.
     fn stamp(&self) -> Stamp {
-        let modified_ms = self.document.modified_ms.unwrap_or_default();
-        Stamp {
-            size: self.size,
-            modified_secs: modified_ms / 1000,
-            modified_nanos: (modified_ms % 1000) as u32 * 1_000_000,
-        }
+        stamp_of(self.size, self.document.modified_ms)
     }
+}
+
+fn stamp_of(size: u64, modified_ms: Option<u64>) -> Stamp {
+    let modified_ms = modified_ms.unwrap_or_default();
+    Stamp { size, modified_secs: modified_ms / 1000, modified_nanos: (modified_ms % 1000) as u32 * 1_000_000 }
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -298,6 +317,13 @@ struct Directory {
     next: u64,
     folders: Vec<LinkedFolder>,
     routes: BTreeMap<PathBuf, Route>,
+}
+
+impl Directory {
+    /// The document shown at `path`: a book's, or a file's of a folder audiobook.
+    fn document(&self, path: &Path) -> Option<Route> {
+        self.routes.get(path).cloned().or_else(|| self.routes.get(path.parent()?)?.file(path))
+    }
 }
 
 enum Recovery {
@@ -339,9 +365,7 @@ impl PhoneOpener {
             .directory()
             .map_err(io::Error::other)?
             .lock_unpoisoned()
-            .routes
-            .get(path)
-            .cloned()
+            .document(path)
             // The library names it, so a newer listing replaced the route.
             .ok_or_else(|| source::stale("the document was listed again"))
     }
@@ -350,6 +374,9 @@ impl PhoneOpener {
 impl Opener for PhoneOpener {
     fn open(&self, path: &Path) -> io::Result<File> {
         let route = self.route(path)?;
+        if route.audio.is_some() {
+            return Err(io::ErrorKind::IsADirectory.into());
+        }
         let mut error: Option<io::Error> = None;
         for uri in route.grants {
             match self.1.open_book(uri, route.document.id.clone()) {
@@ -445,7 +472,9 @@ impl Links {
     }
 
     fn pending(&self, path: &Path) -> Option<Route> {
-        self.pending.lock_unpoisoned().as_ref().filter(|(p, _)| p == path).map(|(_, route)| route.clone())
+        let pending = self.pending.lock_unpoisoned();
+        let (at, route) = pending.as_ref()?;
+        if at == path { Some(route.clone()) } else { route.file(path).filter(|_| path.parent() == Some(at)) }
     }
 
     /// Called only on workers. A reader racing initial restoration can also
@@ -507,14 +536,22 @@ impl Links {
         Ok(directory.lock_unpoisoned().folders.clone())
     }
 
-    /// The display path of a document listed in a chosen folder, if any.
+    /// The display path of the book that a document listed in a chosen folder is,
+    /// or is a track of, if any.
     pub(crate) fn path_for_document(&self, authority: &str, document_id: &str) -> Option<PathBuf> {
         let directory = self.directory().ok()?;
         let directory = directory.lock_unpoisoned();
         directory
             .routes
             .iter()
-            .find(|(_, route)| route.authority == authority && route.document.id == document_id)
+            .find(|(_, route)| {
+                let is_track = || {
+                    let files = route.audio.iter().filter(|audio| !audio.split).flat_map(|audio| &audio.files);
+                    files.into_iter().any(|file| file.id == document_id)
+                };
+                route.authority == authority
+                    && if route.audio.is_some() { is_track() } else { route.document.id == document_id }
+            })
             .map(|(path, _)| path.clone())
     }
 
@@ -524,7 +561,9 @@ impl Links {
     pub(crate) fn opens_early(&self, path: &Path) -> bool {
         let Some(Ok(directory)) = self.directory.get() else { return false };
         directory.lock_unpoisoned().routes.get(path).is_some_and(|route| {
-            route.authority == "com.android.externalstorage.documents" && route.document.id.starts_with("primary:")
+            route.audio.is_none()
+                && route.authority == "com.android.externalstorage.documents"
+                && route.document.id.starts_with("primary:")
         })
     }
 
@@ -566,6 +605,56 @@ impl Links {
         let route = directory.routes.get(path)?;
         let shown = route.grants.first()?;
         directory.folders.iter().find(|folder| &folder.uri == shown).cloned()
+    }
+
+    /// Where a player finds the file at `path`. For workers: it may have to
+    /// read the directory first.
+    pub(crate) fn audio_source(&self, path: &Path) -> Option<crate::audio::AudioSource> {
+        let route = self.directory().ok()?.lock_unpoisoned().document(path)?;
+        Some(crate::audio::AudioSource::Document { tree_uris: route.grants, document_id: route.document.id })
+    }
+
+    /// Whether reading the file at `path` fetches nothing, as [`on_device`].
+    pub(crate) fn is_on_device(&self, path: &Path) -> bool {
+        self.directory().is_ok_and(|directory| {
+            directory.lock_unpoisoned().document(path).is_some_and(|route| on_device(&route.authority))
+        })
+    }
+
+    /// Fails when the file at `path`, of an audiobook, isn't as it was listed or
+    /// can't be opened. One in another app's hands isn't opened, which could
+    /// download it: its date tells what it can.
+    pub(crate) fn check_audio(&self, path: &Path, stop: &AtomicBool) -> io::Result<()> {
+        let route = self.directory().map_err(io::Error::other)?.lock_unpoisoned().document(path);
+        let route = route.ok_or_else(|| source::stale("the document was listed again"))?;
+        if on_device(&route.authority) {
+            return match source::open_until(path, stop) {
+                // The player reads streams too.
+                Err(error) if error.kind() == io::ErrorKind::NotSeekable => Ok(()),
+                opened => opened.map(drop),
+            };
+        }
+        let provider = self.book_source().ok_or(io::ErrorKind::NotConnected)?;
+        let (grants, id) = (route.grants, route.document.id);
+        let ask = move || grants.into_iter().find_map(|uri| provider.modified_ms(uri, id.clone()));
+        let now = source::background(&self.prefix, &|| stop.load(Ordering::Relaxed), ask)?;
+        if self.stale.lock_unpoisoned().contains(path)
+            || now.zip(route.document.modified_ms).is_some_and(|(now, listed)| now != listed)
+        {
+            self.mark_changed(path);
+            return Err(source::stale("the document changed since it was listed"));
+        }
+        Ok(())
+    }
+
+    /// The first file of the folder audiobook at `path`; `path` itself for
+    /// every other book.
+    fn first_file(&self, path: &Path) -> PathBuf {
+        let first = || {
+            let directory = self.directory().ok()?.lock_unpoisoned();
+            Some(path.join(directory.routes.get(path)?.audio.as_ref()?.files.first()?.file_name()))
+        };
+        first().unwrap_or_else(|| path.to_owned())
     }
 
     pub(crate) fn mark_changed(&self, path: &Path) {

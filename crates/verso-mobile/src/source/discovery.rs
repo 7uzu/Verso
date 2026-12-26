@@ -6,6 +6,8 @@
 //! book's (its old document, or content of the same size) is read first,
 //! because only its content tells whether it may keep that book's identity.
 //! A stream stays by name until the reader opens and checks its staged copy.
+//! An audio file joins once it is read, as it may be a ringtone, and a track
+//! only with a complete listing (`audio`), which tells whether it is a book.
 //!
 //! Whatever fails is reported by itself. A known book leaves only when a
 //! complete listing doesn't have its document.
@@ -14,9 +16,10 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use verso_core::library::format::TextFiles;
+use verso_core::library::format::{BookFormat, TextFiles, is_audio_name, is_track_name};
 use verso_core::library::intake::{self, Hasher};
 use verso_core::library::source;
 use verso_core::library::worker::{PROVIDER_TIMEOUTS, Worker};
@@ -24,6 +27,7 @@ use verso_core::library::{Book, Cover, LibraryIndex, PathChange};
 use verso_core::lock::MutexExt;
 use verso_core::store::atomic;
 
+use super::audio::{self, Folders, listed_book, on_device};
 use super::{Directory, LinkFailure, LinkedDocument, LinkedFolder, LinkedListing, Links, Route, invalid};
 use crate::import::{self, Unread};
 use crate::library::{BookItem, LinkedBookCheck};
@@ -34,7 +38,7 @@ use crate::{ImportError, LibraryEvent};
 const SAVE_EVERY: Duration = Duration::from_secs(1);
 
 /// A provider's authority and a document's ID in it.
-type Key = (String, String);
+pub(super) type Key = (String, String);
 
 pub(crate) struct Discovery {
     pub(super) links: Arc<Links>,
@@ -63,7 +67,7 @@ pub(crate) struct Discovery {
     timeouts: usize,
     /// Books were queued and nobody was told yet that none is left.
     reading: bool,
-    stops: u64,
+    pub(super) stops: u64,
 }
 
 pub(super) struct Unfinished {
@@ -73,10 +77,10 @@ pub(super) struct Unfinished {
 }
 
 /// One document of a batch, however many of the folders list it.
-struct Found {
-    document: LinkedDocument,
+pub(super) struct Found {
+    pub(super) document: LinkedDocument,
     /// The folders that list it, with its place in each.
-    places: Vec<(String, Vec<String>)>,
+    pub(super) places: Vec<(String, Vec<String>)>,
     complete: bool,
 }
 
@@ -90,7 +94,7 @@ struct Candidate {
     order: usize,
 }
 
-type Incoming = Vec<(Option<PathBuf>, Book)>;
+pub(super) type Incoming = Vec<(Option<PathBuf>, Book)>;
 
 impl Discovery {
     pub(crate) fn new(
@@ -167,7 +171,7 @@ impl Discovery {
             .iter()
             .find(|book| book.available && book.id == book_id)
             .filter(|book| source::is_linked(&book.path))
-            .map_or(LinkedBookCheck::Open, |book| check_open(&self.links, &book.path));
+            .map_or(LinkedBookCheck::Open, |book| check_open(&self.links, book));
         (self.post)(LibraryEvent::LinkedCheck { request_id, check });
     }
 
@@ -205,9 +209,20 @@ impl Discovery {
                 self.read_later(book.path.clone());
             }
         }
+        // Audio waits for its reading without an entry in the index.
+        let books: HashMap<&Path, &Book> =
+            index.books.iter().filter(|b| b.available).map(|b| (b.path.as_path(), b)).collect();
+        for (path, route) in &routes.routes {
+            let book = books.get(path.as_path());
+            if (route.may_be_audiobook() && !book.is_some_and(|book| route.describes(book)))
+                || (route.is_audio_file() && book.is_none())
+            {
+                self.read_later(path.clone());
+            }
+        }
     }
 
-    fn read_later(&mut self, path: PathBuf) {
+    pub(super) fn read_later(&mut self, path: PathBuf) {
         if self.read_paths.contains(&path) {
             return;
         }
@@ -373,18 +388,33 @@ impl Discovery {
         }
         let (found, complete) = gather(listings, &mut directory, &mut failures)?;
         let routed: HashSet<PathBuf> = directory.routes.keys().cloned().collect();
-        let routes: HashMap<Key, PathBuf> = directory.routes.iter().map(|(p, r)| (route_key(r), p.clone())).collect();
+        let Folders { claimed, changed: mut ready, mut dropped, shown, unread: folders } =
+            audio::update(&links, &found, &complete, &mut directory, &books, &self.text)?;
+        let singles = directory.routes.iter().filter(|(_, route)| route.audio.is_none());
+        let routes: HashMap<Key, PathBuf> = singles.map(|(p, r)| (route_key(r), p.clone())).collect();
+        let mut room = audio::room(&directory);
 
         let recovering = matches!(
             links.recovery.lock_unpoisoned().as_ref(),
             Some(super::Recovery::Scanning(uri)) if complete.contains(uri)
         );
 
-        let mut accepted = Vec::new();
+        let mut accepted: Vec<(usize, PathBuf)> = shown.into_iter().map(|path| (usize::MAX, path)).collect();
+        let mut sounds = folders;
         let mut named: Incoming = Vec::new();
         let mut candidates = Vec::new();
         for (order, (key, found)) in found.iter().enumerate() {
+            if claimed.contains(key) {
+                continue;
+            }
             let prior = routes.get(key).map(|path| (path.clone(), directory.routes[path].clone()));
+            let name = found.document.file_name();
+            let is_audio = is_audio_name(&name);
+            // Part of a listing doesn't tell what a track belongs to.
+            if prior.is_none() && is_track_name(&name) && !found.complete {
+                continue;
+            }
+            let names_only = is_audio && !on_device(&key.0);
             let mut grants = prior.as_ref().map(|(_, route)| route.grants.clone()).unwrap_or_default();
             grants.retain(|uri| !complete.contains(uri) || found.places.iter().any(|(at, _)| at == uri));
             for (uri, _) in &found.places {
@@ -413,7 +443,7 @@ impl Discovery {
                     continue;
                 }
                 if current
-                    && document.dated()
+                    && (document.dated() || names_only)
                     && document == route.document
                     && source::folder(path).is_some_and(|(root, _)| root == links.tree_root(&tree))
                 {
@@ -421,6 +451,10 @@ impl Discovery {
                         routes_mut(&mut directory).get_mut(path).expect("its route").previous = None;
                     }
                     accepted.push((order, path.clone()));
+                    continue;
+                }
+                if is_audio && book.is_none() && route.previous.is_none() && document == route.document {
+                    sounds.push(path.clone());
                     continue;
                 }
             }
@@ -437,6 +471,13 @@ impl Discovery {
                 fail(error.clone());
                 continue;
             }
+            if is_audio && prior.is_none() {
+                if room == 0 {
+                    log::warn!("linked folders: too many audio files, leaving out another");
+                    continue;
+                }
+                room -= 1;
+            }
             let previous = match (&prior, book) {
                 (Some((path, _)), Some(_)) => Some(path.clone()),
                 // The index was never saved with this route: the one before.
@@ -444,15 +485,19 @@ impl Discovery {
                 (None, _) => None,
             };
             let size = document.size.unwrap_or_default();
-            let by_name = previous.is_none() && document.dated() && !sizes.contains(&size);
-            let route = Route { authority: key.0.clone(), document, grants, size, previous };
+            let by_name = previous.is_none() && document.dated() && !sizes.contains(&size) && !names_only;
+            let route = Route { authority: key.0.clone(), document, grants, size, previous, audio: None };
             let prior = prior.map(|(path, _)| path);
             if by_name {
                 let path = links.new_path(&mut directory, &route, &tree)?;
                 if let Some(prior) = prior {
                     routes_mut(&mut directory).remove(&prior);
                 }
-                named.push((None, intake::unread_book(&path, route.stamp())));
+                if is_audio {
+                    sounds.push(path.clone());
+                } else {
+                    named.push((None, intake::unread_book(&path, route.stamp())));
+                }
                 routes_mut(&mut directory).insert(path.clone(), route);
                 accepted.push((order, path));
             } else {
@@ -464,12 +509,15 @@ impl Discovery {
             self.save(&directory, named, Vec::new())?;
             paths.into_iter().for_each(|path| self.read_later(path));
         }
+        sounds.into_iter().for_each(|path| self.read_later(path));
 
         // Books no listing has any more. They go last and together with what
         // may replace them, or a stop in between would lose them.
         let retired: HashSet<PathBuf> = {
             let lost = |route: &Route| {
-                !found.contains_key(&route_key(route)) && route.grants.iter().all(|uri| complete.contains(uri))
+                route.audio.is_none()
+                    && !found.contains_key(&route_key(route))
+                    && route.grants.iter().all(|uri| complete.contains(uri))
             };
             let unlisted = directory.routes.iter().filter(|(_, route)| lost(route)).map(|(path, _)| path.clone());
             // Left by an update that was cut short.
@@ -477,9 +525,8 @@ impl Discovery {
             unlisted.chain(unrouted.map(|b| b.path.clone())).collect()
         };
         let (mut waiting, mut halted, mut timeouts) = (0, false, 0);
-        let (mut ready, mut last): (Incoming, Incoming) = (Vec::new(), Vec::new());
+        let mut last: Incoming = Vec::new();
         let mut saved: Option<Instant> = None;
-        let mut dropped = Vec::new();
         for Candidate { key, mut route, prior, complete, order } in candidates {
             if stopped() {
                 halted = true;
@@ -487,7 +534,10 @@ impl Discovery {
             }
             let tree = tree_key(&route.grants[0]);
             let path = links.new_path(&mut directory, &route, &tree)?;
-            let result = if timeouts >= PROVIDER_TIMEOUTS {
+            let is_audio = route.is_audio_file();
+            let result = if is_audio && !on_device(&route.authority) {
+                Ok(listed_book(&path, &route))
+            } else if timeouts >= PROVIDER_TIMEOUTS {
                 Err(Unread::Provider(io::ErrorKind::TimedOut.into()))
             } else {
                 *links.pending.lock_unpoisoned() = Some((path.clone(), route.clone()));
@@ -499,6 +549,7 @@ impl Discovery {
             timeouts = if late { timeouts + 1 } else { 0 };
             let book = match result {
                 Ok(book) => book,
+                Err(Unread::Stream) if is_audio => listed_book(&path, &route),
                 Err(Unread::Stream) => {
                     // Listing a stream must never copy it. Keep its route across
                     // repeated listings, even when it has no size or date.
@@ -599,7 +650,9 @@ impl Discovery {
                 .routes
                 .iter()
                 .filter(|(_, r)| {
-                    !found.contains_key(&route_key(r)) && r.grants.iter().any(|uri| complete.contains(uri))
+                    r.audio.is_none()
+                        && !found.contains_key(&route_key(r))
+                        && r.grants.iter().any(|uri| complete.contains(uri))
                 })
                 .map(|(path, _)| path.clone())
                 .collect();
@@ -631,6 +684,16 @@ impl Discovery {
             let replaced: HashSet<_> = missing.iter().chain(ready.iter().filter_map(|(old, _)| old.as_ref())).collect();
             let kept = current.books.iter().filter(|b| b.available && !replaced.contains(&b.path));
             retain_empty(&mut leaves, kept.chain(ready.iter().map(|(_, b)| b)), &[]);
+            // Nor does a folder of files still to be read.
+            for path in &self.queued {
+                let folder = match directory.routes.get(path).map(|route| route.audio.is_some()) {
+                    Some(true) => source::own_folder(path),
+                    _ => source::folder(path),
+                };
+                for path in folder.iter().flat_map(|(_, folder)| folder.ancestors()) {
+                    leaves.remove(path);
+                }
+            }
             for marker in &current.empty_folders {
                 if !leaves.remove(marker) && marker.ancestors().any(|p| roots.contains(p)) {
                     remove.push(marker.clone());
@@ -679,13 +742,26 @@ impl Discovery {
             Err(_) => None,
         };
         let index = self.worker.current();
-        let wanted = self.unread_id(&index, &item.path);
+        let mut wanted = self.unread_id(&index, &item.path);
+        if let Some(route) = route.as_ref().filter(|route| route.may_be_audiobook() || route.is_audio_file()) {
+            // Nothing by that name is shown yet, or a folder's book as it was.
+            let shown = index.books.iter().find(|b| b.available && b.path == item.path);
+            wanted = match shown {
+                Some(book) if book.metadata_pending || route.may_be_audiobook() => Some(book.id.clone()),
+                Some(_) => None,
+                None => Some(String::new()),
+            };
+        }
         if let (Some(route), Some(pending_id)) = (route, wanted)
             && !self.links.stale.lock_unpoisoned().contains(&item.path)
         {
             let (links, stops) = (self.links.clone(), self.stops);
             let key = route_key(&route);
-            let result = if route.document.dated() {
+            let result = if route.audio.is_some() {
+                self.read_folder(&item.path, &route, &index.books)
+            } else if route.is_audio_file() && !on_device(&route.authority) {
+                Ok(listed_book(&item.path, &route))
+            } else if route.document.dated() {
                 import::linked_book_unchecked(
                     &item.path,
                     &self.text,
@@ -699,6 +775,10 @@ impl Discovery {
             if matches!(&result, Err(Unread::Provider(e)) if e.kind() == io::ErrorKind::StaleNetworkFileHandle) {
                 self.links.mark_changed(&item.path);
             }
+            let result = match result {
+                Err(Unread::Stream) if route.is_audio_file() => Ok(listed_book(&item.path, &route)),
+                result => result,
+            };
             let late = matches!(&result, Err(Unread::Provider(e)) if e.kind() == io::ErrorKind::TimedOut);
             self.timeouts = if late { self.timeouts + 1 } else { 0 };
             match result {
@@ -767,14 +847,14 @@ impl Discovery {
         let (mut read, mut gone) = (std::mem::take(&mut self.read), std::mem::take(&mut self.gone));
         self.read_paths.clear();
         let failures = std::mem::take(&mut self.failures);
-        let ended = self.queue.is_empty() && std::mem::take(&mut self.reading);
         let nothing = read.is_empty() && gone.is_empty();
-        if nothing && failures.is_empty() && !ended {
+        if nothing && failures.is_empty() && !(self.queue.is_empty() && self.reading) {
             return;
         }
         let mut error = None;
         if !nothing && let Ok(live) = self.links.directory() {
-            let result = if gone.is_empty() {
+            let folders: Vec<Book> = read.extract_if(.., |book| book.audio.is_some()).collect();
+            let result = if gone.is_empty() && folders.is_empty() {
                 // Routes did not change: avoid cloning and comparing the whole directory.
                 {
                     let directory = live.lock_unpoisoned();
@@ -792,7 +872,11 @@ impl Discovery {
                 for path in &gone {
                     routes_mut(&mut directory).remove(path);
                 }
-                self.save(&directory, read.into_iter().map(|book| (None, book)).collect(), gone)
+                let mut incoming: Incoming = read.into_iter().map(|book| (None, book)).collect();
+                for book in folders {
+                    self.settle_folder(&mut directory, book, &mut incoming, &mut gone);
+                }
+                self.save(&directory, incoming, gone)
             };
             if let Err(failure) = result {
                 // They are still unread in the index.
@@ -800,6 +884,9 @@ impl Discovery {
                 self.clear_queue();
                 error = Some(failure);
             }
+        }
+        if self.queue.is_empty() {
+            self.reading = false;
         }
         self.saved = (!self.queue.is_empty()).then(Instant::now);
         (self.post)(LibraryEvent::LinkedRead { remaining: self.queue.len() as u64, failures, error });
@@ -810,7 +897,7 @@ impl Discovery {
         let live = links.directory().map_err(invalid)?;
         if **live.lock_unpoisoned() != **directory {
             atomic(&links.file, &**directory).map_err(invalid)?;
-            links.stale.lock_unpoisoned().retain(|path| directory.routes.contains_key(path));
+            links.stale.lock_unpoisoned().retain(|path| directory.document(path).is_some());
             *live.lock_unpoisoned() = directory.clone();
         }
         Ok(())
@@ -849,13 +936,18 @@ impl Discovery {
 }
 
 impl Links {
-    fn tree_root(&self, tree: &str) -> PathBuf {
+    pub(super) fn tree_root(&self, tree: &str) -> PathBuf {
         self.prefix.join(tree)
     }
 
     /// A path of its own for a version of a document. It keeps the name the
     /// engine, the title fallback and the sync key use.
-    fn new_path(&self, directory: &mut Arc<Directory>, route: &Route, tree: &str) -> Result<PathBuf, ImportError> {
+    pub(super) fn new_path(
+        &self,
+        directory: &mut Arc<Directory>,
+        route: &Route,
+        tree: &str,
+    ) -> Result<PathBuf, ImportError> {
         let directory = Arc::make_mut(directory);
         directory.next = directory.next.checked_add(1).ok_or_else(|| invalid("linked path limit"))?;
         let mut path = self.prefix.join(source::slot(directory.next, tree));
@@ -878,7 +970,9 @@ pub(super) fn retain_empty<'a>(
         if candidates.is_empty() {
             break;
         }
-        if let Some((_, folder)) = source::folder(&book.path) {
+        // A folder audiobook's own folder isn't empty either.
+        let own = book.audio.as_ref().and_then(|_| source::own_folder(&book.path));
+        if let Some((_, folder)) = own.or_else(|| source::folder(&book.path)) {
             for path in folder.ancestors() {
                 candidates.remove(path);
             }
@@ -914,6 +1008,10 @@ fn gather(
                 failures.push(failure(&key, &document, ImportError::InvalidName));
                 continue;
             }
+            if is_audio_name(&document.file_name()) && !audio::is_bounded(&document) {
+                log::warn!("linked folders: an audio file's name or ID is too long, leaving it out");
+                continue;
+            }
             let place = (folder.uri.clone(), document.folders.clone());
             let found = found.entry(key).or_insert_with(|| Found { document, places: Vec::new(), complete: false });
             if !found.places.iter().any(|(uri, _)| *uri == place.0) {
@@ -929,8 +1027,10 @@ fn routes_mut(directory: &mut Arc<Directory>) -> &mut BTreeMap<PathBuf, Route> {
     &mut Arc::make_mut(directory).routes
 }
 
+/// A folder audiobook goes by its first file, as its folder has no ID here.
 fn route_key(route: &Route) -> Key {
-    (route.authority.clone(), route.document.id.clone())
+    let first = route.audio.as_ref().and_then(|audio| audio.files.first());
+    (route.authority.clone(), first.unwrap_or(&route.document).id.clone())
 }
 
 /// The chosen folder's part of a display path.
@@ -950,9 +1050,14 @@ fn failure(key: &Key, document: &LinkedDocument, error: ImportError) -> LinkFail
 }
 
 /// Whether a linked book opens now, lost its folder's access, or changed since its listing.
-fn check_open(links: &Links, path: &Path) -> LinkedBookCheck {
-    match source::open(path) {
-        Ok(_) => LinkedBookCheck::Open,
+fn check_open(links: &Links, book: &Book) -> LinkedBookCheck {
+    let path = book.path.as_path();
+    let opened = match book.format() {
+        Some(BookFormat::Audio) => links.check_audio(&links.first_file(path), &AtomicBool::new(false)),
+        _ => source::open(path).map(drop),
+    };
+    match opened {
+        Ok(()) => LinkedBookCheck::Open,
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => LinkedBookCheck::LostAccess {
             folder: links.folder_for_path(path).or_else(|| links.folders_of(path).into_iter().next()),
         },

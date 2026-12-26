@@ -11,6 +11,7 @@ use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use verso_core::library::audio::{self, Refused};
+use verso_core::library::audiobook::is_sound;
 use verso_core::library::fingerprint;
 use verso_core::library::format::{BookFormat, TextFiles};
 use verso_core::library::intake::{self, Error as IntakeError, Hasher, InvalidFormat, NameProblem};
@@ -199,20 +200,26 @@ fn unparsed(format: BookFormat, error: anyhow::Error) -> Unread {
     });
     match provider {
         Some(e) => Unread::Provider(std::io::Error::new(e.kind(), format!("{error:#}"))),
-        None => Unread::Refused(map_intake(IntakeError::Metadata { format, detail: format!("{error:#}") })),
+        None => match error.downcast_ref::<Refused>() {
+            Some(Refused::Drm) => Unread::Refused(ImportError::Drm),
+            Some(Refused::Video) => Unread::Refused(ImportError::Video),
+            _ => Unread::Refused(map_intake(IntakeError::Metadata { format, detail: format!("{error:#}") })),
+        },
     }
+}
+
+/// A read of a folder audiobook that failed, which may work the next time.
+pub(crate) fn unreadable(error: anyhow::Error) -> Unread {
+    let cause = error.chain().find_map(|e| e.downcast_ref::<std::io::Error>());
+    let kind = cause.map_or(std::io::ErrorKind::Other, std::io::Error::kind);
+    unread(std::io::Error::new(kind, format!("{error:#}")))
 }
 
 /// What can be told of a linked document before reading it. Nothing is
 /// written under its name, so it isn't changed, only checked.
 pub(crate) fn linked_name(name: &str, size: Option<u64>, text: &TextFiles) -> Result<(), ImportError> {
     intake::check_book_name(name).map_err(map_intake)?;
-    // Linked folders can't group or play audio yet, so their audio files are no
-    // books: one per song would be hashed whole, with nothing to open it. An
-    // `UnsupportedFormat` is what the app skips without a word.
-    let format = BookFormat::from_path(Path::new(name))
-        .filter(|&format| format != BookFormat::Audio)
-        .ok_or(ImportError::UnsupportedFormat)?;
+    let format = BookFormat::from_path(Path::new(name)).ok_or(ImportError::UnsupportedFormat)?;
     if let Some(size) = size {
         check_size(format, name, size)?;
     }
@@ -287,6 +294,10 @@ fn linked_book_inner(
         intake::metadata(path, format)
     }
     .map_err(|e| unparsed(format, e))?;
+    // A ringtone or an alert, which the app skips without a word.
+    if format == BookFormat::Audio && is_sound(metadata.duration_ms) {
+        return Err(refused(ImportError::UnsupportedFormat));
+    }
     let mut size = 0;
     let mut hasher = Hasher::new();
     let mut sampled = None;

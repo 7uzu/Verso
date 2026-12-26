@@ -1,0 +1,315 @@
+//! Folder audiobooks and audio files of chosen folders.
+use super::*;
+use crate::audio::tests::mp3_bytes;
+use crate::audio::{AudioEvent, AudioFailure, AudioSource};
+use verso_core::library::collections::Collections;
+
+const PHONE: &str = "com.android.externalstorage.documents";
+const CLOUD: &str = "cloud";
+/// About 6 s: a book of its own.
+const LONG: usize = 230;
+
+impl Files {
+    /// Writes `path`, whose folders are the document's, and lists it.
+    fn at(&self, path: &str, bytes: &[u8], modified_ms: u64) -> LinkedDocument {
+        std::fs::create_dir_all(self.dir.path().join(path).parent().unwrap()).unwrap();
+        let mut folders: Vec<String> = path.split('/').map(str::to_owned).collect();
+        let name = folders.pop().unwrap();
+        LinkedDocument { folders, name, ..self.put(path, bytes, modified_ms) }
+    }
+    fn track(&self, path: &str) -> LinkedDocument {
+        self.at(path, &mp3_bytes(&[], &[], LONG), 500)
+    }
+    fn total_opens(&self) -> usize {
+        self.opens.lock_unpoisoned().len()
+    }
+}
+
+fn from(authority: &str, documents: Vec<LinkedDocument>) -> LinkedListing {
+    let mut listing = listing("root", documents);
+    listing.folder.uri = listing.folder.uri.replacen("books", authority, 1);
+    listing.folder.authority = authority.into();
+    listing
+}
+
+/// Takes the listings and reads all that is new in them.
+fn settle(library: &Library, listings: Vec<LinkedListing>) {
+    let request = library.reconcile_links(listings, false).unwrap();
+    let mut unread = u64::MAX;
+    wait_event(library, |event| {
+        match event {
+            LibraryEvent::Linked { request_id, unread: left, .. } if *request_id == request => unread = *left,
+            LibraryEvent::LinkedRead { remaining, error: None, .. } if unread != u64::MAX => unread = *remaining,
+            LibraryEvent::LinkedRead { error: Some(error), .. } | LibraryEvent::ImportFailed { error, .. } => {
+                panic!("{error}")
+            }
+            _ => {}
+        }
+        unread == 0
+    });
+}
+
+/// The books shown, by their path in the chosen folder.
+fn shown(library: &Library) -> Vec<String> {
+    let index = library.worker().current();
+    let place = |book: &Book| {
+        let (root, folder) = source::folder(&book.path).unwrap();
+        let path = folder.join(book.path.file_name().unwrap());
+        path.strip_prefix(root).unwrap().display().to_string()
+    };
+    let mut shown: Vec<String> = index.books.iter().filter(|b| b.available).map(place).collect();
+    shown.sort();
+    shown
+}
+
+fn book(library: &Library, name: &str) -> Book {
+    let index = library.worker().current();
+    let book = index.books.iter().find(|b| b.available && b.path.file_name().unwrap() == name);
+    book.unwrap_or_else(|| panic!("no {name} in {:?}", shown(library))).clone()
+}
+
+fn tracks(book: &Book) -> Vec<&str> {
+    book.audio.as_ref().unwrap().tracks.iter().map(|track| track.file.name.as_str()).collect()
+}
+
+fn reopen(dir: &tempfile::TempDir, files: &Arc<Files>) -> (Arc<App>, Arc<Library>) {
+    let path = |name: &str| dir.path().join(name).display().to_string();
+    let app = App::new(AppConfig { files_dir: path("files"), cache_dir: path("cache") }, TestWaker::new()).unwrap();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    wait_event(&library, |event| matches!(event, LibraryEvent::Snapshot { snapshot } if !snapshot.partial));
+    (app, library)
+}
+
+fn start() -> (tempfile::TempDir, Arc<App>, Arc<Files>, Arc<Library>) {
+    let (dir, app) = test_app(TestWaker::new());
+    let files = Files::new();
+    app.set_book_source(Some(files.clone())).unwrap();
+    let library = app.library().unwrap();
+    (dir, app, files, library)
+}
+
+#[test]
+fn a_complete_listing_shows_folders_of_tracks_as_one_book_each() {
+    let (dir, app, files, library) = start();
+    let mut documents = vec![
+        files.track("Dune/10.mp3"),
+        files.track("Dune/2.mp3"),
+        files.at("Dune/cover.jpg", b"picture", 500),
+        files.at("Dune/Text.epub", &std::fs::read(fixture("reader.epub")).unwrap(), 500),
+        files.track("Box/a.mp3"),
+        files.track("Box/b.mp3"),
+        files.track("Box/CD1/1.mp3"),
+        files.track("Box/CD1/2.mp3"),
+        files.track("One/only.mp3"),
+        files.at("One/ding.mp3", &mp3_bytes(&[], &[], 10), 500),
+    ];
+    settle(&library, vec![LinkedListing { complete: false, ..from(PHONE, documents.clone()) }]);
+    assert_eq!(shown(&library), ["Dune/Text.epub"], "part of a listing groups nothing");
+    let file = dir.path().join("files/linked.json");
+    let file = if file.exists() { file } else { app.paths.data.join("linked.json") };
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("\"audio\""), "as before folder audiobooks");
+
+    settle(&library, vec![from(PHONE, documents.clone())]);
+    let all = ["Box/CD1", "Box/a.mp3", "Box/b.mp3", "Dune", "Dune/Text.epub", "One/only.mp3"];
+    assert_eq!(shown(&library), all);
+    let dune = book(&library, "Dune");
+    assert_eq!((dune.title(), tracks(&dune)), ("Dune".into(), vec!["2.mp3", "10.mp3"]));
+    assert_eq!(dune.audio.as_ref().unwrap().cover.as_ref().unwrap().name, "cover.jpg");
+    assert_eq!(library.linked_folders_of(dune.id.clone()).unwrap().len(), 1);
+    assert_eq!(linked_book(&library, PHONE, "Dune/10.mp3").unwrap().id, dune.id);
+    // The book is with the text beside its tracks; the others are in their parent.
+    let index = library.worker().current();
+    let tree = Collections::from_index(&index, &[], None);
+    let folder = |name: &str| {
+        let folder = tree.folder_of(&book(&library, name)).unwrap();
+        assert!(tree.folders[&folder].indices.iter().any(|&i| index.books[i].path == book(&library, name).path));
+        folder.file_name().unwrap().to_owned()
+    };
+    assert_eq!((folder("Dune"), folder("CD1")), ("Dune".into(), "Box".into()));
+
+    // The same again, also after a restart, reads nothing.
+    let ids: Vec<String> = index.books.iter().filter(|b| b.available).map(|b| b.id.clone()).collect();
+    drop(library);
+    drop(app);
+    let (_app, library) = reopen(&dir, &files);
+    let ding = files.opens("One/ding.mp3");
+    let before = files.total_opens() - ding;
+    settle(&library, vec![from(PHONE, documents.clone())]);
+    assert_eq!(files.total_opens() - files.opens("One/ding.mp3"), before);
+    assert_eq!(shown(&library), all);
+    let index = library.worker().current();
+    assert!(index.books.iter().filter(|b| b.available).all(|b| ids.contains(&b.id)));
+
+    // Audio below it makes its tracks books of their own, and back.
+    documents.push(files.track("Dune/Extra/1.mp3"));
+    settle(&library, vec![from(PHONE, documents.clone())]);
+    assert!(shown(&library).contains(&"Dune/2.mp3".into()) && !shown(&library).contains(&"Dune".into()));
+    documents.pop();
+    settle(&library, vec![from(PHONE, documents)]);
+    assert_eq!(shown(&library), all);
+    assert_eq!(book(&library, "Dune").id, dune.id);
+}
+
+#[test]
+fn a_folder_book_follows_its_tracks_and_keeps_its_identity() {
+    let (_dir, _app, files, library) = start();
+    let mut documents = vec![files.track("Dune/1.mp3"), files.track("Dune/2.mp3")];
+    settle(&library, vec![from(PHONE, documents.clone())]);
+    let first = book(&library, "Dune");
+
+    // One changed and one new: only they are read, with the first to ask by.
+    let opens = files.opens("Dune/1.mp3");
+    documents[1] = files.at("Dune/2.mp3", &mp3_bytes(&[("TIT2", "Arrakis")], &[], LONG), 900);
+    documents.push(files.track("Dune/3.mp3"));
+    settle(&library, vec![from(PHONE, documents.clone())]);
+    let second = book(&library, "Dune");
+    assert_eq!((&second.id, &second.path), (&first.id, &first.path));
+    assert_eq!(second.audio.as_ref().unwrap().tracks[1].title, "Arrakis");
+    assert_eq!(tracks(&second), ["1.mp3", "2.mp3", "3.mp3"]);
+    // Asking and the fingerprint, but no tags.
+    assert_eq!(files.opens("Dune/1.mp3") - opens, 2);
+
+    // A track found changed under its old date is read again.
+    files.at("Dune/3.mp3", &mp3_bytes(&[], &[], LONG + 1), 500);
+    let path = second.path.join("3.mp3");
+    assert!(source::is_stale(&source::open(&path).err().unwrap().into()));
+    documents[2].size = Some(std::fs::metadata(files.dir.path().join("Dune/3.mp3")).unwrap().len());
+    settle(&library, vec![from(PHONE, documents.clone())]);
+    assert!(source::open(&path).is_ok());
+
+    // It moves with its folder, as path-like document IDs show it.
+    let moved = ["1", "2", "3"].map(|n| {
+        let bytes = std::fs::read(files.dir.path().join(format!("Dune/{n}.mp3"))).unwrap();
+        files.at(&format!("Herbert/Dune I/{n}.mp3"), &bytes, 500)
+    });
+    settle(&library, vec![from(PHONE, moved.to_vec())]);
+    assert_eq!(shown(&library), ["Herbert/Dune I"]);
+    let there = book(&library, "Dune I");
+    assert_eq!((there.id, there.metadata.title), (first.id.clone(), "Dune I".into()));
+
+    // A failure keeps it, and one track left is a file.
+    files.errors.lock_unpoisoned().insert("Herbert/Dune I/1.mp3".into(), [libc::EIO].into());
+    let mut touched = moved.to_vec();
+    touched[0].modified_ms = Some(900);
+    settle(&library, vec![from(PHONE, touched)]);
+    assert_eq!(tracks(&book(&library, "Dune I")).len(), 3);
+    settle(&library, vec![from(PHONE, moved[..1].to_vec())]);
+    assert_eq!(shown(&library), ["Herbert/Dune I/1.mp3"]);
+    assert_ne!(book(&library, "1.mp3").id, first.id);
+}
+
+#[test]
+fn tracks_of_different_albums_stay_files_and_are_not_read_again() {
+    let (dir, app, files, library) = start();
+    let track = |name: &str, album: &str| files.at(name, &mp3_bytes(&[("TALB", album)], &[], LONG), 500);
+    let mut documents = vec![track("Author/a.mp3", "Emma"), track("Author/b.mp3", "Persuasion")];
+    documents.push(files.at("Author/ding.mp3", &mp3_bytes(&[], &[], 60), 500));
+    settle(&library, vec![from(PHONE, documents.clone())]);
+    assert_eq!(shown(&library), ["Author/a.mp3", "Author/b.mp3"]);
+    drop(library);
+    drop(app);
+    let (_app, library) = reopen(&dir, &files);
+    let before = files.total_opens();
+    settle(&library, vec![from(PHONE, documents.clone())]);
+    assert_eq!(files.total_opens(), before, "remembered, with the sound that is no book");
+
+    // Most of one album now: one book in place of the files.
+    documents[1] = files.at("Author/b.mp3", &mp3_bytes(&[("TALB", "Emma")], &[], LONG), 900);
+    settle(&library, vec![from(PHONE, documents)]);
+    assert_eq!(shown(&library), ["Author"]);
+}
+
+#[test]
+fn another_apps_audio_is_known_by_name_and_never_opened() {
+    let (_dir, _app, files, library) = start();
+    let documents = |folder: &str| {
+        let mut documents = vec![files.track("1.mp3"), files.track("2.mp3"), files.track("Whole.m4b")];
+        for (i, document) in documents.iter_mut().enumerate() {
+            document.folders = if i < 2 { vec![folder.into()] } else { Vec::new() };
+        }
+        documents
+    };
+    settle(&library, vec![from(CLOUD, documents("Dune"))]);
+    assert_eq!(shown(&library), ["Dune", "Whole.m4b"]);
+    let (dune, whole) = (book(&library, "Dune"), book(&library, "Whole.m4b"));
+    assert_eq!((tracks(&dune), dune.metadata.duration_ms), (vec!["1.mp3", "2.mp3"], 0));
+    assert_eq!((whole.title(), whole.metadata_pending), ("Whole".into(), false));
+
+    // The provider's IDs are new ones in another place.
+    let mut moved = documents("Dune II");
+    moved.iter_mut().for_each(|document| document.id.push('x'));
+    settle(&library, vec![from(CLOUD, moved)]);
+    assert_eq!(shown(&library), ["Dune II", "Whole.m4b"]);
+    assert_eq!((book(&library, "Dune II").id, book(&library, "Whole.m4b").id), (dune.id, whole.id));
+    assert_eq!(files.total_opens(), 0);
+}
+
+#[test]
+fn a_folder_of_streams_is_known_by_name() {
+    let (_dir, _app, files, library) = start();
+    let documents = vec![files.track("Dune/1.mp3"), files.track("Dune/2.mp3")];
+    // A pipe can't seek.
+    std::fs::remove_file(files.dir.path().join("Dune/1.mp3")).unwrap();
+    let pipe = std::ffi::CString::new(files.dir.path().join("Dune/1.mp3").to_str().unwrap()).unwrap();
+    // SAFETY: a valid path.
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+    let _writer = File::options().read(true).write(true).open(files.dir.path().join("Dune/1.mp3")).unwrap();
+    settle(&library, vec![from(PHONE, documents)]);
+    let dune = book(&library, "Dune");
+    assert_eq!((tracks(&dune).len(), dune.metadata.duration_ms), (2, 0));
+}
+
+#[test]
+fn a_linked_audiobook_plays_from_its_documents_and_says_why_it_cant() {
+    let (_dir, app, files, library) = start();
+    let documents = vec![files.track("Dune/1.mp3"), files.track("Dune/2.mp3")];
+    let root = from(PHONE, documents);
+    settle(&library, vec![root.clone()]);
+    let dune = book(&library, "Dune");
+    let open = || {
+        let session = app.open_audio(dune.id.clone()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut events = Vec::new();
+        loop {
+            events.extend(session.drain().unwrap());
+            let done = |event: &AudioEvent| {
+                matches!(event, AudioEvent::Chapters { complete: true, .. } | AudioEvent::Closed { .. })
+            };
+            if events.iter().any(done) {
+                return events;
+            }
+            assert!(Instant::now() < deadline, "{events:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let events = open();
+    let Some(AudioEvent::Opened { book }) = events.first() else { panic!("{events:?}") };
+    let second = AudioSource::Document { tree_uris: vec![root.folder.uri.clone()], document_id: "Dune/2.mp3".into() };
+    assert_eq!((book.tracks[1].source.clone(), book.tracks[1].name.as_str()), (second, "2.mp3"));
+    assert!(matches!(events.last(), Some(AudioEvent::Chapters { chapters, .. }) if chapters.len() == 2));
+
+    let failure = || match open().first() {
+        Some(AudioEvent::OpenFailed { reason, .. }) => *reason,
+        other => panic!("{other:?}"),
+    };
+    let error = |errno| files.errors.lock_unpoisoned().insert("Dune/1.mp3".into(), [errno].into());
+    error(libc::EACCES);
+    assert_eq!(failure(), AudioFailure::Access);
+    error(libc::ENOENT);
+    assert_eq!(failure(), AudioFailure::Changed);
+    error(libc::EIO);
+    assert_eq!(failure(), AudioFailure::Unavailable);
+
+    // A hanging read of the chapters doesn't hold up the close.
+    *files.hung.lock_unpoisoned() = "Dune/2.mp3".into();
+    let before = files.opens("Dune/2.mp3");
+    let session = app.open_audio(dune.id.clone()).unwrap();
+    until("the second file's chapters", || files.opens("Dune/2.mp3") > before);
+    session.close_book().unwrap();
+    until("the close", || session.drain().unwrap().contains(&AudioEvent::Closed { saved: true }));
+    files.hung.lock_unpoisoned().clear();
+
+    files.at("Dune/1.mp3", b"other bytes", 500);
+    assert_eq!(failure(), AudioFailure::Changed);
+}

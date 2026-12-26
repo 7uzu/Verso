@@ -1,5 +1,7 @@
 package app.versoreader.shared.core
 
+import android.net.Uri
+import android.provider.DocumentsContract
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -19,12 +21,13 @@ import uniffi.verso_mobile.ReadaloudMode as RustReadaloudMode
 
 /**
  * [AudioSession] over the UniFFI object, which only the bridge dispatcher touches. [onEnded] runs
- * there once the Rust session is gone.
+ * there once the Rust session is gone, [onChanged] when the book's files aren't the listed ones.
  */
 internal class AndroidAudioSession(
     override val bookId: String,
     handle: RustAudioSession,
     private val dispatcher: BridgeDispatcher,
+    private val onChanged: () -> Unit,
     private val onEnded: (AndroidAudioSession) -> Unit,
 ) : AudioSession {
     /** Requests of one kind that wait for their event; [lost] answers those it never comes for. */
@@ -128,7 +131,10 @@ internal class AndroidAudioSession(
     private fun deliver(event: RustAudioEvent) {
         when (event) {
             is RustAudioEvent.Opened -> openedFlow.value = event.book.toModel()
-            is RustAudioEvent.OpenFailed -> emit(AudioEvent.OpenFailed(event.reason.toModel(), event.detail))
+            is RustAudioEvent.OpenFailed -> {
+                emit(AudioEvent.OpenFailed(event.reason.toModel(), event.detail))
+                if (event.reason == RustAudioFailure.CHANGED) onChanged()
+            }
             is RustAudioEvent.Chapters ->
                 chaptersFlow.value = AudioChapters(event.chapters.map { it.toModel() }, event.complete)
             is RustAudioEvent.Flushed -> flushes.answer(event.requestId, event.saved)
@@ -209,6 +215,9 @@ private fun RustAudioOpened.toModel() = AudioOpened(
 
 private fun RustAudioSource.toModel(): AudioSource = when (this) {
     is RustAudioSource.File -> AudioSource.File(path)
+    is RustAudioSource.Document -> AudioSource.Document(
+        treeUris.map { DocumentsContract.buildDocumentUriUsingTree(Uri.parse(it), documentId).toString() },
+    )
 }
 
 private fun RustAudioChapter.toModel() = AudioChapter(
@@ -237,4 +246,7 @@ private fun RustAudioBookmarkChange.toModel(): AudioBookmarkChange = when (this)
 private fun RustAudioFailure.toModel() = when (this) {
     RustAudioFailure.MISSING -> AudioFailure.Missing
     RustAudioFailure.STATE_UNREADABLE -> AudioFailure.StateUnreadable
+    RustAudioFailure.ACCESS -> AudioFailure.Access
+    RustAudioFailure.CHANGED -> AudioFailure.Changed
+    RustAudioFailure.UNAVAILABLE -> AudioFailure.Unavailable
 }

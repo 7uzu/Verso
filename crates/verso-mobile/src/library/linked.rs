@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::os::fd::FromRawFd;
 
+use verso_core::library::format::BookFormat;
 use verso_core::library::source;
 
 use super::Library;
@@ -71,7 +72,9 @@ impl Library {
         self.guarded("Library::open_early", || {
             let index = self.current_index().ok_or(MobileError::NotReady)?;
             let book = index.books.iter().find(|book| book.available && book.id == book_id);
-            if let Some(book) = book.filter(|book| self.links.opens_early(&book.path)) {
+            if let Some(book) =
+                book.filter(|book| book.format() != Some(BookFormat::Audio) && self.links.opens_early(&book.path))
+            {
                 // Without it the book opens the usual way.
                 if let Err(e) = source::open_early(&book.path, press) {
                     log::debug!("not opening a pressed book early: {e}");

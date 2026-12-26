@@ -529,7 +529,15 @@ impl App {
                 let _ = reader.close_book();
             }
             let claim = self.turns.claim(&book.id);
-            let session = AudioSession::open(self.store.clone(), &library, claim, book, kind, self.waker.clone())?;
+            let session = AudioSession::open(
+                self.store.clone(),
+                &library,
+                self.links.clone(),
+                claim,
+                book,
+                kind,
+                self.waker.clone(),
+            )?;
             *audio = Arc::downgrade(&session);
             Ok(session)
         })

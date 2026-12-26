@@ -6,12 +6,13 @@ use std::path::Path;
 
 use super::{COVER, TrackInfo, VERSION, read_tags};
 use crate::library::audiobook::{AudioBookMeta, AudioTrack, MIN_TRACK_MS, TrackFile};
-use crate::library::collections;
 use crate::library::{Creator, Metadata};
+use crate::library::{collections, source};
 
 /// Reads the `files` of `dir` that `known`, the last read, doesn't have
 /// unchanged, and counts them in `reads`. A file whose read may pass next time
-/// is left out and goes to `errors`. `None` when `cancelled`.
+/// is left out and goes to `errors`. `None` when `cancelled`, or when a linked
+/// folder's provider doesn't answer.
 pub fn read_folder(
     dir: &Path,
     files: &[TrackFile],
@@ -57,6 +58,8 @@ pub fn read_folder(
             }
             Err(e) => match failed_io(&e) {
                 Some(ErrorKind::NotFound) => {}
+                // Each of the others could take as long.
+                Some(ErrorKind::TimedOut) if source::is_linked(dir) => return None,
                 Some(_) => errors.push(format!("Couldn't read {}: {e:#}", dir.join(&file.name).display())),
                 None => {
                     log::info!("not an audiobook track: {}: {e:#}", dir.join(&file.name).display());

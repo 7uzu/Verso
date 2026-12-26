@@ -5,7 +5,8 @@
 //! Most books hash whole, to their SHA-256. With `audio`, audiobooks and EPUBs
 //! over [`SAMPLED_OVER`] (readalouds) hash their size and three slices instead,
 //! and a folder audiobook its tracks' names, sizes and first bytes: no dates,
-//! nothing of the folder's own name or place. Both are 64 hex characters.
+//! nothing of the folder's own name or place. An audiobook only a listing tells
+//! of hashes that ([`of_listing`]). All are 64 hex characters.
 //!
 //! A library can already hold a whole-file hash for a file that samples now, so
 //! when a stored book of the same size, or an annotation of the book, has
@@ -171,6 +172,25 @@ pub fn of_folder<'a>(
         }
     }
     Ok(format!("{:x}", hash.finalize()))
+}
+
+/// The fingerprint of an audiobook that is known by its listing alone, as
+/// reading it may download it: its files' names and sizes, and the `id` in
+/// place of a size the listing lacks. Never equal to one made from bytes.
+pub fn of_listing<'a>(files: impl Iterator<Item = (&'a str, Option<u64>, &'a str)>) -> String {
+    let mut files: Vec<_> = files.collect();
+    files.sort_unstable();
+    let mut hash = Sha256::new();
+    hash.update(DOMAIN);
+    hash.update(b"listed:");
+    for (name, size, id) in files {
+        let size = size.map(u64::to_le_bytes);
+        for bytes in [name.as_bytes(), size.as_ref().map_or(id.as_bytes(), |size| size)] {
+            hash.update((bytes.len() as u64).to_le_bytes());
+            hash.update(bytes);
+        }
+    }
+    format!("{:x}", hash.finalize())
 }
 
 fn whole(reader: &mut impl Read, cancelled: &impl Fn() -> bool) -> Result<String> {

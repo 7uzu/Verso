@@ -11,6 +11,7 @@ import kotlinx.coroutines.withTimeout
 import uniffi.verso_mobile.AudioBookmark as RustAudioBookmark
 import uniffi.verso_mobile.AudioBookmarkChange as RustAudioBookmarkChange
 import uniffi.verso_mobile.AudioEvent as RustAudioEvent
+import uniffi.verso_mobile.AudioFailure as RustAudioFailure
 import uniffi.verso_mobile.AudioKind as RustAudioKind
 import uniffi.verso_mobile.AudioOpened as RustAudioOpened
 import uniffi.verso_mobile.AudioPoint as RustAudioPoint
@@ -48,7 +49,8 @@ class AndroidAudioSessionTest {
     private val rust = FakeSession()
     private var ends = 0
     private val dispatcher = BridgeDispatcher {}
-    private val session = AndroidAudioSession("book", rust, dispatcher) { ends++ }
+    private var scans = 0
+    private val session = AndroidAudioSession("book", rust, dispatcher, { scans++ }) { ends++ }
 
     @AfterTest
     fun stop() = dispatcher.shutdown()
@@ -102,6 +104,16 @@ class AndroidAudioSessionTest {
             assertEquals(FinishUndo("book", 8), session.finish.value)
             assertEquals(true, session.undoFinish())
             assertEquals(null, session.finish.value)
+        }
+    }
+
+    @Test
+    fun onlyAChangedBookListsItsFolderAgain() = runBlocking {
+        withTimeout(5_000) {
+            drain(RustAudioEvent.OpenFailed(RustAudioFailure.ACCESS, ""))
+            assertEquals(0, scans)
+            drain(RustAudioEvent.OpenFailed(RustAudioFailure.CHANGED, "listed again"))
+            assertEquals(1, scans)
         }
     }
 

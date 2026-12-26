@@ -27,7 +27,7 @@ struct Check<'a> {
     source: &'a Provider,
     chosen: &'a LinkedFolder,
     root: ProviderDocument,
-    protected: HashSet<String>,
+    protected: Protected,
 }
 
 impl<'a> Check<'a> {
@@ -39,7 +39,7 @@ impl<'a> Check<'a> {
         chosen: &'a LinkedFolder,
     ) -> OpResult<Self> {
         let root = root_document(source, chosen)?;
-        let protected = chosen_root_ids(source, directory, &chosen.uri)?;
+        let protected = protected(source, directory, &chosen.uri)?;
         Ok(Self { links, index, directory, source, chosen, root, protected })
     }
 
@@ -51,7 +51,7 @@ impl<'a> Check<'a> {
     }
 
     fn verify(&self, book: &Book, route: &Route, entry: &ProviderDocument) -> OpResult<()> {
-        ensure_not_protected_root(self.source, &self.chosen.uri, entry, &self.protected, 0)?;
+        ensure_not_protected(self.source, &self.chosen.uri, entry, &self.protected, 0)?;
         if !entry.capabilities.can_delete {
             return Err(LinkedFileError::Unsupported);
         }
@@ -60,7 +60,7 @@ impl<'a> Check<'a> {
             || book.fingerprint.is_empty()
             || route.authority != self.chosen.authority
             || self.links.stale.lock_unpoisoned().contains(&book.path)
-            || provider_matches(self.source, &self.chosen.uri, &entry.id, &entry.name, &book.fingerprint) != Some(true)
+            || provider_matches(self.source, &self.chosen.uri, entry, &book.fingerprint) != Some(true)
         {
             return Err(LinkedFileError::Unverifiable);
         }
@@ -150,7 +150,10 @@ pub(super) fn preview(discovery: &mut Discovery, request: u64, items: Vec<Linked
         for book in index.books.iter().filter(|book| book.available) {
             let Some(route) = directory.routes.get(&book.path) else { continue };
             let rel = &route.document.folders;
-            if route.grants.first() != Some(&chosen.uri) || !(1..=rel.len()).any(|n| selected.contains(&rel[..n])) {
+            if route.audio.is_some()
+                || route.grants.first() != Some(&chosen.uri)
+                || !(1..=rel.len()).any(|n| selected.contains(&rel[..n]))
+            {
                 continue;
             }
             if expected.insert(&route.document.id, (book, route)).is_some() || expected.len() > MAX_TREE_ENTRIES {
@@ -160,8 +163,8 @@ pub(super) fn preview(discovery: &mut Discovery, request: u64, items: Vec<Linked
     }
     let count = books.len() + expected.len();
     while let Some((rel, id)) = pending.pop() {
-        if check.protected.contains(&id) {
-            return Err(LinkedFileError::RootProtected);
+        if let Some(error) = check.protected.refuses(&id) {
+            return Err(error);
         }
         if !seen.insert(id.clone()) || rel.len() > MAX_DEPTH || seen.len() > MAX_TREE_ENTRIES {
             return Err(LinkedFileError::Unverifiable);
@@ -181,6 +184,9 @@ pub(super) fn preview(discovery: &mut Discovery, request: u64, items: Vec<Linked
                 child.push(entry.name);
                 pending.push((child, entry.id));
                 continue;
+            }
+            if let Some(error) = check.protected.refuses(&entry.id) {
+                return Err(error);
             }
             if !seen.insert(entry.id.clone()) {
                 return Err(LinkedFileError::Unverifiable);

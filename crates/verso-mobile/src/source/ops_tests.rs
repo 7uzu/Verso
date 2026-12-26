@@ -1346,3 +1346,56 @@ fn undo_refuses_replaced_bytes_at_the_same_id_size_and_date() {
     assert_eq!(error, Some(LinkedFileError::Stale));
     assert_eq!(provider.mutations(), 1);
 }
+
+#[test]
+fn a_folder_audiobook_stays_as_it_is_and_a_single_file_one_is_a_book_like_any() {
+    let provider = FakeProvider::new();
+    let root = provider.add_root("a", full());
+    let shelf = provider.add_folder(&root, "Shelf", full());
+    let dune = provider.add_folder(&shelf, "Dune", full());
+    for name in ["1.mp3", "2.mp3", "text.epub"] {
+        provider.add_book(&dune, name, "reader.epub", full());
+    }
+    provider.add_book(&shelf, "Whole.m4b", "reader.epub", full());
+    provider.add_folder(&root, "Other", full());
+    let (_dir, app, library) = setup(provider.clone());
+    reconcile(&library, &provider, "a");
+    let find = |name: &str| {
+        let books = linked_index(&app).books;
+        books.into_iter().find(|b| b.available && b.path.file_name().unwrap() == name)
+    };
+    until("the audiobook", || find("Dune").is_some());
+    let path = root_display(&app);
+    let item = |name: &str| LinkedFileTarget::Book { id: find(name).unwrap().id };
+    let to = |item, folder: &str| {
+        let destination = format!("{path}/{folder}");
+        operation(&library, || library.move_linked_items(vec![item], destination))
+    };
+    for folder in ["Shelf", "Shelf/Dune"] {
+        let target = LinkedFileTarget::Folder { path: format!("{path}/{folder}") };
+        let refused = Some(LinkedFileError::Unsupported);
+        assert_eq!(operation(&library, || library.preview_linked_delete(vec![target.clone()])).1, refused);
+        assert_eq!(to(target, "Other").1, refused);
+        assert_eq!(
+            operation(&library, || library.rename_linked_folder(format!("{path}/{folder}"), "New".into())).1,
+            refused
+        );
+    }
+    assert_eq!(
+        operation(&library, || library.preview_linked_delete(vec![item("Dune")])).1,
+        Some(LinkedFileError::Unsupported)
+    );
+    assert_eq!(to(item("Dune"), "Other").1, Some(LinkedFileError::Unsupported));
+    assert_eq!(provider.mutations(), 0);
+
+    // The text leaves it a folder of tracks, not an empty one.
+    assert_eq!(to(item("text.epub"), "Other").1, None);
+    assert!(!linked_index(&app).empty_folders.iter().any(|folder| core_source::is_linked(folder)));
+    let whole = item("Whole.m4b");
+    assert_eq!(to(whole.clone(), "Other").1, None);
+    assert_eq!(item("Whole.m4b"), whole);
+    let preview = operation(&library, || library.preview_linked_delete(vec![whole])).0.unwrap();
+    let token = preview.preview.unwrap().confirmation.unwrap();
+    assert_eq!(operation(&library, || library.confirm_linked_delete(token)).1, None);
+    assert!(!provider.has("a", &["Other", "Whole.m4b"]) && find("Dune").is_some());
+}

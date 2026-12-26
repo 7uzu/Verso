@@ -27,6 +27,21 @@ pub const MIN_TRACK_MS: u64 = 1_000;
 /// aren't books.
 pub const MIN_BOOK_MS: u64 = 5_000;
 
+/// Whether a single file this long (0 when unknown) is a ringtone or an alert
+/// rather than a book.
+pub fn is_sound(duration_ms: u64) -> bool {
+    (1..MIN_BOOK_MS).contains(&duration_ms)
+}
+
+/// Whether a folder with exactly these tracks directly in it may be one book,
+/// as far as a listing tells: `nested` when a subfolder holds audio. Its tags
+/// decide the rest ([`AudioBookMeta::is_one_book`]).
+pub fn may_be_one_book<'a>(stamps: impl Iterator<Item = &'a Stamp>, nested: bool) -> bool {
+    let mut count = 0;
+    let size = total_stamp(stamps.inspect(|_| count += 1)).size;
+    !nested && (2..=MAX_TRACKS).contains(&count) && size <= MAX_BYTES
+}
+
 /// The pictures that are a folder's cover when no track has art, the first
 /// there is, in any case.
 const COVER_FILES: [&str; 2] = ["cover.jpg", "folder.jpg"];
@@ -85,6 +100,14 @@ pub struct TrackFile {
 }
 
 impl AudioBookMeta {
+    /// A folder whose files are known by name only, as its tracks.
+    pub fn listed(files: Vec<TrackFile>) -> Self {
+        let tracks = files.into_iter().map(|file| AudioTrack { file, ..AudioTrack::default() }).collect();
+        let mut meta = Self { tracks, named_by_folder: true, ..Self::default() };
+        meta.sort();
+        meta
+    }
+
     /// Whether the tracks make one book: two or more of them, with no album
     /// named or more than half of the named ones alike ([`album_key`]).
     pub fn is_one_book(&self) -> bool {

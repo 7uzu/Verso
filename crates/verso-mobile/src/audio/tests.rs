@@ -24,18 +24,24 @@ fn frame(id: &str, body: &[u8]) -> Vec<u8> {
 
 /// An MP3 with chapters at these times.
 fn mp3(path: &Path, chapters: &[(&str, u32)]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, mp3_bytes(&[], chapters, FRAMES)).unwrap();
+}
+
+/// An MP3 of so many `frames`, about 26 ms each, with these ID3 text tags.
+pub(crate) fn mp3_bytes(tags: &[(&str, &str)], chapters: &[(&str, u32)], frames: usize) -> Vec<u8> {
     let text = |title: &str| frame("TIT2", &[&[3][..], title.as_bytes()].concat());
     let chapter = |(i, (title, start)): (usize, &(&str, u32))| {
         let times = [start.to_be_bytes(), [0; 4], [0xff; 4], [0xff; 4]].concat();
         frame("CHAP", &[format!("c{i}\0").as_bytes(), &times, &text(title)].concat())
     };
-    let chapters: Vec<u8> = chapters.iter().enumerate().flat_map(chapter).collect();
-    let tag = frame("ID3\x04", &chapters);
+    let tags = tags.iter().flat_map(|(id, text)| frame(id, &[&[3][..], text.as_bytes()].concat()));
+    let content: Vec<u8> = tags.chain(chapters.iter().enumerate().flat_map(chapter)).collect();
+    let tag = frame("ID3\x04", &content);
     // The tag's header is a frame's without the flags' second half.
     let header = [&b"ID3\x04\0\0"[..], &tag[4..8]].concat();
-    let audio = [&[0xff, 0xfb, 0x90, 0][..], &[0; 413]].concat().repeat(FRAMES);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, [header, chapters, audio].concat()).unwrap();
+    let audio = [&[0xff, 0xfb, 0x90, 0][..], &[0; 413]].concat().repeat(frames);
+    [header, content, audio].concat()
 }
 
 /// A folder audiobook of two tracks, the second with chapters.
@@ -167,7 +173,7 @@ fn an_audiobook_opens_plays_and_comes_back_where_it_was() {
     assert_eq!((book.kind, book.place, book.speed, book.last_mode), (AudioKind::Audiobook, None, None, None));
     assert_eq!(book.tracks.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["1.mp3", "2.mp3"]);
     assert!(book.tracks.iter().all(|t| {
-        let AudioSource::File { path } = &t.source;
+        let AudioSource::File { path } = &t.source else { panic!("{t:?}") };
         Path::new(path).is_file() && t.duration_ms > 5_000
     }));
     assert_eq!(chapters, [(0, 0, "Ch. 1".into()), (1, 0, "Arrakis".into()), (1, 3_000, "Ch. 2".into())]);

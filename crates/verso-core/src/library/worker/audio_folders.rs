@@ -8,7 +8,7 @@
 use super::scan::stamp;
 use super::*;
 use crate::library::audio;
-use crate::library::audiobook::{AudioBookMeta, MAX_BYTES, MAX_TRACKS, TrackFile, total_stamp};
+use crate::library::audiobook::{AudioBookMeta, MAX_TRACKS, TrackFile, may_be_one_book, total_stamp};
 
 /// A folder with tracks directly in it.
 pub(super) struct AudioFolder {
@@ -71,7 +71,7 @@ pub(super) fn settle<'a>(
             None => Settled::Files(None),
         });
     }
-    if files.len() < 2 || total_stamp(files.iter().map(|f| &f.stamp)).size > MAX_BYTES {
+    if !may_be_one_book(files.iter().map(|f| &f.stamp), folder.nested) {
         return Some(Settled::Files(None));
     }
     let cover = folder_cover(folder, cached);
@@ -127,6 +127,58 @@ fn set_cover(book: &mut Book, cover: Option<TrackFile>) {
     audio.cover = cover;
     let art = audio.cover_track().is_some() || audio.cover.is_some();
     book.metadata.cover = art.then(|| audio::COVER.to_owned());
+}
+
+/// The book of a linked folder with these files, whose app has listed it. Its
+/// new and changed files are read, unless `names_only`: reading them may
+/// download them whole. Not available when `files` don't make one book.
+/// `cached` is the folder's book until now, wherever it was. Fails when a file
+/// can't be read for now, and in any way when `cancelled`.
+pub fn linked_folder_book(
+    path: &Path,
+    files: &[TrackFile],
+    cover: Option<TrackFile>,
+    names_only: bool,
+    cached: Option<&Book>,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Book> {
+    let book = if names_only {
+        let meta = AudioBookMeta::listed(files.to_vec());
+        let mut book = crate::library::intake::unread_book(path, meta.stamp());
+        book.metadata = Metadata {
+            title: collections::name(path),
+            synopsis: Some(false),
+            audio_version: audio::VERSION,
+            version: Metadata::VERSION,
+            ..Metadata::default()
+        };
+        book.available = meta.is_one_book();
+        book.metadata_pending = false;
+        book.audio = Some(Box::new(meta));
+        book
+    } else {
+        let mut errors = Vec::new();
+        let known = cached.map(|b| Book { path: path.to_owned(), available: false, ..b.clone() });
+        let timed_out = || std::io::Error::from(std::io::ErrorKind::TimedOut);
+        let book = read(path, files, known.as_ref(), &mut 0, &mut errors, cancelled).ok_or_else(timed_out)?;
+        anyhow::ensure!(errors.is_empty(), "{}", errors.join("; "));
+        // A file that is gone is left out; the next listing tells of it.
+        anyhow::ensure!(book.audio.as_ref().is_some_and(|meta| meta.describes(files)), "a track is gone");
+        book
+    };
+    Ok(with_cover(&book, cover).unwrap_or(book))
+}
+
+/// `book` with `cover` as its folder's picture, if that isn't what it has.
+pub fn with_cover(book: &Book, cover: Option<TrackFile>) -> Option<Book> {
+    let audio = book.audio.as_ref().filter(|audio| audio.cover != cover)?;
+    let before = audio.external_cover().cloned();
+    let mut book = book.clone();
+    set_cover(&mut book, cover);
+    if book.audio.as_ref().and_then(|audio| audio.external_cover()) != before.as_ref() {
+        book.cover = Cover::Pending;
+    }
+    Some(book)
 }
 
 /// The folder's book with its new and changed files read, keeping `cached`'s

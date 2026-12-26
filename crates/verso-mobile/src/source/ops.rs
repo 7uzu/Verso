@@ -9,6 +9,9 @@
 //! keeps each book's reading data. The last rename or move is kept in memory
 //! for one safe Undo. A restart starts with none.
 //!
+//! A folder audiobook stays as it is: it can't be moved or deleted, nor can a
+//! folder around its tracks be moved or renamed.
+//!
 //! All provider calls, including reads from returned descriptors, share
 //! core's bounded background slots. An interrupted mutation keeps its
 //! guard until it returns and blocks edits through the next fresh scan.
@@ -22,13 +25,14 @@ use std::sync::Arc;
 
 use verso_core::library::files::{folder_name, name_key};
 use verso_core::library::fingerprint;
-use verso_core::library::format::BookFormat;
+use verso_core::library::format::{BookFormat, is_audio_name};
 use verso_core::library::intake::Hasher;
 use verso_core::library::source as core_source;
 use verso_core::library::{Book, LibraryIndex};
 use verso_core::lock::MutexExt;
 
 use super::Discovery;
+use super::audio::{listed_fingerprint, on_device};
 use super::discovery::{Unfinished, tree_key};
 use super::{
     BookSource, Directory, DocumentCapabilities, LinkedDocument, LinkedFileChange, LinkedFileEdit, LinkedFileError,
@@ -232,7 +236,11 @@ impl Provider {
     ) -> OpResult<()> {
         let files = walk_tree(self, uri, id)?;
         for (path, route) in &directory.routes {
-            if route.grants.first().is_none_or(|grant| grant != uri) || !route.document.folders.starts_with(rel) {
+            // A folder of audio files that are books of their own is no book.
+            if route.audio.is_some()
+                || route.grants.first().is_none_or(|grant| grant != uri)
+                || !route.document.folders.starts_with(rel)
+            {
                 continue;
             }
             let fingerprint =
@@ -557,27 +565,49 @@ fn add_removed_for_new_folder(index: &LibraryIndex, folder: &Path, empty_remove:
     }
 }
 
-fn chosen_root_ids(source: &Provider, directory: &Directory, chosen_uri: &str) -> OpResult<HashSet<String>> {
+/// Documents that a change to a folder around them must not take along.
+struct Protected {
+    /// The chosen folders themselves.
+    roots: HashSet<String>,
+    /// The files of folder audiobooks, which stay as they are for now.
+    tracks: HashSet<String>,
+}
+
+impl Protected {
+    fn refuses(&self, id: &str) -> Option<LinkedFileError> {
+        if self.roots.contains(id) {
+            Some(LinkedFileError::RootProtected)
+        } else {
+            self.tracks.contains(id).then_some(LinkedFileError::Unsupported)
+        }
+    }
+}
+
+fn protected(source: &Provider, directory: &Directory, chosen_uri: &str) -> OpResult<Protected> {
     let chosen = directory.folders.iter().find(|f| f.uri == chosen_uri).ok_or(LinkedFileError::NotLinked)?;
     // Document IDs are local to an authority. An unreadable sibling grant
     // could be a nested root, so do not assume it is safe to move.
-    directory
+    let roots = directory
         .folders
         .iter()
         .filter(|f| f.authority == chosen.authority)
         .map(|f| root_document(source, f).map(|root| root.id))
-        .collect()
+        .collect::<OpResult<_>>()?;
+    let books = directory.routes.values().filter(|r| r.may_be_audiobook() && r.authority == chosen.authority);
+    let files = books.filter_map(|route| route.audio.as_ref()).flat_map(|audio| &audio.files);
+    Ok(Protected { roots, tracks: files.map(|file| file.id.clone()).collect() })
 }
 
-fn subtree_has_root(
+/// Fails when something in the folder is protected.
+fn check_subtree(
     source: &Provider,
     tree_uri: &str,
     folder_id: &str,
-    roots: &HashSet<String>,
+    protected: &Protected,
     depth: usize,
     seen: &mut HashSet<String>,
     entries: &mut usize,
-) -> OpResult<bool> {
+) -> OpResult<()> {
     if depth > MAX_DEPTH {
         return Err(LinkedFileError::Unverifiable);
     }
@@ -586,46 +616,47 @@ fn subtree_has_root(
         if *entries > MAX_TREE_ENTRIES || !seen.insert(entry.id.clone()) {
             return Err(LinkedFileError::Unverifiable);
         }
-        if roots.contains(&entry.id) {
-            return Ok(true);
+        if let Some(error) = protected.refuses(&entry.id) {
+            return Err(error);
         }
-        if entry.folder && subtree_has_root(source, tree_uri, &entry.id, roots, depth + 1, seen, entries)? {
-            return Ok(true);
+        if entry.folder {
+            check_subtree(source, tree_uri, &entry.id, protected, depth + 1, seen, entries)?;
         }
     }
-    Ok(false)
+    Ok(())
 }
 
-fn ensure_not_protected_root(
+fn ensure_not_protected(
     source: &Provider,
     tree_uri: &str,
     entry: &ProviderDocument,
-    roots: &HashSet<String>,
+    protected: &Protected,
     depth: usize,
 ) -> OpResult<()> {
-    if roots.contains(&entry.id) {
-        return Err(LinkedFileError::RootProtected);
+    if let Some(error) = protected.refuses(&entry.id) {
+        return Err(error);
     }
     if !entry.folder {
         return Ok(());
     }
     let mut seen = HashSet::from([entry.id.clone()]);
     let mut entries = 0;
-    if subtree_has_root(source, tree_uri, &entry.id, roots, depth, &mut seen, &mut entries)? {
-        return Err(LinkedFileError::RootProtected);
+    check_subtree(source, tree_uri, &entry.id, protected, depth, &mut seen, &mut entries)
+}
+
+/// Whether the provider's document `entry` holds what `expected`, a book's
+/// fingerprint, was made of; `None` when it couldn't be read.
+fn provider_matches(source: &Provider, tree_uri: &str, entry: &ProviderDocument, expected: &str) -> Option<bool> {
+    let document = linked_doc(Vec::new(), entry);
+    let name = document.file_name();
+    // One that was never read has only its listing to go by.
+    let listed = is_audio_name(&name) && listed_fingerprint(&document) == expected;
+    let authority = tree_uri.strip_prefix("content://").and_then(|rest| rest.split('/').next()).unwrap_or_default();
+    if listed || (is_audio_name(&name) && !on_device(authority)) {
+        return Some(listed);
     }
-    Ok(())
-}
-
-fn file_name(path: &Path) -> String {
-    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
-}
-
-/// Whether the provider's document holds what `expected` was made of, as a book
-/// named `name` is fingerprinted; `None` when it couldn't be read.
-fn provider_matches(source: &Provider, tree_uri: &str, id: &str, name: &str, expected: &str) -> Option<bool> {
-    let (uri, id) = (tree_uri.to_owned(), id.to_owned());
-    let (name, expected) = (name.to_owned(), expected.to_owned());
+    let (uri, id) = (tree_uri.to_owned(), entry.id.clone());
+    let expected = expected.to_owned();
     source
         .call(move |s| {
             let fd = s.open_book(uri, id);
@@ -673,7 +704,7 @@ fn match_moved_file<'a>(
         if file.inner == tail_folders
             && candidate.name == route.document.name
             && same_linked_metadata(&candidate, &route.document)
-            && provider_matches(source, tree_uri, &file.doc.id, &route.document.name, old_fingerprint) == Some(true)
+            && provider_matches(source, tree_uri, &file.doc, old_fingerprint) == Some(true)
         {
             return Some(file);
         }
@@ -690,7 +721,7 @@ fn match_moved_file<'a>(
         .collect();
     let mut matched = None;
     for file in candidates {
-        if !provider_matches(source, tree_uri, &file.doc.id, &route.document.name, old_fingerprint)? {
+        if !provider_matches(source, tree_uri, &file.doc, old_fingerprint)? {
             continue;
         }
         if matched.is_some() {
@@ -740,6 +771,7 @@ fn reconcile_moved_folder(
         .iter()
         .filter(|(_, route)| {
             route.grants.first().map(String::as_str) == Some(chosen_uri)
+                && route.audio.is_none()
                 && route.document.folders.len() >= old_rel.len()
                 && route.document.folders[..old_rel.len()] == *old_rel
         })
@@ -776,6 +808,7 @@ fn reconcile_moved_folder(
             document,
             grants: route.grants.clone(),
             previous: (new_path != old_path).then(|| old_path.clone()).or(route.previous),
+            audio: None,
         };
         let routes = &mut Arc::make_mut(directory).routes;
         routes.remove(&old_path);
@@ -1025,12 +1058,12 @@ fn rename_folder(discovery: &mut Discovery, request_id: u64, folder_path: &str, 
         Ok(located) => located,
         Err(error) => return FileOutcome::error(error),
     };
-    let protected = match chosen_root_ids(&source, &directory, &folder.uri) {
+    let protected = match protected(&source, &directory, &folder.uri) {
         Ok(ids) => ids,
         Err(error) => return FileOutcome::error(error),
     };
     if let Err(error) =
-        ensure_not_protected_root(&source, &folder.uri, &located.entry, &protected, located.parent_rel.len() + 1)
+        ensure_not_protected(&source, &folder.uri, &located.entry, &protected, located.parent_rel.len() + 1)
     {
         return FileOutcome::error(error);
     }
@@ -1125,7 +1158,7 @@ struct MovePlan {
 }
 
 impl MovePlan {
-    fn verify_book(&self, source: &Provider, index: &LibraryIndex, id: &str) -> OpResult<()> {
+    fn verify_book(&self, source: &Provider, index: &LibraryIndex, entry: &ProviderDocument) -> OpResult<()> {
         let MovePlanKind::Book { book_id, route_path } = &self.kind else { return Ok(()) };
         let book = index
             .books
@@ -1134,7 +1167,7 @@ impl MovePlan {
             .ok_or(LinkedFileError::Stale)?;
         if source.links.stale.lock_unpoisoned().contains(route_path)
             || book.fingerprint.is_empty()
-            || provider_matches(source, &self.chosen.uri, id, &file_name(&book.path), &book.fingerprint) != Some(true)
+            || provider_matches(source, &self.chosen.uri, entry, &book.fingerprint) != Some(true)
         {
             source.links.mark_changed(route_path);
             source.rescan();
@@ -1145,13 +1178,13 @@ impl MovePlan {
 
     fn recheck(&self, source: &Provider, directory: &Directory, index: &LibraryIndex) -> OpResult<()> {
         let uri = &self.chosen.uri;
-        let roots = chosen_root_ids(source, directory, uri)?;
-        ensure_not_protected_root(source, uri, &self.entry, &roots, self.dest_rel.len() + 1)?;
+        let roots = protected(source, directory, uri)?;
+        ensure_not_protected(source, uri, &self.entry, &roots, self.dest_rel.len() + 1)?;
         if self.restored_folder.is_some() {
             let rel: Vec<_> = self.parent_rel.iter().cloned().chain([self.entry.name.clone()]).collect();
             source.check_undo_folder(directory, index, uri, &rel, &self.doc_id)?;
         }
-        self.verify_book(source, index, &self.doc_id)?;
+        self.verify_book(source, index, &self.entry)?;
         let root = root_document(source, &self.chosen)?;
         let parent = resolve_folder(source, &self.chosen, &root, &self.parent_rel)?;
         let dest = resolve_folder(source, &self.chosen, &root, &self.dest_rel)?;
@@ -1191,7 +1224,7 @@ impl MovePlan {
                 matches.next().is_none().then(|| first.clone())
             })
             .ok_or(error)?;
-        self.verify_book(source, index, &actual.id)?;
+        self.verify_book(source, index, &actual)?;
         let subtree = if self.is_folder() { walk_tree(source, uri, &actual.id)? } else { vec![] };
         Ok((actual, subtree))
     }
@@ -1226,6 +1259,9 @@ fn find_book_target(
         return Err(LinkedFileError::NotFound);
     }
     let route = directory.routes.get(&book.path).ok_or(LinkedFileError::NotLinked)?;
+    if route.audio.is_some() {
+        return Err(LinkedFileError::Unsupported);
+    }
     if route.grants.first().map(String::as_str) != Some(chosen.uri.as_str()) {
         return Err(LinkedFileError::Unsupported);
     }
@@ -1286,7 +1322,7 @@ fn preflight_move(discovery: &mut Discovery, items: &[LinkedFileTarget], destina
     }
     let dest_children = list_children(&source, &chosen.uri, &dest.id)?;
     let index = discovery.worker.current_for_edit().map_err(failed)?;
-    let protected = chosen_root_ids(&source, &directory, &chosen.uri)?;
+    let protected = protected(&source, &directory, &chosen.uri)?;
     let mut plans = Vec::new();
     for item in items {
         match item {
@@ -1299,7 +1335,7 @@ fn preflight_move(discovery: &mut Discovery, items: &[LinkedFileTarget], destina
                     return Err(LinkedFileError::Unsupported);
                 }
                 let located = locate_folder(&source, &chosen, &root, &rel)?;
-                ensure_not_protected_root(
+                ensure_not_protected(
                     &source,
                     &chosen.uri,
                     &located.entry,
@@ -1495,6 +1531,7 @@ fn execute_move_plans(
                 document,
                 grants: old_route.grants.clone(),
                 previous: (new_path != *route_path).then(|| route_path.clone()).or(old_route.previous),
+                audio: None,
             };
             let routes = &mut Arc::make_mut(&mut directory).routes;
             routes.remove(route_path);
@@ -1529,9 +1566,12 @@ fn execute_move_plans(
     for parent_rel in &emptied_parents {
         let parent_display = display_folder(&links, &chosen.uri, parent_rel);
         let has_routes = rules.routes.values().any(|route| {
-            route.grants.first().map(String::as_str) == Some(chosen.uri.as_str())
-                && route.document.folders.len() >= parent_rel.len()
-                && route.document.folders[..parent_rel.len()] == **parent_rel
+            let place = match &route.audio {
+                Some(audio) if !audio.split => audio.place(),
+                Some(_) => return false,
+                None => &route.document.folders,
+            };
+            route.grants.first().map(String::as_str) == Some(chosen.uri.as_str()) && place.starts_with(parent_rel)
         });
         let has_marker = empty_add
             .iter()
@@ -1598,7 +1638,7 @@ fn preflight_undo_moves(discovery: &mut Discovery, tree_uri: &str, items: &[Undo
     let source = source_of(discovery)?;
     let root = root_document(&source, &chosen).map_err(stale_if_gone)?;
     let index = discovery.worker.current_for_edit().map_err(failed)?;
-    let protected = chosen_root_ids(&source, &directory, &chosen.uri).map_err(stale_if_gone)?;
+    let protected = protected(&source, &directory, &chosen.uri).map_err(stale_if_gone)?;
     let mut plans = Vec::new();
     for item in items {
         let (current_parent_rel, parent_id, entry, parent, kind, target, restored) = match &item.kind {
@@ -1615,7 +1655,7 @@ fn preflight_undo_moves(discovery: &mut Discovery, tree_uri: &str, items: &[Undo
                 {
                     return Err(LinkedFileError::Stale);
                 }
-                ensure_not_protected_root(
+                ensure_not_protected(
                     &source,
                     &chosen.uri,
                     &located.entry,
@@ -1771,12 +1811,12 @@ fn undo_rename(
     {
         return FileOutcome::error(LinkedFileError::Stale);
     }
-    let protected = match chosen_root_ids(&source, &directory, &folder.uri) {
+    let protected = match protected(&source, &directory, &folder.uri) {
         Ok(ids) => ids,
         Err(error) => return FileOutcome::error(stale_if_gone(error)),
     };
     if let Err(error) =
-        ensure_not_protected_root(&source, &folder.uri, &located.entry, &protected, located.parent_rel.len() + 1)
+        ensure_not_protected(&source, &folder.uri, &located.entry, &protected, located.parent_rel.len() + 1)
     {
         return FileOutcome::error(error);
     }

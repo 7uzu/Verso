@@ -27,7 +27,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-mod audio_folders;
+pub mod audio_folders;
 mod background;
 mod cover_work;
 pub mod scan;

@@ -804,14 +804,20 @@ fn read_bounded_image(path: &Path, limit: u64) -> Result<Vec<u8>> {
 fn folder_cover(folder: &Path, name: &str) -> Result<Vec<u8>> {
     use std::os::unix::fs::OpenOptionsExt;
     ensure!(is_file_name(name) && cover_rank(name).is_some(), "not a folder's cover: {name}");
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        // Without blocking on a pipe by that name.
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(folder.join(name))?;
-    ensure!(file.metadata()?.is_file(), "cover is not a file");
+    let path = folder.join(name);
+    let reader = if super::source::is_linked(&path) {
+        super::source::open(&path)?
+    } else {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            // Without blocking on a pipe by that name.
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        ensure!(file.metadata()?.is_file(), "cover is not a file");
+        super::source::Reader::File(file)
+    };
     let mut bytes = Vec::new();
-    file.take(epub::IMAGE_LIMIT + 1).read_to_end(&mut bytes)?;
+    reader.take(epub::IMAGE_LIMIT + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= epub::IMAGE_LIMIT, "cover image exceeds {} bytes", epub::IMAGE_LIMIT);
     Ok(bytes)
 }

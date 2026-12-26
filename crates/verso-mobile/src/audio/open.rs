@@ -2,13 +2,17 @@
 //! reads the saved state, then the files' chapters; a closing thread writes
 //! what is left and lets the book go.
 
-use std::path::PathBuf;
+use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use verso_core::device;
 use verso_core::library::Book;
-use verso_core::library::audio::{Chapter, MAX_CHAPTERS, book_chapters, bookmark_chapter, read_track};
+use verso_core::library::audio::{
+    Chapter, MAX_CHAPTERS, TrackInfo, book_chapters, bookmark_chapter, read_track, read_track_from_reader,
+};
+use verso_core::library::source;
 use verso_core::reader::status::ReadStatus;
 use verso_core::stats::Title;
 use verso_core::stats::tracker::Moment;
@@ -25,6 +29,7 @@ use crate::bridge::{self, Bridge, Waker};
 use crate::error::MobileError;
 use crate::jobs::JobWorker;
 use crate::library::{AudioKind, Library};
+use crate::source::Links;
 use crate::turns::{Claim, Ticket};
 
 /// Work for the session's worker.
@@ -42,7 +47,8 @@ pub(super) enum Job {
 
 /// What the session's threads tell it.
 pub(super) enum Note {
-    Loaded(Box<BookState>),
+    /// The saved state, and the tracks as the player finds them.
+    Loaded(Box<BookState>, Vec<AudioTrack>),
     LoadFailed(AudioFailure, String),
     Event(AudioEvent),
     /// The record after something else saved books, and `status_changes` when
@@ -55,6 +61,33 @@ pub(super) enum Note {
         saved: bool,
     },
     WorkerGone,
+}
+
+/// The file of track `track` of `book`, a real or a linked one.
+fn track_path(book: &Book, track: usize) -> PathBuf {
+    match book.audio.as_ref().and_then(|folder| folder.tracks.get(track)) {
+        Some(track) => book.path.join(&track.file.name),
+        None => book.path.clone(),
+    }
+}
+
+/// A linked document's bytes until the session ends, however slow they come.
+struct Stoppable<'a> {
+    reader: source::Reader,
+    stop: &'a AtomicBool,
+}
+
+impl Read for Stoppable<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        // Not `Interrupted`, which readers take as a reason to go on.
+        if self.stop.load(Ordering::Relaxed) { Err(io::Error::other("closed")) } else { self.reader.read(buf) }
+    }
+}
+
+impl Seek for Stoppable<'_> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.reader.seek(to)
+    }
 }
 
 fn tracks(book: &Book, kind: AudioKind) -> Vec<AudioTrack> {
@@ -105,6 +138,7 @@ impl Removal {
 /// The worker's side: the files' chapters as far as they are read.
 struct Files {
     store: Store,
+    links: Arc<Links>,
     book: Book,
     bridge: Arc<Bridge<Note>>,
     stop: Arc<AtomicBool>,
@@ -124,8 +158,18 @@ impl Files {
         if !turn.wait() {
             return;
         }
+        let linked = source::is_linked(&self.book.path);
+        if linked {
+            for track in 0..self.tracks.len() {
+                let Some(source) = self.links.audio_source(&track_path(&self.book, track)) else {
+                    let detail = format!("{} was listed again", self.book.path.display());
+                    return self.bridge.post_always(Note::LoadFailed(AudioFailure::Changed, detail));
+                };
+                self.tracks[track].source = source;
+            }
+        }
         let there = if self.book.audio.is_some() { self.book.path.is_dir() } else { self.book.path.is_file() };
-        if !there {
+        if !linked && !there {
             let detail = format!("{} isn't there", self.book.path.display());
             return self.bridge.post_always(Note::LoadFailed(AudioFailure::Missing, detail));
         }
@@ -138,28 +182,52 @@ impl Files {
         };
         let place = saved.audio.as_ref().and_then(|audio| audio.place.as_ref());
         let first = place.and_then(|place| place.find(&named(&self.tracks))).map_or(0, |(track, _)| track);
+        if linked && let Err(e) = self.links.check_audio(&track_path(&self.book, first), &self.stop) {
+            let reason = match e.kind() {
+                // Of a folder's tracks, one was renamed or left; it is still a book.
+                ErrorKind::NotFound if self.book.audio.is_none() => AudioFailure::Missing,
+                ErrorKind::NotFound | ErrorKind::StaleNetworkFileHandle => AudioFailure::Changed,
+                ErrorKind::PermissionDenied => AudioFailure::Access,
+                _ => AudioFailure::Unavailable,
+            };
+            let detail = format!("{}: {e}", self.book.path.display());
+            return self.bridge.post_always(Note::LoadFailed(reason, detail));
+        }
         self.chapters = vec![None; self.tracks.len()];
         self.unread = (0..self.tracks.len()).rev().filter(|&track| track != first).collect();
         if !self.tracks.is_empty() {
             self.unread.push(first);
         }
-        self.bridge.post_always(Note::Loaded(Box::new(saved)));
+        self.bridge.post_always(Note::Loaded(Box::new(saved), self.tracks.clone()));
         if self.tracks.is_empty() {
             self.post_chapters(true);
         }
     }
 
     /// One track's chapters. A file that can't be read, or makes the parser
-    /// panic, still plays: it just has none.
+    /// panic, still plays: it just has none. Nor has one that reading may
+    /// download, or a linked one when the session ends first.
     fn read(&mut self, track: usize) -> &[Chapter] {
-        let AudioSource::File { path } = &self.tracks[track].source;
         let slot = &mut self.chapters[track];
         if slot.is_none() {
+            let path = track_path(&self.book, track);
+            let (links, stop) = (&self.links, &self.stop);
+            let linked = source::is_linked(&path);
             let read = bridge::call("reading a track's chapters", || {
-                read_track(path.as_ref()).map_err(|e| MobileError::Io { message: format!("{e:#}") })
+                let read = if !linked {
+                    read_track(&path)
+                } else if links.is_on_device(&path) {
+                    read_linked(&path, stop)
+                } else {
+                    return Ok(Vec::new());
+                };
+                read.map(|info| info.chapters).map_err(|e| MobileError::Io { message: format!("{e:#}") })
             });
-            let mut own = read.map(|info| info.chapters).unwrap_or_else(|e| {
-                log::warn!("no chapters from {path}: {e}");
+            if linked && read.is_err() && stop.load(Ordering::Relaxed) {
+                return &[];
+            }
+            let mut own = read.unwrap_or_else(|e| {
+                log::warn!("no chapters from {}: {e}", path.display());
                 Vec::new()
             });
             if own.len() > self.room {
@@ -211,6 +279,10 @@ impl Files {
     }
 }
 
+fn read_linked(path: &Path, stop: &AtomicBool) -> anyhow::Result<TrackInfo> {
+    read_track_from_reader(Stoppable { reader: source::open_until(path, stop)?, stop })
+}
+
 /// What a session leaves to its closing thread. The fields drop in this order
 /// when that thread can't start: the claim only after the writer.
 struct Closing {
@@ -250,6 +322,7 @@ impl AudioSession {
     pub(crate) fn open(
         store: Store,
         library: &Arc<Library>,
+        links: Arc<Links>,
         claim: Claim,
         book: Book,
         kind: AudioKind,
@@ -262,6 +335,7 @@ impl AudioSession {
         let removal = Removal { store: store.worker_clone(), book_id: book.id.clone(), opened_at };
         let mut files = Files {
             store: store.worker_clone(),
+            links,
             book: book.clone(),
             bridge: bridge.clone(),
             stop: stop.clone(),
@@ -321,12 +395,15 @@ impl AudioSession {
 impl Session {
     pub(super) fn note(&mut self, note: Note) {
         match note {
-            Note::Loaded(saved) if self.phase == Phase::Loading => self.open(&saved),
+            Note::Loaded(saved, tracks) if self.phase == Phase::Loading => {
+                self.tracks = tracks;
+                self.open(&saved);
+            }
             Note::LoadFailed(reason, detail) if self.phase == Phase::Loading => {
                 self.open_failed(reason, detail);
             }
             // Closed before the state was read.
-            Note::Loaded(_) | Note::LoadFailed(..) => {}
+            Note::Loaded(..) | Note::LoadFailed(..) => {}
             Note::Event(event) => self.events.push(event),
             Note::Record { saved, status_changes } => {
                 if status_changes == self.status_changes {

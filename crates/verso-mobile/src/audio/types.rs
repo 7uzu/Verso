@@ -12,10 +12,18 @@ pub enum ReadaloudMode {
     Listen,
 }
 
-/// Where the player finds a track. Linked books will add a document's URI.
+/// Where the player finds a track.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum AudioSource {
-    File { path: String },
+    File {
+        path: String,
+    },
+    /// A document of a chosen folder. Every one of these tree URIs reaches it,
+    /// as far as its permission lasts.
+    Document {
+        tree_uris: Vec<String>,
+        document_id: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -97,6 +105,12 @@ pub enum AudioFailure {
     Missing,
     /// Its saved place can't be read; opening it anyway would lose it.
     StateUnreadable,
+    /// The permission for its chosen folder is gone.
+    Access,
+    /// Its files aren't as the folder's last listing had them: list it again.
+    Changed,
+    /// Its provider didn't answer, or failed.
+    Unavailable,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]

@@ -11,7 +11,8 @@
 //!
 //! A folder audiobook is a book in its parent folder, and its own folder isn't
 //! shown. When that folder is in the tree anyway, as a library folder itself
-//! or for the other books in it, the audiobook is inside it.
+//! or for the other books in it, the audiobook is inside it. The same holds in
+//! a phone's linked folders.
 use super::LibraryIndex;
 use super::groups::Browse;
 use serde::{Deserialize, Serialize};
@@ -191,14 +192,17 @@ impl Collections {
         let shown: Vec<_> = audiobooks
             .into_iter()
             .filter_map(|(path, i)| {
-                let root = roots.iter().find(|r| path.starts_with(r))?;
-                let inside = path.as_ref() == root || result.folders.contains_key(path.as_ref());
-                let folder = if inside { path.to_path_buf() } else { path.parent()?.to_owned() };
+                let (root, own) = match roots.iter().find(|r| path.starts_with(r)) {
+                    Some(root) => (root.clone(), path.into_owned()),
+                    None => super::source::own_folder(&path)?,
+                };
+                let inside = own == root || result.folders.contains_key(&own);
+                let folder = if inside { own } else { own.parent()?.to_owned() };
                 Some((i, folder, root))
             })
             .collect();
         for (i, folder, root) in shown {
-            result.link(&folder, root);
+            result.link(&folder, &root);
             let node = result.folders.get_mut(&folder).expect("linked above");
             node.indices.insert(node.indices.partition_point(|&other| other < i), i);
             node.count += 1;
@@ -224,8 +228,11 @@ impl Collections {
     /// The folder `book` is shown in, if the tree has it.
     pub fn folder_of(&self, book: &super::Book) -> Option<PathBuf> {
         let path = normalize(&book.path);
-        if book.audio.is_some() && self.folders.contains_key(&path) {
-            return Some(path);
+        if book.audio.is_some() {
+            let own = super::source::own_folder(&path).map_or_else(|| path.clone(), |(_, own)| own);
+            if self.folders.contains_key(&own) {
+                return Some(own);
+            }
         }
         super::next::folder_of(&path).filter(|folder| self.folders.contains_key(folder))
     }

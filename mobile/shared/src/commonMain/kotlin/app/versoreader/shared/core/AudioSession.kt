@@ -92,6 +92,9 @@ enum class ReadaloudMode { Read, Listen }
 /** Where the player finds a track. */
 sealed interface AudioSource {
     data class File(val path: String) : AudioSource
+
+    /** A document of a chosen folder, at a content URI. More than one when several folders reach it. */
+    data class Document(val uris: List<String>) : AudioSource
 }
 
 data class AudioTrack(
@@ -146,7 +149,19 @@ sealed interface AudioBookmarkChange {
     data object Failed : AudioBookmarkChange
 }
 
-enum class AudioFailure { Missing, StateUnreadable }
+enum class AudioFailure {
+    Missing,
+    StateUnreadable,
+
+    /** The permission for its chosen folder is gone. */
+    Access,
+
+    /** Its files aren't the listed ones; the folder is being listed again. */
+    Changed,
+
+    /** Its storage or cloud app didn't answer, or failed. */
+    Unavailable,
+}
 
 sealed interface AudioEvent {
     /** The book didn't open; [Closed] follows. */

@@ -12,6 +12,8 @@ use std::sync::atomic::AtomicUsize;
 use std::time::{Duration, Instant};
 use verso_core::library::{Book, Cover};
 
+mod audio;
+
 #[derive(Default)]
 struct Provider {
     revoked: Mutex<HashSet<String>>,
@@ -310,26 +312,6 @@ fn a_large_epub_has_one_fingerprint_however_it_arrives_and_keeps_a_stored_whole_
     assert!(duplicate, "{events:?}");
     let linked = update(&library, vec![listing("b", vec![LinkedDocument { id: "copy".into(), ..document }])]);
     assert_eq!(linked[0].fingerprint, whole);
-}
-
-#[test]
-fn a_linked_folders_audio_files_are_skipped_like_any_other_non_book() {
-    let (_dir, app) = test_app(TestWaker::new());
-    let provider = Arc::new(Provider::default());
-    let library = app.library().unwrap();
-    app.set_book_source(Some(provider.clone())).unwrap();
-
-    let documents = vec![doc("song", "song.mp3"), doc("talk", "talk.M4B")];
-    let request = library.reconcile_links(vec![listing("root", documents)], false).unwrap();
-    let events = wait_event(
-        &library,
-        |event| matches!(event, LibraryEvent::Linked { request_id, .. } if *request_id == request),
-    );
-    let Some(LibraryEvent::Linked { books, failures, unread, .. }) = events.into_iter().last() else { panic!() };
-    assert_eq!((books.len(), unread, provider.opens.load(Ordering::SeqCst)), (0, 0, 0));
-    // The error the app's scan leaves out of its skipped list.
-    assert_eq!(failures.len(), 2);
-    assert!(failures.iter().all(|f| f.error == ImportError::UnsupportedFormat), "{failures:?}");
 }
 
 #[test]

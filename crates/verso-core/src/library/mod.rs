@@ -493,6 +493,11 @@ impl LibraryIndex {
                 if let Some((_, folder)) = source::folder(&book.path) {
                     remove.extend(folder.ancestors().map(PathBuf::from));
                 }
+                if book.audio.is_some()
+                    && let Some((_, own)) = source::own_folder(&book.path)
+                {
+                    remove.insert(own);
+                }
             }
             self.empty_folders.extend_from_slice(empty_add);
             self.empty_folders.retain(|p| !remove.contains(p));
@@ -547,7 +552,10 @@ impl LibraryIndex {
             if let Some(&i) = old_paths.get(&book.path)
                 && self.books[i].available
                 && (book.id.is_empty() || book.id == self.books[i].id)
-                && (self.books[i].fingerprint.is_empty() || self.books[i].fingerprint == book.fingerprint)
+                && (self.books[i].fingerprint.is_empty()
+                    || self.books[i].fingerprint == book.fingerprint
+                    // Its tracks come and go, as on disk.
+                    || (self.books[i].audio.is_some() && book.audio.is_some()))
             {
                 next.id = self.books[i].id.clone();
                 next.annotation_id = self.books[i].annotation_id.clone();
