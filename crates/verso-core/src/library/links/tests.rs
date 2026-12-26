@@ -34,10 +34,11 @@ fn linked(books: &[Book]) -> Vec<(String, String)> {
     assert_eq!(store.book_links().unwrap().all(), added);
     added.into_iter().map(|link| (link.ebook_id, link.audio_id)).collect()
 }
+const ROOTS: [&str; 2] = ["/books", "/audio"];
 /// How sure `Matcher` is of the two, asked from both sides.
 fn confidence(a: &Book, b: &Book) -> Confidence {
     let mut matcher = Matcher::default();
-    matcher.sync(&index(&[a.clone(), b.clone()]));
+    matcher.sync(&index(&[a.clone(), b.clone()]), &ROOTS.map(Into::into));
     let [ab, ba] = [&a.id, &b.id].map(|id| matcher.ranked(&Links::default(), id)[0].confidence);
     assert_eq!(ab, ba);
     ab
@@ -51,6 +52,7 @@ fn metadata_says_how_sure_a_match_is() {
     use Confidence::*;
     let language = |book, tag: &str| with(book, |m| m.language = tag.into());
     let number = |book, n: &str| with(book, |m| m.series_index = n.into());
+    let of = |book, series: &str, n: &str| with(book, |m| (m.series, m.series_index) = (series.into(), n.into()));
     let identifier = |book, id: &str| with(book, |m| m.identifier = id.into());
     let folder = |path: &str, title| {
         let mut book = book(path, title, "");
@@ -60,7 +62,60 @@ fn metadata_says_how_sure_a_match_is() {
     let dune = || ebook("Dune", "Frank Herbert");
     for (what, a, b, expected) in [
         ("same title and author", dune(), audio("Dune (Unabridged)", "Herbert, Frank"), Certain),
-        ("subtitle in one", dune(), audio("Dune: A Novel", "Frank Herbert"), Certain),
+        ("a subtitle that says nothing", dune(), audio("Dune: A Novel", "Frank Herbert"), Certain),
+        ("a series in one", ebook("Thrawn", "T Z"), audio("Thrawn: Alliances", "T Z"), Likely),
+        ("its number in one", ebook("Thrawn", "T Z"), of(audio("Thrawn: Alliances", "T Z"), "", "2"), Likely),
+        (
+            "its name and number in one",
+            ebook("Thrawn", "T Z"),
+            of(audio("Thrawn: Alliances", "T Z"), "Thrawn", "2"),
+            Likely,
+        ),
+        (
+            "the same number of the same series",
+            of(ebook("Thrawn", "T Z"), "Thrawn", "2"),
+            of(audio("Thrawn: Alliances", "T Z"), "Thrawn", "2"),
+            Certain,
+        ),
+        (
+            "the same number of a series with another name",
+            of(ebook("Mistborn", "B S"), "The Mistborn Saga", "2"),
+            of(audio("Mistborn: The Well of Ascension", "B S"), "Mistborn Saga", "2"),
+            Certain,
+        ),
+        (
+            "a volume of a trilogy",
+            ebook("The Lord of the Rings", "J T"),
+            audio("The Lord of the Rings: The Two Towers", "J T"),
+            Likely,
+        ),
+        ("a number in the name", ebook("Area 51", "R D"), audio("Area 51: The Reply", "R D"), Likely),
+        ("another edition", ebook("Sapiens", "Y H"), audio("Sapiens: A Graphic History", "Y H"), Likely),
+        (
+            "a subtitle that is the series",
+            of(dune(), "Dune Chronicles", "1"),
+            audio("Dune: The Dune Chronicles", "Frank Herbert"),
+            Certain,
+        ),
+        (
+            "a series' own name",
+            of(ebook("The Wheel of Time", "R J"), "The Wheel of Time", "4"),
+            audio("The Wheel of Time", "R J"),
+            Likely,
+        ),
+        (
+            "nearly a series' own name",
+            of(ebook("Mistborn", "B S"), "The Mistborn Saga", "2"),
+            audio("Mistborn", "B S"),
+            Likely,
+        ),
+        (
+            "a series number in one",
+            of(ebook("Dune Messiah", "F H"), "Dune Chronicles", "2"),
+            audio("Dune Messiah", "F H"),
+            Certain,
+        ),
+        ("the first of its series", of(dune(), "Dune", "1"), audio("Dune", "Frank Herbert"), Certain),
         (
             "other subtitles",
             ebook("Mistborn: The Final Empire", "B S"),
@@ -82,7 +137,21 @@ fn metadata_says_how_sure_a_match_is() {
             Certain,
         ),
         ("junk identifier", identifier(ebook("A", ""), "none"), identifier(audio("B", ""), "none"), Unlikely),
-        ("same folder", book("/b/dune.epub", "Dune", ""), book("/b/dune.m4b", "Dune", ""), Certain),
+        ("same folder", book("/books/b/dune.epub", "Dune", ""), book("/books/b/dune.m4b", "Dune", "Unknown"), Certain),
+        ("a library root", book("/books/a.epub", "Untitled", ""), book("/books/a.m4b", "Untitled", "Various"), Likely),
+        (
+            "a chosen folder",
+            book("/verso-linked/s/1-t/a.epub", "Untitled", "N/A"),
+            book("/verso-linked/s/2-t/a.m4b", "Untitled", "N/A"),
+            Likely,
+        ),
+        (
+            "a folder in it",
+            book("/verso-linked/s/1-t/x/a.epub", "Untitled", ""),
+            book("/verso-linked/s/2-t/x/a.m4b", "Untitled", ""),
+            Certain,
+        ),
+        ("no author in either", ebook("Untitled", "Unknown Author"), audio("Untitled", "Unknown Author"), Likely),
         ("its folder of tracks", book("/b/Dune/dune.epub", "Dune", "X Y"), folder("/b/Dune", "Dune"), Certain),
         ("other language", language(dune(), "en-US"), language(audio("Dune", "Frank Herbert"), "deu"), Unlikely),
         ("language by name", language(dune(), "en"), language(audio("Dune", "Frank Herbert"), "English"), Certain),
@@ -129,6 +198,27 @@ fn only_books_that_fit_no_third_one_are_linked_by_themselves() {
 }
 
 #[test]
+fn a_subtitle_is_found_and_listed_after_the_same_title() {
+    let (_dir, _store) = store();
+    let saga = |book, n: &str| with(book, |m| (m.series, m.series_index) = ("Thrawn".into(), n.into()));
+    // Each side's title in turn is the one the other is looked up by.
+    for (a, b) in [("Thrawn", "Thrawn: Alliances"), ("Thrawn: Alliances", "Thrawn")] {
+        let pair = [saga(book("/a.epub", a, "T Z"), "2"), saga(book("/a.m4b", b, "T Z"), "2")];
+        assert_eq!(linked(&pair).len(), 1, "{a}");
+    }
+    let books = [
+        book("/a.epub", "Thrawn", "T Z"),
+        book("/b.m4b", "Thrawn: Alliances", "T Z"),
+        book("/c.m4b", "Alliances", "T Z"),
+        book("/d.m4b", "Thrawn", ""),
+    ];
+    let mut matcher = Matcher::default();
+    matcher.sync(&index(&books), &[]);
+    let found = matcher.suggestions(&Links::default(), "a.epub");
+    assert_eq!(found.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["d.m4b", "b.m4b"]);
+}
+
+#[test]
 fn a_pass_runs_again_only_after_a_compared_field_changed() {
     let (dir, store) = store();
     // An EPUB from before overlays were looked for may be a readaloud.
@@ -139,6 +229,7 @@ fn a_pass_runs_again_only_after_a_compared_field_changed() {
     assert_eq!(pass(&library), 0);
     library.books[0].metadata.audio_version = crate::library::epub::READALOUD_VERSION;
     assert_eq!(pass(&library), 1);
+    assert_eq!(store.link_saves(), 1);
     std::fs::remove_file(dir.path().join(FILE)).unwrap();
     library.books[1].cover = crate::library::Cover::Ready("key".into());
     assert_eq!(pass(&library), 0);
@@ -157,7 +248,7 @@ fn refused_pairs_stay_apart_until_linked_by_hand() {
     let auto = || store.auto_link(&mut Matcher::default(), &library, now).unwrap().len();
     let suggested = |id: &str| -> Vec<String> {
         let mut matcher = Matcher::default();
-        matcher.sync(&library);
+        matcher.sync(&library, &[]);
         matcher.suggestions(&store.book_links().unwrap(), id).into_iter().map(|c| c.id).collect()
     };
     assert_eq!(suggested("a.epub"), ["a.m4b", "c/b.m4b"], "best first");
@@ -194,7 +285,7 @@ fn a_deleted_book_loses_its_link_and_a_missing_one_keeps_it() {
     store.dismiss_link("a.epub", "b.m4b").unwrap();
     let ranked = |books: &[Book], id: &str| {
         let mut matcher = Matcher::default();
-        matcher.sync(&index(books));
+        matcher.sync(&index(books), &[]);
         matcher.ranked(&store.book_links().unwrap(), id).len()
     };
     books[1].available = false;

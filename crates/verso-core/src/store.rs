@@ -430,6 +430,9 @@ pub struct Store {
     /// Counts bulk state writes (the KOReader import), so the library
     /// reloads every cached state when it comes back from Settings.
     bulk_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// Counts saves of `book-links.json` (`library::links`).
+    #[cfg(feature = "audio")]
+    pub(crate) link_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Set when the web app's Files tab wrote into Verso's live data
     /// (developer mode): Verso still holds the old values and would save
     /// over the edits, so they wait for Restart to apply.
@@ -490,6 +493,8 @@ impl Store {
             book_saves: Default::default(),
             removed_books: Default::default(),
             bulk_saves: Default::default(),
+            #[cfg(feature = "audio")]
+            link_saves: Default::default(),
             live_data_edited: Default::default(),
             annotation_owners: Default::default(),
             color: crate::gfx::ColorMode::Gray8,

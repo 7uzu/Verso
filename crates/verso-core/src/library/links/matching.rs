@@ -13,23 +13,38 @@
 //! - likely with a similar title and an author of the same surname, or the
 //!   same title when one of them names no author.
 //!
-//! A subtitle only one of them has is ignored. A number only one has is
-//! accepted when the other's series number is the same; "1" makes a certain
-//! match likely, and any other rules it out.
+//! A wrong link is worse than a missing one, so what makes the title unsure
+//! makes a certain match likely:
+//! - A subtitle only one of them has ("Thrawn" and "Thrawn: Alliances"), unless
+//!   both have the same series and number in it. "A Novel", an edition and the
+//!   series' name are no subtitles.
+//! - A series number other than 1 that only one of them has, when the title may
+//!   be the series' own name: the series' name starts with it, or isn't known.
+//!   Other titles may lack the number, as many audio files do.
+//! - A "1" in only one title. Any other number there rules the match out,
+//!   unless the other's series number is the same.
+//!
+//! The folder everything is imported to, a library root and a chosen folder
+//! itself are nobody's common folder; one inside them is.
 
 use super::names::{People, Span, Title, series, series_number, similarity};
 use super::{Links, Pair, Side, side};
 use crate::dictionary::languages::{all_languages, native_name, normalize_language};
+use crate::library::collections::normalize_cow;
 use crate::library::{Book, LibraryIndex, epub, source};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The most books of one title looked at: a title more books share says
 /// nothing about which of them it is.
 const MAX_NAMESAKES: usize = 50;
 /// Shorter identifiers, such as "1" or "none", name no book.
 const MIN_IDENTIFIER: usize = 8;
+/// The first of a series.
+const FIRST: Span = ((1, 0), (1, 0));
+/// How alike titles are when only one has a subtitle: listed after equal ones.
+const SUBTITLED: f64 = 0.9;
 
 /// How sure a match is, best first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -56,10 +71,12 @@ struct Entry {
     identifier: String,
     title: Title,
     people: People,
+    /// As titles are compared; empty when unknown.
+    series: String,
     /// Normalized; None when unknown.
     language: Option<String>,
     number: Option<Span>,
-    /// The folder it is in, and a folder audiobook's own.
+    /// The folder it is in unless that is a root, and a folder audiobook's own.
     folders: Vec<PathBuf>,
     /// An EPUB not yet looked at for being a readaloud, which takes no part.
     unchecked: bool,
@@ -77,13 +94,14 @@ pub struct Matcher {
 }
 
 impl Matcher {
-    /// Takes over `index`. Costs a hash of the compared fields when they are
-    /// as before.
-    pub fn sync(&mut self, index: &LibraryIndex) {
+    /// Takes over `index` of the library folders `roots`. Costs a hash of the
+    /// compared fields when they are as before.
+    pub fn sync(&mut self, index: &LibraryIndex, roots: &[PathBuf]) {
         // A book still to be read has its file name for a title.
         let shown = |book: &&Book| book.available && !book.metadata_pending && !book.drm_protected;
         let books = || index.books.iter().filter(shown).filter_map(|book| Some((side(book)?, book)));
         let mut hash = DefaultHasher::new();
+        roots.hash(&mut hash);
         for (side, book) in books() {
             let m = &book.metadata;
             (side, &book.id, &book.path, &m.identifier, &m.title, &m.authors, &m.creators).hash(&mut hash);
@@ -96,8 +114,10 @@ impl Matcher {
         if self.signature == Some(signature) {
             return;
         }
+        let roots: Vec<_> = roots.iter().map(|root| normalize_cow(root)).collect();
+        let is_root = |folder: &Path| roots.contains(&normalize_cow(folder));
         let mut languages = HashMap::new();
-        let entries = books().map(|(side, book)| Entry::new(book, side, &mut languages)).collect();
+        let entries = books().map(|(side, book)| Entry::new(book, side, &is_root, &mut languages)).collect();
         let known = index.books.iter().map(|book| book.id.clone()).collect();
         *self = Self { signature: Some(signature), entries, known, linked: false };
     }
@@ -113,6 +133,9 @@ impl Matcher {
             if let Some(main) = &ebook.title.main {
                 by_main.entry(main).or_default().push(i);
             }
+            if ebook.title.led {
+                by_main.entry(&ebook.series).or_default().push(i);
+            }
             by_identifier.entry(&ebook.identifier).or_default().push(i);
         }
         let mut pairs = Vec::new();
@@ -123,6 +146,7 @@ impl Matcher {
                 Some(main) => by_title.get(main.as_str()),
                 None => by_main.get(title),
             });
+            found.push(by_title.get(audio.series.as_str()).filter(|_| audio.title.led));
             let found = found.into_iter().flatten().filter(|books| books.len() <= MAX_NAMESAKES).flatten();
             let mut ebooks: Vec<usize> = found.copied().collect();
             ebooks.sort_unstable();
@@ -176,6 +200,15 @@ impl Matcher {
     }
 }
 
+/// How the titles of two books go together, numbers aside.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Titles {
+    Same,
+    /// The same but for a subtitle only one has.
+    Subtitled,
+    Other,
+}
+
 /// How the volume, part and series numbers of two books go together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Numbers {
@@ -186,21 +219,29 @@ enum Numbers {
 }
 
 impl Entry {
-    fn new(book: &Book, side: Side, languages: &mut HashMap<String, Option<String>>) -> Self {
+    fn new(
+        book: &Book,
+        side: Side,
+        is_root: &dyn Fn(&Path) -> bool,
+        languages: &mut HashMap<String, Option<String>>,
+    ) -> Self {
         let m = &book.metadata;
-        let folders = if let Some((_, folder)) = source::folder(&book.path) {
+        let folders = if let Some((root, folder)) = source::folder(&book.path) {
             let own = source::own_folder(&book.path).filter(|_| book.audio.is_some());
-            std::iter::once(folder).chain(own.map(|(_, own)| own)).collect()
+            Some(folder).filter(|folder| *folder != root).into_iter().chain(own.map(|(_, own)| own)).collect()
         } else {
             let own = book.audio.is_some().then(|| book.path.clone());
-            book.path.parent().map(PathBuf::from).into_iter().chain(own).collect()
+            let around = book.path.parent().filter(|folder| !is_root(folder));
+            around.map(PathBuf::from).into_iter().chain(own).collect()
         };
+        let series = series(&m.series);
         Self {
             id: book.id.clone(),
             side,
             identifier: identifier(&m.identifier),
-            title: Title::new(&book.title(), &series(&m.series)),
+            title: Title::new(&book.title(), &series),
             people: People::authors(m),
+            series,
             language: languages.entry(m.language.clone()).or_insert_with(|| language(&m.language)).clone(),
             number: series_number(&m.series_index),
             folders,
@@ -215,7 +256,7 @@ impl Entry {
         {
             return Numbers::Differ;
         }
-        let first = |span: Span| if span == ((1, 0), (1, 0)) { Numbers::Unsure } else { Numbers::Differ };
+        let first = |span: Span| if span == FIRST { Numbers::Unsure } else { Numbers::Differ };
         let alone = |span: Span, series: Option<Span>| match series {
             Some(number) if number == span => Numbers::Same,
             Some(_) => Numbers::Differ,
@@ -247,12 +288,48 @@ impl Entry {
         }
     }
 
-    fn same_title(&self, other: &Self) -> bool {
-        let (a, b) = (&self.title, &other.title);
-        !a.full.is_empty()
-            && (a.full == b.full
-                || (a.main.is_none() && b.main.as_ref() == Some(&a.full))
-                || (b.main.is_none() && a.main.as_ref() == Some(&b.full)))
+    fn titles(&self, other: &Self) -> Titles {
+        if self.title.full.is_empty() {
+            Titles::Other
+        } else if self.title.full == other.title.full {
+            Titles::Same
+        } else {
+            self.with_subtitle(other).or_else(|| other.with_subtitle(self)).unwrap_or(Titles::Other)
+        }
+    }
+
+    /// Whether this title is `plain`'s and a subtitle.
+    fn with_subtitle(&self, plain: &Self) -> Option<Titles> {
+        let (long, short) = (&self.title, &plain.title);
+        if short.main.is_some() {
+            return None;
+        }
+        if long.main.as_ref() == Some(&short.full) {
+            let subtitle = long.full.strip_prefix(&short.full).unwrap_or_default();
+            // Its own series was left out already.
+            let is_series = !plain.series.is_empty() && series(subtitle) == plain.series;
+            return Some(if is_series { Titles::Same } else { Titles::Subtitled });
+        }
+        (long.led && self.series == short.full).then_some(Titles::Subtitled)
+    }
+
+    /// Whether two books of these `titles` are surely one if their authors are.
+    fn sure_title(&self, other: &Self, titles: Titles) -> bool {
+        let (numbered, number, plain) = match (titles, self.number, other.number) {
+            (Titles::Other, ..) => return false,
+            (Titles::Subtitled, a, b) => {
+                return a.is_some() && a == b && !self.series.is_empty() && self.series == other.series;
+            }
+            (Titles::Same, Some(number), None) => (self, number, other),
+            (Titles::Same, None, Some(number)) => (other, number, self),
+            (Titles::Same, ..) => return true,
+        };
+        let title = numbered.title.full.as_str();
+        // "Mistborn" is also the "Mistborn Saga".
+        let names =
+            |series: &str| series.strip_prefix(title).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
+        let is_series = numbered.series.is_empty() || names(&numbered.series) || names(&plain.series);
+        number == FIRST || plain.title.volume == Some(number) || !is_series
     }
 
     /// How sure it is that these are one book, and how alike the titles are
@@ -260,8 +337,12 @@ impl Entry {
     fn compare(&self, other: &Self) -> (Confidence, f64) {
         let numbers = self.numbers(other);
         let languages = self.language.is_none() || other.language.is_none() || self.language == other.language;
-        let same_title = self.same_title(other);
-        let alike = if same_title { Some(1.0) } else { similarity(&self.title.full, &other.title.full) };
+        let titles = self.titles(other);
+        let alike = match titles {
+            Titles::Same => Some(1.0),
+            Titles::Subtitled => Some(SUBTITLED),
+            Titles::Other => similarity(&self.title.full, &other.title.full),
+        };
         let score = alike.unwrap_or(0.0);
         if !languages || numbers == Numbers::Differ {
             return (Confidence::Unlikely, score);
@@ -275,9 +356,10 @@ impl Entry {
         let same_author = common(&p.names, &q.names);
         let surname = same_author || common(&p.surnames, &q.surnames);
         let same_folder = || self.folders.iter().any(|folder| other.folders.contains(folder));
-        if same_title && numbers == Numbers::Same && (same_author || ((surname || unnamed) && same_folder())) {
+        let sure = numbers == Numbers::Same && self.sure_title(other, titles);
+        if sure && (same_author || ((surname || unnamed) && same_folder())) {
             (Confidence::Certain, 1.0)
-        } else if (alike.is_some() && surname) || (same_title && unnamed) {
+        } else if (alike.is_some() && surname) || (titles != Titles::Other && unnamed) {
             (Confidence::Likely, score)
         } else {
             (Confidence::Unlikely, score)

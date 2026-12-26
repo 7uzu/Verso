@@ -52,6 +52,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::Path;
+use std::sync::atomic::Ordering;
 
 /// The file name under the store's data folder.
 pub const FILE: &str = "book-links.json";
@@ -234,6 +235,12 @@ impl Store {
         Ok(links)
     }
 
+    /// Counts the changes saved through this store and its clones. Read it
+    /// before `book_links`: the links are read again when it differs.
+    pub fn link_saves(&self) -> u64 {
+        self.link_saves.load(Ordering::Acquire)
+    }
+
     /// Changes the links under the book lock, saving only an actual change.
     fn edit_links<T>(&self, edit: impl FnOnce(&mut Links) -> Result<T, LinkError>) -> Result<T, LinkError> {
         #[derive(Serialize)]
@@ -259,6 +266,7 @@ impl Store {
             set_aside(&path, &damage).map_err(|e| failed(format!("{e:#}")))?;
         }
         atomic_bytes(&path, &bytes).map_err(|e| failed(format!("saving book links: {e:#}")))?;
+        self.link_saves.fetch_add(1, Ordering::Release);
         Ok(result)
     }
 
@@ -324,7 +332,7 @@ impl Store {
         index: &LibraryIndex,
         since: u64,
     ) -> Result<Vec<BookLink>, LinkError> {
-        matcher.sync(index);
+        matcher.sync(index, &self.library_folders());
         if matcher.linked {
             return Ok(Vec::new());
         }

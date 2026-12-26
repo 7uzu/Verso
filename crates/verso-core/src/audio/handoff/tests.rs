@@ -22,7 +22,8 @@ impl Text {
         Self { toc, map: TextMap { length, starts, ..Default::default() }, hidden: Hidden::new(hidden.iter().copied()) }
     }
     fn outline(&self) -> TextOutline<'_> {
-        TextOutline::new(&self.toc, Some(&self.map), &self.hidden, (self.map.length / 100) as usize)
+        let names = ChapterNames::of_text(&self.toc);
+        TextOutline::new(&self.toc, &names, Some(&self.map), &self.hidden, (self.map.length / 100) as usize)
     }
 }
 
@@ -51,7 +52,7 @@ impl Audio {
         }
     }
     fn outline(&self) -> AudioOutline<'_> {
-        AudioOutline::new(&self.tracks, &self.chapters)
+        AudioOutline::new(&self.tracks, &self.chapters, &ChapterNames::of_audio(&self.chapters))
     }
 }
 
@@ -135,6 +136,43 @@ fn chapters_of_one_name_are_told_apart_by_part_or_order_or_not_at_all() {
 }
 
 #[test]
+fn a_file_number_or_a_far_chapter_of_the_same_number_is_no_match() {
+    use Matched::*;
+    let names: Vec<String> = (1..=45).map(|n| format!("{n:02}")).collect();
+    let text = |count: usize| {
+        let toc: Vec<_> = (0..count).map(|i| (names[i].as_str(), 1, i as u64 * 1_000)).collect();
+        Text::new(count as u64 * 1_000, &toc, &[])
+    };
+    let chapters = |count: usize, a_file_each: bool| -> Vec<BookChapter> {
+        let chapter = |i: usize| BookChapter {
+            track: if a_file_each { i } else { 0 },
+            start_ms: if a_file_each { 0 } else { i as u64 * 1_000 },
+            duration_ms: 1_000,
+            title: names[i].clone(),
+            named: true,
+        };
+        (0..count).map(chapter).collect()
+    };
+    let folder = |count: usize| Audio {
+        tracks: names[..count].iter().map(|n| Track { name: n.clone().leak(), duration_ms: 1_000 }).collect(),
+        chapters: chapters(count, true),
+    };
+    let single = |count: usize| Audio {
+        tracks: vec![Track { name: "", duration_ms: count as u64 * 1_000 }],
+        chapters: chapters(count, false),
+    };
+    // The tenth of 45 files isn't the tenth of 20 chapters, wherever it is.
+    assert_eq!(to_text(&folder(45), &text(20), 9, 500), (Progress, 4_222));
+    assert_eq!(to_text(&folder(22), &text(20), 9, 500).0, Progress);
+    assert_eq!(to_audio(&text(20), &folder(22), 9_500).0, Progress);
+    assert_eq!(to_text(&folder(20), &text(20), 9, 500), (Chapter, 9_500));
+    // One file's own chapters are chapters, unless the place says otherwise.
+    assert_eq!(to_text(&single(22), &text(20), 0, 9_500), (Chapter, 9_500));
+    assert_eq!(to_text(&single(45), &text(20), 0, 9_500).0, Progress);
+    assert_eq!(to_audio(&text(20), &single(45), 9_500).0, Progress);
+}
+
+#[test]
 fn a_deeper_entry_falls_back_to_the_chapter_around_it() {
     // The book's own title and a spoken "Part One" aren't the chapter.
     let text = Text::new(
@@ -182,21 +220,54 @@ fn unknown_lengths_and_missing_chapters_still_give_a_place() {
     // Tracks count the same then; a single file has no answer.
     assert_eq!(unknown.outline().find(&spot).unwrap().place.track_index, 1);
     let single = [Track { name: "", duration_ms: 0 }];
-    assert_eq!(AudioOutline::new(&single, &[]).find(&spot), None);
-    assert_eq!(AudioOutline::new(&[], &[]).find(&spot), None);
+    let none = ChapterNames::default();
+    assert_eq!(AudioOutline::new(&single, &[], &none).find(&spot), None);
+    assert_eq!(AudioOutline::new(&[], &[], &none).find(&spot), None);
     let single = [Track { name: "", duration_ms: 1_000 }];
-    let found = AudioOutline::new(&single, &[]).find(&spot).unwrap();
+    let found = AudioOutline::new(&single, &[], &none).find(&spot).unwrap();
     assert_eq!((found.place.position_ms, found.chapter, found.progress), (700, None, 7_000));
     // A PDF goes by its pages, also over its hidden ones.
     let hidden = Hidden::new([]).with_pages(12, std::iter::once(0..2));
-    let pdf = TextOutline::new(&[], Some(&TextMap::default()), &hidden, 12);
+    let pdf = TextOutline::new(&[], &none, Some(&TextMap::default()), &hidden, 12);
     let found = pdf.find(&spot).unwrap();
     assert_eq!((found.place, found.progress), (TextPlace { page: 9, offset: None }, 7_000));
     assert_eq!(pdf.spot(9, None, 0), spot);
-    assert_eq!(TextOutline::new(&[], None, Hidden::none(), 0).find(&spot), None);
+    assert_eq!(TextOutline::new(&[], &none, None, Hidden::none(), 0).find(&spot), None);
     // Places come from saved files.
-    AudioOutline::new(&unknown.tracks, &unknown.chapters).spot(1, u64::MAX);
+    unknown.outline().spot(1, u64::MAX);
     let endless = Audio::new(&[("One", u64::MAX), ("One", u64::MAX)]);
     let spot = endless.outline().spot(1, u64::MAX);
     assert_eq!(endless.outline().find(&spot).unwrap().place.track_index, 1);
+}
+
+/// `cargo test -p verso-core --features audio --release outlines_of_a_long -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn outlines_of_a_long_book() {
+    let titles: Vec<String> = (0..4_000).map(|i| format!("Chapter {i}: The Siege of the {i}th Harbour")).collect();
+    let toc: Vec<(&str, usize, u64)> =
+        titles.iter().enumerate().map(|(i, t)| (t.as_str(), 1, i as u64 * 100)).collect();
+    let text = Text::new(400_000, &toc, &[]);
+    let chapters: Vec<BookChapter> = (0..4_000)
+        .map(|i| BookChapter {
+            track: 0,
+            start_ms: i as u64 * 1_000,
+            duration_ms: 1_000,
+            title: titles[i].clone(),
+            named: true,
+        })
+        .collect();
+    let tracks = [Track { name: "", duration_ms: 4_000_000 }];
+    let timed = |what: &str, run: &dyn Fn()| {
+        run();
+        let started = std::time::Instant::now();
+        (0..10).for_each(|_| run());
+        println!("{what}: {:?}", started.elapsed() / 10);
+    };
+    timed("cutting the text's titles", &|| drop(ChapterNames::of_text(&text.toc)));
+    timed("cutting the audio's", &|| drop(ChapterNames::of_audio(&chapters)));
+    let (in_text, in_audio) = (ChapterNames::of_text(&text.toc), ChapterNames::of_audio(&chapters));
+    let outline = || TextOutline::new(&text.toc, &in_text, Some(&text.map), &text.hidden, 4_000);
+    timed("the text's outline and spot", &|| drop(outline().spot(0, Some(200_050), 0)));
+    timed("the audio's", &|| drop(AudioOutline::new(&tracks, &chapters, &in_audio).spot(0, 2_000_500)));
 }

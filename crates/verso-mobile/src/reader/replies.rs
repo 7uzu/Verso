@@ -63,7 +63,7 @@ impl Session {
                     log::warn!("the saved place isn't in {}: it opens at the start", self.book.id);
                 }
                 self.metadata = metadata;
-                self.toc = toc;
+                self.set_toc(toc);
                 self.page_map = page_map;
                 self.contents_pending = contents_pending;
                 self.pages = pages.max(1);
@@ -129,7 +129,7 @@ impl Session {
             Reply::Image { request, result } => self.receive_image(request, result),
             Reply::Search { request, result } => self.receive_search(request, result),
             Reply::Contents { generation, toc } if generation == current => {
-                self.toc = toc;
+                self.set_toc(toc);
                 self.contents_pending = false;
                 self.announce_contents();
                 self.recount();

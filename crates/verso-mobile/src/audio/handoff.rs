@@ -1,33 +1,41 @@
 //! The place its ebook is at, offered in this audiobook (`crate::handoff`).
 
-use verso_core::audio::handoff::{AudioOutline, Handoff, Spot};
+use std::sync::Arc;
+
+use verso_core::audio::handoff::{AudioOutline, Handoff};
+use verso_core::library::audio::BookChapter;
 use verso_core::store::audio::Track;
 
 use super::open::Job;
-use super::{AudioEvent, AudioHandoff, AudioPoint, Phase, Session};
-use crate::handoff::{Ask, Found, Step};
+use super::{AudioEvent, AudioHandoff, AudioPoint, AudioTrack, Phase, Session};
+use crate::handoff::{Ask, Chapters, Found, LazySpot, Step};
 
 /// The least a chapter's match can tell apart: a minute, or in a short book
 /// a hundredth.
 const STEP_MS: u64 = 60_000;
 const MAX_STEP: u64 = 100;
 
-impl Session {
-    /// The tracks with the lengths the player found where the files say none.
-    fn with_outline<T>(&self, f: impl FnOnce(&AudioOutline<'_>) -> T) -> T {
-        let tracks: Vec<Track<'_>> = self
-            .tracks
-            .iter()
-            .zip(&self.lengths)
-            .map(|(track, &duration_ms)| Track { name: &track.name, duration_ms })
-            .collect();
-        f(&AudioOutline::new(&tracks, &self.chapters))
-    }
+/// `lengths` are the tracks', from the player where the files say none.
+fn with_outline<T>(
+    tracks: &[AudioTrack],
+    lengths: &[u64],
+    chapters: &Chapters<BookChapter>,
+    f: impl FnOnce(&AudioOutline<'_>) -> T,
+) -> T {
+    let named = tracks.iter().zip(lengths).map(|(track, &duration_ms)| Track { name: &track.name, duration_ms });
+    f(&AudioOutline::new(&named.collect::<Vec<_>>(), &chapters.list, chapters.names()))
+}
 
+impl Session {
     /// Where the audio is, as the ebook can look for it. None in a book never
     /// played.
-    pub(super) fn spot(&self) -> Option<Spot> {
-        (self.phase == Phase::Open && self.started).then(|| self.with_outline(|o| o.spot(self.here.0, self.here.1)))
+    pub(super) fn spot(&self) -> Option<LazySpot> {
+        if self.phase != Phase::Open || !self.started {
+            return None;
+        }
+        let (tracks, lengths, chapters) = (self.tracks.clone(), self.lengths.clone(), self.chapters.clone());
+        let (track, ms) = self.here;
+        Some(Arc::new(move || with_outline(&tracks, &lengths, &chapters, |outline| outline.spot(track, ms))))
     }
 
     pub(super) fn request_handoff(&mut self, request_id: u64, ask: Ask) {
@@ -47,7 +55,7 @@ impl Session {
         }
         match self.handoff.step() {
             Some(Step::Look(request_id, ask)) => {
-                let job = Job::Handoff { request_id, ask, used: self.last_used };
+                let job = Job::Handoff { request_id, ask, used: self.last_used, chapters: self.chapters.clone() };
                 if self.jobs.as_ref().is_none_or(|jobs| jobs.send(job).is_err()) {
                     self.handoff_found(request_id, None);
                 }
@@ -70,7 +78,7 @@ impl Session {
     }
 
     fn offer(&self, found: &Found) -> Option<AudioHandoff> {
-        self.with_outline(|outline| {
+        with_outline(&self.tracks, &self.lengths, &self.chapters, |outline| {
             let here = outline.spot(self.here.0, self.here.1);
             let Handoff { place, matched, chapter, progress } = outline.find(&found.spot)?;
             // At the beginning by default, a book never played is in no chapter.

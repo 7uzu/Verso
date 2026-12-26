@@ -16,7 +16,13 @@
 //! part they are in tells them apart, or else their order, when both books
 //! have equally many. A chapter without a title of its own, one that is the
 //! whole book, and one of a very different share of the book (a spoken
-//! "Part One") don't count.
+//! "Part One") don't count. In a folder audiobook a title that is only digits
+//! may be the file's number, so it counts only when both books have equally
+//! many numbered chapters. A match far from the place the book's progress
+//! gives ([`MAX_APART`]) is taken for another chapter.
+//!
+//! Cutting the titles into what is compared ([`ChapterNames`]) is the slow
+//! part of an outline: the app does it once, off its UI thread.
 //!
 //! **By progress**, when no chapter answers: the same share of the main text
 //! and of the playing time. Hidden sections (`reader::hidden`) are no part of
@@ -36,6 +42,28 @@ const WHOLE_BOOK: f64 = 0.95;
 /// many times longer one is.
 const CLOSE_SHARE: f64 = 0.02;
 const MAX_TIMES_LONGER: f64 = 4.0;
+/// How far a chapter's place may be from the same share of the book. Back
+/// matter that isn't read aloud moves the last chapters by less.
+const MAX_APART: f64 = 0.25;
+
+/// What the chapters of one book are compared by, in their order.
+#[derive(Clone, Debug, Default)]
+pub struct ChapterNames(Vec<ChapterKey>);
+
+impl ChapterNames {
+    pub fn of_text(toc: &[TocEntry]) -> Self {
+        Self(toc.iter().map(|entry| ChapterKey::new(&entry.title, false)).collect())
+    }
+
+    pub fn of_audio(chapters: &[BookChapter]) -> Self {
+        let key = |c: &BookChapter| if c.named { ChapterKey::new(&c.title, true) } else { ChapterKey::default() };
+        Self(chapters.iter().map(key).collect())
+    }
+
+    fn get(&self, i: usize) -> ChapterKey {
+        self.0.get(i).cloned().unwrap_or_default()
+    }
+}
 
 /// A place in one book, as the other can look for it.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +85,8 @@ struct Passage {
     /// How far into it the place is (0–1); None when its length is unknown.
     fraction: Option<f64>,
     size: Option<f64>,
+    /// How many numbered chapters the book has.
+    numbered: usize,
 }
 
 impl Spot {
@@ -109,6 +139,10 @@ impl Named {
     }
 }
 
+fn numbered(list: &[Named]) -> usize {
+    list.iter().filter(|n| n.is_chapter() && n.key.number.is_some()).count()
+}
+
 /// Chapter `i` of `list` with a place `fraction` into it.
 fn passage(list: &[Named], i: usize, fraction: Option<f64>) -> Option<Passage> {
     let own = list.get(i).filter(|own| own.is_chapter())?;
@@ -123,6 +157,7 @@ fn passage(list: &[Named], i: usize, fraction: Option<f64>) -> Option<Passage> {
         of_part: place(&|n| n.key.part == own.key.part),
         fraction,
         size: own.size,
+        numbered: numbered(list),
     })
 }
 
@@ -141,11 +176,18 @@ fn find(list: &[Named], wanted: &Passage) -> Option<usize> {
         }
     }
     let found = *alike.get(nth).filter(|_| alike.len() == count)?;
+    if (wanted.key.maybe_file || list[found].key.maybe_file) && wanted.numbered != numbered(list) {
+        return None;
+    }
     let plausible = match (wanted.size, list[found].size) {
         (Some(a), Some(b)) => (a - b).abs() <= CLOSE_SHARE || a.max(b) <= MAX_TIMES_LONGER * a.min(b),
         _ => true,
     };
     plausible.then_some(found)
+}
+
+fn is_near(spot: &Spot, share: f64) -> bool {
+    (spot.share - share).abs() <= MAX_APART
 }
 
 fn basis_points(share: f64) -> u32 {
@@ -181,9 +223,15 @@ pub struct TextOutline<'a> {
 }
 
 impl<'a> TextOutline<'a> {
-    /// `pages` is the current layout's, which `toc` counts in. While `text`
-    /// isn't there yet, the outline goes by pages.
-    pub fn new(toc: &'a [TocEntry], text: Option<&TextMap>, hidden: &'a Hidden, pages: usize) -> Self {
+    /// `names` are `toc`'s, and `pages` is the current layout's, which `toc`
+    /// counts in. While `text` isn't there yet, the outline goes by pages.
+    pub fn new(
+        toc: &'a [TocEntry],
+        names: &ChapterNames,
+        text: Option<&TextMap>,
+        hidden: &'a Hidden,
+        pages: usize,
+    ) -> Self {
         let text = text.filter(|text| text.length > 0);
         let starts: Vec<Option<u64>> = toc
             .iter()
@@ -207,7 +255,7 @@ impl<'a> TextOutline<'a> {
         // The entries that aren't over yet.
         let mut open: Vec<usize> = Vec::new();
         for (i, entry) in toc.iter().enumerate() {
-            let mut key = ChapterKey::new(&entry.title, false);
+            let mut key = names.get(i);
             if let Some(start) = outline.starts[i].map(|start| outline.main(start)) {
                 while let Some(&last) = open.last().filter(|&&last| toc[last].level >= entry.level) {
                     outline.spans[last].end = start;
@@ -262,15 +310,16 @@ impl<'a> TextOutline<'a> {
     /// Where `spot` of the audiobook is; None in a book without text and pages.
     pub fn find(&self, spot: &Spot) -> Option<Handoff<TextPlace>> {
         let last = self.main_length.checked_sub(1)?;
-        let chapter = spot.chapters.iter().find_map(|wanted| Some((wanted, &self.spans[find(&self.named, wanted)?])));
-        let (main, matched) = match chapter {
-            Some((wanted, span)) => {
-                let into = (wanted.fraction.unwrap_or(0.0) * (span.end - span.start) as f64) as u64;
-                let matched = if wanted.fraction.is_some() { Matched::Chapter } else { Matched::ChapterStart };
-                ((span.start + into).min(span.end - 1), matched)
-            }
-            None => ((spot.share * self.main_length as f64) as u64, Matched::Progress),
-        };
+        let chapter = spot.chapters.iter().find_map(|wanted| {
+            let span = &self.spans[find(&self.named, wanted)?];
+            let into = (wanted.fraction.unwrap_or(0.0) * (span.end - span.start) as f64) as u64;
+            let main = (span.start + into).min(span.end - 1);
+            let matched = if wanted.fraction.is_some() { Matched::Chapter } else { Matched::ChapterStart };
+            // Without its size, the share is a guess too.
+            let near = wanted.size.is_none() || is_near(spot, main as f64 / self.main_length as f64);
+            near.then_some((main, matched))
+        });
+        let (main, matched) = chapter.unwrap_or(((spot.share * self.main_length as f64) as u64, Matched::Progress));
         let main = main.min(last);
         let raw = self.raw(main);
         let chapter = self.starts.iter().rposition(|start| start.is_some_and(|start| start <= raw));
@@ -314,12 +363,15 @@ pub struct AudioOutline<'a> {
 impl<'a> AudioOutline<'a> {
     /// `tracks` are `store::audio::tracks`, with the lengths the player found
     /// where the files don't say; `chapters` are `library::audio::book_chapters`,
-    /// empty while they aren't read.
-    pub fn new(tracks: &'a [Track<'a>], chapters: &'a [BookChapter]) -> Self {
+    /// empty while they aren't read, and `names` theirs.
+    pub fn new(tracks: &'a [Track<'a>], chapters: &'a [BookChapter], names: &ChapterNames) -> Self {
         let mut outline = Self { tracks, chapters, sections: Vec::new(), named: Vec::new() };
         let total = total_ms(tracks.iter().map(|t| t.duration_ms));
-        for (i, chapter) in chapters.iter().enumerate() {
-            let key = if chapter.named { ChapterKey::new(&chapter.title, true) } else { ChapterKey::default() };
+        // A single file has no name.
+        let is_folder = tracks.iter().any(|track| !track.name.is_empty());
+        for i in 0..chapters.len() {
+            let mut key = names.get(i);
+            key.maybe_file &= is_folder;
             match (outline.sections.last_mut(), outline.named.last()) {
                 (Some(section), Some(last)) if !key.is_empty() && last.key == key => section.end = i + 1,
                 _ => {
@@ -372,12 +424,16 @@ impl<'a> AudioOutline<'a> {
     /// says.
     pub fn find(&self, spot: &Spot) -> Option<Handoff<AudioPlace>> {
         let chapter = spot.chapters.iter().find_map(|wanted| {
-            let section = &self.sections[find(&self.named, wanted)?];
+            let i = find(&self.named, wanted)?;
+            let section = &self.sections[i];
             let into =
                 self.length(section).zip(wanted.fraction).map(|(length, fraction)| (length as f64 * fraction) as u64);
             let pieces = self.chapters[section.clone()].iter().map(|c| (c.track, c.start_ms, c.duration_ms));
             let matched = if into.is_some() { Matched::Chapter } else { Matched::ChapterStart };
-            Some((walk(pieces, into.unwrap_or(0))?, matched))
+            let (track, ms) = walk(pieces, into.unwrap_or(0))?;
+            let share = || f64::from(AudioPosition::new(self.tracks, track, ms, 0, 0).progress) / 10_000.0;
+            let near = self.named[i].size.is_none() || is_near(spot, share());
+            near.then_some(((track, ms), matched))
         });
         let ((track, position_ms), matched) = match chapter {
             Some(found) => found,

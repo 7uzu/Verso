@@ -130,6 +130,9 @@ pub(super) struct Companions {
     /// An index to look for pairs in, with its `since`.
     waiting: Option<(Arc<LibraryIndex>, u64)>,
     sent: Option<Vec<CompanionPair>>,
+    /// `Store::link_saves` as of `sent`: every index of a scan comes here, and
+    /// the file is read only after a change.
+    read: Option<u64>,
     /// The last pass's error, so each is logged once.
     failed: Option<LinkError>,
 }
@@ -174,14 +177,19 @@ impl Companions {
 
     /// Sends the pairs, whatever was sent before.
     pub(super) fn tell_again(&mut self, store: &Store, bridge: &Bridge<LibraryEvent>) {
-        self.sent = None;
+        (self.sent, self.read) = (None, None);
         self.tell(store, bridge);
     }
 
     /// Sends the pairs when they aren't those sent last.
     pub(super) fn tell(&mut self, store: &Store, bridge: &Bridge<LibraryEvent>) {
+        let saves = store.link_saves();
+        if self.read == Some(saves) {
+            return;
+        }
         // Unreadable: a request says so, and the pairs stay as they were.
         let Ok(links) = store.book_links() else { return };
+        self.read = Some(saves);
         let pairs: Vec<CompanionPair> = links.all().iter().map(CompanionPair::from).collect();
         if self.sent.as_ref() != Some(&pairs) {
             self.sent = Some(pairs.clone());
@@ -203,7 +211,7 @@ impl Companions {
             Err(e) => return CompanionInfo { side, ..failed(e.into()) },
         };
         let companion = links.of(id).map(|link| CompanionBook { pair: link.into(), book: item(link.partner(id)) });
-        self.matcher.sync(index);
+        self.matcher.sync(index, &store.library_folders());
         let suggested = self.matcher.suggestions(&links, id);
         let suggestions = suggested.iter().filter_map(|c| item(&c.id)).take(MAX_SUGGESTIONS).collect();
         CompanionInfo { side, companion, suggestions, error: None }
@@ -226,7 +234,7 @@ impl Companions {
             Ok(links) => links,
             Err(e) => return failed(e.into()),
         };
-        self.matcher.sync(index);
+        self.matcher.sync(index, &store.library_folders());
         let query = fold(query.trim());
         let by_id: std::collections::HashMap<&str, _> = index.books.iter().map(|b| (b.id.as_str(), b)).collect();
         let mut found = CompanionCandidates::default();

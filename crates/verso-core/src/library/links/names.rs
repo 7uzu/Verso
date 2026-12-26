@@ -53,6 +53,10 @@ const ARTICLES: &[&str] = &[
     "the", "a", "an", "der", "die", "das", "le", "la", "les", "el", "los", "las", "il", "lo", "gli", "un", "une",
     "una", "ein", "eine", "de", "het",
 ];
+/// Subtitles that say what kind of book it is, not which one.
+const KINDS: &[&str] = &["novel", "novella", "memoir", "roman", "роман", "повесть", "վեպ"];
+/// The words of a subtitle that names an edition ("50th Anniversary Edition").
+const EDITION: &[&str] = &["edition", "anniversary", "special", "deluxe", "collectors", "illustrated"];
 /// Russian numbers by their stems, whatever the ending ("первая", "первый"),
 /// with a longer stem before the one it starts with.
 #[rustfmt::skip]
@@ -277,6 +281,8 @@ pub(super) struct Title {
     pub full: String,
     /// Without it; None when there is none.
     pub main: Option<String>,
+    /// It started with the name of its series, which isn't in `full`.
+    pub led: bool,
     pub volume: Option<Span>,
     pub part: Option<Span>,
 }
@@ -326,9 +332,12 @@ impl Title {
                 pieces.push(piece);
             }
         }
+        let mut first = true;
+        pieces.retain(|piece| std::mem::take(&mut first) || !is_generic(piece));
         if !series.is_empty() && pieces.len() > 1 {
             let named = |piece: &Vec<String>| bare(piece) == series;
             if !pieces.iter().all(named) {
+                title.led = named(&pieces[0]);
                 pieces.retain(|piece| !named(piece));
             }
         }
@@ -360,6 +369,16 @@ impl Title {
         title.full = bare(&pieces.concat());
         title
     }
+}
+
+/// "A Novel" or "50th Anniversary Edition".
+fn is_generic(piece: &[String]) -> bool {
+    let anniversary = piece.iter().any(|word| word == "anniversary");
+    let of_edition = |word: &String| {
+        EDITION.contains(&word.as_str()) || (anniversary && word.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    KINDS.contains(&bare(piece).as_str())
+        || ((anniversary || piece.iter().any(|word| word == "edition")) && piece.iter().all(of_edition))
 }
 
 /// The words without a leading article, or the one a sort name ends in
@@ -435,6 +454,9 @@ pub(super) fn similarity(a: &str, b: &str) -> Option<f64> {
     (distance <= limit && numbers(a) == numbers(b)).then(|| 1.0 - distance as f64 / longest as f64)
 }
 
+/// The words of an author's field that names no one.
+const NOBODY: &[&str] = &["unknown", "various", "author", "authors", "artist", "artists"];
+
 /// Who wrote a book.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct People {
@@ -467,7 +489,8 @@ impl People {
 
     fn add(&mut self, text: &str) {
         let text: String = text.chars().take(MAX_CHARS).collect();
-        for text in text.split([';', '/', '|', '\n']) {
+        let texts = text.split([';', '|', '\n']).filter(|text| !text.trim().eq_ignore_ascii_case("n/a"));
+        for text in texts.flat_map(|text| text.split('/')) {
             let mut pieces: Vec<Vec<String>> = Vec::new();
             let mut joined = false;
             for piece in text.split(',') {
@@ -497,6 +520,12 @@ impl People {
     }
 
     fn push(&mut self, mut words: Vec<String>, surname: Option<String>) {
+        // "Various Authors", or "Unknown".
+        if words.iter().any(|w| matches!(w.as_str(), "unknown" | "various"))
+            && words.iter().all(|w| NOBODY.contains(&w.as_str()))
+        {
+            return;
+        }
         // East Asian names have one order and are written with or without a space.
         let name = if words.iter().all(|w| w.chars().all(is_cjk)) {
             words.concat()
@@ -504,8 +533,7 @@ impl People {
             words.sort_unstable();
             words.join(" ")
         };
-        let nobody = ["unknown", "author unknown", "artist unknown", "various", "authors various", "artists various"];
-        if nobody.contains(&name.as_str()) || self.names.contains(&name) {
+        if self.names.contains(&name) {
             return;
         }
         self.names.push(name);
@@ -537,6 +565,9 @@ pub(crate) struct ChapterKey {
     /// Its title is only the part's ("Part Two").
     pub is_part: bool,
     pub number: Option<u64>,
+    /// An audio title that is only digits ("07"): in a folder audiobook the
+    /// number may be the file's.
+    pub maybe_file: bool,
     /// The title without those.
     pub words: String,
 }
@@ -555,6 +586,7 @@ impl ChapterKey {
             && from == to
         {
             key.number = Some(from.0);
+            key.maybe_file = is_audio && digits(&words[0]).is_some();
             return key;
         }
         let place = |word: &str| digits(word).filter(|_| word.len() <= 3).map(|(from, _)| from.0);
@@ -620,6 +652,10 @@ mod tests {
             ("The Hobbit", "hobbit", None, None, None),
             ("Hobbit, The", "hobbit", None, None, None),
             ("Dune (Unabridged) [MP3]", "dune", None, None, None),
+            ("Sapiens: A Novel", "sapiens", None, None, None),
+            ("Dune (Deluxe Edition)", "dune", None, None, None),
+            ("Dune: 50th Anniversary Edition", "dune", None, None, None),
+            ("Dune: The Graphic Novel", "dune the graphic novel", Some("dune"), None, None),
             ("Sapiens: A Brief History", "sapiens a brief history", Some("sapiens"), None, None),
             ("The Way of Kings: Book One of The Stormlight Archive", "way of kings", None, at(1), None),
             ("Dune Messiah (Dune Chronicles, Book 2)", "dune messiah", None, at(2), None),
@@ -643,7 +679,7 @@ mod tests {
             ("红楼梦（上）", "红楼梦", None, None, at(1)),
             ("ノルウェイの森 第２巻", "ノルウェイの森", None, at(2), None),
         ] {
-            let expected = Title { full: full.into(), main: main.map(Into::into), volume, part };
+            let expected = Title { full: full.into(), main: main.map(Into::into), volume, part, led: false };
             assert_eq!(Title::new(text, ""), expected, "{text}");
         }
         assert_eq!(Title::new("Dune Messiah: Dune Chronicles", &series("The Dune Chronicles")).full, "dune messiah");
@@ -691,7 +727,11 @@ mod tests {
         let read = people("Frank Herbert, Scott Brick", "Scott Brick");
         assert!(same(&read, &people("Frank Herbert", "")) && !same(&read, &people("Scott Brick", "")));
         assert_eq!(people("Scott Brick", "Scott Brick").names, ["brick scott"], "the only name there is");
-        assert!(people("Unknown Author", "").names.is_empty());
+        for nobody in
+            ["Unknown", "Various", "Unknown Author", "Various Authors", "Author, Unknown", "N/A", " n/a; Various"]
+        {
+            assert_eq!(people(nobody, ""), People::default(), "{nobody}");
+        }
         assert_eq!(people("F. Herbert", "").surnames, people("Herbert, Frank", "").surnames);
     }
 

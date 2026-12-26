@@ -43,7 +43,6 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use verso_core::audio::handoff::Spot;
 use verso_core::library::Book;
 use verso_core::library::audio::BookChapter;
 use verso_core::lock::MutexExt;
@@ -56,7 +55,7 @@ use verso_core::store::position::Writer;
 
 use crate::bridge::{self, Bridge};
 use crate::error::MobileError;
-use crate::handoff::{Ask, Places, Request};
+use crate::handoff::{Ask, Chapters, LazySpot, Places, Request};
 use crate::jobs::JobWorker;
 use crate::library::{AudioKind, Library};
 use crate::turns::Claim;
@@ -105,11 +104,11 @@ struct Session {
     events: Vec<AudioEvent>,
     writer: Option<Writer>,
     /// Empty for a readaloud: its tracks aren't known yet.
-    tracks: Vec<AudioTrack>,
+    tracks: Arc<[AudioTrack]>,
     /// Each track's length, from its file or else the player; 0 when unknown.
     /// Apart from `tracks`, whose lengths decide what progress is saved.
     lengths: Vec<u64>,
-    chapters: Vec<BookChapter>,
+    chapters: Chapters<BookChapter>,
     /// `chapters` has every file's.
     chapters_read: bool,
 
@@ -295,7 +294,7 @@ impl AudioSession {
 
 impl AudioSession {
     /// Where the audio is, for its ebook.
-    pub(crate) fn spot(&self) -> Option<Spot> {
+    pub(crate) fn spot(&self) -> Option<LazySpot> {
         self.with("AudioSession::spot", |s| s.spot()).ok().flatten()
     }
 }

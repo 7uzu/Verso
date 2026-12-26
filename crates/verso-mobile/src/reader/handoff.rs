@@ -1,22 +1,45 @@
 //! The place its audiobook is at, offered in this book (`crate::handoff`).
 
+use std::sync::Arc;
+
 use verso_core::audio::handoff::{Handoff, Spot, TextOutline, TextPlace};
+use verso_core::document::TocEntry;
 
 use super::history::Leave;
 use super::open::Job;
 use super::types::{ReaderEvent, ReaderHandoff};
 use super::{Phase, Session};
-use crate::handoff::{Ask, Found, Step};
+use crate::handoff::{Ask, Chapters, Found, LazySpot, Step};
 
 impl Session {
     fn outline(&self) -> TextOutline<'_> {
-        TextOutline::new(&self.toc, self.text.as_deref(), &self.hidden, self.pages)
+        TextOutline::new(&self.toc, self.chapters.names(), self.text.as_deref(), &self.hidden, self.pages)
+    }
+
+    /// Takes the Contents of a layout. Their names stay cut while the titles
+    /// are the same; while they are pending there are none.
+    pub(super) fn set_toc(&mut self, toc: Arc<[TocEntry]>) {
+        let same = toc.iter().map(|entry| &entry.title).eq(self.chapters.list.iter().map(|entry| &entry.title));
+        if !toc.is_empty() && !same {
+            self.chapters = Chapters::new(toc.clone());
+        }
+        self.toc = toc;
+    }
+
+    /// The number, text offset and progress of the page shown, in this layout.
+    fn shown_at(&self) -> Option<(usize, Option<u64>, u32)> {
+        let page = self.shown.as_ref().filter(|page| page.generation == self.cache.generation)?;
+        (self.phase == Phase::Open).then(|| (page.number, self.page_offset(page), page.progress))
     }
 
     /// The page shown, as the audiobook can look for it. None before the first.
-    pub(super) fn spot(&self) -> Option<Spot> {
-        let page = self.shown.as_ref().filter(|page| page.generation == self.cache.generation)?;
-        (self.phase == Phase::Open).then(|| self.outline().spot(page.number, self.page_offset(page), page.progress))
+    pub(super) fn spot(&self) -> Option<LazySpot> {
+        let (page, offset, progress) = self.shown_at()?;
+        let (toc, chapters, text) = (self.toc.clone(), self.chapters.clone(), self.text.clone());
+        let (hidden, pages) = (self.hidden.clone(), self.pages);
+        Some(Arc::new(move || {
+            TextOutline::new(&toc, chapters.names(), text.as_deref(), &hidden, pages).spot(page, offset, progress)
+        }))
     }
 
     /// Everything a place is found by is there, and a page to compare it with.
@@ -45,7 +68,7 @@ impl Session {
         }
         match self.handoff.step() {
             Some(Step::Look(request_id, ask)) => {
-                let job = Job::Handoff { request_id, ask, used: self.last_used };
+                let job = Job::Handoff { request_id, ask, used: self.last_used, chapters: self.chapters.clone() };
                 if self.jobs.send(job).is_err() {
                     self.handoff_found(request_id, None);
                 }
@@ -72,7 +95,8 @@ impl Session {
     }
 
     fn offer(&self, found: &Found) -> Option<ReaderHandoff> {
-        let (here, outline) = (self.spot()?, self.outline());
+        let ((page, offset, progress), outline) = (self.shown_at()?, self.outline());
+        let here: Spot = outline.spot(page, offset, progress);
         let Handoff { place, matched, chapter, progress } = outline.find(&found.spot)?;
         let page = 10_000 / self.hidden.main_total(self.pages).clamp(1, 10_000) as u32;
         let same = outline.find(&here).is_some_and(|now| now.chapter == chapter);

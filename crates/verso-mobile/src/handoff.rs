@@ -10,19 +10,26 @@
 //!   of the app, gives a `Spot` with its chapter ([`Places`]). Without one, or
 //!   when its record was read or synced further since, the saved progress
 //!   serves, by percentage alone.
+//! - **Off the bridge thread.** What a place is found by grows with the chapters
+//!   (up to 4,000). A session gives its [`LazySpot`] as shared data only, at its
+//!   close too, companion or not; the worker that asks makes the `Spot`, and
+//!   cuts the titles of its own book ([`Chapters`]) before the session decides.
 //! - **When not.** No companion, no place in it, or one finished or at its
 //!   end; a place too close to the one here to tell apart
 //!   ([`Found::is_worth`]). Unless the reader is `switching` books, neither a
 //!   place behind this one, nor any of a companion used before this book was:
 //!   who read on here has answered.
 
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use verso_core::audio::handoff::{Matched, Spot};
+use verso_core::audio::handoff::{ChapterNames, Matched, Spot};
+use verso_core::document::TocEntry;
+use verso_core::library::audio::BookChapter;
 use verso_core::lock::MutexExt;
 use verso_core::store::Store;
 
 use crate::audio::AudioSession;
+use crate::bridge;
 use crate::reader::ReaderSession;
 
 /// How the place was found in the other book.
@@ -46,11 +53,41 @@ impl From<Matched> for HandoffMatch {
     }
 }
 
+/// A book's chapters and, once something needed them, their cut names, which
+/// its clones share.
+#[derive(Clone)]
+pub(crate) struct Chapters<T> {
+    pub(crate) list: Arc<[T]>,
+    names: Arc<OnceLock<ChapterNames>>,
+}
+
+impl<T> Chapters<T> {
+    pub(crate) fn new(list: Arc<[T]>) -> Self {
+        Self { list, names: Arc::default() }
+    }
+}
+
+impl Chapters<TocEntry> {
+    pub(crate) fn names(&self) -> &ChapterNames {
+        self.names.get_or_init(|| ChapterNames::of_text(&self.list))
+    }
+}
+
+impl Chapters<BookChapter> {
+    pub(crate) fn names(&self) -> &ChapterNames {
+        self.names.get_or_init(|| ChapterNames::of_audio(&self.list))
+    }
+}
+
+/// Makes the `Spot` a session was at, on a worker: that is slow in a book of
+/// many chapters.
+pub(crate) type LazySpot = Arc<dyn Fn() -> Spot + Send + Sync>;
+
 /// Where a book is, as its own session knows it.
 #[derive(Clone)]
 pub(crate) struct Known {
     book_id: String,
-    spot: Spot,
+    spot: LazySpot,
     /// When its session ended (Unix seconds); None while it is open.
     left_at: Option<u64>,
 }
@@ -74,11 +111,11 @@ impl Places {
         *self.audio.lock_unpoisoned() = Arc::downgrade(session);
     }
 
-    pub(crate) fn left_reading(&self, book_id: &str, spot: Spot, at: u64) {
+    pub(crate) fn left_reading(&self, book_id: &str, spot: LazySpot, at: u64) {
         *self.read.lock_unpoisoned() = Some(Known { book_id: book_id.to_owned(), spot, left_at: Some(at) });
     }
 
-    pub(crate) fn left_listening(&self, book_id: &str, spot: Spot, at: u64) {
+    pub(crate) fn left_listening(&self, book_id: &str, spot: LazySpot, at: u64) {
         *self.heard.lock_unpoisoned() = Some(Known { book_id: book_id.to_owned(), spot, left_at: Some(at) });
     }
 
@@ -112,8 +149,9 @@ pub(crate) struct Found {
 }
 
 impl Ask {
-    /// Reads files. `used` is when book `id` was last used before this open.
-    pub(crate) fn look(self, store: &Store, id: &str, used: u64) -> Option<Found> {
+    /// Reads files. `used` is when book `id` was last used before this open;
+    /// `cut` cuts its chapters' names, for the session to find the place by.
+    pub(crate) fn look(self, store: &Store, id: &str, used: u64, cut: impl FnOnce()) -> Option<Found> {
         let links = store.book_links().inspect_err(|e| log::warn!("no place to go on from: {e}")).ok()?;
         let from = links.of(id)?.partner(id).to_owned();
         let saved = store
@@ -128,11 +166,16 @@ impl Ask {
         let current = |known: &Known| known.left_at.is_none_or(|left| saved.has_place() && saved.last_opened <= left);
         let known = self.known.into_iter().find(|known| known.book_id == from && current(known));
         let spot = match known {
-            Some(known) => known.spot,
+            // A panic must not end the worker of the book asking.
+            Some(known) => bridge::call("the companion's place", || Ok((known.spot)())).ok()?,
             None => saved.has_place().then(|| Spot::at_progress(saved.progress))?,
         };
         // Marked unfinished, a book may still be at its end.
-        (spot.progress() < 10_000).then_some(Found { from, spot, switching: self.switching })
+        if spot.progress() >= 10_000 {
+            return None;
+        }
+        cut();
+        Some(Found { from, spot, switching: self.switching })
     }
 }
 

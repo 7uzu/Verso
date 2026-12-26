@@ -27,7 +27,7 @@ use super::{
 };
 use crate::bridge::{self, Bridge, Waker};
 use crate::error::MobileError;
-use crate::handoff::{Ask, Found, Places, Request};
+use crate::handoff::{Ask, Chapters, Found, Places, Request};
 use crate::jobs::JobWorker;
 use crate::library::{AudioKind, Library};
 use crate::source::Links;
@@ -46,6 +46,7 @@ pub(super) enum Job {
         request_id: u64,
         ask: Ask,
         used: u64,
+        chapters: Chapters<BookChapter>,
     },
     #[cfg(test)]
     Panic,
@@ -359,8 +360,11 @@ impl AudioSession {
             match job {
                 Some(Job::Load(turn)) => files.load(&turn),
                 Some(Job::Bookmark { request_id, work, reply }) => files.bookmark(request_id, work, reply),
-                Some(Job::Handoff { request_id, ask, used }) => {
-                    let found = ask.look(&files.store, &files.book.id, used);
+                Some(Job::Handoff { request_id, ask, used, chapters }) => {
+                    let cut = || {
+                        chapters.names();
+                    };
+                    let found = ask.look(&files.store, &files.book.id, used, cut);
                     files.bridge.post_always(Note::Handoff { request_id, found });
                 }
                 #[cfg(test)]
@@ -385,8 +389,8 @@ impl AudioSession {
             events: Vec::new(),
             writer: None,
             lengths: tracks.iter().map(|track| track.duration_ms).collect(),
-            tracks,
-            chapters: Vec::new(),
+            tracks: tracks.into(),
+            chapters: Chapters::new(Arc::default()),
             chapters_read: false,
             status: ReadStatus::default(),
             status_changes: 0,
@@ -417,7 +421,7 @@ impl Session {
     pub(super) fn note(&mut self, note: Note) {
         match note {
             Note::Loaded(saved, tracks) if self.phase == Phase::Loading => {
-                self.tracks = tracks;
+                self.tracks = tracks.into();
                 self.open(&saved);
             }
             Note::LoadFailed(reason, detail) if self.phase == Phase::Loading => {
@@ -433,7 +437,7 @@ impl Session {
                     title: c.title.clone(),
                 };
                 self.events.push(AudioEvent::Chapters { chapters: chapters.iter().map(chapter).collect(), complete });
-                (self.chapters, self.chapters_read) = (chapters, complete);
+                (self.chapters, self.chapters_read) = (Chapters::new(chapters.into()), complete);
             }
             Note::Handoff { request_id, found } => self.handoff_found(request_id, found),
             Note::Event(event) => self.events.push(event),
@@ -485,7 +489,7 @@ impl Session {
         self.events.push(AudioEvent::Opened {
             book: AudioOpened {
                 kind: self.kind,
-                tracks: self.tracks.clone(),
+                tracks: self.tracks.to_vec(),
                 duration_ms: playing_time_ms(&self.book),
                 place: place.map(|(track, position_ms)| AudioPoint { track: track as u32, position_ms }),
                 speed: audio.and_then(|a| a.speed),

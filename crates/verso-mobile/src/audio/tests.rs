@@ -115,7 +115,7 @@ pub(crate) fn play(app: &App, id: &str) -> (Arc<AudioSession>, AudioOpened) {
     if book.kind == AudioKind::Readaloud {
         let source = AudioSource::File { path: "one.mp3".into() };
         session.state.lock_unpoisoned().tracks =
-            vec![AudioTrack { source, name: "one.mp3".into(), title: String::new(), duration_ms: 60_000 }];
+            vec![AudioTrack { source, name: "one.mp3".into(), title: String::new(), duration_ms: 60_000 }].into();
     }
     (session, book)
 }

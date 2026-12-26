@@ -101,7 +101,7 @@ use verso_core::store::{HiddenSection, Store};
 use crate::bridge::{self, Bridge};
 use crate::dictionary::DictionarySlot;
 use crate::error::MobileError;
-use crate::handoff::{Ask, Places, Request};
+use crate::handoff::{Ask, Chapters, LazySpot, Places, Request};
 use crate::jobs::JobWorker;
 use crate::settings::{SavedSettings, TypographySettings};
 pub(crate) use annotations::created_minute;
@@ -181,6 +181,9 @@ struct Session {
     reopening: bool,
     metadata: Metadata,
     toc: Arc<[TocEntry]>,
+    /// The last `toc` that wasn't pending, or one of the same titles, by which
+    /// the audiobook's chapters are found.
+    chapters: Chapters<TocEntry>,
     page_map: PageMap,
     contents_pending: bool,
     annotations: Annotations,
@@ -320,7 +323,7 @@ impl ReaderSession {
     }
 
     /// Where the page shown is, for its audiobook.
-    pub(crate) fn spot(&self) -> Option<Spot> {
+    pub(crate) fn spot(&self) -> Option<LazySpot> {
         self.with("ReaderSession::spot", |s| s.spot()).ok().flatten()
     }
 

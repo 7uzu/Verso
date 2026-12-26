@@ -10,7 +10,7 @@ use verso_core::device;
 use verso_core::document::background::{BackgroundLayout, Event, Job as LayoutJob};
 use verso_core::document::thread::{Command, Reply, Worker};
 use verso_core::document::typography::TextShaping;
-use verso_core::document::{CreEngine, FontFace, Layout, Metadata, PageMap, Paths, Position};
+use verso_core::document::{CreEngine, FontFace, Layout, Metadata, PageMap, Paths, Position, TocEntry};
 use verso_core::gfx::ColorMode;
 use verso_core::library::format::BookFormat;
 use verso_core::library::source::{self, Held, Staging};
@@ -35,7 +35,7 @@ use super::types::{ReaderEvent, ReaderFailure, ReaderScreen, theme_colors};
 use super::{Phase, ReaderSession, Session};
 use crate::bridge::{Bridge, Waker};
 use crate::error::MobileError;
-use crate::handoff::{Ask, Found, Places, Request};
+use crate::handoff::{Ask, Chapters, Found, Places, Request};
 use crate::jobs::JobWorker;
 use crate::library::Library;
 use crate::settings::SavedSettings;
@@ -244,6 +244,7 @@ pub(super) enum Job {
         request_id: u64,
         ask: Ask,
         used: u64,
+        chapters: Chapters<TocEntry>,
     },
     /// Writes everything queued, then lets the next book open.
     Close {
@@ -458,8 +459,11 @@ impl ReaderSession {
                     }
                 }
                 Job::FlushAnnotations { rx, ack, changed } => flush_annotations(&store, &book.id, rx, ack, changed),
-                Job::Handoff { request_id, ask, used } => {
-                    bridge.post_always(Note::Handoff { request_id, found: ask.look(&store, &book.id, used) });
+                Job::Handoff { request_id, ask, used, chapters } => {
+                    let found = ask.look(&store, &book.id, used, || {
+                        chapters.names();
+                    });
+                    bridge.post_always(Note::Handoff { request_id, found });
                 }
                 Job::Close { writer, annotations, annotations_changed, hold } => {
                     bridge.post_always(close(&store, &book.id, writer, annotations, annotations_changed, hold))
@@ -497,6 +501,7 @@ impl ReaderSession {
             reopening: false,
             metadata: Metadata::default(),
             toc: Arc::default(),
+            chapters: Chapters::new(Arc::default()),
             page_map: PageMap::default(),
             contents_pending: false,
             annotations: Annotations::default(),
