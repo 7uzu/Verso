@@ -146,12 +146,15 @@ impl StorytellerProblem {
             PositionSyncError::Forbidden => Self::NotAllowed,
             PositionSyncError::NotFound => Self::NotFound,
             PositionSyncError::TooManyRequests { retry_after } => Self::Busy { retry_after: *retry_after },
+            PositionSyncError::NotSecure => Self::NotSecure,
+            PositionSyncError::TooLarge => Self::TooLarge,
             PositionSyncError::Elsewhere => Self::Redirected,
             PositionSyncError::Status(code) => Self::ServerStatus { code: *code },
             PositionSyncError::Network(_) if offline => Self::Offline,
             PositionSyncError::Network(_) => Self::Unreachable,
             PositionSyncError::Malformed => Self::NotStoryteller,
             PositionSyncError::BadBook => Self::BadFile,
+            PositionSyncError::WorkerGone => Self::Storage,
         }
     }
 }
@@ -162,6 +165,8 @@ pub struct StorytellerSetup {
     /// The server signed in to last, also when signed out; empty before that.
     pub address: String,
     pub signed_in: bool,
+    /// Server UUID when signed in, matching `BookItem.storyteller.server_id`.
+    pub server_id: Option<String>,
     /// Whether Storyteller bidirectional position sync is enabled.
     pub sync_enabled: bool,
 }

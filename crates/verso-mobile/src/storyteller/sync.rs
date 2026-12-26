@@ -18,6 +18,8 @@ use crate::bridge::{self, Waker};
 use crate::credentials::SecretStore;
 use crate::settings::SavedSettings;
 
+const MAX_HUB_EVENTS: usize = 64;
+
 #[derive(Default)]
 struct HubState {
     storyteller_events: Vec<CoreSyncEvent>,
@@ -26,6 +28,17 @@ struct HubState {
     open_reader: Option<OpenBookSync>,
     open_audio: Option<OpenBookSync>,
     sign_out_epoch: u64,
+}
+
+fn push_bounded(queue: &mut Vec<CoreSyncEvent>, event: CoreSyncEvent) {
+    if queue.len() >= MAX_HUB_EVENTS {
+        if let Some(pos) = queue.iter().position(|e| !matches!(e, CoreSyncEvent::SyncNowDone { .. })) {
+            queue.remove(pos);
+        } else if !matches!(event, CoreSyncEvent::SyncNowDone { .. }) {
+            return;
+        }
+    }
+    queue.push(event);
 }
 
 /// Shared handle to `verso-storyteller-sync` held by `App`, `Storyteller`,
@@ -79,16 +92,17 @@ impl StorytellerSyncHub {
     fn pump_locked(&self, state: &mut HubState) {
         for event in self.service.take_events() {
             match event {
-                CoreSyncEvent::Offer { .. } => {
+                CoreSyncEvent::Offer { ref book_id, .. } => {
+                    let reader_owns_book = state.open_reader.as_ref().is_some_and(|r| r.book_id == *book_id);
                     if state.open_reader.is_some() {
-                        state.reader_offers.push(event.clone());
+                        push_bounded(&mut state.reader_offers, event.clone());
                     }
-                    if state.open_audio.is_some() {
-                        state.audio_offers.push(event);
+                    if state.open_audio.is_some() && !reader_owns_book {
+                        push_bounded(&mut state.audio_offers, event);
                     }
                 }
                 CoreSyncEvent::SyncNowDone { .. } | CoreSyncEvent::AuthPaused => {
-                    state.storyteller_events.push(event);
+                    push_bounded(&mut state.storyteller_events, event);
                 }
             }
         }
@@ -128,10 +142,20 @@ impl StorytellerSyncHub {
 
     pub(crate) fn set_open_reader(&self, open: Option<OpenBookSync>) {
         let mut state = self.state.lock_unpoisoned();
-        if open.is_none() {
+        if let Some(ref open) = open {
+            if state.open_audio.as_ref().is_some_and(|a| a.book_id == open.book_id) {
+                state
+                    .audio_offers
+                    .retain(|e| !matches!(e, CoreSyncEvent::Offer { book_id, .. } if book_id == &open.book_id));
+            }
+        } else {
             state.reader_offers.clear();
         }
         state.open_reader = open;
+    }
+
+    pub(crate) fn reader_owns(&self, book_id: &str) -> bool {
+        self.state.lock_unpoisoned().open_reader.as_ref().is_some_and(|r| r.book_id == book_id)
     }
 
     pub(crate) fn update_reader_position(&self, book_id: &str, position: StorytellerPosition) {

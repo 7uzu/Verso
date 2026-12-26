@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use crate::turns::Writer;
 use verso_core::annotations::audio::Words;
+use verso_core::audio::smil::SmilTimeline;
 use verso_core::library::Book;
 use verso_core::library::audio::{
     BookChapter, Chapter, MAX_CHAPTERS, TrackInfo, book_chapters, bookmark_chapter, read_track, read_track_from_reader,
@@ -19,6 +20,7 @@ use verso_core::stats::Title;
 use verso_core::stats::tracker::Moment;
 use verso_core::store::audio::{self as saved_audio, AudioPosition, playing_time_ms};
 use verso_core::store::{BookState, Store};
+use verso_core::storyteller::sync::SpineMap;
 
 use super::bookmarks::{Reply, Work};
 use super::{
@@ -55,8 +57,9 @@ pub(super) enum Job {
 
 /// What the session's threads tell it.
 pub(super) enum Note {
-    /// The saved state, and the tracks as the player finds them.
-    Loaded(Box<BookState>, Vec<AudioTrack>, Option<AudioSource>),
+    /// The saved state, tracks as the player finds them, optional EPUB source,
+    /// and optional Readaloud SMIL+spine map for Storyteller Listen-Only sync.
+    Loaded(Box<BookState>, Vec<AudioTrack>, Option<AudioSource>, Option<Box<(SmilTimeline, SpineMap)>>),
     LoadFailed(AudioFailure, String),
     Chapters {
         chapters: Vec<BookChapter>,
@@ -106,13 +109,15 @@ impl Seek for Stoppable<'_> {
     }
 }
 
-fn tracks(book: &Book, store: &Store, stop: &AtomicBool) -> anyhow::Result<Vec<AudioTrack>> {
+type LoadedTracks = (Vec<AudioTrack>, Option<Box<(SmilTimeline, SpineMap)>>);
+
+fn tracks(book: &Book, store: &Store, stop: &AtomicBool) -> anyhow::Result<LoadedTracks> {
     let source = |path: PathBuf| AudioSource::File { path: path.display().to_string() };
     if book.metadata.has_readaloud {
-        let timeline = verso_core::audio::smil::SmilTimeline::load(&store.paths().cache, book, stop)?;
-        return Ok(timeline
+        let timeline = SmilTimeline::load(&store.paths().cache, book, stop)?;
+        let list = timeline
             .tracks
-            .into_iter()
+            .iter()
             .map(|t| AudioTrack {
                 source: AudioSource::Zip {
                     offset: t.offset,
@@ -121,13 +126,19 @@ fn tracks(book: &Book, store: &Store, stop: &AtomicBool) -> anyhow::Result<Vec<A
                     deflated: t.deflated,
                     crc32: t.crc32,
                 },
-                name: t.path,
+                name: t.path.clone(),
                 title: String::new(),
                 duration_ms: t.duration_ms,
             })
-            .collect());
+            .collect();
+        let readaloud_map = if book.storyteller.is_some() {
+            SpineMap::from_epub(&book.path).ok().map(|spine| Box::new((timeline, spine)))
+        } else {
+            None
+        };
+        return Ok((list, readaloud_map));
     }
-    Ok(match &book.audio {
+    let list = match &book.audio {
         Some(folder) => folder
             .tracks
             .iter()
@@ -144,7 +155,8 @@ fn tracks(book: &Book, store: &Store, stop: &AtomicBool) -> anyhow::Result<Vec<A
             title: String::new(),
             duration_ms: book.metadata.duration_ms,
         }],
-    })
+    };
+    Ok((list, None))
 }
 
 /// `tracks` as places find them.
@@ -196,12 +208,13 @@ impl Files {
             let detail = format!("{} isn't there", self.book.path.display());
             return self.bridge.post_always(Note::LoadFailed(AudioFailure::Missing, detail));
         }
-        self.tracks = match tracks(&self.book, &self.store, &self.stop) {
-            Ok(tracks) => tracks,
+        let (loaded_tracks, readaloud_map) = match tracks(&self.book, &self.store, &self.stop) {
+            Ok(loaded) => loaded,
             Err(error) => {
                 return self.bridge.post_always(Note::LoadFailed(AudioFailure::Unavailable, format!("{error:#}")));
             }
         };
+        self.tracks = loaded_tracks;
         let mut epub =
             self.book.metadata.has_readaloud.then(|| AudioSource::File { path: self.book.path.display().to_string() });
         if linked {
@@ -241,7 +254,7 @@ impl Files {
         if self.book.metadata.has_readaloud {
             // Its audio is inside the EPUB. Never scan the archive as an MP3.
             self.chapters.fill(Some(Vec::new()));
-            self.bridge.post_always(Note::Loaded(Box::new(saved), self.tracks.clone(), epub));
+            self.bridge.post_always(Note::Loaded(Box::new(saved), self.tracks.clone(), epub, readaloud_map));
             self.post_chapters(true);
             return;
         }
@@ -249,7 +262,7 @@ impl Files {
         if !self.tracks.is_empty() {
             self.unread.push(first);
         }
-        self.bridge.post_always(Note::Loaded(Box::new(saved), self.tracks.clone(), epub));
+        self.bridge.post_always(Note::Loaded(Box::new(saved), self.tracks.clone(), epub, None));
         if self.tracks.is_empty() {
             self.post_chapters(true);
         }
@@ -459,6 +472,7 @@ impl AudioSession {
             places: places.clone(),
             storyteller: Default::default(),
             storyteller_sync,
+            readaloud_map: None,
             last_save: None,
             started: false,
             closing: None,
@@ -474,9 +488,10 @@ impl AudioSession {
 impl Session {
     pub(super) fn note(&mut self, note: Note) {
         match note {
-            Note::Loaded(saved, tracks, epub) if self.phase == Phase::Loading => {
+            Note::Loaded(saved, tracks, epub, readaloud_map) if self.phase == Phase::Loading => {
                 self.lengths = tracks.iter().map(|t| t.duration_ms).collect();
                 self.tracks = tracks.into();
+                self.readaloud_map = readaloud_map;
                 self.open(&saved, epub);
             }
             Note::LoadFailed(reason, detail) if self.phase == Phase::Loading => {

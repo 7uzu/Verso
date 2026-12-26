@@ -354,6 +354,10 @@ fn reader_storyteller_sync_pulls_offers_accepts_pushes_401_and_sign_out() {
         std::thread::sleep(Duration::from_millis(5));
     }
 
+    let setup = storyteller.setup().unwrap();
+    assert!(setup.signed_in);
+    assert_eq!(setup.server_id.as_deref(), Some("server-7"));
+
     let dl_id = storyteller
         .download(StorytellerRequest {
             book_uuid: UUID.into(),
@@ -522,6 +526,7 @@ fn reader_storyteller_sync_pulls_offers_accepts_pushes_401_and_sign_out() {
     }
     assert!(!storyteller.sync_status().unwrap().auth_paused);
     assert!(storyteller.sync_offers().unwrap().is_empty());
+    assert_eq!(storyteller.setup().unwrap().server_id, None);
 
     session.close_book().unwrap();
     crate::reader::tests::closed(&session);
@@ -560,6 +565,10 @@ fn audio_storyteller_sync_pulls_offers_accepts_pushes_and_sign_out_clears() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
+
+    let setup = storyteller.setup().unwrap();
+    assert!(setup.signed_in);
+    assert_eq!(setup.server_id.as_deref(), Some("server-7"));
 
     let dl_id = storyteller
         .download(StorytellerRequest {
@@ -609,6 +618,24 @@ fn audio_storyteller_sync_pulls_offers_accepts_pushes_and_sign_out_clears() {
     let target = audio.accept_sync_offer().unwrap().unwrap();
     assert_eq!(target, offer.at);
     assert!(audio.drain().unwrap().contains(&crate::audio::AudioEvent::SyncOffer { offer: None }));
+
+    // Landing guard: seeking to the accepted offer's point and pausing must NOT POST back.
+    let _ = audio.seeked(target.track, target.position_ms, 10_000).unwrap();
+    let _ = audio.paused(target.track, target.position_ms, 10_000).unwrap();
+    let check_id = storyteller.sync_now().unwrap();
+    loop {
+        if storyteller
+            .drain()
+            .unwrap()
+            .into_iter()
+            .any(|e| matches!(e, StorytellerEvent::SyncNowDone { request_id, problem: None } if request_id == check_id))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(state.lock_unpoisoned().posted.is_empty(), "landing seek after accepting offer must not trigger a POST");
 
     // Play and pause -> pushes audio position to Storyteller server.
     audio.playing(0, 6_000, 10_000).unwrap();
@@ -660,5 +687,198 @@ fn audio_storyteller_sync_pulls_offers_accepts_pushes_and_sign_out_clears() {
     }
     assert!(audio.drain().unwrap().contains(&crate::audio::AudioEvent::SyncOffer { offer: None }));
 
+    audio.close_book().unwrap();
+}
+
+fn readaloud_epub_bytes() -> Vec<u8> {
+    use std::io::{Read, Write};
+    let mut from = zip::ZipArchive::new(std::io::Cursor::new(EPUB)).unwrap();
+    let mut buf = std::io::Cursor::new(Vec::new());
+    let mut to = zip::ZipWriter::new(&mut buf);
+    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for i in 0..from.len() {
+        let mut entry = from.by_index(i).unwrap();
+        let name = entry.name().unwrap().into_owned();
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).unwrap();
+        if name == "book.opf" {
+            let opf = String::from_utf8(bytes).unwrap();
+            bytes = opf
+                .replace(
+                    "</manifest>",
+                    r#"<item id="smil" href="one.smil" media-type="application/smil+xml"/></manifest>"#,
+                )
+                .replace(r#"<item id="one""#, r#"<item id="one" media-overlay="smil""#)
+                .into_bytes();
+        }
+        to.start_file(name, stored).unwrap();
+        to.write_all(&bytes).unwrap();
+    }
+    to.start_file("one.smil", stored).unwrap();
+    to.write_all(
+        br#"<smil><body>
+            <par><text src="one.xhtml#p0"/><audio src="one.mp3" clipBegin="0s" clipEnd="30s"/></par>
+            <par><text src="one.xhtml#p1"/><audio src="one.mp3" clipBegin="30s" clipEnd="60s"/></par>
+        </body></smil>"#,
+    )
+    .unwrap();
+    to.start_file("one.mp3", stored).unwrap();
+    to.write_all(&crate::audio::tests::mp3_bytes(&[], &[], 400)).unwrap();
+    to.finish().unwrap();
+    buf.into_inner()
+}
+
+#[test]
+fn readaloud_listen_only_smil_round_trip_href_time_and_single_sync_owner() {
+    let _engine = crate::reader::tests::ENGINE.lock_unpoisoned();
+    let epub_bytes = readaloud_epub_bytes();
+    let state = Arc::new(Mutex::new(SyncServerState {
+        // Incoming XHTML locator pointing at #p1 (30_000 ms in SMIL).
+        remote: Some(serde_json::json!({
+            "locator": {
+                "href": "one.xhtml",
+                "type": "application/xhtml+xml",
+                "locations": { "cssSelector": "#p1", "totalProgression": 0.5 }
+            },
+            "timestamp": 1_700_000_000_000u64
+        })),
+        ..Default::default()
+    }));
+    let server = sync_server(state.clone(), Some(epub_bytes.clone()));
+    let (dir, cipher) = (tempfile::tempdir().unwrap(), FakeCipher::new());
+    let (app, storyteller) = open(&dir, &cipher);
+    let mut paths = verso_core::store::test_paths(dir.path().join("engine"));
+    std::fs::create_dir_all(&paths.cache).unwrap();
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    paths.font_dirs = vec![repo.join("assets/fonts"), repo.join("mobile/androidApp/src/main/assets/engine/fonts")];
+    paths.font_face.clone_from(&app.paths.font_face);
+    paths.fallback_face = app.paths.fallback_face;
+    let thread = crate::reader::BookThread::start(
+        Arc::new(paths),
+        crate::reader::tests::SCREEN,
+        verso_core::device::Waker::new(|| {}),
+    );
+    *app.book_thread.lock_unpoisoned() = Some(Arc::new(thread));
+    let _library = app.library().unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let sign_in_id = storyteller.sign_in_with_token(server.base.clone(), TOKEN.into()).unwrap();
+    loop {
+        if storyteller
+            .drain()
+            .unwrap()
+            .into_iter()
+            .any(|e| matches!(e, StorytellerEvent::Answered { request_id, problem: None } if request_id == sign_in_id))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let dl_id = storyteller
+        .download(StorytellerRequest {
+            book_uuid: UUID.into(),
+            edition: StorytellerEdition::Readaloud,
+            title: "Aloud".into(),
+            author: "Verso".into(),
+            size: Some(epub_bytes.len() as u64),
+        })
+        .unwrap()
+        .unwrap();
+    let book_id = loop {
+        if let Some(id) = storyteller.drain().unwrap().into_iter().find_map(|e| match e {
+            StorytellerEvent::Downloaded { download_id, book_id } if download_id == dl_id => book_id,
+            _ => None,
+        }) {
+            break id;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    };
+
+    // 1. Listen-Only Readaloud: incoming XHTML (#p1) resolves via SMIL to exact cue begin_ms (30_000 ms).
+    let audio = app.open_audio(book_id.clone()).unwrap();
+    let offer = loop {
+        if let Some(o) = audio.drain().unwrap().into_iter().find_map(|e| match e {
+            crate::audio::AudioEvent::SyncOffer { offer: Some(o) } => Some(o),
+            _ => None,
+        }) {
+            break o;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for Readaloud SMIL offer");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(offer.at, crate::audio::AudioPoint { track: 0, position_ms: 30_000 });
+    assert!(audio.accept_sync_offer().unwrap().is_some());
+
+    // 2. Listen-Only Readaloud: playing inside #p1 (35_000 ms) and pausing POSTs an XHTML locator for one.xhtml#p1.
+    audio.playing(0, 35_000, 60_000).unwrap();
+    let _ = audio.paused(0, 35_000, 60_000).unwrap();
+    loop {
+        if !state.lock_unpoisoned().posted.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for Readaloud SMIL POST");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let posted = state.lock_unpoisoned().posted.last().unwrap().clone();
+    assert_eq!(posted["locator"]["href"], "one.xhtml");
+    assert_eq!(posted["locator"]["type"], "application/xhtml+xml");
+    assert_eq!(posted["locator"]["locations"]["cssSelector"], "#p1");
+
+    // 3. Incoming track href + #t=12.5 resolves to 12_500 ms.
+    state.lock_unpoisoned().remote = Some(serde_json::json!({
+        "locator": {
+            "href": "one.mp3#t=12.5",
+            "type": "audio/mpeg",
+            "locations": { "totalProgression": 0.99 }
+        },
+        "timestamp": 2_200_000_000_000u64
+    }));
+    let _ = storyteller.sync_now().unwrap();
+    let time_offer = loop {
+        if let Some(o) = audio.drain().unwrap().into_iter().find_map(|e| match e {
+            crate::audio::AudioEvent::SyncOffer { offer: Some(o) } => Some(o),
+            _ => None,
+        }) {
+            break o;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for href #t= offer");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(time_offer.at, crate::audio::AudioPoint { track: 0, position_ms: 12_500 });
+
+    // 4. Single sync owner: opening ReaderSession for the same Readaloud clears AudioSession's offer
+    //    and suppresses AudioSession pushes while ReaderSession owns sync.
+    let reader = app.open_reader(book_id, crate::reader::tests::SCREEN, false).unwrap();
+    let (_layout, page) = crate::reader::tests::laid_out(&reader);
+    assert!(crate::reader::tests::present(&reader, &page));
+    assert!(audio.drain().unwrap().contains(&crate::audio::AudioEvent::SyncOffer { offer: None }));
+
+    let posts_before = state.lock_unpoisoned().posted.len();
+    audio.playing(0, 40_000, 60_000).unwrap();
+    let _ = audio.paused(0, 40_000, 60_000).unwrap();
+    let sync_id = storyteller.sync_now().unwrap();
+    loop {
+        if storyteller
+            .drain()
+            .unwrap()
+            .into_iter()
+            .any(|e| matches!(e, StorytellerEvent::SyncNowDone { request_id, problem: None } if request_id == sync_id))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        state.lock_unpoisoned().posted.len(),
+        posts_before,
+        "AudioSession must not POST while ReaderSession owns the same Readaloud"
+    );
+
+    reader.close_book().unwrap();
+    crate::reader::tests::closed(&reader);
     audio.close_book().unwrap();
 }

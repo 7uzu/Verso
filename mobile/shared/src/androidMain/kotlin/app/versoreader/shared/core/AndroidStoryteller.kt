@@ -269,6 +269,7 @@ private fun RustStorytellerProblem.toModel(): StorytellerProblem = when (this) {
 private fun RustStorytellerSetup.toModel() = StorytellerSetup(
     address = address,
     signedIn = signedIn,
+    serverId = serverId,
     syncEnabled = syncEnabled,
 )
 

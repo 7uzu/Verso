@@ -302,7 +302,7 @@ fn setup_as(direction: Option<Direction>, reach: Box<Reach>, newest: bool, befor
     hooks.asleep = Box::new(move || *lock(&slept));
     let skip_books = Arc::new(Mutex::new(std::collections::HashSet::new()));
     let skipped = skip_books.clone();
-    hooks.skip_book = Box::new(move |id| lock(&skipped).contains(id));
+    hooks.skip_book = Arc::new(move |id| lock(&skipped).contains(id));
     let service = Arc::new(Service::with(State::path(&data), hooks));
     Setup { _dir: dir, data, book, fake, config, stored, opened, readest_base, clock, asleep, skip_books, service }
 }
@@ -343,7 +343,7 @@ pub(super) fn hooks(
         clock: Box::new(move || lock(&clock).unwrap_or_else(Instant::now)),
         asleep: Box::new(|| Duration::ZERO),
         newest: false,
-        skip_book: Box::new(|_| false),
+        skip_book: Arc::new(|_| false),
         highlights: clippings::hooks(fake),
     }
 }
@@ -2131,10 +2131,41 @@ fn storyteller_sync_skips_storyteller_books_in_kosync_and_readest() -> anyhow::R
     // Storyteller sync off -> both books included.
     let ids: Vec<String> = opened_books(&store).unwrap().into_iter().map(|b| b.id).collect();
     assert_eq!(ids, vec!["st", "local"]);
+    let cache = StorytellerBookCache::new(store.clone());
+    assert!(!cache.contains("st"), "skip_book is false when storyteller_sync is off");
+    assert!(!cache.contains("local"));
 
-    // Storyteller sync on -> only the non-Storyteller book is included.
+    // Storyteller sync on -> only the non-Storyteller book is included; cache hits without re-reading.
     store.edit_config(|cfg| cfg.storyteller_sync = true);
     let ids: Vec<String> = opened_books(&store).unwrap().into_iter().map(|b| b.id).collect();
     assert_eq!(ids, vec!["local"]);
+    assert!(cache.contains("st"));
+    assert!(!cache.contains("local"));
+    // Clippings library_books also skips Storyteller books when storyteller_sync is active.
+    let clip_hooks = super::clippings::Hooks::new(&store);
+    let clip_books = (clip_hooks.library)().unwrap();
+    assert!(clip_books.contains_key("local"));
+    assert!(!clip_books.contains_key("st"));
+
+    // 3. `Service::offers()` hides Storyteller books while skipped, and reveals them once unskipped.
+    let offers_setup = setup(Some(Direction::Automatic));
+    let cfg = lock(&offers_setup.config).clone();
+    let remote = Remote {
+        position: Some(Position("/body/p[9]".into())),
+        percent: Some(0.9),
+        device: "other".into(),
+        device_id: "other-id".into(),
+        timestamp: 2_000,
+        undated: false,
+        newest: true,
+        key: Some(Key("k".into())),
+        matching: cfg.matching,
+        login: Some(cfg.login().fingerprint()),
+    };
+    lock(&offers_setup.service.shared).offers = vec![("a".into(), remote.clone()), ("b".into(), remote)];
+    assert_eq!(offers_setup.service.offers(&cfg).len(), 2);
+    lock(&offers_setup.skip_books).insert("a".into());
+    let filtered: Vec<String> = offers_setup.service.offers(&cfg).into_iter().map(|(id, _)| id).collect();
+    assert_eq!(filtered, vec!["b"]);
     Ok(())
 }

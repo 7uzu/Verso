@@ -32,6 +32,7 @@ import uniffi.verso_mobile.StorytellerSyncStatus as RustStorytellerSyncStatus
 class AndroidStorytellerTest {
     private class FakeRustStoryteller : RustStoryteller(NoHandle) {
         var signedIn = true
+        var serverId: String? = "srv-123"
         var syncEnabled = true
         var authPaused = false
         var pendingCount = 0u
@@ -45,6 +46,7 @@ class AndroidStorytellerTest {
         override fun setup() = RustStorytellerSetup(
             address = "https://storyteller.example",
             signedIn = signedIn,
+            serverId = serverId,
             syncEnabled = syncEnabled,
         )
 
@@ -66,6 +68,7 @@ class AndroidStorytellerTest {
 
         override fun signOut(): ULong {
             signedIn = false
+            serverId = null
             offers = emptyList()
             authPaused = false
             pendingCount = 0u

@@ -115,7 +115,7 @@ impl Session {
             self.arrive(at);
             if self.started {
                 self.hear(at, now.unix);
-                self.storyteller_moved(now);
+                self.storyteller_seeked(at.track, at.position_ms, now);
                 self.save(now);
             }
         }

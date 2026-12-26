@@ -533,7 +533,19 @@ fn progress_settings_round_trip() {
     assert!(!fresh.skip_hidden, "new installs walk through left-out pages");
     assert!(!fresh.sync_auto, "new installs never move by themselves");
     assert!(fresh.storyteller_sync, "storyteller position sync is enabled by default");
-    assert!(saved.config().get().storyteller_sync, "core config mirrors storyteller_sync");
+    assert!(!saved.config().get().storyteller_sync, "core config keeps storyteller_sync off while signed out");
+
+    // Signing in to Storyteller with a matching address activates CoreConfig::storyteller_sync.
+    saved.update(|file| file.storyteller_address = "https://st.example".into()).unwrap();
+    saved.set_logins(
+        Default::default(),
+        crate::credentials::StorytellerLogin {
+            address: "https://st.example".into(),
+            server_id: "srv-1".into(),
+            token: "tok".into(),
+        },
+    );
+    assert!(saved.config().get().storyteller_sync, "core config enables storyteller_sync when signed in and enabled");
 
     saved
         .update(|file| {
@@ -548,6 +560,12 @@ fn progress_settings_round_trip() {
     assert!(updated.sync_auto);
     assert!(!updated.storyteller_sync);
     assert!(!saved.config().get().storyteller_sync);
+    // Re-enabling while signed out stays off.
+    saved.set_logins(Default::default(), Default::default());
+    saved.update(|file| file.storyteller_sync = true).unwrap();
+    assert!(!saved.config().get().storyteller_sync);
+    saved.update(|file| file.storyteller_sync = false).unwrap();
+    let updated = saved.get();
     let raw: serde_json::Value =
         serde_json::from_slice(&std::fs::read(paths.data.join("settings.json")).unwrap()).unwrap();
     assert_eq!(raw["hide_notes"], false);

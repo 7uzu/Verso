@@ -348,7 +348,7 @@ pub(crate) struct Hooks {
     pub newest: bool,
     /// True for books owned by another sync service (Storyteller-sourced books
     /// while Storyteller sync is enabled), so KOSync/Readest skips them.
-    pub skip_book: Box<dyn Fn(&str) -> bool + Send>,
+    pub skip_book: Arc<dyn Fn(&str) -> bool + Send + Sync>,
     pub highlights: clippings::Hooks,
 }
 
@@ -411,6 +411,45 @@ struct Shared {
 pub struct Service {
     jobs: Mutex<Option<mpsc::Sender<Message>>>,
     shared: Arc<Mutex<Shared>>,
+    skip_book: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+}
+
+type LibraryStamp = Option<(u64, Option<std::time::SystemTime>)>;
+
+/// Caches the set of Storyteller-sourced book IDs from `library.json`, keyed by
+/// the file's `(len, modified)` metadata so `skip_book` doesn't re-read and
+/// parse `library.json` on every call.
+struct StorytellerBookCache {
+    store: crate::store::Store,
+    state: Mutex<Option<(LibraryStamp, HashSet<String>)>>,
+}
+
+impl StorytellerBookCache {
+    fn new(store: crate::store::Store) -> Self {
+        Self { store, state: Mutex::new(None) }
+    }
+
+    fn contains(&self, id: &str) -> bool {
+        if !self.store.config().storyteller_sync {
+            return false;
+        }
+        let stamp =
+            std::fs::metadata(self.store.root().join("library.json")).ok().map(|m| (m.len(), m.modified().ok()));
+        let mut guard = lock(&self.state);
+        if let Some((cached_stamp, ids)) = guard.as_ref()
+            && *cached_stamp == stamp
+        {
+            return ids.contains(id);
+        }
+        let ids: HashSet<String> = if stamp.is_some() {
+            self.store.library().books.into_iter().filter(|b| b.storyteller.is_some()).map(|b| b.id).collect()
+        } else {
+            HashSet::new()
+        };
+        let found = ids.contains(id);
+        *guard = Some((stamp, ids));
+        found
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -433,6 +472,7 @@ impl Service {
         let library = store.clone();
         let paths = store.clone();
         let skip_store = store.clone();
+        let skip_cache = StorytellerBookCache::new(skip_store);
         let highlights = clippings::Hooks::new(&store);
         let hooks = Hooks {
             config: Box::new(move || store.config().progress_sync.clone()),
@@ -451,10 +491,7 @@ impl Service {
             clock: Box::new(Instant::now),
             asleep: Box::new(move || if newest { time_asleep() } else { Duration::ZERO }),
             newest,
-            skip_book: Box::new(move |id| {
-                skip_store.config().storyteller_sync
-                    && skip_store.library().books.iter().any(|b| b.id == id && b.storyteller.is_some())
-            }),
+            skip_book: Arc::new(move |id| skip_cache.contains(id)),
             highlights,
         };
         Arc::new(Self::with(path, hooks))
@@ -462,6 +499,7 @@ impl Service {
 
     pub(crate) fn with(path: PathBuf, hooks: Hooks) -> Self {
         let shared = Arc::new(Mutex::new(Shared::default()));
+        let skip_book = hooks.skip_book.clone();
         let (tx, rx) = mpsc::channel();
         let thread_shared = shared.clone();
         let spawned = std::thread::Builder::new().name("verso-sync".into()).spawn(move || {
@@ -476,7 +514,7 @@ impl Service {
                 None
             }
         };
-        Self { jobs: Mutex::new(jobs), shared }
+        Self { jobs: Mutex::new(jobs), shared, skip_book }
     }
 
     /// Sends `job`; false when the thread isn't running.
@@ -644,7 +682,7 @@ impl Service {
             return Vec::new();
         }
         let login = Some(config.login().fingerprint());
-        offers.into_iter().filter(|(_, remote)| remote.login == login).collect()
+        offers.into_iter().filter(|(id, remote)| remote.login == login && !(self.skip_book)(id)).collect()
     }
 
     /// What the Server page shows for Readest signing in or out. Changes
@@ -770,7 +808,7 @@ pub fn reach(
 
 /// How long the device has slept since it started.
 #[cfg(any(target_os = "linux", target_os = "android"))]
-fn time_asleep() -> Duration {
+pub(crate) fn time_asleep() -> Duration {
     let read = |clock| {
         let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
         // SAFETY: fills the timespec we pass; a failure leaves it zero.
@@ -781,7 +819,7 @@ fn time_asleep() -> Duration {
     read(libc::CLOCK_BOOTTIME).saturating_sub(awake)
 }
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
-fn time_asleep() -> Duration {
+pub(crate) fn time_asleep() -> Duration {
     Duration::ZERO
 }
 

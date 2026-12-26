@@ -63,10 +63,13 @@ impl Network for ToggleNetwork {
 
 #[test]
 fn css_selector_and_locator_helpers() {
-    assert_eq!(extract_css_id("#s1"), Some("s1"));
-    assert_eq!(extract_css_id("p#s1"), Some("s1"));
-    assert_eq!(extract_css_id("body > section#ch1 > p#para-42.active"), Some("para-42"));
-    assert_eq!(extract_css_id(r##"p#para1 > a[href="#note"]"##), Some("para1"));
+    assert_eq!(extract_css_id("#s1").as_deref(), Some("s1"));
+    assert_eq!(extract_css_id("p#s1").as_deref(), Some("s1"));
+    assert_eq!(extract_css_id("body > section#ch1 > p#para-42.active").as_deref(), Some("para-42"));
+    assert_eq!(extract_css_id(r##"p#para1 > a[href="#note"]"##).as_deref(), Some("para1"));
+    assert_eq!(extract_css_id(r"#sec\.1").as_deref(), Some("sec.1"));
+    assert_eq!(extract_css_id(r"p#p\:2.lead").as_deref(), Some("p:2"));
+    assert_eq!(extract_css_id(r"#\31 23").as_deref(), Some("123"));
     assert_eq!(extract_css_id("a[href='#top']"), None);
     assert_eq!(extract_css_id("body > p:nth-child(2)"), None);
     assert_eq!(extract_css_id("#"), None);
@@ -129,7 +132,7 @@ pub(crate) fn crengine_locator_round_trips(engine: &CreEngine, layout: &Layout) 
     let target = doc.resolve_id(1, "s1").unwrap();
     let locator = to_readium_locator(&mut doc, &spine, &target.range.start, 0.55, Some("Chapter 2".into()));
     assert_eq!(locator.href, spine.href_for_spine(1).unwrap());
-    assert_eq!(locator.element_id(), Some("s1"));
+    assert_eq!(locator.element_id().as_deref(), Some("s1"));
     assert_eq!(locator.locations.as_ref().and_then(|l| l.css_selector.as_deref()), Some("#s1"));
     assert_eq!(locator.total_progression(), Some(0.55));
 
@@ -218,6 +221,7 @@ fn last_update_wins_conflict_resolution_and_http_protocol() {
         Waker::new(|| {}),
         Box::new(move || Some(creds.clone())),
         Box::new(Instant::now),
+        Box::new(|| Duration::ZERO),
         vec![Duration::from_secs(60)],
     );
 
@@ -294,6 +298,7 @@ fn offline_pending_queue_persists_backs_off_and_flushes_on_reconnect() {
         }),
         Box::new(move || Some(creds_for_first.clone())),
         Box::new(Instant::now),
+        Box::new(|| Duration::ZERO),
         vec![Duration::from_secs(60)],
     );
 
@@ -327,6 +332,7 @@ fn offline_pending_queue_persists_backs_off_and_flushes_on_reconnect() {
         }),
         Box::new(move || Some(creds.clone())),
         Box::new(Instant::now),
+        Box::new(|| Duration::ZERO),
         vec![Duration::from_secs(60)],
     );
     service2.drain();
@@ -372,6 +378,7 @@ fn unauthorized_401_pauses_auto_sync_until_credentials_change() {
         Waker::new(|| {}),
         Box::new(move || creds_hook.lock_unpoisoned().clone()),
         Box::new(Instant::now),
+        Box::new(|| Duration::ZERO),
         vec![Duration::from_secs(60)],
     );
 
@@ -440,6 +447,7 @@ fn rejected_book_400_or_422_drops_only_that_book_and_flushes_rest() {
         Waker::new(|| {}),
         Box::new(move || Some(creds.clone())),
         Box::new(Instant::now),
+        Box::new(|| Duration::ZERO),
         vec![Duration::from_secs(60)],
     );
 
@@ -463,4 +471,224 @@ fn rejected_book_400_or_422_drops_only_that_book_and_flushes_rest() {
     assert_eq!(good_posts.load(Ordering::SeqCst), 1);
     assert_eq!(service.status().pending_count, 0);
     service.quit();
+}
+
+#[test]
+fn get_position_rejects_cross_origin_redirect_oversized_body_and_future_timestamp() {
+    let server = Server::answering(move |r| match r.path.as_str() {
+        p if p == format!("/api/v2/books/{UUID}/positions") && r.authorization == "Bearer redirect" => {
+            Reply::Redirect("https://evil.example/positions".into())
+        }
+        p if p == format!("/api/v2/books/{UUID}/positions") && r.authorization == "Bearer huge" => {
+            Reply::Ok(vec![b' '; (MAX_POSITION_BYTES as usize) + 128])
+        }
+        p if p == format!("/api/v2/books/{UUID}/positions") && r.authorization == "Bearer future" => {
+            let bad = pos("ch1.xhtml", Some("s1"), Some(0.5), MAX_TIMESTAMP_MS + 1);
+            Reply::Ok(serde_json::to_vec(&bad).unwrap())
+        }
+        _ => Reply::Status(404),
+    });
+
+    let redirect_client = Client::new(&Login { address: server.base.clone(), token: "redirect".into() });
+    assert_eq!(redirect_client.get_position(UUID), Err(PositionSyncError::Elsewhere));
+
+    let huge_client = Client::new(&Login { address: server.base.clone(), token: "huge".into() });
+    assert_eq!(huge_client.get_position(UUID), Err(PositionSyncError::TooLarge));
+
+    let future_client = Client::new(&Login { address: server.base.clone(), token: "future".into() });
+    assert_eq!(future_client.get_position(UUID), Err(PositionSyncError::Malformed));
+}
+
+#[test]
+fn sync_now_skips_double_get_on_409_conflict_and_persists_settled_and_sign_out() {
+    let gets = Arc::new(AtomicUsize::new(0));
+    let gets_srv = gets.clone();
+    let remote = pos("ch2.xhtml", Some("s9"), Some(0.6), 5_000);
+    let remote_srv = remote.clone();
+    let server = Server::answering(move |r| match (r.method.as_str(), r.path.as_str()) {
+        ("POST", p) if p == format!("/api/v2/books/{UUID}/positions") => Reply::Status(409),
+        ("GET", p) if p == format!("/api/v2/books/{UUID}/positions") => {
+            gets_srv.fetch_add(1, Ordering::SeqCst);
+            Reply::Ok(serde_json::to_vec(&remote_srv).unwrap())
+        }
+        _ => Reply::Status(404),
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let state_path = SyncState::path(dir.path());
+    let net = ToggleNetwork::new(true);
+    let login = Login { address: server.base.clone(), token: "tok".into() };
+    let creds = SyncCredentials { login, server_id: SERVER_ID.into(), enabled: true };
+    let creds_first = creds.clone();
+    let service = SyncService::with_hooks(
+        state_path.clone(),
+        net.clone(),
+        Waker::new(|| {}),
+        Box::new(move || Some(creds_first.clone())),
+        Box::new(Instant::now),
+        Box::new(|| Duration::ZERO),
+        vec![Duration::from_secs(60)],
+    );
+
+    // SyncNow with an open book whose local push hits 409 must GET only once (not twice).
+    service.send(SyncJob::SyncNow {
+        request_id: 7,
+        open: Some(OpenBookSync {
+            book_id: "book-1".into(),
+            source: source(),
+            generation: 42,
+            local: Some(pos("ch1.xhtml", Some("s1"), Some(0.1), 1_000)),
+        }),
+    });
+    service.drain();
+    assert_eq!(gets.load(Ordering::SeqCst), 1, "409 conflict must not trigger a second GET in SyncNow");
+    let events = service.take_events();
+    assert!(events.contains(&SyncEvent::Offer {
+        book_id: "book-1".into(),
+        book_uuid: UUID.into(),
+        generation: Some(42),
+        position: Box::new(remote.clone()),
+    }));
+    assert!(events.contains(&SyncEvent::SyncNowDone { request_id: 7, result: Ok(()) }));
+
+    // Settling the offer persists `seen` across restart so pulling the same remote doesn't re-offer it.
+    service.send(SyncJob::Settled { book_id: "book-1".into(), timestamp_ms: 5_000, taken: false });
+    service.drain();
+    service.quit();
+
+    let creds_second = creds.clone();
+    let service2 = SyncService::with_hooks(
+        state_path.clone(),
+        net.clone(),
+        Waker::new(|| {}),
+        Box::new(move || Some(creds_second.clone())),
+        Box::new(Instant::now),
+        Box::new(|| Duration::ZERO),
+        vec![Duration::from_secs(60)],
+    );
+    service2.send(SyncJob::Pull {
+        book_id: "book-1".into(),
+        source: source(),
+        local_timestamp_ms: Some(1_000),
+        generation: 43,
+    });
+    service2.drain();
+    assert!(service2.take_events().is_empty(), "settled timestamp must survive restart");
+
+    // SignOut clears persisted state across restart.
+    service2.send(SyncJob::SignOut);
+    service2.drain();
+    service2.quit();
+
+    let reloaded = SyncState::load(&state_path);
+    assert!(reloaded.seen.is_empty());
+    assert!(reloaded.offers.is_empty());
+    assert!(reloaded.pending.is_empty());
+    assert!(reloaded.server_key.is_empty());
+}
+
+#[test]
+fn sleep_aware_backoff_and_sync_now_panic_recovery() {
+    let posts = Arc::new(AtomicUsize::new(0));
+    let posts_srv = posts.clone();
+    let server = Server::answering(move |r| match (r.method.as_str(), r.path.as_str()) {
+        ("POST", p) if p == format!("/api/v2/books/{UUID}/positions") => {
+            if posts_srv.fetch_add(1, Ordering::SeqCst) == 0 { Reply::Status(503) } else { Reply::Status(204) }
+        }
+        _ => Reply::Status(404),
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let net = ToggleNetwork::new(true);
+    let now = Instant::now();
+    let asleep = Arc::new(Mutex::new(Duration::ZERO));
+    let asleep_hook = asleep.clone();
+    let creds = SyncCredentials {
+        login: Login { address: server.base.clone(), token: "tok".into() },
+        server_id: SERVER_ID.into(),
+        enabled: true,
+    };
+    let service = SyncService::with_hooks(
+        SyncState::path(dir.path()),
+        net.clone(),
+        Waker::new(|| {}),
+        Box::new(move || Some(creds.clone())),
+        Box::new(move || now),
+        Box::new(move || *asleep_hook.lock_unpoisoned()),
+        vec![Duration::from_secs(60)],
+    );
+
+    // First push hits 503 -> enters 60s backoff.
+    service.send(SyncJob::Push {
+        book_id: "book-1".into(),
+        source: source(),
+        position: pos("ch1.xhtml", Some("s1"), Some(0.2), 1_000),
+    });
+    service.drain();
+    assert_eq!(posts.load(Ordering::SeqCst), 1);
+
+    // Flush while still in backoff does nothing.
+    service.send(SyncJob::Flush);
+    service.drain();
+    assert_eq!(posts.load(Ordering::SeqCst), 1);
+
+    // Device sleeps 65s (monotonic clock frozen) -> backoff expires and Flush succeeds.
+    *asleep.lock_unpoisoned() = Duration::from_secs(65);
+    service.send(SyncJob::Flush);
+    service.drain();
+    assert_eq!(posts.load(Ordering::SeqCst), 2, "time asleep must advance backoff deadline");
+    assert_eq!(service.status().pending_count, 0);
+    service.quit();
+
+    // Panic inside worker settles pending SyncNow with WorkerGone and wakes the bridge.
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes_hook = wakes.clone();
+    let panicking = SyncService::with_hooks(
+        SyncState::path(dir.path()),
+        net,
+        Waker::new(move || {
+            wakes_hook.fetch_add(1, Ordering::SeqCst);
+        }),
+        Box::new(|| panic!("boom")),
+        Box::new(Instant::now),
+        Box::new(|| Duration::ZERO),
+        vec![Duration::from_secs(60)],
+    );
+    assert!(panicking.send(SyncJob::SyncNow { request_id: 99, open: None }));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let events = loop {
+        let ev = panicking.take_events();
+        if !ev.is_empty() {
+            break ev;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for WorkerGone settlement");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(events, vec![SyncEvent::SyncNowDone { request_id: 99, result: Err(PositionSyncError::WorkerGone) }]);
+    assert!(wakes.load(Ordering::SeqCst) > 0);
+    assert!(!panicking.send(SyncJob::Flush), "dead worker must reject subsequent sends");
+}
+
+#[test]
+fn sync_state_load_rejects_oversized_file_and_bounds_maps() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = SyncState::path(dir.path());
+    std::fs::write(&path, vec![b' '; (MAX_STATE_BYTES as usize) + 64]).unwrap();
+    let loaded = SyncState::load(&path);
+    assert_eq!(loaded, SyncState::default());
+
+    let mut state = SyncState::default();
+    for i in 0..(MAX_PENDING + 5) {
+        state.record_pending(
+            format!("b{i}"),
+            PendingPush {
+                book_id: format!("b{i}"),
+                book_uuid: UUID.into(),
+                server_id: SERVER_ID.into(),
+                position: pos("ch1.xhtml", None, Some(0.1), i as u64 + 1),
+            },
+        );
+    }
+    assert_eq!(state.pending.len(), MAX_PENDING);
+    assert!(!state.pending.contains_key("b0"), "oldest pending push evicted");
 }

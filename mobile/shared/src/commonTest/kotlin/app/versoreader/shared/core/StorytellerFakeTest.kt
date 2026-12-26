@@ -12,13 +12,14 @@ import kotlinx.coroutines.runBlocking
 class StorytellerFakeTest {
     @Test
     fun fakeStorytellerSignOutClearsOffersAndAuthPaused() = runBlocking {
-        val st = FakeStoryteller(StorytellerSetup("https://st.example", signedIn = true, syncEnabled = true))
+        val st = FakeStoryteller(StorytellerSetup("https://st.example", signedIn = true, serverId = "srv-1", syncEnabled = true))
         st.syncStatus.value = StorytellerSyncStatus(authPaused = true, pendingCount = 1, lastProblem = StorytellerProblem.LoginRejected)
         st.syncOffers.value = listOf(StorytellerSyncOffer("b1", "u1", 0.5, 1000L, "Ch 2"))
 
         assertEquals(StorytellerAnswer(null), st.signOut())
         assertEquals(1, st.signOutCalls)
         assertFalse(st.setup.value!!.signedIn)
+        assertNull(st.setup.value!!.serverId)
         assertFalse(st.syncStatus.value.authPaused)
         assertTrue(st.syncOffers.value.isEmpty())
     }

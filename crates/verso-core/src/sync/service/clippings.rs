@@ -87,8 +87,12 @@ impl Hooks {
 }
 
 fn library_books(store: &crate::store::Store) -> Option<HashMap<String, LibraryBook>> {
+    let skip_storyteller = store.config().storyteller_sync;
     let mut books = HashMap::new();
     for book in store.library().books {
+        if skip_storyteller && book.storyteller.is_some() {
+            continue;
+        }
         if book.id.is_empty() || books.get(&book.id).is_some_and(|b: &LibraryBook| b.available || !book.available) {
             continue;
         }
@@ -295,7 +299,7 @@ impl Worker {
         config.send_highlights()
             && self.highlights.loaded
             && !state.unsupported
-            && state.due.iter().any(|id| self.state.pushed.contains_key(id))
+            && state.due.iter().any(|id| self.state.pushed.contains_key(id) && !(self.hooks.skip_book)(id))
     }
 
     /// Marks every highlighted library book due, once per login and
@@ -319,7 +323,7 @@ impl Worker {
         let Some(annotated) = (hooks.annotated)() else { return };
         let before = self.highlights.state.due.len();
         for (id, book) in library {
-            if syncable(&book.path) && annotated.contains(&book.annotation_id) {
+            if syncable(&book.path) && annotated.contains(&book.annotation_id) && !(self.hooks.skip_book)(&id) {
                 self.highlights.mark(id);
             }
         }
@@ -381,8 +385,13 @@ impl Worker {
     /// The due books the server knows, in the order to send them.
     fn due_books(&self, open: Option<&str>) -> VecDeque<String> {
         let state = &self.highlights;
-        let mut ids: Vec<String> =
-            state.state.due.iter().filter(|id| self.state.pushed.contains_key(*id)).cloned().collect();
+        let mut ids: Vec<String> = state
+            .state
+            .due
+            .iter()
+            .filter(|id| self.state.pushed.contains_key(*id) && !(self.hooks.skip_book)(id))
+            .cloned()
+            .collect();
         // A book that keeps failing mustn't hold up the others.
         ids.sort_by_key(|id| (open != Some(id.as_str()), state.unread.contains(id) || state.failed.contains(id)));
         ids.into()
@@ -411,7 +420,7 @@ impl Worker {
         }
         let Some(library) = (self.hooks.highlights.library)() else { return Next::Stop };
         let gone: Vec<String> = (self.highlights.state.due.iter())
-            .filter(|id| !library.get(*id).is_some_and(|book| syncable(&book.path)))
+            .filter(|id| !(self.hooks.skip_book)(id) && !library.get(*id).is_some_and(|book| syncable(&book.path)))
             .cloned()
             .collect();
         if !gone.is_empty() {
@@ -419,6 +428,10 @@ impl Worker {
             gone.iter().for_each(|id| self.highlights.unmark(id));
         }
         while let Some(id) = books.front() {
+            if (self.hooks.skip_book)(id) {
+                books.pop_front();
+                continue;
+            }
             // Not due any more: just dropped, or sent by a job in between.
             let Some(book) = library.get(id).filter(|_| self.highlights.state.due.contains(id)) else {
                 books.pop_front();

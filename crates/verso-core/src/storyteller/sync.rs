@@ -19,8 +19,9 @@
 //!   a manual sync ([`SyncJob::SyncNow`]).
 //! - Tokens and server addresses never appear in `Debug` output or logs.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -32,6 +33,7 @@ use super::client::{Client, Error as ClientHttpError, Login, is_uuid};
 use crate::device::Waker;
 use crate::document::{CreDocument, Document, Position};
 use crate::lock::MutexExt;
+use crate::net::FetchError;
 use crate::network::{self, CONNECT_WAIT, Network};
 use crate::opds::client::ClientError;
 use crate::reader::offer::page_by_progress;
@@ -41,6 +43,11 @@ use crate::store::Store;
 pub const STATE_FILE: &str = "storyteller-sync-state.json";
 /// Bound on a single position JSON reply from the server.
 const MAX_POSITION_BYTES: u64 = 64 << 10;
+/// Bound on `storyteller-sync-state.json` on disk.
+const MAX_STATE_BYTES: u64 = 2 << 20;
+/// Upper bound on plausible server timestamps (2999-12-31 / 3000-01-01 UTC in ms;
+/// well below `i64::MAX` so Kotlin `.toLong()` can never overflow negative).
+const MAX_TIMESTAMP_MS: u64 = 32_503_680_000_000;
 const MAX_HREF_BYTES: usize = 1024;
 const MAX_MEDIA_TYPE_BYTES: usize = 128;
 const MAX_TITLE_BYTES: usize = 512;
@@ -48,6 +55,8 @@ const MAX_SELECTOR_BYTES: usize = 1024;
 const MAX_FRAGMENTS: usize = 16;
 const MAX_FRAGMENT_BYTES: usize = 256;
 const MAX_OFFERS: usize = 50;
+const MAX_PENDING: usize = 500;
+const MAX_TRACKED_BOOKS: usize = 5_000;
 const MAX_EVENTS: usize = 32;
 
 /// Default backoff steps for network / 5xx failures.
@@ -100,7 +109,7 @@ impl ReadiumLocator {
 
     /// Best-effort HTML element ID from `cssSelector`, `fragments`, or `#id` in
     /// `href`. Skips `key=value` media fragments such as `t=12.5` or `char=42`.
-    pub fn element_id(&self) -> Option<&str> {
+    pub fn element_id(&self) -> Option<Cow<'_, str>> {
         if let Some(locations) = &self.locations {
             if let Some(id) = locations.css_selector.as_deref().and_then(extract_css_id) {
                 return Some(id);
@@ -109,14 +118,14 @@ impl ReadiumLocator {
                 for raw in fragments {
                     let candidate = raw.trim().trim_start_matches('#');
                     if !candidate.is_empty() && !candidate.contains('=') {
-                        return Some(candidate);
+                        return Some(Cow::Borrowed(candidate));
                     }
                 }
             }
         }
         let (_, frag) = self.href.split_once('#')?;
         let candidate = frag.trim();
-        (!candidate.is_empty() && !candidate.contains('=')).then_some(candidate)
+        (!candidate.is_empty() && !candidate.contains('=')).then_some(Cow::Borrowed(candidate))
     }
 
     /// Bounds untrusted server strings and sanitizes non-finite floats.
@@ -161,10 +170,11 @@ pub struct StorytellerPosition {
 }
 
 /// Extracts the last `#id` identifier from a CSS selector (e.g. `"#s1"`,
-/// `"body > section#ch1 > p#para-2.lead"` → `Some("para-2")`), ignoring `#`
-/// inside quoted strings or `[...]` attribute selectors.
-pub fn extract_css_id(selector: &str) -> Option<&str> {
-    let mut found = None;
+/// `"body > section#ch1 > p#para-2.lead"` → `Some("para-2")`), unescaping CSS
+/// backslash escapes (`\#`, `\.`, `\:`, `\31 23`) and ignoring `#` inside
+/// quoted strings or `[...]` attribute selectors.
+pub fn extract_css_id(selector: &str) -> Option<Cow<'_, str>> {
+    let mut found: Option<Cow<'_, str>> = None;
     let bytes = selector.as_bytes();
     let mut i = 0;
     let mut bracket_depth: usize = 0;
@@ -199,16 +209,45 @@ pub fn extract_css_id(selector: &str) -> Option<&str> {
             b'#' if bracket_depth == 0 => {
                 let start = i + 1;
                 let mut end = start;
+                let mut has_escape = false;
                 while end < bytes.len() {
                     let c = bytes[end];
-                    if c.is_ascii_alphanumeric() || c == b'-' || c == b'_' || !c.is_ascii() {
+                    if c == b'\\' {
+                        has_escape = true;
+                        end += 1;
+                        if end >= bytes.len() || bytes[end] == b'\n' || bytes[end] == b'\r' {
+                            break;
+                        }
+                        if hex_val(bytes[end]).is_some() {
+                            let mut digits = 0;
+                            while end < bytes.len() && digits < 6 && hex_val(bytes[end]).is_some() {
+                                end += 1;
+                                digits += 1;
+                            }
+                            if end < bytes.len() {
+                                if bytes[end] == b'\r' && end + 1 < bytes.len() && bytes[end + 1] == b'\n' {
+                                    end += 2;
+                                } else if matches!(bytes[end], b' ' | b'\t' | b'\n' | b'\r' | 0x0c) {
+                                    end += 1;
+                                }
+                            }
+                        } else {
+                            // Advance by one UTF-8 char.
+                            let ch_len = selector[end..].chars().next().map_or(1, char::len_utf8);
+                            end += ch_len;
+                        }
+                    } else if c.is_ascii_alphanumeric() || c == b'-' || c == b'_' || !c.is_ascii() {
                         end += 1;
                     } else {
                         break;
                     }
                 }
                 if end > start {
-                    found = Some(&selector[start..end]);
+                    let raw = &selector[start..end];
+                    let id = if has_escape { Cow::Owned(unescape_css_ident(raw)) } else { Cow::Borrowed(raw) };
+                    if !id.is_empty() {
+                        found = Some(id);
+                    }
                 }
                 i = end;
             }
@@ -216,6 +255,49 @@ pub fn extract_css_id(selector: &str) -> Option<&str> {
         }
     }
     found
+}
+
+fn unescape_css_ident(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = String::with_capacity(raw.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            i += 1;
+            if i >= bytes.len() {
+                break;
+            }
+            if hex_val(bytes[i]).is_some() {
+                let mut code: u32 = 0;
+                let mut digits = 0;
+                while i < bytes.len()
+                    && digits < 6
+                    && let Some(v) = hex_val(bytes[i])
+                {
+                    code = (code << 4) | u32::from(v);
+                    i += 1;
+                    digits += 1;
+                }
+                if i < bytes.len() {
+                    if bytes[i] == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                        i += 2;
+                    } else if matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0c) {
+                        i += 1;
+                    }
+                }
+                let ch =
+                    if code == 0 || code > 0x10_FFFF { '\u{FFFD}' } else { char::from_u32(code).unwrap_or('\u{FFFD}') };
+                out.push(ch);
+            } else if let Some(ch) = raw[i..].chars().next() {
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        } else if let Some(ch) = raw[i..].chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
 }
 
 /// Maps EPUB spine indices (crengine fragment order) ↔ archive `href` paths.
@@ -349,7 +431,7 @@ pub fn resolve_readium_locator(
 ) -> Option<ResolvedLocator> {
     let spine_idx = spine.spine_for_href(locator.clean_href());
     if let (Some(idx), Some(id)) = (spine_idx, locator.element_id())
-        && let Some(target) = doc.resolve_id(idx, id)
+        && let Some(target) = doc.resolve_id(idx, &id)
     {
         return Some(ResolvedLocator::Element { position: target.range.start, page: target.first_page });
     }
@@ -413,6 +495,10 @@ pub enum PositionSyncError {
     NotFound,
     /// 429, with `Retry-After` in seconds if provided.
     TooManyRequests { retry_after: Option<u64> },
+    /// TLS or insecure-transport failure (non-retryable).
+    NotSecure,
+    /// Server reply exceeded the position size limit (non-retryable).
+    TooLarge,
     /// Redirected to another origin or invalid redirect.
     Elsewhere,
     /// Other HTTP status.
@@ -423,6 +509,8 @@ pub enum PositionSyncError {
     Malformed,
     /// Book UUID was not a valid UUID.
     BadBook,
+    /// The sync worker thread exited or panicked before answering.
+    WorkerGone,
 }
 
 impl PositionSyncError {
@@ -444,6 +532,10 @@ impl From<ClientHttpError> for PositionSyncError {
             ClientHttpError::Request(ClientError::Forbidden) => Self::Forbidden,
             ClientHttpError::Request(ClientError::NotFound) => Self::NotFound,
             ClientHttpError::Request(ClientError::Status(code)) => Self::Status(code),
+            ClientHttpError::Request(ClientError::Fetch(FetchError::TooLarge(_))) => Self::TooLarge,
+            ClientHttpError::Request(ClientError::Fetch(FetchError::Tls(_) | FetchError::Insecure(_))) => {
+                Self::NotSecure
+            }
             ClientHttpError::Request(ClientError::Fetch(fe)) => Self::Network(fe.reason()),
             ClientHttpError::Request(ClientError::Save(se)) => Self::Network(format!("{se:?}")),
             ClientHttpError::Elsewhere => Self::Elsewhere,
@@ -465,7 +557,7 @@ impl Client {
             200 => {
                 let mut pos: StorytellerPosition =
                     serde_json::from_slice(&answer.body).map_err(|_| PositionSyncError::Malformed)?;
-                if !pos.locator.sanitize() {
+                if pos.timestamp > MAX_TIMESTAMP_MS || !pos.locator.sanitize() {
                     return Err(PositionSyncError::Malformed);
                 }
                 Ok(Some(pos))
@@ -558,14 +650,22 @@ impl SyncState {
     }
 
     pub fn load(path: &Path) -> Self {
-        match crate::store::read_to_edit(path) {
+        if let Ok(meta) = std::fs::metadata(path)
+            && meta.len() > MAX_STATE_BYTES
+        {
+            log::warn!("storyteller sync: state file exceeds {} bytes, starting fresh", MAX_STATE_BYTES);
+            return Self::default();
+        }
+        let mut state: Self = match crate::store::read_to_edit(path) {
             Ok(Some(state)) => state,
             Ok(None) => Self::default(),
             Err(e) => {
                 log::warn!("storyteller sync: reading state failed, starting fresh: {e:#}");
                 Self::default()
             }
-        }
+        };
+        state.enforce_bounds();
+        state
     }
 
     fn save(&self, path: &Path, frozen: bool) {
@@ -589,15 +689,44 @@ impl SyncState {
         true
     }
 
+    fn enforce_bounds(&mut self) {
+        prune_by_timestamp(&mut self.offers, MAX_OFFERS, |o| o.position.timestamp);
+        prune_by_timestamp(&mut self.pending, MAX_PENDING, |p| p.position.timestamp);
+        prune_by_timestamp(&mut self.pushed, MAX_TRACKED_BOOKS, |&ts| ts);
+        prune_by_timestamp(&mut self.seen, MAX_TRACKED_BOOKS, |&ts| ts);
+    }
+
     fn record_offer(&mut self, offer: SyncOffer) {
         self.offers.insert(offer.book_id.clone(), offer);
-        while self.offers.len() > MAX_OFFERS {
-            let oldest = self.offers.iter().min_by_key(|(_, o)| o.position.timestamp).map(|(id, _)| id.clone());
-            if let Some(id) = oldest {
-                self.offers.remove(&id);
-            } else {
-                break;
-            }
+        prune_by_timestamp(&mut self.offers, MAX_OFFERS, |o| o.position.timestamp);
+    }
+
+    fn record_pending(&mut self, book_id: String, pending: PendingPush) {
+        self.pending.insert(book_id, pending);
+        prune_by_timestamp(&mut self.pending, MAX_PENDING, |p| p.position.timestamp);
+    }
+
+    fn record_pushed(&mut self, book_id: String, timestamp: u64) {
+        self.pushed.insert(book_id, timestamp);
+        prune_by_timestamp(&mut self.pushed, MAX_TRACKED_BOOKS, |&ts| ts);
+    }
+
+    fn record_seen(&mut self, book_id: String, timestamp: u64) {
+        let entry = self.seen.entry(book_id).or_insert(0);
+        if timestamp > *entry {
+            *entry = timestamp;
+        }
+        prune_by_timestamp(&mut self.seen, MAX_TRACKED_BOOKS, |&ts| ts);
+    }
+}
+
+fn prune_by_timestamp<V>(map: &mut BTreeMap<String, V>, max: usize, ts: impl Fn(&V) -> u64) {
+    while map.len() > max {
+        let oldest = map.iter().min_by_key(|(_, v)| ts(v)).map(|(id, _)| id.clone());
+        if let Some(id) = oldest {
+            map.remove(&id);
+        } else {
+            break;
         }
     }
 }
@@ -664,6 +793,8 @@ struct Shared {
     events: Vec<SyncEvent>,
     offers: BTreeMap<String, SyncOffer>,
     status: SyncStatus,
+    dead: bool,
+    pending_sync_now: Vec<u64>,
 }
 
 struct Hooks {
@@ -671,6 +802,7 @@ struct Hooks {
     network: Arc<dyn Network>,
     is_frozen: Box<dyn Fn() -> bool + Send>,
     clock: Box<dyn Fn() -> Instant + Send + Sync>,
+    asleep: Box<dyn Fn() -> Duration + Send + Sync>,
     backoff: Vec<Duration>,
     waker: Waker,
 }
@@ -698,6 +830,7 @@ impl SyncService {
             network,
             is_frozen: Box::new(move || worker_store.frozen()),
             clock: Box::new(Instant::now),
+            asleep: Box::new(crate::sync::service::time_asleep),
             backoff: DEFAULT_BACKOFF.to_vec(),
             waker,
         };
@@ -711,9 +844,10 @@ impl SyncService {
         waker: Waker,
         credentials: Box<dyn Fn() -> Option<SyncCredentials> + Send>,
         clock: Box<dyn Fn() -> Instant + Send + Sync>,
+        asleep: Box<dyn Fn() -> Duration + Send + Sync>,
         backoff: Vec<Duration>,
     ) -> Arc<Self> {
-        let hooks = Hooks { credentials, network, is_frozen: Box::new(|| false), clock, backoff, waker };
+        let hooks = Hooks { credentials, network, is_frozen: Box::new(|| false), clock, asleep, backoff, waker };
         Arc::new(Self::spawn(path, hooks))
     }
 
@@ -721,14 +855,36 @@ impl SyncService {
         let shared = Arc::new(Mutex::new(Shared::default()));
         let (tx, rx) = mpsc::channel();
         let worker_shared = shared.clone();
+        let exit_waker = hooks.waker.clone();
         let spawned = std::thread::Builder::new().name("verso-storyteller-sync".into()).spawn(move || {
-            let mut worker = Worker::new(path, hooks, worker_shared, rx);
-            worker.run();
+            let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut worker = Worker::new(path, hooks, worker_shared.clone(), rx);
+                worker.run();
+            }));
+            if run.is_err() {
+                log::error!("verso-storyteller-sync panicked");
+            }
+            let woke = {
+                let mut shared = worker_shared.lock_unpoisoned();
+                shared.dead = true;
+                let stranded = std::mem::take(&mut shared.pending_sync_now);
+                let had_stranded = !stranded.is_empty();
+                for request_id in stranded {
+                    shared
+                        .events
+                        .push(SyncEvent::SyncNowDone { request_id, result: Err(PositionSyncError::WorkerGone) });
+                }
+                had_stranded
+            };
+            if woke {
+                exit_waker.wake();
+            }
         });
         let (tx, handle) = match spawned {
             Ok(h) => (Some(tx), Some(h)),
             Err(e) => {
                 log::error!("starting Storyteller position sync: {e}");
+                shared.lock_unpoisoned().dead = true;
                 (None, None)
             }
         };
@@ -737,7 +893,24 @@ impl SyncService {
 
     /// Sends a job to the worker; returns false if the thread isn't running.
     pub fn send(&self, job: SyncJob) -> bool {
-        self.tx.lock_unpoisoned().as_ref().is_some_and(|tx| tx.send(Message::Job(Box::new(job))).is_ok())
+        let sync_now_id = match &job {
+            SyncJob::SyncNow { request_id, .. } => Some(*request_id),
+            _ => None,
+        };
+        {
+            let mut shared = self.shared.lock_unpoisoned();
+            if shared.dead {
+                return false;
+            }
+            if let Some(id) = sync_now_id {
+                shared.pending_sync_now.push(id);
+            }
+        }
+        let sent = self.tx.lock_unpoisoned().as_ref().is_some_and(|tx| tx.send(Message::Job(Box::new(job))).is_ok());
+        if !sent && let Some(id) = sync_now_id {
+            self.shared.lock_unpoisoned().pending_sync_now.retain(|&pending| pending != id);
+        }
+        sent
     }
 
     /// Drains pending events emitted by the worker.
@@ -848,20 +1021,23 @@ impl Worker {
         }
     }
 
+    fn real_now(&self) -> Instant {
+        (self.hooks.clock)() + (self.hooks.asleep)()
+    }
+
     fn wait_duration(&self) -> Option<Duration> {
         if self.auth_paused || self.state.pending.is_empty() {
             return None;
         }
         let (until, _) = self.backoff_until?;
-        let now = (self.hooks.clock)();
-        Some(until.saturating_duration_since(now))
+        Some(until.saturating_duration_since(self.real_now()))
     }
 
     fn in_backoff(&self) -> bool {
         let Some((until, _)) = self.backoff_until else {
             return false;
         };
-        (self.hooks.clock)() < until
+        self.real_now() < until
     }
 
     fn save(&self) {
@@ -890,8 +1066,12 @@ impl Worker {
 
     fn emit(&self, event: SyncEvent) {
         let mut shared = self.shared.lock_unpoisoned();
-        if shared.events.len() >= MAX_EVENTS {
-            shared.events.remove(0);
+        if let SyncEvent::SyncNowDone { request_id, .. } = &event {
+            shared.pending_sync_now.retain(|&id| id != *request_id);
+        } else if shared.events.len() >= MAX_EVENTS
+            && let Some(pos) = shared.events.iter().position(|e| !matches!(e, SyncEvent::SyncNowDone { .. }))
+        {
+            shared.events.remove(pos);
         }
         shared.events.push(event);
         drop(shared);
@@ -930,7 +1110,7 @@ impl Worker {
             self.publish();
             return;
         }
-        let _ = self.flush_pending(&creds, false);
+        let _ = self.flush_pending(&creds, false, None);
         self.publish();
     }
 
@@ -947,10 +1127,7 @@ impl Worker {
                 self.publish();
             }
             SyncJob::Settled { book_id, timestamp_ms, taken } => {
-                let entry = self.state.seen.entry(book_id.clone()).or_insert(0);
-                if timestamp_ms > *entry {
-                    *entry = timestamp_ms;
-                }
+                self.state.record_seen(book_id.clone(), timestamp_ms);
                 self.state.offers.remove(&book_id);
                 if taken && self.state.pending.get(&book_id).is_some_and(|p| p.position.timestamp <= timestamp_ms) {
                     self.state.pending.remove(&book_id);
@@ -964,7 +1141,7 @@ impl Worker {
                     && !self.auth_paused
                     && !self.state.pending.is_empty()
                 {
-                    let _ = self.flush_pending(&creds, false);
+                    let _ = self.flush_pending(&creds, false, None);
                 }
                 self.publish();
             }
@@ -980,7 +1157,7 @@ impl Worker {
                     && !self.in_backoff()
                     && !self.state.pending.is_empty()
                 {
-                    let _ = self.flush_pending(&creds, false);
+                    let _ = self.flush_pending(&creds, false, None);
                 }
                 self.publish();
             }
@@ -993,7 +1170,7 @@ impl Worker {
                     }
                     self.queue_push(book_id, source, position);
                     if !self.auth_paused && !self.in_backoff() {
-                        let _ = self.flush_pending(&creds, false);
+                        let _ = self.flush_pending(&creds, false, None);
                     }
                 }
                 self.publish();
@@ -1005,7 +1182,7 @@ impl Worker {
                     && !self.in_backoff()
                     && !self.state.pending.is_empty()
                 {
-                    let _ = self.flush_pending(&creds, false);
+                    let _ = self.flush_pending(&creds, false, None);
                 }
                 self.publish();
             }
@@ -1048,7 +1225,7 @@ impl Worker {
         if self.state.offers.get(&book_id).is_some_and(|offer| position.timestamp >= offer.position.timestamp) {
             self.state.offers.remove(&book_id);
         }
-        self.state.pending.insert(
+        self.state.record_pending(
             book_id.clone(),
             PendingPush { book_id, book_uuid: source.book_uuid, server_id: source.server_id, position },
         );
@@ -1069,10 +1246,12 @@ impl Worker {
         {
             self.queue_push(open.book_id.clone(), open.source.clone(), local.clone());
         }
-        self.flush_pending(&creds, true)?;
+        let open_gen = open.as_ref().map(|o| (o.book_id.as_str(), o.generation));
+        let conflicted = self.flush_pending(&creds, true, open_gen)?;
         if let Some(open) = open
             && open.source.server_id == creds.server_id
             && is_uuid(&open.source.book_uuid)
+            && !conflicted.contains(&open.book_id)
         {
             let local_ts = open.local.as_ref().map(|p| p.timestamp);
             self.pull_book(&creds, &open.book_id, &open.source.book_uuid, local_ts, Some(open.generation), true)?;
@@ -1080,9 +1259,15 @@ impl Worker {
         Ok(())
     }
 
-    fn flush_pending(&mut self, creds: &SyncCredentials, manual: bool) -> Result<(), PositionSyncError> {
+    fn flush_pending(
+        &mut self,
+        creds: &SyncCredentials,
+        manual: bool,
+        open_gen: Option<(&str, u64)>,
+    ) -> Result<HashSet<String>, PositionSyncError> {
+        let mut conflicted = HashSet::new();
         if self.state.pending.is_empty() {
-            return Ok(());
+            return Ok(conflicted);
         }
         let _hold = match network::reach(&*self.hooks.network, "Storyteller sync", CONNECT_WAIT, &|| false) {
             Ok(hold) => hold,
@@ -1107,7 +1292,7 @@ impl Worker {
                 Ok(PushOutcome::Saved) => {
                     self.record_success();
                     self.state.pending.remove(&book_id);
-                    self.state.pushed.insert(book_id.clone(), item.position.timestamp);
+                    self.state.record_pushed(book_id.clone(), item.position.timestamp);
                     self.state.offers.remove(&book_id);
                     self.save();
                 }
@@ -1119,9 +1304,19 @@ impl Worker {
                     // Immediately fetch the server's position to offer it if newer.
                     match client.get_position(&item.book_uuid) {
                         Ok(Some(remote)) => {
-                            self.apply_remote(&book_id, &item.book_uuid, remote, Some(item.position.timestamp), None);
+                            let generation = open_gen.and_then(|(id, g)| (id == book_id).then_some(g));
+                            self.apply_remote(
+                                &book_id,
+                                &item.book_uuid,
+                                remote,
+                                Some(item.position.timestamp),
+                                generation,
+                            );
+                            conflicted.insert(book_id);
                         }
-                        Ok(None) => {}
+                        Ok(None) => {
+                            conflicted.insert(book_id);
+                        }
                         Err(e) => {
                             self.record_error(&e, manual);
                             return Err(e);
@@ -1141,7 +1336,7 @@ impl Worker {
                 }
             }
         }
-        Ok(())
+        Ok(conflicted)
     }
 
     fn pull_book(
@@ -1270,12 +1465,12 @@ impl Worker {
                 let delay = retry_after
                     .map(|s| Duration::from_secs(s).min(MAX_RETRY_AFTER))
                     .unwrap_or_else(|| self.next_backoff_delay());
-                let now = (self.hooks.clock)();
+                let now = self.real_now();
                 self.backoff_until = Some((now + delay, retry_after.is_some()));
             }
             e if e.is_retryable() => {
                 let delay = self.next_backoff_delay();
-                let now = (self.hooks.clock)();
+                let now = self.real_now();
                 self.backoff_until = Some((now + delay, false));
             }
             _ => {}

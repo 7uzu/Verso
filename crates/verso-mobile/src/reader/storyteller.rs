@@ -28,6 +28,9 @@ pub(super) struct StorytellerState {
     read_at_ms: u64,
     moved: bool,
     latest_locator: Option<ReadiumLocator>,
+    /// Last known non-empty spine `href`, retained so a fallback push before
+    /// `Reply::StorytellerLocator` arrives never sends an invalid empty `href`.
+    last_href: Option<String>,
     locator_request: Option<(u64, u64)>,
     next_request: u64,
     found: Option<FoundOffer>,
@@ -68,9 +71,10 @@ impl Session {
 
     fn fallback_storyteller_locator(&self) -> Option<ReadiumLocator> {
         let page = self.shown.as_ref()?;
+        let href = self.storyteller.last_href.clone().filter(|h| !h.is_empty())?;
         let total_progression = (f64::from(page.progress) / 10_000.0).clamp(0.0, 1.0);
         Some(ReadiumLocator {
-            href: String::new(),
+            href,
             media_type: "application/xhtml+xml".to_owned(),
             title: None,
             locations: Some(ReadiumLocations { total_progression: Some(total_progression), ..Default::default() }),
@@ -163,6 +167,9 @@ impl Session {
         }
         self.storyteller.locator_request = None;
         if let Some(locator) = locator {
+            if !locator.href.is_empty() {
+                self.storyteller.last_href = Some(locator.href.clone());
+            }
             self.storyteller.latest_locator = Some(locator.clone());
             if self.storyteller.read_at_ms > 0 {
                 let position = StorytellerPosition { locator, timestamp: self.storyteller.read_at_ms };

@@ -316,9 +316,11 @@ impl Storyteller {
     pub fn setup(&self) -> Result<StorytellerSetup, MobileError> {
         self.guarded("Storyteller::setup", || {
             let settings = self.session.settings.get();
+            let saved = self.session.saved();
             Ok(StorytellerSetup {
                 address: settings.storyteller_address,
-                signed_in: self.session.saved().is_some(),
+                signed_in: saved.is_some(),
+                server_id: saved.map(|s| s.server_id).filter(|id| !id.is_empty()),
                 sync_enabled: settings.storyteller_sync,
             })
         })

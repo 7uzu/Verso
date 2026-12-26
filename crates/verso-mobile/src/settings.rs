@@ -28,7 +28,7 @@ use verso_core::store::audio::SPEEDS;
 use verso_core::store::{atomic, installed_before, read_to_edit};
 use verso_core::sync::config::Config as SyncConfig;
 
-use crate::credentials::{Secrets, SyncLogins};
+use crate::credentials::{Secrets, StorytellerLogin, SyncLogins};
 use crate::error::MobileError;
 use crate::online::TranslationProvider;
 
@@ -1610,6 +1610,12 @@ fn read_and_keep(path: &std::path::Path) -> anyhow::Result<SettingsFile> {
     Ok(settings)
 }
 
+#[derive(Default)]
+struct SavedLogins {
+    sync: SyncLogins,
+    storyteller: StorytellerLogin,
+}
+
 /// Phone settings cached and written under one lock, pushing [`CoreConfig`].
 pub(crate) struct SavedSettings {
     paths: Arc<CorePaths>,
@@ -1619,9 +1625,9 @@ pub(crate) struct SavedSettings {
     saves: AtomicU64,
     /// Counts reading-settings resets, so an older Undo record does nothing.
     resets: AtomicU64,
-    /// Progress sync's logins, from the credential store. Taken inside
-    /// `cache`.
-    logins: Mutex<SyncLogins>,
+    /// Progress sync's and Storyteller's logins, from the credential store.
+    /// Taken inside `cache`.
+    logins: Mutex<SavedLogins>,
     /// The credential store has every secret, so no save writes one.
     secrets_moved: AtomicBool,
 }
@@ -1637,7 +1643,7 @@ impl SavedSettings {
             }
         };
         Self {
-            config: SharedConfig::new(core_config(&paths, &settings, &SyncLogins::default())),
+            config: SharedConfig::new(core_config(&paths, &settings, &SavedLogins::default())),
             paths,
             cache: Mutex::new(cached),
             write: Mutex::new(()),
@@ -1648,10 +1654,10 @@ impl SavedSettings {
         }
     }
 
-    /// Progress sync's logins as the credential store has them now.
-    pub(crate) fn set_logins(&self, logins: SyncLogins) {
+    /// Progress sync's and Storyteller's logins as the credential store has them now.
+    pub(crate) fn set_logins(&self, sync: SyncLogins, storyteller: StorytellerLogin) {
         let cache = self.cache.lock_unpoisoned();
-        *self.logins.lock_unpoisoned() = logins;
+        *self.logins.lock_unpoisoned() = SavedLogins { sync, storyteller };
         if let Some(settings) = cache.as_ref() {
             self.push_config(settings);
         }
@@ -1772,9 +1778,11 @@ impl SavedSettings {
 
 /// What the core reads of phone settings. Sync's logins come only from the
 /// credential store, never from the settings file.
-fn core_config(paths: &CorePaths, settings: &SettingsFile, logins: &SyncLogins) -> CoreConfig {
-    let (username, key) = logins.typed_for(&settings.progress_sync);
-    let readest = logins.readest.clone();
+fn core_config(paths: &CorePaths, settings: &SettingsFile, logins: &SavedLogins) -> CoreConfig {
+    let (username, key) = logins.sync.typed_for(&settings.progress_sync);
+    let readest = logins.sync.readest.clone();
+    let storyteller_signed_in =
+        !logins.storyteller.token.is_empty() && logins.storyteller.address == settings.storyteller_address;
     CoreConfig {
         library_folders: paths.library_folders.clone(),
         // The phone imports books explicitly; every imported text file should
@@ -1786,7 +1794,7 @@ fn core_config(paths: &CorePaths, settings: &SettingsFile, logins: &SyncLogins) 
         stretch_covers: settings.stretch_covers,
         catalog_folder: None,
         progress_sync: SyncConfig { username, key, readest, ..settings.progress_sync.clone() },
-        storyteller_sync: settings.storyteller_sync,
+        storyteller_sync: settings.storyteller_sync && storyteller_signed_in,
         online: Default::default(),
     }
 }

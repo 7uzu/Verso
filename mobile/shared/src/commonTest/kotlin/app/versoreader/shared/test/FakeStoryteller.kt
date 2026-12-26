@@ -32,6 +32,7 @@ class FakeStoryteller(initial: StorytellerSetup? = StorytellerSetup()) : Storyte
     override val downloadEvents: Flow<StorytellerDownloadEvent> = downloadEventFlow.asSharedFlow()
 
     var signInAnswer = StorytellerAnswer(null)
+    var signInServerId: String = "fake-server-id"
     var signOutAnswer = StorytellerAnswer(null)
     var testConnectionAnswer = StorytellerAnswer(null)
     var setSyncEnabledAnswer = StorytellerAnswer(null)
@@ -59,7 +60,11 @@ class FakeStoryteller(initial: StorytellerSetup? = StorytellerSetup()) : Storyte
     override suspend fun signIn(address: String, username: String, password: String): StorytellerAnswer {
         signIns += Triple(address, username, password)
         if (signInAnswer.problem == null) {
-            setup.value = (setup.value ?: StorytellerSetup()).copy(address = address, signedIn = true)
+            setup.value = (setup.value ?: StorytellerSetup()).copy(
+                address = address,
+                signedIn = true,
+                serverId = signInServerId,
+            )
             syncStatus.value = syncStatus.value.copy(authPaused = false, lastProblem = null)
         }
         return signInAnswer
@@ -68,7 +73,11 @@ class FakeStoryteller(initial: StorytellerSetup? = StorytellerSetup()) : Storyte
     override suspend fun signInWithToken(address: String, token: String): StorytellerAnswer {
         tokenSignIns += address to token
         if (signInAnswer.problem == null) {
-            setup.value = (setup.value ?: StorytellerSetup()).copy(address = address, signedIn = true)
+            setup.value = (setup.value ?: StorytellerSetup()).copy(
+                address = address,
+                signedIn = true,
+                serverId = signInServerId,
+            )
             syncStatus.value = syncStatus.value.copy(authPaused = false, lastProblem = null)
         }
         return signInAnswer
@@ -77,7 +86,7 @@ class FakeStoryteller(initial: StorytellerSetup? = StorytellerSetup()) : Storyte
     override suspend fun signOut(): StorytellerAnswer {
         signOutCalls++
         if (signOutAnswer.problem == null) {
-            setup.value = (setup.value ?: StorytellerSetup()).copy(signedIn = false)
+            setup.value = (setup.value ?: StorytellerSetup()).copy(signedIn = false, serverId = null)
             syncOffers.value = emptyList()
             syncStatus.value = StorytellerSyncStatus()
             downloads.value = emptyList()

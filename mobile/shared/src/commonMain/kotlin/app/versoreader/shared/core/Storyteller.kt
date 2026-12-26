@@ -38,6 +38,7 @@ sealed interface StorytellerProblem {
 data class StorytellerSetup(
     val address: String = "",
     val signedIn: Boolean = false,
+    val serverId: String? = null,
     val syncEnabled: Boolean = true,
 )
 

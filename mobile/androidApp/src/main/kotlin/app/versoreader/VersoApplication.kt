@@ -128,6 +128,9 @@ class VersoApplication : Application(), AudioPlaybackHost {
                 // The open book is checked first, then the others; a start does it by itself.
                 core?.reader?.value?.foreground(appReturned = startedOnce)
                 if (startedOnce && core?.sync?.setup?.value != null) appScope.launch { core.sync.returned() }
+                if (startedOnce && core?.storyteller?.setup?.value?.signedIn == true) {
+                    appScope.launch { core.storyteller.returned() }
+                }
                 startedOnce = true
             }
 

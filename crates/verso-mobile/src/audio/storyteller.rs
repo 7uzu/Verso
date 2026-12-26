@@ -31,9 +31,19 @@ pub(super) struct StorytellerState {
     last_at_ms: u64,
     offer: Option<AudioSyncOffer>,
     told: Option<AudioSyncOffer>,
+    /// Target of an accepted Storyteller offer; the player's matching seek
+    /// consumes this without marking `moved = true`.
+    landing: Option<AudioPoint>,
 }
 
 impl Session {
+    /// When a `ReaderSession` is open for the same book (Readaloud), the reader
+    /// is the single Storyteller sync owner so audio never pushes conflicting
+    /// locators or fights over offers.
+    fn suppressed_by_reader(&self) -> bool {
+        self.storyteller_sync.reader_owns(&self.book.id)
+    }
+
     pub(super) fn start_storyteller(&mut self) {
         let Some(source) = self.book.storyteller.clone() else { return };
         let generation = NEXT_AUDIO_GEN.fetch_add(1, Ordering::Relaxed);
@@ -47,6 +57,7 @@ impl Session {
             last_at_ms,
             offer: None,
             told: None,
+            landing: None,
         };
         let local = self.started.then(|| self.build_storyteller_position(last_at_ms)).flatten();
         self.storyteller_sync.set_open_audio(Some(OpenBookSync {
@@ -55,6 +66,9 @@ impl Session {
             generation,
             local,
         }));
+        if self.suppressed_by_reader() {
+            return;
+        }
         self.storyteller_sync.send(CoreSyncJob::Pull {
             book_id: self.book.id.clone(),
             source,
@@ -86,6 +100,14 @@ impl Session {
         let total = self.total_duration_ms();
         let elapsed = self.elapsed_ms_at(track_idx, position_ms);
         let total_progression = if total > 0 { Some((elapsed as f64 / total as f64).clamp(0.0, 1.0)) } else { None };
+        // For Readalouds in Listen-Only mode, map `(track, position_ms)` through
+        // the SMIL timeline + spine map so Storyteller receives a real XHTML locator.
+        if let Some(readaloud_map) = self.readaloud_map.as_deref()
+            && let Some(locator) =
+                smil_locator_at(&readaloud_map.0, &readaloud_map.1, track_idx, position_ms, total_progression)
+        {
+            return Some(StorytellerPosition { locator, timestamp: timestamp_ms });
+        }
         let progression =
             if track_len > 0 { Some((position_ms as f64 / track_len as f64).clamp(0.0, 1.0)) } else { None };
         let href = if !track.name.is_empty() {
@@ -111,9 +133,10 @@ impl Session {
     }
 
     pub(super) fn storyteller_moved(&mut self, now: Moment) {
-        if self.storyteller.source.is_none() {
+        if self.storyteller.source.is_none() || self.suppressed_by_reader() {
             return;
         }
+        self.storyteller.landing = None;
         self.storyteller.moved = true;
         self.storyteller.last_at_ms = now.unix.saturating_mul(1000);
         if let Some(pos) = self.build_storyteller_position(self.storyteller.last_at_ms) {
@@ -121,17 +144,36 @@ impl Session {
         }
     }
 
+    pub(super) fn storyteller_seeked(&mut self, track: usize, position_ms: u64, now: Moment) {
+        if let Some(landing) = self.storyteller.landing.take() {
+            let same_track =
+                landing.track as usize == track && landing.position_ms.abs_diff(position_ms) <= SAME_PLACE_MS;
+            let same_elapsed = self
+                .elapsed_ms_at(track, position_ms)
+                .abs_diff(self.elapsed_ms_at(landing.track as usize, landing.position_ms))
+                <= SAME_PLACE_MS;
+            if same_track || same_elapsed {
+                return;
+            }
+        }
+        self.storyteller_moved(now);
+    }
+
     pub(super) fn storyteller_push_or_flush(&mut self, now: Moment, closing: bool) {
         let Some(source) = self.storyteller.source.clone() else { return };
-        if self.storyteller.moved {
-            let ts = now.unix.saturating_mul(1000).max(self.storyteller.last_at_ms);
-            if let Some(position) = self.build_storyteller_position(ts) {
-                self.storyteller.moved = false;
-                self.storyteller.last_at_ms = ts;
-                self.storyteller_sync.send(CoreSyncJob::Push { book_id: self.book.id.clone(), source, position });
+        if !self.suppressed_by_reader() {
+            if self.storyteller.moved {
+                let ts = now.unix.saturating_mul(1000).max(self.storyteller.last_at_ms);
+                if let Some(position) = self.build_storyteller_position(ts) {
+                    self.storyteller.moved = false;
+                    self.storyteller.last_at_ms = ts;
+                    self.storyteller_sync.send(CoreSyncJob::Push { book_id: self.book.id.clone(), source, position });
+                }
+            } else {
+                self.storyteller_sync.send(CoreSyncJob::Flush);
             }
         } else {
-            self.storyteller_sync.send(CoreSyncJob::Flush);
+            self.storyteller.moved = false;
         }
         if closing {
             self.storyteller_sync.set_open_audio(None);
@@ -140,7 +182,7 @@ impl Session {
     }
 
     pub(super) fn storyteller_reconnected(&mut self) {
-        if self.phase != Phase::Open {
+        if self.phase != Phase::Open || self.suppressed_by_reader() {
             return;
         }
         let Some(source) = self.storyteller.source.clone() else { return };
@@ -167,6 +209,7 @@ impl Session {
         let epoch = self.storyteller_sync.sign_out_epoch();
         if epoch != self.storyteller.sign_out_epoch {
             self.storyteller.sign_out_epoch = epoch;
+            self.storyteller.landing = None;
             if self.storyteller.offer.take().is_some() {
                 self.tell_storyteller_offer();
             }
@@ -178,6 +221,13 @@ impl Session {
             return;
         }
         self.check_storyteller_sign_out();
+        if self.suppressed_by_reader() {
+            let _ = self.storyteller_sync.take_audio_offers();
+            if self.storyteller.offer.take().is_some() {
+                self.tell_storyteller_offer();
+            }
+            return;
+        }
         for event in self.storyteller_sync.take_audio_offers() {
             let CoreSyncEvent::Offer { book_id, generation, position, .. } = event else { continue };
             if book_id != self.book.id || generation.is_some_and(|g| g != self.storyteller.generation) {
@@ -212,6 +262,23 @@ impl Session {
             return None;
         }
         let total = self.total_duration_ms();
+        // 0. For Readalouds in Listen-Only mode, resolve XHTML (spine_href, #element_id)
+        //    through the SMIL timeline so incoming reader locators land on the exact sentence.
+        if let Some(readaloud_map) = self.readaloud_map.as_deref()
+            && let Some((track_idx, position_ms)) = resolve_smil_locator(&readaloud_map.0, &readaloud_map.1, locator)
+            && track_idx < self.tracks.len()
+        {
+            let track_len =
+                self.lengths.get(track_idx).copied().filter(|&l| l > 0).unwrap_or(self.tracks[track_idx].duration_ms);
+            let clamped_ms = if track_len > 0 { position_ms.min(track_len) } else { position_ms };
+            let elapsed = self.elapsed_ms_at(track_idx, clamped_ms);
+            let progress = if total > 0 {
+                ((elapsed as f64 / total as f64).clamp(0.0, 1.0) * 10_000.0).round() as u32
+            } else {
+                locator.total_progression().map_or(0, |p| (p * 10_000.0).round() as u32)
+            };
+            return Some((AudioPoint { track: track_idx as u32, position_ms: clamped_ms }, progress));
+        }
         // 1. Prefer track href + t=<seconds> fragment when present and matching a track.
         let clean = locator.clean_href();
         if !clean.is_empty()
@@ -266,6 +333,7 @@ impl Session {
     pub(super) fn accept_sync_offer(&mut self) -> Option<AudioPoint> {
         let offer = self.storyteller.offer.take()?;
         self.storyteller.moved = false;
+        self.storyteller.landing = Some(offer.at);
         self.storyteller.last_at_ms = self.storyteller.last_at_ms.max(offer.timestamp_ms);
         self.storyteller_sync.send(CoreSyncJob::Settled {
             book_id: self.book.id.clone(),
@@ -293,6 +361,69 @@ impl Session {
             self.events.push(AudioEvent::SyncOffer { offer: self.storyteller.offer.clone() });
         }
     }
+}
+
+fn smil_locator_at(
+    timeline: &verso_core::audio::smil::SmilTimeline,
+    spine: &verso_core::storyteller::sync::SpineMap,
+    track_idx: usize,
+    position_ms: u64,
+    total_progression: Option<f64>,
+) -> Option<ReadiumLocator> {
+    let mut best: Option<&verso_core::audio::smil::Cue> = None;
+    for cue in &timeline.cues {
+        if cue.track != track_idx {
+            continue;
+        }
+        if cue.begin_ms <= position_ms && cue.end_ms.is_none_or(|end| position_ms < end) {
+            best = Some(cue);
+            break;
+        }
+        if cue.begin_ms <= position_ms {
+            best = Some(cue);
+        } else if best.is_none() {
+            best = Some(cue);
+            break;
+        }
+    }
+    let cue = best?;
+    let href = spine.href_for_spine(cue.spine)?;
+    if href.is_empty() {
+        return None;
+    }
+    let has_id = !cue.id.is_empty();
+    Some(ReadiumLocator {
+        href: href.to_owned(),
+        media_type: "application/xhtml+xml".to_owned(),
+        title: None,
+        locations: Some(ReadiumLocations {
+            fragments: has_id.then(|| vec![cue.id.clone()]),
+            css_selector: has_id.then(|| format!("#{}", cue.id)),
+            total_progression,
+            progression: None,
+            position: None,
+        }),
+    })
+}
+
+fn resolve_smil_locator(
+    timeline: &verso_core::audio::smil::SmilTimeline,
+    spine: &verso_core::storyteller::sync::SpineMap,
+    locator: &ReadiumLocator,
+) -> Option<(usize, u64)> {
+    let spine_idx = spine.spine_for_href(locator.clean_href())?;
+    if let Some(id) = locator.element_id()
+        && let Some(&cue_idx) = timeline.indices(spine_idx, &id).first()
+        && let Some(cue) = timeline.cues.get(cue_idx)
+    {
+        return Some((cue.track, cue.begin_ms));
+    }
+    if locator.total_progression().is_none()
+        && let Some(cue) = timeline.cues.iter().find(|c| c.spine == spine_idx)
+    {
+        return Some((cue.track, cue.begin_ms));
+    }
+    None
 }
 
 fn extract_time_fragment(locator: &ReadiumLocator) -> Option<f64> {

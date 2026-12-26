@@ -286,8 +286,9 @@ impl SecretStore {
 
     fn hold(&self, secrets: Secrets, known: Known) {
         let logins = secrets.sync.clone();
+        let storyteller = secrets.storyteller.clone();
         *self.held.lock_unpoisoned() = Held { secrets, known };
-        self.settings.set_logins(logins);
+        self.settings.set_logins(logins, storyteller);
     }
 
     fn read(&self) -> Stored {
