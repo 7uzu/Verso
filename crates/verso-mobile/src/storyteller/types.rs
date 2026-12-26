@@ -71,6 +71,9 @@ pub enum StorytellerProblem {
     NoSpace,
     /// The file is damaged or no such book.
     BadFile,
+    /// The audiobook has a kind of audio Verso can't play, or tracks it would
+    /// list as several books.
+    Unsupported,
     /// Saving failed on the phone.
     Storage,
     Cancelled,
@@ -122,6 +125,7 @@ impl StorytellerProblem {
             DownloadError::TooLarge => Self::TooLarge,
             DownloadError::SpaceFull => Self::NoSpace,
             DownloadError::Invalid(_) => Self::BadFile,
+            DownloadError::Unsupported(_) => Self::Unsupported,
             DownloadError::Io(_) | DownloadError::Frozen | DownloadError::Stopped => Self::Storage,
             DownloadError::Cancelled => Self::Cancelled,
         }

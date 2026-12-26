@@ -70,7 +70,8 @@ fn a_password_buys_a_token_and_any_token_is_checked_by_listing() {
         ("POST", _) => Reply::Status(401),
         (_, "/api/v2/server/public") => json(serde_json::json!({"id": "server-7", "publicUrl": null})),
         (_, "/api/v2/books?limit=1") => match r.authorization.as_str() {
-            "Bearer session" | "Bearer st_full" => json(serde_json::json!([])),
+            // The book without a title is no reason to refuse a login.
+            "Bearer session" | "Bearer st_full" => json(serde_json::json!([{"uuid": UUID, "title": ""}])),
             // Made on the server's page for reading only.
             "Bearer st_reading" => Reply::Status(403),
             _ => Reply::Status(401),
@@ -83,7 +84,7 @@ fn a_password_buys_a_token_and_any_token_is_checked_by_listing() {
     assert_eq!((sent.param("usernameOrEmail").as_deref(), sent.path.as_str()), (Some("alice"), "/api/v2/token"));
     assert_eq!(Client::new(&signed_in).check(), Ok("server-7".into()));
 
-    let refused = |e| Err(Error::Request(e));
+    let refused = |e| Err::<(), _>(Error::Request(e));
     assert_eq!(sign_in(&server.base, "alice", "wrong").map(|_| ()), refused(ClientError::Login));
     let check =
         |token: &str| Client::new(&Login { address: server.base.clone(), token: token.into() }).check().map(|_| ());
@@ -93,6 +94,12 @@ fn a_password_buys_a_token_and_any_token_is_checked_by_listing() {
 
     let old = Server::start(vec![("/api/v2/books?limit=1", Reply::Ok(b"[]".to_vec()))]);
     assert_eq!(Client::new(&login(&old)).check(), Ok(old.base.clone()), "an old server is known by its origin");
+    let failing = Server::start(vec![
+        ("/api/v2/books?limit=1", Reply::Ok(b"[]".to_vec())),
+        ("/api/v2/server/public", Reply::Status(502)),
+    ]);
+    let failed = Client::new(&login(&failing)).check();
+    assert_eq!(failed, refused(ClientError::Status(502)).map(|()| String::new()), "it may have an id");
 }
 
 #[test]
@@ -202,6 +209,8 @@ struct Bench {
     worker: Worker,
     server: Server,
     files: Arc<Mutex<HashMap<&'static str, Reply>>>,
+    /// What an answer waits for before its first byte.
+    held: Arc<Mutex<Option<Arc<Gate>>>>,
     free: Arc<AtomicU64>,
     link: Arc<Mutex<Link>>,
     downloads: Arc<Downloads>,
@@ -222,18 +231,23 @@ impl Bench {
         let worker = store.library_worker_with(Waker::new(|| {}), || None);
         settle(&worker);
         let files: Arc<Mutex<HashMap<&str, Reply>>> = Arc::default();
-        let served = files.clone();
+        let held: Arc<Mutex<Option<Arc<Gate>>>> = Arc::default();
+        let (served, hold) = (files.clone(), held.clone());
         let server = Server::answering(move |r| {
             let edition = r.param("format").unwrap_or_default();
             assert_eq!(
                 (r.path.as_str(), r.authorization.as_str()),
                 (format!("/api/v2/books/{UUID}/files?format={edition}").as_str(), "Bearer st_secret")
             );
+            let gate = hold.lock_unpoisoned().clone();
+            if let Some(gate) = gate {
+                gate.wait();
+            }
             served.lock_unpoisoned().get(edition.as_str()).cloned().unwrap_or(Reply::Status(404))
         });
         let link = Arc::new(Mutex::new(Link::Connected));
         let downloads = Downloads::new(&store, Arc::new(Online(link.clone())), Waker::new(|| {}));
-        Self { dir, books, store, worker, server, files, free, link, downloads, _audio: audio }
+        Self { dir, books, store, worker, server, files, held, free, link, downloads, _audio: audio }
     }
 
     fn serve(&self, edition: &'static str, reply: Reply) {
@@ -241,9 +255,22 @@ impl Bench {
     }
 
     fn start(&self, edition: Edition, title: &str) -> u64 {
+        self.start_sized(edition, title, None)
+    }
+
+    fn start_sized(&self, edition: Edition, title: &str, size: Option<u64>) -> u64 {
         let source = StorytellerSource { server_id: "server-7".into(), book_uuid: UUID.into(), edition };
-        let download = Download { source, title: title.into(), author: "Ann Author".into(), size: None };
+        let download = Download { source, title: title.into(), author: "Ann Author".into(), size };
         self.downloads.download(download, login(&self.server)).unwrap()
+    }
+
+    /// Waits until `what` is so.
+    fn until(&self, what: impl Fn(&Self) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !what(self) {
+            assert!(Instant::now() < deadline, "{:?} {:?}", self.downloads.running(), self.on_storage());
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 
     fn wait(&self, id: u64) -> Result<Option<String>, DownloadError> {
@@ -286,8 +313,9 @@ impl Bench {
     }
 
     fn rescan(&self) -> Arc<LibraryIndex> {
-        self.worker.rescan();
-        settle(&self.worker);
+        let pass = self.worker.rescan();
+        // An earlier pass may still tell its end.
+        self.until(|bench| bench.worker.take_status().is_some_and(|status| !status.working && status.rescan >= pass));
         self.worker.current()
     }
 }
@@ -338,6 +366,15 @@ fn a_downloaded_book_is_marked_with_its_source_and_kept_once() {
     let moved = index.books.iter().find(|b| b.available).unwrap();
     assert_eq!((&moved.id, &moved.storyteller), (&id, &Some(source)));
     assert_eq!(moved.path, bench.books.join("Moved.epub"));
+
+    // Also when saving stopped meanwhile, and it can't be marked again.
+    let gate = Gate::new();
+    bench.serve("ebook", Reply::Gated(EPUB.to_vec(), 1000, gate.clone()));
+    let last = bench.start(Edition::Ebook, "Late");
+    bench.until(|bench| matches!(bench.downloads.running()[0].step, Step::Downloading { .. }));
+    bench.store.freeze();
+    gate.open();
+    assert_eq!((bench.wait(last), bench.on_storage()), (Ok(Some(id)), vec!["Moved.epub".to_owned()]));
 }
 
 #[test]
@@ -374,6 +411,37 @@ fn an_audiobook_of_several_files_is_one_book_of_the_scan_too() {
 }
 
 #[test]
+fn every_track_of_an_archive_is_kept_under_a_name_the_scan_takes_or_none_is() {
+    let bench = Bench::new();
+    let (one, two) = (mp3(1), mp3(2));
+    let long = "Глава с очень длинным названием ".repeat(4);
+    let (first, second) = (format!("{long}/{long}1.mp3"), format!("{long}/{long}2.mp3"));
+    for (title, names, expected) in [
+        // Cut, both would be one name, without the number that orders them.
+        ("Long", [first.as_str(), second.as_str()], ["0001 - ", "0002 - "]),
+        ("Same", ["a/01.mp3", "a - 01.mp3"], ["0001 - 01.mp3", "0002 - a - 01.mp3"]),
+        // MP4 by what the server takes for audio; the content isn't looked at here.
+        ("Kinds", ["1.OGA", "2.mp4"], ["1.ogg", "2.m4a"]),
+    ] {
+        bench.serve("audiobook", Reply::Ok(zip(&[(names[0], &one), (names[1], &two)])));
+        let id = bench.download(Edition::Audiobook, title).unwrap().unwrap();
+        let book = bench.book(&id);
+        let tracks: Vec<_> = book.audio.as_ref().unwrap().tracks.iter().map(|t| t.file.name.as_str()).collect();
+        assert!(tracks.len() == 2 && tracks.iter().zip(expected).all(|(t, e)| t.starts_with(e)), "{tracks:?}");
+        std::fs::remove_dir_all(&book.path).unwrap();
+        bench.rescan();
+    }
+
+    for body in [zip(&[("01.mp3", &one), ("02.mp3", &two), ("03.wav", b"RIFF")]), b"RIFF....WAVEfmt ....".to_vec()] {
+        let named = "Content-Disposition: attachment; filename=\"Dune.wav\"\r\n";
+        bench.serve("audiobook", Reply::Answer(200, named.into(), body));
+        let result = bench.download(Edition::Audiobook, "Dune");
+        assert!(matches!(result, Err(DownloadError::Unsupported(_))), "{result:?}");
+    }
+    assert_eq!(bench.on_storage(), [""; 0]);
+}
+
+#[test]
 fn a_bad_archive_or_answer_leaves_nothing_behind() {
     let bench = Bench::new();
     let (one, two) = (mp3(1), mp3(2));
@@ -381,7 +449,6 @@ fn a_bad_archive_or_answer_leaves_nothing_behind() {
         zip(&[("01.mp3", &one), ("../../02.mp3", &two)]),
         zip(&[("01.mp3", &one), ("/tmp/02.mp3", &two)]),
         zip(&[("01.mp3", &one), ("a\\..\\02.mp3", &two)]),
-        zip(&[("a/01.mp3", &one), ("a - 01.mp3", &two)]),
         zip(&[("notes.txt", b"hi")]),
         zip(&[("01.mp3", &one), ("02.mp3", &two)])[..5000].to_vec(),
         b"<html>Sign in</html>".to_vec(),
@@ -421,21 +488,34 @@ fn each_download_ends_once_also_when_cancelled_or_out_of_room() {
     let ebook = bench.downloads.running()[0].source.clone();
     let twice = Download { source: ebook, title: "One".into(), author: String::new(), size: None };
     assert_eq!(bench.downloads.download(twice, login(&bench.server)), Err(Refused::AlreadyQueued));
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !matches!(bench.downloads.running()[0].step, Step::Downloading { done: 1000, total: None }) {
-        assert!(Instant::now() < deadline, "{:?}", bench.downloads.running());
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    let step = Step::Downloading { done: 1000, total: None };
+    bench.until(|bench| bench.downloads.running()[0].step == step);
     bench.downloads.cancel(waiting);
     assert_eq!(bench.wait(waiting), Err(DownloadError::Cancelled), "without waiting its turn");
-    bench.downloads.cancel_all();
-    gate.open();
+    // Nor for the server, whose next byte may take minutes; the queue goes on.
+    let next = bench.start(Edition::Audiobook, "Three");
+    *bench.held.lock_unpoisoned() = Some(gate.clone());
+    bench.downloads.cancel(running);
     assert_eq!(bench.wait(running), Err(DownloadError::Cancelled));
-    assert_eq!((bench.downloads.running(), bench.on_storage()), (vec![], vec![]));
+    bench.until(|bench| bench.server.paths().iter().any(|path| path.ends_with("audiobook")));
+    bench.downloads.cancel_all();
+    assert_eq!(bench.wait(next), Err(DownloadError::Cancelled));
+    assert_eq!(bench.downloads.running(), []);
+    gate.open();
+    *bench.held.lock_unpoisoned() = None;
+    bench.until(|bench| bench.on_storage().is_empty());
+    assert_eq!(bench.downloads.take_done(), [], "the threads left behind tell nothing more");
 
     bench.serve("ebook", Reply::Ok(EPUB.to_vec()));
     bench.free.store(FREE_SPACE_RESERVE + EPUB.len() as u64 - 1, Ordering::Relaxed);
     assert_eq!(bench.download(Edition::Ebook, "One"), Err(DownloadError::SpaceFull));
+    // A ZIP needs its size twice, which shows at its first bytes.
+    let (tracks, gate) = (zip(&[("1.mp3", &mp3(1)), ("2.mp3", &mp3(2))]), Gate::new());
+    let size = tracks.len() as u64;
+    bench.free.store(FREE_SPACE_RESERVE + size * 3 / 2, Ordering::Relaxed);
+    bench.serve("audiobook", Reply::Gated(tracks, 1000, gate));
+    let large = bench.start_sized(Edition::Audiobook, "Large", Some(size));
+    assert_eq!(bench.wait(large), Err(DownloadError::SpaceFull));
     *bench.link.lock_unpoisoned() = Link::Off;
     bench.free.store(1 << 40, Ordering::Relaxed);
     let offline = Err(DownloadError::Unreached(crate::network::Unreached::Off));

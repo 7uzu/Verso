@@ -18,7 +18,7 @@ use std::fmt;
 use std::path::Path;
 use std::time::Duration;
 
-use serde::de::{Deserializer as _, SeqAccess, Visitor};
+use serde::de::{Deserializer as _, IgnoredAny, SeqAccess, Visitor};
 use serde_json::Value;
 
 use super::Edition;
@@ -35,7 +35,9 @@ const MAX_TOKEN_BYTES: usize = 4096;
 const CONNECT: Duration = Duration::from_secs(8);
 /// A large catalogue takes the server a while to put together.
 const TOTAL: Duration = Duration::from_secs(60);
-const IDLE: Duration = Duration::from_secs(30);
+/// Of a file, before its first byte too: only then has the server put an
+/// audiobook's ZIP together and hashed the whole file, minutes for a long one.
+const IDLE: Duration = Duration::from_secs(10 * 60);
 
 const MAX_TITLE: usize = 512;
 const MAX_NAME: usize = 256;
@@ -232,15 +234,18 @@ impl Client {
     /// Whether the login works and may list the books, and the server's id: a
     /// token for reading alone passes the server's own check, but gets no list.
     pub fn check(&self) -> Result<String, Error> {
-        parse_catalog(&self.get("/api/v2/books?limit=1", MAX_CATALOG_BYTES)?.body)?;
+        let books = self.get("/api/v2/books?limit=1", MAX_CATALOG_BYTES)?.body;
+        // The one book may be one that `books` leaves out: any list will do.
+        serde_json::from_slice::<Vec<IgnoredAny>>(&books).map_err(|_| Error::Malformed)?;
         self.server_id()
     }
 
-    /// The server's own id, or its origin when it has none.
+    /// The server's own id, or its origin when it has none. A server that
+    /// fails for now may have one, and its books are marked with it.
     fn server_id(&self) -> Result<String, Error> {
         let answer = match self.get("/api/v2/server/public", MAX_REPLY_BYTES) {
             Ok(answer) => serde_json::from_slice(&answer.body).unwrap_or(Value::Null),
-            Err(e @ Error::Request(ClientError::Fetch(_))) => return Err(e),
+            Err(e @ Error::Request(ClientError::Fetch(_) | ClientError::Status(_))) => return Err(e),
             Err(_) => Value::Null,
         };
         let id = answer["id"].as_str().filter(|id| parse_token(id).is_some_and(|p| p == **id) && id.len() <= MAX_NAME);

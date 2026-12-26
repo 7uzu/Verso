@@ -2,7 +2,9 @@
 //!
 //! Jobs run one at a time, in order, and each accepted one has exactly one
 //! outcome ([`Downloads::take_done`]), a cancelled or panicked one too. The
-//! thread lives only while there are jobs.
+//! thread lives only while there are jobs. A cancel doesn't wait for a read
+//! from the server, which nothing can stop and may take minutes: that thread
+//! is left to end by itself, and another goes on with the queue.
 //!
 //! A file streams into intake's part file beside the shared free-space
 //! reserve, is checked like any received book, and enters the library through
@@ -14,14 +16,14 @@
 //! unless it is one `.m4b`. The server sends an audiobook of several files as
 //! a ZIP: it is unpacked into a hidden folder first, its files laid flat, since
 //! folders inside would split the book. Every name is made here or cleaned,
-//! and an entry that would leave the folder refuses the whole archive.
+//! and an entry that would leave the folder refuses the whole archive. So does
+//! a track Verso can't play: the book would lack it without a word.
 //!
 //! ponytail: the ZIP and its unpacked files are on storage together, so a
 //! large audiobook briefly needs twice its size. Unpacking while it streams
 //! would save that, but the ZIP's sizes only come at its end.
 
-use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, BufReader, Read, Write};
@@ -56,6 +58,9 @@ const STAGING: &str = ".verso-storyteller";
 const MAX_ENTRIES: usize = 4 * MAX_TRACKS;
 const MAX_ENTRY_NAME: usize = 1024;
 const ZIP: &[u8] = b"PK\x03\x04";
+/// What else Storyteller takes for audio (its media-types `table.ts`), beside
+/// the names [`track_extension`] changes.
+const UNPLAYABLE: [&str; 6] = ["aac", "aiff", "alac", "mogg", "wav", "weba"];
 /// What telling an audio file by its bytes takes.
 const HEAD: usize = 36;
 
@@ -89,6 +94,8 @@ pub enum DownloadError {
     SpaceFull,
     /// Not the book it should be, or damaged.
     Invalid(String),
+    /// Audio that Verso can't play, or can't keep as one book.
+    Unsupported(String),
     Io(String),
     /// Nothing is saved until Verso starts again (`Store::freeze`).
     Frozen,
@@ -103,6 +110,7 @@ impl DownloadError {
         match self {
             Self::Server(e) => e.kind(),
             Self::Invalid(why) => format!("invalid: {why}"),
+            Self::Unsupported(why) => format!("unsupported: {why}"),
             e => format!("{e:?}"),
         }
     }
@@ -203,14 +211,24 @@ impl Job {
     }
 }
 
+struct Working {
+    job: Job,
+    step: Step,
+    /// The room held for its file while it reads from the server. Until that
+    /// ends, its thread touches nothing but its own part file, so a cancel may
+    /// leave it.
+    reading: Option<Arc<Mutex<StrideReservation>>>,
+}
+
 #[derive(Default)]
 struct State {
     queue: VecDeque<Job>,
-    working: Option<(Job, Step)>,
+    working: Option<Working>,
     done: Vec<Done>,
-    /// Whether the thread runs. It clears this under the lock when it finds no
-    /// more jobs.
-    thread: bool,
+    /// The number of the thread that takes the jobs. It clears this under the
+    /// lock when it finds no more; one that finds another here was left.
+    thread: Option<u64>,
+    last_thread: u64,
     last_id: u64,
     revision: u64,
     pacer: Pacer,
@@ -235,18 +253,28 @@ impl Downloads {
             return Err(Refused::BadBook);
         }
         let mut state = self.state.lock_unpoisoned();
-        let running = state.working.iter().map(|(job, _)| job);
+        let running = state.working.iter().map(|working| &working.job);
         if state.queue.iter().chain(running).any(|job| job.download.source == download.source && !job.is_cancelled()) {
             return Err(Refused::AlreadyQueued);
         }
         state.last_id += 1;
         let id = state.last_id;
         state.queue.push_back(Job { id, download, login, cancel: Arc::default() });
-        if !state.thread {
-            let this = self.clone();
-            let started = std::thread::Builder::new().name("verso-storyteller".into()).spawn(move || this.work());
-            state.thread = started.is_ok();
-            if let Err(e) = started {
+        self.start(&mut state);
+        self.changed(state);
+        Ok(id)
+    }
+
+    /// Starts the thread if jobs wait for one.
+    fn start(self: &Arc<Self>, state: &mut State) {
+        if state.thread.is_some() || state.queue.is_empty() {
+            return;
+        }
+        state.last_thread += 1;
+        let (this, number) = (self.clone(), state.last_thread);
+        match std::thread::Builder::new().name("verso-storyteller".into()).spawn(move || this.work(number)) {
+            Ok(_) => state.thread = Some(number),
+            Err(e) => {
                 log::error!("starting Storyteller downloads: {e}");
                 let failed = std::mem::take(&mut state.queue);
                 state.done.extend(failed.into_iter().map(|job| Done {
@@ -256,27 +284,33 @@ impl Downloads {
                 }));
             }
         }
-        self.changed(state);
-        Ok(id)
     }
 
     /// Stops download `id`. One that is already being added to the library may
     /// still finish.
-    pub fn cancel(&self, id: u64) {
+    pub fn cancel(self: &Arc<Self>, id: u64) {
         self.cancel_where(|job| job.id == id);
     }
 
-    pub fn cancel_all(&self) {
+    pub fn cancel_all(self: &Arc<Self>) {
         self.cancel_where(|_| true);
     }
 
-    fn cancel_where(&self, which: impl Fn(&Job) -> bool) {
+    fn cancel_where(self: &Arc<Self>, which: impl Fn(&Job) -> bool) {
         let mut state = self.state.lock_unpoisoned();
-        if let Some((job, _)) = state.working.as_ref().filter(|(job, _)| which(job)) {
-            job.cancel.store(true, Ordering::Relaxed);
-        }
-        let (cancelled, queue): (VecDeque<_>, _) = std::mem::take(&mut state.queue).into_iter().partition(|j| which(j));
+        let (mut cancelled, queue): (VecDeque<_>, _) =
+            std::mem::take(&mut state.queue).into_iter().partition(|j| which(j));
         state.queue = queue;
+        if let Some(working) = state.working.take_if(|working| which(&working.job)) {
+            working.job.cancel.store(true, Ordering::Relaxed);
+            if let Some(room) = &working.reading {
+                room.lock_unpoisoned().release();
+                state.thread = None;
+                cancelled.push_front(working.job);
+            } else {
+                state.working = Some(working);
+            }
+        }
         if cancelled.is_empty() {
             return;
         }
@@ -285,6 +319,7 @@ impl Downloads {
             source: job.download.source,
             result: Err(DownloadError::Cancelled),
         }));
+        self.start(&mut state);
         self.changed(state);
     }
 
@@ -296,7 +331,7 @@ impl Downloads {
     /// The downloads that run or wait, in order.
     pub fn running(&self) -> Vec<Running> {
         let state = self.state.lock_unpoisoned();
-        let working = state.working.iter().map(|(job, step)| (job, *step));
+        let working = state.working.iter().map(|working| (&working.job, working.step));
         working
             .chain(state.queue.iter().map(|job| (job, Step::Queued)))
             .map(|(job, step)| Running { id: job.id, source: job.download.source.clone(), step })
@@ -314,15 +349,15 @@ impl Downloads {
         self.waker.wake();
     }
 
-    fn work(&self) {
+    fn work(&self, number: u64) {
         loop {
             let job = {
                 let mut state = self.state.lock_unpoisoned();
                 let Some(job) = state.queue.pop_front() else {
-                    state.thread = false;
+                    state.thread = None;
                     return;
                 };
-                state.working = Some((job.clone(), Step::Preparing));
+                state.working = Some(Working { job: job.clone(), step: Step::Preparing, reading: None });
                 self.changed(state);
                 job
             };
@@ -335,22 +370,47 @@ impl Downloads {
                 Err(e) => log::info!("Storyteller download: stopped after {:?}: {}", started.elapsed(), e.kind()),
             }
             let mut state = self.state.lock_unpoisoned();
+            if state.thread != Some(number) {
+                return; // Left by a cancel, which told the outcome.
+            }
             state.working = None;
             state.done.push(Done { id: job.id, source: job.download.source, result });
             self.changed(state);
         }
     }
 
-    /// Shows how far `job` is, downloads at most once a second.
-    fn step(&self, step: Step) {
+    /// Lets a cancel leave `job` from here to [`Step::Finishing`], while it
+    /// reads from the server into `room`.
+    fn reading(&self, job: &Job, room: &Arc<Mutex<StrideReservation>>) -> Result<(), DownloadError> {
         let mut state = self.state.lock_unpoisoned();
-        let progress = match step {
-            Step::Downloading { done, total } => Some((done, total.unwrap_or(u64::MAX))),
-            _ => None,
-        };
-        let due = state.pacer.due(progress, Instant::now());
-        if let Some((_, shown)) = state.working.as_mut().filter(|(_, shown)| due && *shown != step) {
-            *shown = step;
+        if let Some(working) = &mut state.working {
+            working.reading = Some(room.clone());
+        }
+        state.pacer = Pacer::default();
+        // Under the lock, as a cancel is: it comes before this or sees it.
+        job.check()
+    }
+
+    /// Goes on from [`Self::reading`], unless a cancel left `job`.
+    fn finishing(&self, job: &Job) -> Result<(), DownloadError> {
+        let mut state = self.state.lock_unpoisoned();
+        job.check()?;
+        if let Some(working) = &mut state.working {
+            (working.step, working.reading) = (Step::Finishing, None);
+        }
+        self.changed(state);
+        Ok(())
+    }
+
+    /// Shows how much of `job` arrived, at most once a second.
+    fn arrived(&self, job: &Job, done: u64, total: Option<u64>) {
+        let mut state = self.state.lock_unpoisoned();
+        // The working job may be another by now.
+        if job.is_cancelled() || !state.pacer.due(Some((done, total.unwrap_or(u64::MAX))), Instant::now()) {
+            return;
+        }
+        if let Some(working) = &mut state.working {
+            working.step = Step::Downloading { done, total };
             self.changed(state);
         }
     }
@@ -377,10 +437,14 @@ impl Downloads {
 
         intake::sweep_stale_parts(&dir);
         remove_staging(&dir)?;
-        let room = RefCell::new(StrideReservation::new(self.store.space(), &dir, size.unwrap_or(0))?);
+        let hold = |size| StrideReservation::new(self.store.space(), &dir, size);
+        let room = Arc::new(Mutex::new(hold(size.unwrap_or(0))?));
+        // For what a ZIP holds, so that a lack of it shows before the download.
+        let mut unpacked = None;
         let mut part = intake::create_part(&dir, intake::UPLOAD_PART)?;
         let (mut hasher, mut head, mut written) = (intake::Hasher::new(), Vec::new(), 0);
         let mut too_large = false;
+        self.reading(job, &room)?;
         let saved = Client::for_downloads(&job.login).save(
             &source.book_uuid,
             source.edition,
@@ -391,27 +455,31 @@ impl Downloads {
                 head.extend_from_slice(&bytes[..missing]);
                 // Only a ZIP of tracks may be larger than one book.
                 too_large = total > MAX_BOOK_BYTES && !head.starts_with(ZIP);
-                if too_large || job.is_cancelled() || room.borrow_mut().cover(bytes.len() as u64).is_err() {
+                if too_large || job.is_cancelled() || room.lock_unpoisoned().cover(bytes.len() as u64).is_err() {
                     return false;
+                }
+                if audiobook && unpacked.is_none() && head.starts_with(ZIP) {
+                    let Ok(held) = hold(size.unwrap_or(0)) else { return false };
+                    unpacked = Some(held);
                 }
                 hasher.update(bytes);
                 true
             },
             &mut |done| {
-                room.borrow_mut().wrote(done - written);
+                room.lock_unpoisoned().wrote(done - written);
                 written = done;
-                let total = size.filter(|size| *size >= done);
-                self.step(Step::Downloading { done, total });
+                self.arrived(job, done, size.filter(|size| *size >= done));
                 !job.is_cancelled()
             },
         );
-        drop(room);
+        room.lock_unpoisoned().release();
+        drop(unpacked);
         job.check()?;
         if too_large {
             return Err(DownloadError::TooLarge);
         }
         let answer = saved?;
-        self.step(Step::Finishing);
+        self.finishing(job)?;
         if audiobook && head.starts_with(ZIP) {
             self.add_tracks(job, &dir, part)
         } else {
@@ -444,7 +512,7 @@ impl Downloads {
         hasher: intake::Hasher,
     ) -> Result<Option<String>, DownloadError> {
         let (format, extension) = if job.download.source.edition == Edition::Audiobook {
-            (BookFormat::Audio, audio_extension(answer, head).ok_or_else(|| invalid("not audio"))?)
+            (BookFormat::Audio, audio_extension(answer, head)?)
         } else {
             (BookFormat::Epub, "epub".to_owned())
         };
@@ -455,7 +523,7 @@ impl Downloads {
         let fingerprint = fingerprint::of_stream(hasher.finish(), part.path(), Some(format), &library.books)
             .map_err(|e| DownloadError::Io(format!("{e:#}")))?;
         job.check()?;
-        if let Some(id) = self.adopt(job, &library.books, &fingerprint) {
+        if let Some(id) = self.adopt(job, &library.books, &fingerprint)? {
             return Ok(Some(id));
         }
         let own =
@@ -487,14 +555,14 @@ impl Downloads {
             let mut book = self.read(job, book)?;
             if !book.available {
                 // The library would list each track as a book of its own.
-                return Err(invalid("the tracks are of different books"));
+                return Err(DownloadError::Unsupported("the tracks are of different books".into()));
             }
             let fingerprint = fingerprint::of_folder(&staging.0, files.iter(), &cancelled);
             book.fingerprint = self.read(job, fingerprint)?;
             book
         };
         job.check()?;
-        if let Some(id) = self.adopt(job, &self.library().books, &book.fingerprint) {
+        if let Some(id) = self.adopt(job, &self.library().books, &book.fingerprint)? {
             return Ok(Some(id));
         }
         let folder = staging.place(dir, job)?;
@@ -523,39 +591,38 @@ impl Downloads {
             return Err(invalid("too many files"));
         }
         // Every name is looked at before any is used.
-        let (mut wanted, mut size) = (Vec::new(), 0u64);
+        let (mut tracks, mut cover, mut size) = (Vec::new(), None, 0u64);
         for i in 0..zip.len() {
             let entry = zip.by_index_raw(i).map_err(invalid)?;
-            let Some(name) = flat_name(&entry.name().map_err(invalid)?).map_err(invalid)? else { continue };
-            if entry.is_dir() || entry.is_symlink() {
+            let parts = parts(&entry.name().map_err(invalid)?).map_err(invalid)?;
+            let Some(file) = parts.last().filter(|_| !entry.is_dir() && !entry.is_symlink()) else { continue };
+            if cover_rank(file).is_some() {
+                // A disc's own picture isn't the book's.
+                if parts.len() > 1 || cover.is_some() {
+                    continue;
+                }
+                cover = Some((i, file.to_ascii_lowercase()));
+            } else if let Some(extension) = track_extension(file)? {
+                tracks.push((i, parts, extension));
+            } else {
                 continue;
             }
             size = size.saturating_add(entry.size());
-            wanted.push((i, name));
         }
-        let tracks = wanted.iter().filter(|(_, name)| is_audio_name(name)).count();
-        if tracks == 0 || tracks > MAX_TRACKS {
-            return Err(invalid(format!("{tracks} tracks")));
+        if tracks.is_empty() || tracks.len() > MAX_TRACKS {
+            return Err(invalid(format!("{} tracks", tracks.len())));
         }
         if size > MAX_BYTES {
             return Err(DownloadError::TooLarge);
         }
         let mut room = StrideReservation::new(self.store.space(), to, size)?;
-        let (mut names, mut total) = (Names::default(), 0u64);
+        let names = Names { tracks: track_names(&tracks)?, cover: cover.as_ref().map(|(_, name)| name.clone()) };
+        let wanted = tracks.iter().map(|(i, ..)| *i).zip(&names.tracks);
+        let mut total = 0u64;
         let mut buf = vec![0; 64 * 1024];
-        for (i, mut name) in wanted {
-            let track = is_audio_name(&name);
-            // The library takes any `.m4b` for a whole book.
-            if tracks > 1
-                && let Some(stem) = name.strip_suffix(".m4b")
-            {
-                name = format!("{stem}.m4a");
-            }
-            if !track && names.cover.is_some() {
-                continue;
-            }
+        for (i, name) in wanted.chain(cover.iter().map(|(i, name)| (*i, name))) {
             let mut entry = zip.by_index(i).map_err(invalid)?;
-            let mut out = File::options().write(true).create_new(true).open(to.join(&name)).map_err(|e| {
+            let mut out = File::options().write(true).create_new(true).open(to.join(name)).map_err(|e| {
                 if e.kind() == io::ErrorKind::AlreadyExists { invalid("two files of one name") } else { e.into() }
             })?;
             let mut length = 0u64;
@@ -575,19 +642,20 @@ impl Downloads {
                 room.wrote(n as u64);
             }
             out.sync_all()?;
-            if track { names.tracks.push(name) } else { names.cover = Some(name) }
         }
         Ok(names)
     }
 
     /// Marks the library's own copy of these bytes as this download, if it has
-    /// one, and returns its id.
-    fn adopt(&self, job: &Job, books: &[Book], fingerprint: &str) -> Option<String> {
+    /// one, and returns its id. A copy that can't be marked now is still the
+    /// book: a second file would only be in the way.
+    fn adopt(&self, job: &Job, books: &[Book], fingerprint: &str) -> Result<Option<String>, DownloadError> {
         let held = books.iter().find(|held| {
             // Its own files, which may be gone since the last scan.
             held.available && held.fingerprint == fingerprint && !source::is_linked(&held.path) && held.path.exists()
-        })?;
-        self.add(job, held.clone()).ok().flatten()
+        });
+        let Some(held) = held else { return Ok(None) };
+        Ok(self.add(job, held.clone())?.or_else(|| Some(held.id.clone())))
     }
 
     fn add(&self, job: &Job, mut book: Book) -> Result<Option<String>, DownloadError> {
@@ -614,11 +682,10 @@ struct Names {
     cover: Option<String>,
 }
 
-/// The name under which an audiobook's ZIP entry is unpacked, its folders made
-/// part of it (`Disc 1/01.mp3` is `Disc 1 - 01.mp3`) and its extension in
-/// lowercase; None for an entry that is no track or cover. An error for one
-/// that would leave the folder.
-fn flat_name(entry: &str) -> Result<Option<String>, &'static str> {
+/// The folders and file name of an audiobook's ZIP entry; none for a hidden
+/// one (macOS adds a `._01.mp3` that is no audio). An error for one that would
+/// leave the folder.
+fn parts(entry: &str) -> Result<Vec<String>, &'static str> {
     if entry.len() > MAX_ENTRY_NAME || entry.starts_with('/') || entry.contains(['\\', '\0']) {
         return Err("a file with a bad path");
     }
@@ -626,32 +693,64 @@ fn flat_name(entry: &str) -> Result<Option<String>, &'static str> {
     if parts.contains(&"..") {
         return Err("a file with a bad path");
     }
-    // Hidden files: macOS adds a `._01.mp3` that is no audio.
-    if entry.ends_with('/') || parts.iter().any(|part| part.starts_with('.') || *part == "__MACOSX") {
-        return Ok(None);
+    let hidden = parts.iter().any(|part| part.starts_with('.') || *part == "__MACOSX");
+    Ok(if hidden { Vec::new() } else { parts.into_iter().map(str::to_owned).collect() })
+}
+
+/// The lowercase extension under which the library plays an audio file of the
+/// server's; None for no audio.
+fn track_extension(name: &str) -> Result<Option<String>, DownloadError> {
+    let extension = split_name(name).1.unwrap_or_default().to_ascii_lowercase();
+    if UNPLAYABLE.contains(&extension.as_str()) {
+        return Err(DownloadError::Unsupported(format!("{extension} audio")));
     }
-    let Some(name) = parts.last() else { return Ok(None) };
-    if cover_rank(name).is_some() {
-        // A disc's own picture isn't the book's.
-        return Ok((parts.len() == 1).then(|| name.to_ascii_lowercase()));
+    Ok(match extension.as_str() {
+        "mp4" => Some("m4a".into()),
+        "oga" => Some("ogg".into()),
+        _ => is_audio_name(name).then_some(extension),
+    })
+}
+
+/// The names under which an audiobook's tracks (ZIP index, [`parts`] and
+/// extension) are unpacked, folders made part of them: `Disc 1/01.mp3` is
+/// `Disc 1 - 01.mp3`. When one is too long for that or two would be the same,
+/// all are numbered instead, as the server has them in playing order.
+fn track_names(tracks: &[(usize, Vec<String>, String)]) -> Result<Vec<String>, DownloadError> {
+    // The library takes any `.m4b` for a whole book.
+    let extension = |extension: &str| if extension == "m4b" && tracks.len() > 1 { "m4a" } else { extension }.to_owned();
+    let named = |stem: &str, ending: &str| {
+        intake::sanitize_book_name(&fit_name(stem, ending)).map_err(|_| invalid("a file with a bad name"))
+    };
+    let (mut names, mut seen, mut plain) = (Vec::new(), HashSet::new(), true);
+    for (_, parts, ending) in tracks {
+        let (stem, ending) = (clean_stem(split_name(&parts.join(" - ")).0), extension(ending));
+        let name = named(&stem, &ending)?;
+        plain &= fit_name(&stem, &ending).len() == stem.len() + 1 + ending.len() && seen.insert(name.to_lowercase());
+        names.push(name);
     }
-    if !is_audio_name(name) {
-        return Ok(None);
+    if plain {
+        return Ok(names);
     }
-    let whole = parts.join(" - ");
-    let (stem, extension) = split_name(&whole);
-    let name = fit_name(&clean_stem(stem), &extension.unwrap_or_default().to_ascii_lowercase());
-    intake::sanitize_book_name(&name).map(Some).map_err(|_| "a file with a bad name")
+    let numbered = tracks.iter().enumerate().map(|(i, (_, parts, ending))| {
+        let file = parts.last().map_or("", |file| split_name(file).0);
+        named(&clean_stem(&format!("{:04} - {file}", i + 1)), &extension(ending))
+    });
+    numbered.collect()
 }
 
 /// The extension of a single audio file: the one the server names it with, if
 /// its bytes agree, else what they call for.
-fn audio_extension(answer: &Answer, head: &[u8]) -> Option<String> {
+fn audio_extension(answer: &Answer, head: &[u8]) -> Result<String, DownloadError> {
     let named = answer.content_disposition.as_deref().and_then(content_disposition_filename);
-    named
-        .filter(|name| is_audio_name(name) && audio::magic(name, head))
-        .and_then(|name| split_name(&name).1.map(str::to_ascii_lowercase))
-        .or_else(|| audio::extension(head).map(str::to_owned))
+    if let Some(name) = named.as_deref().filter(|name| is_audio_name(name) && audio::magic(name, head)) {
+        return Ok(split_name(name).1.unwrap_or_default().to_ascii_lowercase());
+    }
+    if let Some(extension) = audio::extension(head) {
+        return Ok(extension.to_owned());
+    }
+    // An error for a kind of audio that can't be played.
+    named.as_deref().map(track_extension).transpose()?;
+    Err(invalid("not audio"))
 }
 
 fn track_file(dir: &Path, name: String) -> Result<TrackFile, DownloadError> {
