@@ -482,7 +482,8 @@ import-error-too-large =
     { $limit ->
         [markdown] This file is larger than the 16 MB limit for Markdown books.
         [fb2-or-text] This file is larger than the 256 MB limit for FB2 and text books.
-       *[book] This file is larger than the 2 GB limit for books.
+        [epub-or-audio] This file is larger than the 16 GB limit for EPUB books and audiobooks.
+       *[book] This file is larger than the 2 GB limit for books of this type.
     }
 import-error-hidden-text = Verso doesn't import text files named like README or LICENSE. Try renaming this one.
 import-error-drm = This audiobook is DRM-protected, so Verso can't open it. Verso opens DRM-free books only.

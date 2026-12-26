@@ -258,6 +258,7 @@ internal fun RustCollectionChange.toModel() = CollectionChange(
 private fun RustSizeLimit.toModel() = when (this) {
     RustSizeLimit.MARKDOWN -> SizeLimit.Markdown
     RustSizeLimit.FB2_OR_TEXT -> SizeLimit.Fb2OrText
+    RustSizeLimit.EPUB_OR_AUDIO -> SizeLimit.EpubOrAudio
     RustSizeLimit.BOOK -> SizeLimit.Book
 }
 

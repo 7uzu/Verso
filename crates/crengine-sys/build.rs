@@ -701,6 +701,42 @@ lUInt32 lStr_crc32( lUInt32 prevValue, const void * buf, int size )
 #endif
 "#,
     ),
+    // Even so, a readaloud of gigabytes takes seconds. Past 256 MiB, checksum
+    // the size, the first 1 MiB and the last 4 MiB: plain text books are never
+    // that large, and an EPUB ends with its ZIP directory, which has every
+    // entry's own CRC32. Only 64-bit builds: an e-reader keeps its cached books.
+    (
+        "crengine/src/lvstream.cpp",
+        "        for ( lvpos_t pos = 0; pos<size; pos+=CRC_BUF_SIZE ) {\n            lvsize_t sz = size - pos;",
+        r#"#if LVLONG_FILE_SUPPORT == 1
+        const bool sampled = size > ((lvsize_t)256 << 20);
+        if ( sampled )
+            dst = lStr_crc32( dst, &size, sizeof(size) );
+#endif
+        for ( lvpos_t pos = 0; pos<size; pos+=CRC_BUF_SIZE ) {
+#if LVLONG_FILE_SUPPORT == 1
+            if ( sampled && pos == ((lvpos_t)1 << 20) ) {
+                pos = size - ((lvsize_t)4 << 20);
+                SetPos( pos );
+            }
+#endif
+            lvsize_t sz = size - pos;"#,
+    ),
+    // The size decides whether a book is cached at all: past 2 GiB it must not
+    // turn negative.
+    (
+        "crengine/src/lvdocview.cpp",
+        "    m_doc_props->setString(DOC_PROP_FILE_NAME, fn);\n\tm_doc_props->setString(DOC_PROP_FILE_SIZE, lString32::itoa(\n\t\t\t(int) stream->GetSize()));",
+        "    m_doc_props->setString(DOC_PROP_FILE_NAME, fn);\n\tm_doc_props->setString(DOC_PROP_FILE_SIZE, lString32::itoa(\n\t\t\t(int) (stream->GetSize() < 0x7fffffff ? stream->GetSize() : 0x7fffffff)));",
+    ),
+    // A new cache file first makes room for a tenth of the book's size. A
+    // readaloud is nearly all audio, which isn't cached, so a large one would
+    // push every other book out of the cache.
+    (
+        "crengine/src/lvtinydom.cpp",
+        "        reserve( fileSize/10 );",
+        "        lUInt32 room = fileSize/10;\n        reserve( room < (32 << 20) ? room : (32 << 20) );",
+    ),
     // HarfBuzz light shaping caches each character's width by (previous,
     // character, next). crengine's hash for that key folds into the same
     // low bits for every previous character, so lookups walk long chains on

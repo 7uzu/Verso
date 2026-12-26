@@ -327,19 +327,24 @@ fn over_the_book_cap_is_refused_for_any_format() {
     let waker = TestWaker::new();
     let (dir, app) = test_app(waker);
     let library = app.library().unwrap();
-    let path = dir.path().join("huge.epub");
-    let file = File::options().create_new(true).write(true).read(true).open(&path).unwrap();
-    file.set_len(verso_core::library::intake::MAX_BOOK_BYTES + 1).unwrap();
-    let file = File::open(&path).unwrap();
-    let (request, events) = import_file(&library, file, "huge.epub", None);
-    assert!(
-        events.iter().any(|event| matches!(
-            event,
-            LibraryEvent::ImportFailed { request_id, error: ImportError::TooLarge { limit: SizeLimit::Book } }
-                if *request_id == request
-        )),
-        "{events:?}"
-    );
+    let (book, long) = (verso_core::library::intake::MAX_BOOK_BYTES, verso_core::library::audiobook::MAX_BYTES);
+    for (name, most, expected) in [
+        ("huge.pdf", book, SizeLimit::Book),
+        ("huge.epub", long, SizeLimit::EpubOrAudio),
+        ("huge.m4b", long, SizeLimit::EpubOrAudio),
+    ] {
+        let path = dir.path().join(name);
+        File::create(&path).unwrap().set_len(most + 1).unwrap();
+        let (request, events) = import_file(&library, File::open(&path).unwrap(), name, None);
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                LibraryEvent::ImportFailed { request_id, error: ImportError::TooLarge { limit } }
+                    if *request_id == request && *limit == expected
+            )),
+            "{name}: {events:?}"
+        );
+    }
 }
 
 #[test]

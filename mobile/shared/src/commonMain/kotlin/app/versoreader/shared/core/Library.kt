@@ -283,6 +283,7 @@ data class DeleteResult(
 enum class SizeLimit {
     Markdown,
     Fb2OrText,
+    EpubOrAudio,
     Book,
 }
 

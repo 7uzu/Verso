@@ -263,6 +263,7 @@ mod tests {
             |value: &str| en.fmt("import-error-too-large".into(), HashMap::from([("limit".into(), value.into())]));
         assert!(limit("markdown").contains("16 MB"));
         assert!(limit("fb2-or-text").contains("256 MB"));
+        assert!(limit("epub-or-audio").contains("16 GB"));
         assert!(limit("book").contains("2 GB"));
         assert_eq!(en.count("import-summary-imported".into(), 1), "1 book was imported.");
         assert_eq!(en.count("import-summary-imported".into(), 2), "2 books were imported.");

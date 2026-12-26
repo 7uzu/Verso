@@ -78,8 +78,9 @@ pub enum InvalidFormat {
     Audio,
 }
 
-/// The most bytes any book may hold, whatever its format: the catalogue
-/// downloads' and phone imports' hard cap.
+/// The most bytes a book may hold: the catalogue downloads' and phone imports'
+/// hard cap. Audiobooks and the phone's EPUBs, which may be readalouds, go up
+/// to [`audiobook::MAX_BYTES`](super::audiobook::MAX_BYTES).
 pub const MAX_BOOK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Why a book exceeds its format's size cap.

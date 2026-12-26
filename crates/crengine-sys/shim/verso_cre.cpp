@@ -2504,10 +2504,10 @@ int verso_cre_load_fd(VersoCreDoc *doc, int fd, const char *file_name, const cha
         forget_page(doc);
         doc->view->Clear();
         // What LoadDocument(path) notes: the name and checksum find the
-        // book's .cr3 cache.
+        // book's .cr3 cache, and a size past an int's would turn it off.
         CRPropRef props = doc->view->getDocProps();
         props->setString(DOC_PROP_FILE_NAME, Utf8ToUnicode(file_name));
-        props->setString(DOC_PROP_FILE_SIZE, lString32::itoa((int)stream->GetSize()));
+        props->setString(DOC_PROP_FILE_SIZE, lString32::itoa((int)std::min<int64_t>(st.st_size, INT_MAX)));
         props->setHex(DOC_PROP_FILE_CRC32, stream->getcrc32());
         if (!doc->view->LoadDocument(stream, false) || !doc->view->getDocument())
             return -1;

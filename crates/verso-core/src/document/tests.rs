@@ -521,6 +521,7 @@ fn opens_draws_and_relays_out_a_book() {
     partial_layout_checks(&engine, &layout);
     cache_eviction_checks(&engine, &cache_dir, &layout);
     cache_overflow_checks(&engine, &cache_dir, &layout);
+    huge_epub_checks(&engine, &cache_dir, &layout);
     font_list_checks();
     // crengine is one per process: the book thread takes this one.
     preview_protocol_checks(engine, worker_paths, &layout);
@@ -646,6 +647,100 @@ fn cache_overflow_checks(engine: &CreEngine, original_cache: &std::path::Path, l
     assert!(!first_cached, "the first open lays the book out");
     assert!(cached, "the reopen lays the book out again");
     assert_eq!(again_pages, pages);
+}
+
+/// Writes an EPUB to `to` with the files of the one at `from` and, after the
+/// first, `audio` bytes of stored audio, which take no space on the disk. The
+/// audio's checksum is `crc`, whatever its bytes.
+fn write_huge_epub(from: &std::path::Path, to: &std::path::Path, audio: u64, crc: u32) {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    const MAX: u64 = u32::MAX as u64;
+    let short = |n: u64| (n.min(MAX) as u32).to_le_bytes();
+    // The sizes and offsets a 32-bit field can't hold, in ZIP64's order.
+    let long = |fields: &[u64]| {
+        let data: Vec<u8> = fields.iter().filter(|&&n| n >= MAX).flat_map(|n| n.to_le_bytes()).collect();
+        if data.is_empty() { data } else { [&[1, 0, data.len() as u8, 0][..], &data].concat() }
+    };
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(from).unwrap()).unwrap();
+    let mut files: Vec<(String, u32, u64, Vec<u8>)> = Vec::new();
+    for i in 0..zip.len() {
+        let mut file = zip.by_index(i).unwrap();
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).unwrap();
+        files.push((file.name().unwrap().into_owned(), file.crc32(), file.size(), bytes));
+    }
+    files.insert(1, ("OEBPS/audio.mp3".into(), crc, audio, Vec::new()));
+
+    let mut out = std::fs::File::create(to).unwrap();
+    let mut directory = Vec::new();
+    for (name, crc, size, bytes) in &files {
+        let at = out.stream_position().unwrap();
+        // Version, flags, method (stored), time and date.
+        let common = [&[45, 0, 0, 0, 0, 0, 0, 0, 33, 0][..], &crc.to_le_bytes(), &short(*size), &short(*size)].concat();
+        let (name_len, extra) = ((name.len() as u16).to_le_bytes(), long(&[*size, *size]));
+        let head = [b"PK\x03\x04", &common[..], &name_len, &(extra.len() as u16).to_le_bytes()].concat();
+        out.write_all(&[&head, name.as_bytes(), &extra, bytes].concat()).unwrap();
+        out.seek(SeekFrom::Current((size - bytes.len() as u64) as i64)).unwrap();
+        let extra = long(&[*size, *size, at]);
+        directory.extend([b"PK\x01\x02\x2d\0", &common[..], &name_len, &(extra.len() as u16).to_le_bytes()].concat());
+        // No comment, disk or attributes.
+        directory.extend([&[0; 10][..], &short(at), name.as_bytes(), &extra].concat());
+    }
+    let (at, count) = (out.stream_position().unwrap(), files.len() as u64);
+    let size = directory.len() as u64;
+    out.write_all(&directory).unwrap();
+    if at >= MAX {
+        let fields = [count, count, size, at].map(u64::to_le_bytes).concat();
+        let record = [b"PK\x06\x06", &44u64.to_le_bytes()[..], &[45, 0, 45, 0], &[0; 8], &fields].concat();
+        let locator = [b"PK\x06\x07", &[0; 4][..], &(at + size).to_le_bytes(), &[1, 0, 0, 0]].concat();
+        out.write_all(&[record, locator].concat()).unwrap();
+    }
+    let count = (count as u16).to_le_bytes();
+    out.write_all(&[b"PK\x05\x06", &[0; 4][..], &count, &count, &short(size), &short(at), &[0; 2]].concat()).unwrap();
+}
+
+/// A readaloud over 2 GB, and one over 4 GB with ZIP64 records, opens like any
+/// book, by path or linked: again with its cached layout, without one once it
+/// changed, and without pushing other books out of the cache.
+fn huge_epub_checks(engine: &CreEngine, original_cache: &std::path::Path, layout: &Layout) {
+    use crate::library::source;
+    let dir = tempfile::tempdir().unwrap();
+    let (small, huge) = (dir.path().join("small.epub"), dir.path().join("huge.epub"));
+    let sections: Vec<String> = (0..8).map(|i| chapter(i, 20)).collect();
+    write_sections_epub(&small, &sections);
+    engine.set_cache_for_test(&dir.path().join("cache"), 64 << 20).unwrap();
+    let open = |path: &std::path::Path| {
+        let mut doc = engine.open(path, layout, None).unwrap();
+        doc.save_cache().unwrap();
+        (doc.page_count(), doc.stats.layout_cached)
+    };
+    let (pages, _) = open(&small);
+    struct Linked(std::path::PathBuf);
+    impl source::Opener for Linked {
+        fn open(&self, _: &std::path::Path) -> std::io::Result<std::fs::File> {
+            std::fs::File::open(&self.0)
+        }
+        fn check(&self, _: &std::path::Path, _: &std::fs::File, _: u64, _: bool) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn stamp(&self, _: &std::path::Path) -> std::io::Result<crate::library::Stamp> {
+            Ok(Default::default())
+        }
+    }
+    let shelf = std::path::Path::new(source::ROOT).join("huge-epub-checks");
+    let _registered = source::register(shelf.clone(), std::sync::Arc::new(Linked(huge.clone()))).unwrap();
+    for path in [&huge, &shelf.join("0/linked.epub")] {
+        for audio in [3 << 30, 5 << 30] {
+            let what = format!("{audio} bytes at {}", path.display());
+            write_huge_epub(&small, &huge, audio, 1);
+            assert_eq!(open(path), (pages, false), "{what}");
+            assert_eq!(open(path), (pages, true), "{what}, again");
+            write_huge_epub(&small, &huge, audio, 2);
+            assert_eq!(open(path), (pages, false), "{what}, changed");
+            assert_eq!(open(&small), (pages, true), "the other book after {what}");
+        }
+    }
+    engine.set_cache_for_test(original_cache, 64 << 20).unwrap();
 }
 
 #[test]

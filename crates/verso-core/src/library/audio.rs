@@ -160,7 +160,7 @@ pub enum Refused {
     /// Not the audio its name claims, or no audio track in it.
     NotAudio,
     Damaged,
-    /// Over [`MAX_BOOK_BYTES`](super::intake::MAX_BOOK_BYTES).
+    /// Over [`MAX_BYTES`](super::audiobook::MAX_BYTES).
     TooLarge,
 }
 
@@ -243,7 +243,7 @@ fn parse<R: Read + Seek>(reader: R, mut out: Parsed) -> Result<Parsed> {
     // The ID3 and MP4 walks read a few bytes at a time.
     let mut reader = BufReader::new(reader);
     let len = reader.seek(SeekFrom::End(0))?;
-    if len > super::intake::MAX_BOOK_BYTES {
+    if len > super::audiobook::MAX_BYTES {
         return Err(Refused::TooLarge.into());
     }
     check(&mut reader)?;

@@ -33,7 +33,9 @@ pub enum SizeLimit {
     Markdown,
     /// Plain FB2 and text files over 256 MB.
     Fb2OrText,
-    /// Any book over 2 GB.
+    /// EPUBs, which may be readalouds, and audiobooks over 16 GB.
+    EpubOrAudio,
+    /// Any other book over 2 GB.
     Book,
 }
 

@@ -40,7 +40,7 @@ use crate::device::Waker;
 use crate::download::Pacer;
 use crate::library::audiobook::{MAX_BYTES, MAX_TRACKS, TrackFile, cover_rank};
 use crate::library::format::{BookFormat, is_audio_name, split_name};
-use crate::library::intake::{self, MAX_BOOK_BYTES, PartFile, StrideReservation};
+use crate::library::intake::{self, PartFile, StrideReservation};
 use crate::library::worker::{audio_folders, stamp};
 use crate::library::{Book, audio, collections, files, fingerprint, source};
 use crate::lock::MutexExt;
@@ -426,8 +426,7 @@ impl Downloads {
             return Err(DownloadError::Frozen);
         }
         let audiobook = source.edition == Edition::Audiobook;
-        let cap = if audiobook { MAX_BYTES } else { MAX_BOOK_BYTES };
-        if size.is_some_and(|size| size > cap) {
+        if size.is_some_and(|size| size > MAX_BYTES) {
             return Err(DownloadError::TooLarge);
         }
         let dir = self.folder()?;
@@ -443,19 +442,16 @@ impl Downloads {
         let mut unpacked = None;
         let mut part = intake::create_part(&dir, intake::UPLOAD_PART)?;
         let (mut hasher, mut head, mut written) = (intake::Hasher::new(), Vec::new(), 0);
-        let mut too_large = false;
         self.reading(job, &room)?;
         let saved = Client::for_downloads(&job.login).save(
             &source.book_uuid,
             source.edition,
             part.path(),
-            cap,
-            &mut |bytes, total| {
+            MAX_BYTES,
+            &mut |bytes, _| {
                 let missing = HEAD.saturating_sub(head.len()).min(bytes.len());
                 head.extend_from_slice(&bytes[..missing]);
-                // Only a ZIP of tracks may be larger than one book.
-                too_large = total > MAX_BOOK_BYTES && !head.starts_with(ZIP);
-                if too_large || job.is_cancelled() || room.lock_unpoisoned().cover(bytes.len() as u64).is_err() {
+                if job.is_cancelled() || room.lock_unpoisoned().cover(bytes.len() as u64).is_err() {
                     return false;
                 }
                 if audiobook && unpacked.is_none() && head.starts_with(ZIP) {
@@ -475,9 +471,6 @@ impl Downloads {
         room.lock_unpoisoned().release();
         drop(unpacked);
         job.check()?;
-        if too_large {
-            return Err(DownloadError::TooLarge);
-        }
         let answer = saved?;
         self.finishing(job)?;
         if audiobook && head.starts_with(ZIP) {
@@ -625,16 +618,14 @@ impl Downloads {
             let mut out = File::options().write(true).create_new(true).open(to.join(name)).map_err(|e| {
                 if e.kind() == io::ErrorKind::AlreadyExists { invalid("two files of one name") } else { e.into() }
             })?;
-            let mut length = 0u64;
             loop {
                 job.check()?;
                 let n = entry.read(&mut buf).map_err(invalid)?;
                 if n == 0 {
                     break;
                 }
-                length += n as u64;
                 total += n as u64;
-                if length > MAX_BOOK_BYTES || total > MAX_BYTES {
+                if total > MAX_BYTES {
                     return Err(DownloadError::TooLarge);
                 }
                 room.cover(n as u64)?;

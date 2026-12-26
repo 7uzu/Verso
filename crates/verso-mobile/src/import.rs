@@ -11,7 +11,7 @@ use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use verso_core::library::audio::{self, Refused};
-use verso_core::library::audiobook::is_too_short_to_link;
+use verso_core::library::audiobook::{self, is_too_short_to_link};
 use verso_core::library::fingerprint;
 use verso_core::library::format::{BookFormat, TextFiles};
 use verso_core::library::intake::{self, Error as IntakeError, Hasher, InvalidFormat, NameProblem};
@@ -144,8 +144,12 @@ fn read_metadata(path: &Path, format: BookFormat) -> Result<Metadata, ImportErro
 /// The format's own cap, and the phone import's hard cap for any book.
 fn check_size(format: BookFormat, name: &str, size: u64) -> Result<(), ImportError> {
     intake::size_limit(format, name, size).map_err(map_intake)?;
-    if size > intake::MAX_BOOK_BYTES {
-        return Err(ImportError::TooLarge { limit: SizeLimit::Book });
+    let (most, limit) = match format {
+        BookFormat::Epub | BookFormat::Audio => (audiobook::MAX_BYTES, SizeLimit::EpubOrAudio),
+        _ => (intake::MAX_BOOK_BYTES, SizeLimit::Book),
+    };
+    if size > most {
+        return Err(ImportError::TooLarge { limit });
     }
     Ok(())
 }
