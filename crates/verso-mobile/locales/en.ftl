@@ -111,6 +111,16 @@ library-empty = No books yet.
 library-view = View
 library-view-grid = Grid
 library-view-list = List
+# The heading of the choice of which kind of book the Library shows.
+library-media = Show
+library-media-all = All
+library-media-books = Books
+library-media-audiobooks = Audiobooks
+# Spoken for the button above the list that removes the filter.
+library-media-on-books = Showing books only. Show all
+library-media-on-audiobooks = Showing audiobooks only. Show all
+library-show-all = Show all
+library-empty-audiobooks = No audiobooks here.
 library-add = Add
 
 library-search = Search

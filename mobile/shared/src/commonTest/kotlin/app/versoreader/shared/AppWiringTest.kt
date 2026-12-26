@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.settings.SettingsStore
 import app.versoreader.shared.core.BatteryReading
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.BookStatus
@@ -134,7 +135,7 @@ class AppWiringTest {
         )
         val snackbar = SnackbarHostState()
         val bookActionsVm = BookActionsViewModel(core)
-        val libraryVm = LibraryViewModel(core)
+        val libraryVm = LibraryViewModel(core, SettingsStore(core))
         val settingsVm = SettingsViewModel(core, FakeLanguagePlatform())
         val syncVm = SyncSettingsViewModel(core)
         val notesVm = NotesViewModel(core, FakeSharing(), FakeFileSaver())

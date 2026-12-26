@@ -318,7 +318,7 @@ private fun AppContent(
     )
     val libraryViewModel: LibraryViewModel = viewModel(
         key = "library:$coreKey",
-        factory = viewModelFactory { initializer { LibraryViewModel(core) } },
+        factory = viewModelFactory { initializer { LibraryViewModel(core, settingsViewModel.store) } },
     )
     val bookActionsViewModel: BookActionsViewModel = viewModel(
         key = "book-actions:$coreKey",
@@ -1849,6 +1849,7 @@ private fun TabContent(
                 imageLoader = imageLoader,
                 onViewModeChange = library::setViewMode,
                 onSortChange = library::setSort,
+                onMediaChange = library::setMedia,
                 onBrowseChange = library::setBrowse,
                 onOpenGroup = library::openGroup,
                 onCloseGroup = library::closeGroup,
@@ -1872,6 +1873,7 @@ private fun TabContent(
                             ),
                             browse = libraryState.browse,
                             path = libraryState.path,
+                            media = libraryState.media,
                             isCurrentOpen = true,
                         )
                     }
@@ -1894,6 +1896,7 @@ private fun TabContent(
                         path = libraryState.path,
                         selectedBooks = library.selectedBooks(),
                         selectedGroups = library.selectedGroups(),
+                        media = libraryState.media,
                         collectionId = libraryState.currentCollectionId,
                         folderKey = libraryState.actionFolder,
                     )

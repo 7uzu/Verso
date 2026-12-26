@@ -41,6 +41,7 @@ import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.LibraryBrowse
+import app.versoreader.shared.core.LibraryMediaFilter
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LinkedFileTarget
 import app.versoreader.shared.core.LinkedFolder
@@ -298,7 +299,11 @@ fun BookActionsSheets(
             ) {
                 if (!sheet.loading || count > 0) {
                     Text(
-                        text = if (count <= 0) tr("library-group-empty") else tr("library-book-count", count.toLong()),
+                        text = when {
+                            count > 0 -> tr("library-book-count", count.toLong())
+                            sheet.media == LibraryMediaFilter.All -> tr("library-group-empty")
+                            else -> tr(emptyMediaMessageId(sheet.media))
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -398,7 +403,7 @@ fun BookActionsSheets(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                            } else if (books.any { it.isLinkedAudioFolder }) {
+                            } else if (sheet.holdsAudioFolder) {
                                 // The files of an audiobook in it would go along.
                                 Text(
                                     text = tr("file-audio-folder-group-note"),
@@ -491,7 +496,7 @@ fun BookActionsSheets(
             val linkedDelete = files.deleteBlock == null &&
                 files.canDeleteOriginals && files.linkedTargets.isNotEmpty()
             val copyDelete = files.deleteBlock == null && files.linkedTargets.isEmpty() &&
-                sheet.allowFileDelete && bookIds.isNotEmpty()
+                sheet.allowFileDelete && sheet.deleteBooks.isNotEmpty()
             val hasDeleteRow = files.deleteBlock != null || linkedDelete || copyDelete
             val deleteHint = when {
                 files.deleteBlock != null -> tr(fileDeleteBlockMessageId(files.deleteBlock))
@@ -506,9 +511,9 @@ fun BookActionsSheets(
                 } else if (copyDelete) {
                     onOpenDeleteBooks(
                         sheet.title,
-                        bookIds,
-                        sheet.books.singleOrNull()?.title,
-                        sheet.books.associate { it.id to it.title },
+                        sheet.deleteBooks.map { it.id },
+                        sheet.deleteBooks.singleOrNull()?.title,
+                        sheet.deleteBooks.associate { it.id to it.title },
                     )
                 }
             }

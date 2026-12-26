@@ -13,6 +13,7 @@ import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryEvent
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LibraryGroupSort
+import app.versoreader.shared.core.LibraryMediaFilter
 import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySort
@@ -20,6 +21,7 @@ import app.versoreader.shared.core.LinkedFileChange
 import app.versoreader.shared.core.LinkedFileEdit
 import app.versoreader.shared.core.LinkedFileTarget
 import app.versoreader.shared.core.VersoCore
+import app.versoreader.shared.settings.SettingsStore
 import app.versoreader.shared.traced
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -129,6 +131,8 @@ data class LibraryUiState(
     /** Folders: the core-resolved folder path, including a single root shown at the top. */
     val currentFolder: String? = null,
     val sort: LibrarySort = LibrarySort.Title,
+    /** The kind of book every tab, group and search shows; saved in the phone settings. */
+    val media: LibraryMediaFilter = LibraryMediaFilter.All,
     /** The current view's group sort; each tab keeps its own in [groupSorts]. */
     val groupSort: LibraryGroupSort = LibraryGroupSort.Name,
     val groupSorts: Map<LibraryBrowse, LibraryGroupSort> = emptyMap(),
@@ -273,7 +277,10 @@ internal fun LibraryUiState.viewKey(layout: LibraryViewMode = viewMode): String 
     searchAll = searchAll,
 )
 
-class LibraryViewModel(private val core: VersoCore) : ViewModel() {
+class LibraryViewModel(
+    private val core: VersoCore,
+    private val settingsStore: SettingsStore,
+) : ViewModel() {
     private val _state = MutableStateFlow(LibraryUiState())
     val state: StateFlow<LibraryUiState> = _state.asStateFlow()
 
@@ -290,6 +297,9 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     /** The open details may be old, for the next [refreshChanged]. */
     private var detailsStale = false
 
+    /** The user picked a filter, so a saved one that loads late no longer counts. */
+    private var mediaPicked = false
+
     /** The library changed under an open book. */
     private var listingStale = false
     /** Distant tabs (`> 1` away) wait to preload until the user visits Library. */
@@ -303,6 +313,10 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
     private val scrollPositions = mutableMapOf<String, LibraryPosition>()
 
     init {
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val saved = settingsStore.load()?.libraryMedia ?: return@launch
+            if (!mediaPicked && saved != _state.value.media) showMedia(saved)
+        }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             core.library.libraryEvents.collect { event -> onLibraryEvent(event) }
         }
@@ -343,6 +357,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
         sort: LibrarySort,
         groupSort: LibraryGroupSort,
         query: String = "",
+        media: LibraryMediaFilter = _state.value.media,
     ): LibraryQuery {
         val folder: String?
         val group: String?
@@ -377,6 +392,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             folder = folder,
             group = group,
             series = series,
+            media = media,
         )
     }
 
@@ -388,6 +404,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 groupSort = state.groupSort,
                 browse = LibraryBrowse.AllBooks,
                 group = null,
+                media = state.media,
             )
         } else {
             queryForTab(
@@ -396,6 +413,7 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
                 sort = state.sort,
                 groupSort = state.groupSort,
                 query = if (state.searchActive) state.query else "",
+                media = state.media,
             )
         }
 
@@ -1016,6 +1034,35 @@ class LibraryViewModel(private val core: VersoCore) : ViewModel() {
             it.copy(sort = sort, sortRevision = it.sortRevision + if (changed) 1 else 0)
         }
         refreshListing()
+    }
+
+    /** Shows only [media] everywhere in the Library, and saves the choice. */
+    fun setMedia(media: LibraryMediaFilter) {
+        mediaPicked = true
+        if (media == _state.value.media) return
+        showMedia(media)
+        viewModelScope.launch { settingsStore.edit { it.copy(libraryMedia = media) } }
+    }
+
+    private fun showMedia(media: LibraryMediaFilter) {
+        // Nothing listed under the old filter may stay on screen, selected or cached.
+        staleTabs += LibraryBrowse.entries
+        scrollPositions.clear()
+        _state.update {
+            it.copy(
+                media = media,
+                books = null,
+                groups = emptyList(),
+                seriesOrder = false,
+                tabListings = emptyMap(),
+                sortRevision = it.sortRevision + 1,
+                selectionActive = false,
+                selectedBookIds = emptySet(),
+                selectedGroupKeys = emptySet(),
+            )
+        }
+        // A saved filter that arrives before the first request only has to be remembered.
+        if (listingSequence > 0) refreshListing()
     }
 
     /** Changes the group order for the current view; other views keep their own. */

@@ -18,6 +18,6 @@ internal class LibraryTileActions(
 
     fun group(group: LibraryGroup) {
         val state = library.state.value
-        actions.openGroupMenu(group = group, browse = state.browse, path = state.path)
+        actions.openGroupMenu(group = group, browse = state.browse, path = state.path, media = state.media)
     }
 }

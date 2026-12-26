@@ -114,6 +114,8 @@ import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LibraryGroupSort
+import app.versoreader.shared.core.LibraryMediaFilter
+import app.versoreader.shared.design.VersoActionChip
 import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.core.AudioKind
 import app.versoreader.shared.covers.AudioBadge
@@ -149,6 +151,7 @@ fun LibraryScreen(
     imageLoader: ImageLoader,
     onViewModeChange: (LibraryViewMode) -> Unit,
     onSortChange: (LibrarySort) -> Unit,
+    onMediaChange: (LibraryMediaFilter) -> Unit = {},
     onBrowseChange: (LibraryBrowse) -> Unit,
     onOpenGroup: (LibraryGroup) -> Unit,
     onCloseGroup: () -> Unit,
@@ -224,6 +227,7 @@ fun LibraryScreen(
                             onOpenCurrentGroupActions = onOpenCurrentGroupActions,
                             onViewModeChange = onViewModeChange,
                             onSortChange = onSortChange,
+                            onMediaChange = onMediaChange,
                             onGroupSortChange = onGroupSortChange,
                             onStartSelection = onStartSelection,
                             onImport = onImport,
@@ -308,6 +312,9 @@ fun LibraryScreen(
                         }
                     }
                 }
+                if (state.media != LibraryMediaFilter.All) {
+                    MediaFilterChip(state.media, gutter) { onMediaChange(LibraryMediaFilter.All) }
+                }
                 ImportStatusLine(
                     status = importStatus,
                     onOpenUnreadable = onOpenUnreadable,
@@ -339,6 +346,7 @@ fun LibraryScreen(
                                     onToggleSelectBook = onToggleSelectBook,
                                     onToggleSelectGroup = onToggleSelectGroup,
                                     onImport = onImport,
+                                    onShowAll = { onMediaChange(LibraryMediaFilter.All) },
                                 )
                             }
                         }
@@ -384,6 +392,21 @@ fun LibraryScreen(
             }
         }
     }
+}
+
+/** Says that a media filter is on, above the list it narrows; tapping it shows all. */
+@Composable
+private fun MediaFilterChip(media: LibraryMediaFilter, gutter: Dp, onClear: () -> Unit) {
+    VersoActionChip(
+        label = tr(mediaLabelId(media)),
+        icon = UiIcons.Close,
+        modifier = Modifier.padding(horizontal = gutter),
+        filled = true,
+        description = tr(
+            if (media == LibraryMediaFilter.Audiobooks) "library-media-on-audiobooks" else "library-media-on-books",
+        ),
+        onClick = onClear,
+    )
 }
 
 private enum class TitleKind { Browse, Search, Selection }
@@ -788,6 +811,7 @@ private fun LibraryContent(
     onToggleSelectBook: (String) -> Unit,
     onToggleSelectGroup: (String) -> Unit,
     onImport: () -> Unit,
+    onShowAll: () -> Unit,
 ) {
     val books = state.books
     when {
@@ -800,6 +824,7 @@ private fun LibraryContent(
         books.isEmpty() && (state.searchActive || state.groups.isEmpty()) -> EmptyLibrary(
             state = state,
             onImport = onImport,
+            onShowAll = onShowAll,
         )
         else -> {
             val reducedMotion = LocalReducedMotion.current
@@ -1063,13 +1088,19 @@ private fun ResetScrollAfterSort(
 }
 
 @Composable
-private fun EmptyLibrary(state: LibraryUiState, onImport: () -> Unit) {
+private fun EmptyLibrary(state: LibraryUiState, onImport: () -> Unit, onShowAll: () -> Unit) {
     val title: String
     val body: String?
     val showImport: Boolean
+    val filtered = state.media != LibraryMediaFilter.All
     when {
         state.searchActive && state.query.isNotBlank() -> {
             title = tr("library-no-results")
+            body = null
+            showImport = false
+        }
+        filtered -> {
+            title = tr(emptyMediaMessageId(state.media))
             body = null
             showImport = false
         }
@@ -1144,6 +1175,11 @@ private fun EmptyLibrary(state: LibraryUiState, onImport: () -> Unit) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            if (filtered) {
+                Button(onClick = onShowAll, shape = Layout.controlShape) {
+                    Text(tr("library-show-all"))
+                }
             }
             if (showImport) {
                 Button(onClick = onImport, shape = Layout.controlShape) {

@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroupSort
+import app.versoreader.shared.core.LibraryMediaFilter
 import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
@@ -64,6 +65,7 @@ internal fun LibraryTitleBar(
     onOpenCurrentGroupActions: () -> Unit,
     onViewModeChange: (LibraryViewMode) -> Unit,
     onSortChange: (LibrarySort) -> Unit,
+    onMediaChange: (LibraryMediaFilter) -> Unit,
     onGroupSortChange: (LibraryGroupSort) -> Unit,
     onStartSelection: () -> Unit,
     onImport: () -> Unit,
@@ -127,6 +129,7 @@ internal fun LibraryTitleBar(
             onDismiss = close,
             onViewModeChange = { close(); onViewModeChange(it) },
             onSortChange = { close(); onSortChange(it) },
+            onMediaChange = { close(); onMediaChange(it) },
             onGroupSortChange = { close(); onGroupSortChange(it) },
             onStartSelection = { close(); onStartSelection() },
         )
@@ -198,13 +201,14 @@ internal fun LibrarySelectionBar(
     }
 }
 
-/** Grid or list, the order, and Select. */
+/** Grid or list, the kind of book, the order, and Select. */
 @Composable
 private fun LibraryViewSheet(
     state: LibraryUiState,
     onDismiss: () -> Unit,
     onViewModeChange: (LibraryViewMode) -> Unit,
     onSortChange: (LibrarySort) -> Unit,
+    onMediaChange: (LibraryMediaFilter) -> Unit,
     onGroupSortChange: (LibraryGroupSort) -> Unit,
     onStartSelection: () -> Unit,
 ) {
@@ -216,6 +220,12 @@ private fun LibraryViewSheet(
     )
     VersoSheet(title = tr("library-view"), closeLabel = tr("common-close"), onDismiss = onDismiss) {
         VersoChoices(LibraryViewMode.entries, state.viewMode, layouts::getValue, onViewModeChange)
+        // Also with nothing listed: the filter may be why.
+        Column {
+            VersoSection(tr("library-media"))
+            val kinds = LibraryMediaFilter.entries.associateWith { tr(mediaLabelId(it)) }
+            VersoChoices(LibraryMediaFilter.entries, state.media, kinds::getValue, onMediaChange)
+        }
         if (hasItems && !statusRoot) {
             Column(Modifier.selectableGroup()) {
                 VersoSection(tr("library-sort"))
@@ -253,6 +263,16 @@ private fun SortRow(label: String, selected: Boolean, onClick: () -> Unit) {
         if (selected) Icon(DesignIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
     }
 }
+
+internal fun mediaLabelId(media: LibraryMediaFilter): String = when (media) {
+    LibraryMediaFilter.All -> "library-media-all"
+    LibraryMediaFilter.Books -> "library-media-books"
+    LibraryMediaFilter.Audiobooks -> "library-media-audiobooks"
+}
+
+/** What an empty view under a filter says. */
+internal fun emptyMediaMessageId(media: LibraryMediaFilter): String =
+    if (media == LibraryMediaFilter.Audiobooks) "library-empty-audiobooks" else "library-empty-group"
 
 private fun sortLabelId(sort: LibrarySort): String = when (sort) {
     LibrarySort.Title -> "sort-title"

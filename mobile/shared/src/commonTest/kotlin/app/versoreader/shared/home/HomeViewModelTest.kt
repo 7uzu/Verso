@@ -1,6 +1,7 @@
 package app.versoreader.shared.home
 
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.settings.SettingsStore
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.HomeBook
 import app.versoreader.shared.core.HomeSnapshot
@@ -246,7 +247,7 @@ class HomeViewModelTest {
             }
         }
         val home = HomeViewModel(core)
-        val library = LibraryViewModel(core)
+        val library = LibraryViewModel(core, SettingsStore(core))
         home.openSearch()
         library.openSearch()
         advanceUntilIdle()

@@ -1,6 +1,8 @@
 package app.versoreader.shared.library
 
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.settings.SettingsStore
+import app.versoreader.shared.core.LibraryMediaFilter
 import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.AudioKind
 import app.versoreader.shared.core.BookActionError
@@ -65,7 +67,7 @@ class BookActionsViewModelTest {
     @Test
     fun tileMenusActOnTheStateAsItIsWhenPressed() = runTest(dispatcher) {
         val core = FakeVersoCore()
-        val library = LibraryViewModel(core)
+        val library = LibraryViewModel(core, SettingsStore(core))
         val actions = BookActionsViewModel(core)
         // Made before the reader moves, as the tiles keep theirs.
         val tiles = LibraryTileActions(library, actions)
@@ -117,6 +119,7 @@ class BookActionsViewModelTest {
             path = emptyList(),
             selectedBooks = emptyList(),
             selectedGroups = listOf(col),
+            media = LibraryMediaFilter.All,
         )
         advanceUntilIdle()
         val colSheet = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
@@ -130,6 +133,7 @@ class BookActionsViewModelTest {
             path = emptyList(),
             selectedBooks = emptyList(),
             selectedGroups = listOf(folder),
+            media = LibraryMediaFilter.All,
         )
         advanceUntilIdle()
         val folderSheet = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
@@ -142,6 +146,7 @@ class BookActionsViewModelTest {
             path = emptyList(),
             selectedBooks = emptyList(),
             selectedGroups = listOf(folder),
+            media = LibraryMediaFilter.All,
         )
         advanceUntilIdle()
         val linkedFolderSheet = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
@@ -218,6 +223,7 @@ class BookActionsViewModelTest {
             path = emptyList(),
             selectedBooks = listOf(dune1, standalone),
             selectedGroups = listOf(folder),
+            media = LibraryMediaFilter.All,
         )
         advanceUntilIdle()
 
@@ -431,7 +437,7 @@ class BookActionsViewModelTest {
                 LibraryListing(books = listOf(bookA), groups = emptyList())
             }
         }
-        val library = LibraryViewModel(core)
+        val library = LibraryViewModel(core, SettingsStore(core))
         advanceUntilIdle()
 
         library.setBrowse(LibraryBrowse.Collections)
@@ -482,7 +488,7 @@ class BookActionsViewModelTest {
         }
         val viewModel = BookActionsViewModel(core)
 
-        viewModel.openSelectionActions(LibraryBrowse.Folders, emptyList(), emptyList(), listOf(copyFolder))
+        viewModel.openSelectionActions(LibraryBrowse.Folders, emptyList(), emptyList(), listOf(copyFolder), LibraryMediaFilter.All)
         advanceUntilIdle()
         val copy = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
         assertEquals(FileSelectionSummary(copyFolders = 1), copy.files.summary)
@@ -494,7 +500,7 @@ class BookActionsViewModelTest {
         assertTrue(copy.allowFileDelete)
         assertEquals(listOf("l1"), copy.books.map { it.id })
 
-        viewModel.openSelectionActions(LibraryBrowse.Folders, emptyList(), emptyList(), listOf(root))
+        viewModel.openSelectionActions(LibraryBrowse.Folders, emptyList(), emptyList(), listOf(root), LibraryMediaFilter.All)
         advanceUntilIdle()
         val rootSheet = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
         assertEquals(FileSelectionSummary(originalFolders = 1), rootSheet.files.summary)
@@ -502,7 +508,7 @@ class BookActionsViewModelTest {
         assertEquals(FileDeleteBlock.Root, rootSheet.files.deleteBlock)
         assertFalse(rootSheet.files.canDeleteOriginals)
 
-        viewModel.openSelectionActions(LibraryBrowse.Folders, emptyList(), emptyList(), listOf(linkedFolder))
+        viewModel.openSelectionActions(LibraryBrowse.Folders, emptyList(), emptyList(), listOf(linkedFolder), LibraryMediaFilter.All)
         advanceUntilIdle()
         val original = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
         assertEquals(FileSelectionSummary(originalFolders = 1), original.files.summary)
@@ -516,6 +522,7 @@ class BookActionsViewModelTest {
             emptyList(),
             emptyList(),
             listOf(linkedFolder, copyFolder),
+            LibraryMediaFilter.All,
         )
         advanceUntilIdle()
         val mixedGroups = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
@@ -528,6 +535,7 @@ class BookActionsViewModelTest {
             emptyList(),
             listOf(linked, local),
             emptyList(),
+            LibraryMediaFilter.All,
         )
         advanceUntilIdle()
         val mixedBooks = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
@@ -548,13 +556,13 @@ class BookActionsViewModelTest {
         val group = LibraryGroup("/verso-linked/store/tree/Alpha", "Alpha", 1, linked = true)
         core.library.onScopeBooks = { listOf(inFolder) }
 
-        viewModel.openSelectionActions(LibraryBrowse.Folders, emptyList(), emptyList(), listOf(group))
+        viewModel.openSelectionActions(LibraryBrowse.Folders, emptyList(), emptyList(), listOf(group), LibraryMediaFilter.All)
         advanceUntilIdle()
         val folders = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
         assertEquals(FileMoveBlock.AudioFolder, folders.files.moveBlock)
         assertEquals(FileDeleteBlock.AudioFolder, folders.files.deleteBlock)
 
-        viewModel.openSelectionActions(LibraryBrowse.AllBooks, emptyList(), listOf(inFolder), emptyList())
+        viewModel.openSelectionActions(LibraryBrowse.AllBooks, emptyList(), listOf(inFolder), emptyList(), LibraryMediaFilter.All)
         advanceUntilIdle()
         val books = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
         assertEquals(FileDeleteBlock.AudioFolder, books.files.deleteBlock)
@@ -562,6 +570,54 @@ class BookActionsViewModelTest {
         // A copy, or one file read in place, can be changed as any book.
         assertFalse(inFolder.copy(linked = false).isLinkedAudioFolder)
         assertFalse(inFolder.copy(audio = audio.copy(folder = false)).isLinkedAudioFolder)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aFilteredGroupActsOnTheShownBooksButAFoldersFilesOnAll() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = BookActionsViewModel(core)
+        val ebook = book("text", "Text", linked = true)
+        val sound = book("sound", "Sound", linked = true).copy(audio = BookAudio(AudioKind.Audiobook, folder = true))
+        // The core's answer for a filtered scope leaves the audiobook out.
+        core.library.onScopeBooks = { query ->
+            if (query.media == LibraryMediaFilter.Books) listOf(ebook) else listOf(ebook, sound)
+        }
+        val books = LibraryMediaFilter.Books
+        val linked = LibraryGroup("/verso-linked/store/tree/Alpha", "Alpha", 1, linked = true)
+
+        val author = LibraryGroup("ann", "Ann", 1)
+        viewModel.openGroupMenu(author, LibraryBrowse.Authors, emptyList(), books)
+        advanceUntilIdle()
+        val authorMenu = assertIs<ActionsSheet.GroupMenu>(viewModel.state.value.sheet)
+        assertEquals(listOf("text"), authorMenu.books?.map { it.id })
+        assertEquals(listOf(books), core.library.scopeBookQueries.map { it.media })
+
+        // The folder's menu still knows that moving it would take an audiobook along.
+        viewModel.openGroupMenu(linked, LibraryBrowse.Folders, emptyList(), books)
+        advanceUntilIdle()
+        val folderMenu = assertIs<ActionsSheet.GroupMenu>(viewModel.state.value.sheet)
+        assertEquals(listOf("text"), folderMenu.books?.map { it.id })
+        assertTrue(folderMenu.holdsAudioFolder)
+
+        viewModel.openSelectionActions(LibraryBrowse.Folders, emptyList(), emptyList(), listOf(linked), books)
+        advanceUntilIdle()
+        val selection = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
+        assertEquals(listOf("text"), selection.books.map { it.id })
+        assertEquals(FileMoveBlock.AudioFolder, selection.files.moveBlock)
+        assertEquals(FileDeleteBlock.AudioFolder, selection.files.deleteBlock)
+
+        // Deleting a folder of copies removes all of it, and says so.
+        core.library.onScopeBooks = { query ->
+            val all = listOf(ebook.copy(linked = false), sound.copy(linked = false))
+            if (query.media == books) all.take(1) else all
+        }
+        val copy = LibraryGroup("/books/Copy", "Copy", 1)
+        viewModel.openSelectionActions(LibraryBrowse.Folders, emptyList(), emptyList(), listOf(copy), books)
+        advanceUntilIdle()
+        val copies = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
+        assertEquals(listOf("text"), copies.books.map { it.id })
+        assertEquals(listOf("text", "sound"), copies.deleteBooks.map { it.id })
         viewModel.viewModelScope.cancel()
     }
 

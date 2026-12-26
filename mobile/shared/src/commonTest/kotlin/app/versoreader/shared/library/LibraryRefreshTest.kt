@@ -1,6 +1,7 @@
 package app.versoreader.shared.library
 
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.settings.SettingsStore
 import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.HomeBook
@@ -41,7 +42,7 @@ class LibraryRefreshTest {
 
     private fun test(block: TestScope.(BookActionsViewModel) -> Unit) = runTest(dispatcher) {
         snapshot(1)
-        val library = LibraryViewModel(core)
+        val library = LibraryViewModel(core, SettingsStore(core))
         val home = HomeViewModel(core)
         val actions = BookActionsViewModel(core, onActionDone = library::onActionDone)
         home.openSearch()

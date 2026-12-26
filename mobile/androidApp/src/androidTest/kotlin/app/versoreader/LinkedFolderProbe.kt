@@ -24,6 +24,7 @@ import app.versoreader.shared.core.LinkedStep
 import app.versoreader.shared.core.OpenReaderResult
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.library.LibraryViewModel
+import app.versoreader.shared.settings.SettingsStore
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -447,7 +448,7 @@ class LinkedFolderProbe {
         root.deleteRecursively()
         val busy = openCore(root)
         lateinit var screen: LibraryViewModel
-        instrumentation.runOnMainSync { screen = LibraryViewModel(busy) }
+        instrumentation.runOnMainSync { screen = LibraryViewModel(busy, SettingsStore(busy)) }
         runBlocking {
             busy.library.librarySnapshot.filterNotNull().first()
             val from = SystemClock.elapsedRealtime()

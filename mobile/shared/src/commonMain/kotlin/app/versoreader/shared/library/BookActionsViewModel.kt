@@ -17,6 +17,7 @@ import app.versoreader.shared.core.HomeSnapshot
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LibraryGroupSort
+import app.versoreader.shared.core.LibraryMediaFilter
 import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySort
@@ -175,6 +176,10 @@ sealed interface ActionsSheet {
         val isCurrentOpen: Boolean = false,
         val linkedFolder: Boolean = false,
         val rootFolder: Boolean = false,
+        /** The Library's filter: [books] are only that kind. */
+        val media: LibraryMediaFilter = LibraryMediaFilter.All,
+        /** An audiobook made of a folder of files is in here, shown or not. */
+        val holdsAudioFolder: Boolean = false,
     ) : ActionsSheet
 
     data class BatchMenu(
@@ -186,6 +191,8 @@ sealed interface ActionsSheet {
         val deleteCollection: LibraryGroup? = null,
         val browse: LibraryBrowse = LibraryBrowse.AllBooks,
         val files: FileSelectionInfo = FileSelectionInfo(),
+        /** What deleting the copies removes: a selected folder goes with the books the filter hides. */
+        val deleteBooks: List<BookItem> = books,
     ) : ActionsSheet
 
     data class AddToCollection(
@@ -278,11 +285,15 @@ data class BookActionsUiState(
     val notice: ActionNotice? = null,
 )
 
-/** Builds the scope query for resolving all books inside a Library group. */
+/**
+ * Builds the scope query for resolving the books inside a Library group: those [media] shows, so
+ * that a batch action leaves hidden books alone. Acting on a folder's files asks for all.
+ */
 internal fun groupScopeQuery(
     browse: LibraryBrowse,
     path: List<LibrarySegment>,
     group: LibraryGroup,
+    media: LibraryMediaFilter,
 ): LibraryQuery = when (browse) {
     LibraryBrowse.Folders -> LibraryQuery(browse = LibraryBrowse.Folders, folder = group.key)
     LibraryBrowse.Authors, LibraryBrowse.Genres -> if (path.isEmpty()) {
@@ -293,7 +304,7 @@ internal fun groupScopeQuery(
     LibraryBrowse.Series, LibraryBrowse.Status, LibraryBrowse.Collections ->
         LibraryQuery(browse = browse, group = group.key)
     LibraryBrowse.AllBooks -> LibraryQuery(browse = LibraryBrowse.AllBooks)
-}
+}.copy(media = media)
 
 /** Shared menus, collection management, batch actions and Undo across Home, Library and search. */
 class BookActionsViewModel(
@@ -354,6 +365,7 @@ class BookActionsViewModel(
         group: LibraryGroup,
         browse: LibraryBrowse,
         path: List<LibrarySegment>,
+        media: LibraryMediaFilter,
         isCurrentOpen: Boolean = false,
     ) {
         scopeJob?.cancel()
@@ -366,9 +378,9 @@ class BookActionsViewModel(
                     series = path.getOrNull(1)?.key,
                 )
                 else -> LibraryQuery(browse = browse, group = path.getOrNull(0)?.key)
-            }
+            }.copy(media = media)
         } else {
-            groupScopeQuery(browse, path, group)
+            groupScopeQuery(browse, path, group, media)
         }
         val isFolder = browse == LibraryBrowse.Folders
         val linked = isFolder && isLinkedFolderPath(group.key)
@@ -383,15 +395,28 @@ class BookActionsViewModel(
                     isCurrentOpen = isCurrentOpen,
                     linkedFolder = linked,
                     rootFolder = linked && linkedRootOf(group.key) == group.key,
+                    media = media,
                 ),
             )
         }
         scopeJob = viewModelScope.launch {
             val books = core.library.scopeBooks(query).orEmpty()
+            // Renaming, moving or deleting the folder takes the hidden books along.
+            val all = if (linked && media != LibraryMediaFilter.All) {
+                core.library.scopeBooks(query.copy(media = LibraryMediaFilter.All)).orEmpty()
+            } else {
+                books
+            }
             _state.update { current ->
                 val sheet = current.sheet as? ActionsSheet.GroupMenu ?: return@update current
                 if (sheet.group.key != group.key || sheet.browse != browse) return@update current
-                current.copy(sheet = sheet.copy(books = books, loading = false))
+                current.copy(
+                    sheet = sheet.copy(
+                        books = books,
+                        loading = false,
+                        holdsAudioFolder = all.any { it.isLinkedAudioFolder },
+                    ),
+                )
             }
         }
     }
@@ -401,6 +426,7 @@ class BookActionsViewModel(
         path: List<LibrarySegment>,
         selectedBooks: List<BookItem>,
         selectedGroups: List<LibraryGroup>,
+        media: LibraryMediaFilter,
         collectionId: String? = null,
         folderKey: String? = null,
     ) {
@@ -456,10 +482,16 @@ class BookActionsViewModel(
         scopeJob = viewModelScope.launch {
             val groupBookIds = linkedSetOf<String>()
             val resolved = linkedMapOf<String, BookItem>()
-            val groupBooks = linkedMapOf<String, List<BookItem>>()
+            // A folder's files go or stay together, whatever the filter shows.
+            val folderBooks = linkedMapOf<String, List<BookItem>>()
             for (group in selectedGroups) {
-                val books = core.library.scopeBooks(groupScopeQuery(browse, path, group)).orEmpty()
-                groupBooks[group.key] = books
+                val query = groupScopeQuery(browse, path, group, media)
+                val books = core.library.scopeBooks(query).orEmpty()
+                folderBooks[group.key] = if (isFolders && media != LibraryMediaFilter.All) {
+                    core.library.scopeBooks(query.copy(media = LibraryMediaFilter.All)).orEmpty()
+                } else {
+                    books
+                }
                 for (book in books) {
                     groupBookIds += book.id
                     resolved.putIfAbsent(book.id, book)
@@ -476,7 +508,12 @@ class BookActionsViewModel(
                 isFolders = isFolders,
             )
             val resolvedBooks = resolved.values.toList()
-            val files = buildFileSelection(browse, selectedBooks, selectedGroups, groupBooks, folderKey)
+            val files = buildFileSelection(browse, selectedBooks, selectedGroups, folderBooks, folderKey)
+            val deleteBooks = if (isFolders) {
+                (folderBooks.values.flatten() + looseBooks).distinctBy { it.id }
+            } else {
+                resolvedBooks
+            }
             _state.update { current ->
                 val sheet = current.sheet as? ActionsSheet.BatchMenu ?: return@update current
                 current.copy(
@@ -484,8 +521,9 @@ class BookActionsViewModel(
                         title = finalTitle,
                         books = resolvedBooks,
                         loading = false,
+                        deleteBooks = deleteBooks,
                         allowFileDelete = canDeleteBooks(
-                            books = resolvedBooks,
+                            books = deleteBooks,
                             selectedGroupsCount = selectedGroups.size,
                             browse = browse,
                         ),
