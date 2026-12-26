@@ -166,13 +166,13 @@ class DebugScenarioSeederTest {
             assertEquals(3, File(foldersRoot, "files/books/Many").listFiles()!!.size)
             assertTrue(File(foldersRoot, "files/books/Plain/Field Notes.epub").isFile)
 
-            // Audio: an audiobook with a place to go on from, before the Home books and its ebook.
+            // Audio: an audiobook with a place to go on from, before the Home books and two ebooks.
             val audioRoot = File(tempRoot, "audio")
             val audioIds = DebugScenarioSeeder(
                 assetOpener = { asset -> File(fixturesDir, asset).inputStream() },
                 scenarioRoot = audioRoot,
             ).seed(DebugScenario.Audio)
-            assertEquals(7, audioIds.size)
+            assertEquals(8, audioIds.size)
             val listened = File(audioRoot, "files/verso/books/${audioIds.first()}.json").readText()
             assertTrue(listened, listened.contains("\"position_ms\":420000"))
             assertTrue(File(audioRoot, "files/verso/annotations/book-${audioIds.first()}.json").isFile)

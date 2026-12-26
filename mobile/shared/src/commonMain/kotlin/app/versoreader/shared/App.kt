@@ -125,6 +125,8 @@ import app.versoreader.shared.library.BookActionsSheets
 import app.versoreader.shared.library.BookActionsUiState
 import app.versoreader.shared.library.BookActionsViewModel
 import app.versoreader.shared.library.BookDetailsScreen
+import app.versoreader.shared.library.CompanionActions
+import app.versoreader.shared.library.CompanionViewModel
 import app.versoreader.shared.library.LibraryScreen
 import app.versoreader.shared.library.LibrarySegment
 import app.versoreader.shared.library.LibraryTileActions
@@ -189,6 +191,7 @@ import app.versoreader.shared.stats.StatsUiState
 import app.versoreader.shared.stats.StatsViewModel
 import coil3.ImageLoader
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -350,6 +353,10 @@ private fun AppContent(
                 )
             }
         },
+    )
+    val companionViewModel: CompanionViewModel = viewModel(
+        key = "companions:$coreKey",
+        factory = viewModelFactory { initializer { CompanionViewModel(core) } },
     )
     val importViewModel: ImportViewModel = viewModel(
         key = "import:$coreKey",
@@ -513,6 +520,14 @@ private fun AppContent(
         readerViewModel = readerViewModel,
         tab = tab,
     )
+    // Here, so that a failure is told also when Details was left before the answer.
+    LaunchedEffect(companionViewModel, currentStrings) {
+        companionViewModel.state.map { it.failure }.distinctUntilChanged().filterNotNull().collect { message ->
+            actionSnackbar.currentSnackbarData?.dismiss()
+            actionSnackbar.showSnackbar(currentStrings.t(message), duration = SnackbarDuration.Short)
+            companionViewModel.failureShown()
+        }
+    }
     LaunchedEffect(importer) {
         importer.lateFolders.collect { pick ->
             when (pick) {
@@ -804,8 +819,22 @@ private fun AppContent(
                     }
                     Destination.Details -> {
                         requireNotNull(detailsBook)
+                        LaunchedEffect(detailsBook.id) { companionViewModel.show(detailsBook.id) }
+                        val companionState by companionViewModel.state.collectAsState()
                         BookDetailsScreen(
                             book = detailsBook,
+                            companion = companionState,
+                            companionActions = remember(companionViewModel, openBook) {
+                                CompanionActions(
+                                    onOpen = openBook,
+                                    onLink = companionViewModel::link,
+                                    onUnlink = companionViewModel::unlink,
+                                    onDismiss = companionViewModel::dismiss,
+                                    onChoose = companionViewModel::openPicker,
+                                    onQuery = companionViewModel::setQuery,
+                                    onClosePicker = companionViewModel::closePicker,
+                                )
+                            },
                             details = libraryState.details,
                             loading = libraryState.detailsLoading,
                             imageLoader = imageLoader,

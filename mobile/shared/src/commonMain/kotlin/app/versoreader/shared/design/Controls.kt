@@ -75,7 +75,7 @@ import kotlin.math.roundToInt
 internal val controlTarget = Modifier.sizeIn(minWidth = Layout.touchTarget, minHeight = Layout.touchTarget)
 
 @Composable
-private fun DirectionIcon(icon: ImageVector, label: String?, tint: Color = LocalContentColor.current) {
+internal fun DirectionIcon(icon: ImageVector, label: String?, tint: Color = LocalContentColor.current) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Icon(icon, label, Modifier.graphicsLayer { scaleX = if (rtl) -1f else 1f }, tint)
 }

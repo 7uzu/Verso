@@ -203,6 +203,22 @@ COMPANION_BOOKS = [
         "art": "none",
         "chapters": [title for title, _ in AUDIOBOOK_CHAPTERS],
     },
+    # Its subtitle is in the ebook alone, so Verso only suggests linking the two.
+    {
+        "slug": PLAIN_AUDIOBOOK_SLUG,
+        "title": "Letters from the Coast: The Winter Years",
+        "author": "Ines Moreau",
+        "folder": "Fiction",
+        "series": "",
+        "series_index": None,
+        "genres": ["Literary fiction"],
+        "synopsis": "Forty years of letters between two sisters on either side of an estuary.",
+        "bg": "#22524a",
+        "ink": "#f4ecd8",
+        "lines": ["Letters from", "the Coast"],
+        "sans_title": False,
+        "art": "none",
+    },
 ]
 
 

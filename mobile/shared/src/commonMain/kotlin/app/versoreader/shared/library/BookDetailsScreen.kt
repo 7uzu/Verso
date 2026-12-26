@@ -48,6 +48,8 @@ import app.versoreader.shared.core.BookDetails
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.BookLink
 import app.versoreader.shared.core.BookStatus
+import app.versoreader.shared.core.CompanionError
+import app.versoreader.shared.core.CompanionSide
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.AudioKind
 import app.versoreader.shared.core.AudioPlayer
@@ -57,6 +59,7 @@ import app.versoreader.shared.covers.coverAspect
 import app.versoreader.shared.covers.squareCover
 import app.versoreader.shared.i18n.displayStrings
 import app.versoreader.shared.design.AlertDialog
+import app.versoreader.shared.design.DirectionIcon
 import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Space
@@ -153,7 +156,11 @@ fun BookDetailsScreen(
     onNotes: () -> Unit = {},
     /** Opens the book's reading statistics page. */
     onStatistics: () -> Unit = {},
+    /** The companion as last read; ignored while it is about another book. */
+    companion: CompanionUiState = CompanionUiState(),
+    companionActions: CompanionActions = CompanionActions(),
 ) {
+    val linked = companion.takeIf { it.bookId == book.id } ?: CompanionUiState()
     var confirmDelete by rememberSaveable(book.id) { mutableStateOf(false) }
     var synopsisExpanded by rememberSaveable(book.id) { mutableStateOf(false) }
     val strings = LocalStrings.current
@@ -274,6 +281,7 @@ fun BookDetailsScreen(
                             CircularProgressIndicator()
                         }
                     }
+                    CompanionSection(linked, imageLoader, companionActions)
                     if (synopsis != null) {
                         VersoSection(tr("book-details-synopsis"))
                         Text(
@@ -358,6 +366,23 @@ fun BookDetailsScreen(
                             )
                         }
                     }
+                    linked.info?.let { info ->
+                        val side = info.side
+                        if (info.error is CompanionError.Failed) {
+                            Text(
+                                text = tr("companion-read-failed"),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else if (side != null && info.companion == null) {
+                            DetailsActionRow(
+                                label = tr(
+                                    if (side == CompanionSide.Ebook) "companion-link-audiobook" else "companion-link-ebook",
+                                ),
+                                onClick = companionActions.onChoose,
+                            )
+                        }
+                    }
                     DetailsActionRow(label = tr("home-stats-title"), onClick = onStatistics)
                     DetailsNotesRow(count = details?.annotations ?: 0, onClick = onNotes)
                     if (details != null) {
@@ -409,6 +434,7 @@ fun BookDetailsScreen(
             }
         }
     }
+    CompanionPickerSheet(linked, imageLoader, companionActions)
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -461,11 +487,7 @@ private fun DetailsActionRow(label: String, onClick: () -> Unit) {
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.weight(1f),
         )
-        Icon(
-            imageVector = DesignIcons.Next,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-        )
+        DirectionIcon(DesignIcons.Next, null, MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -491,11 +513,7 @@ private fun DetailsLinkRow(hint: String, title: String, onClick: () -> Unit) {
                 style = MaterialTheme.typography.bodyLarge,
             )
         }
-        Icon(
-            imageVector = DesignIcons.Next,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-        )
+        DirectionIcon(DesignIcons.Next, null, MaterialTheme.colorScheme.primary)
     }
 }
 

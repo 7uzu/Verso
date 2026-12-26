@@ -757,7 +757,8 @@ internal class DebugScenarioSeeder(
             )
             DebugScenario.Listening -> specsFor(DebugScenario.Audio).take(1)
             // The Home books, after an audiobook of 20 minutes and a new one without cover or chapters.
-            // Last the first audiobook's ebook, which Verso links with it.
+            // Last the first audiobook's ebook, which Verso links with it, and the second's, which it
+            // only suggests.
             DebugScenario.Audio -> listOf(
                 SeedBookSpec(
                     assetName = "the-lighthouse-road.m4b",
@@ -778,6 +779,11 @@ internal class DebugScenarioSeeder(
                 progressBp = 6200,
                 lastOpenedEpochSec = 1_797_292_800L,
                 chapters = 4,
+            ) + SeedBookSpec(
+                assetName = "letters-from-the-coast.epub",
+                relativePath = "Fiction/letters-from-the-coast.epub",
+                progressBp = 0,
+                lastOpenedEpochSec = 0,
             )
             DebugScenario.Notes, DebugScenario.Home, DebugScenario.Stats -> listOf(
                 SeedBookSpec(
