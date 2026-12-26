@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
@@ -40,6 +41,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.design.Layout
+import app.versoreader.shared.design.QuietPressIndication
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.fadeOver
@@ -55,7 +57,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-internal enum class Tab(val label: String) {
+enum class Tab(val label: String) {
     Home("nav-home"), Library("nav-library"), Notes("nav-notes");
 
     fun returnTab(external: Boolean) = if (external) Home else this
@@ -739,7 +741,7 @@ fun NavigationSurface(
 private class PreviousSurface(var target: NavTarget)
 
 @Composable
-internal fun TabBar(
+fun TabBar(
     tab: Tab,
     position: (() -> Float)? = null,
     select: (Tab) -> Unit,
@@ -783,9 +785,15 @@ internal fun TabBar(
                         Tab.Library -> VersoIcons.Library
                         Tab.Notes -> VersoIcons.Notes
                     }
+                    val source = remember { MutableInteractionSource() }
                     Box(
                         Modifier.weight(1f).heightIn(min = Layout.touchTarget)
-                            .selectable(selected, role = Role.Tab) { select(item) },
+                            .selectable(
+                                selected = selected,
+                                interactionSource = source,
+                                indication = QuietPressIndication,
+                                role = Role.Tab,
+                            ) { select(item) },
                         contentAlignment = Alignment.Center,
                     ) {
                         if (compact) {
