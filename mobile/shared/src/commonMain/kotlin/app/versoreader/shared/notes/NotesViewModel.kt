@@ -3,6 +3,7 @@ package app.versoreader.shared.notes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.AnnotationKind
+import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.NoteEntry
@@ -122,7 +123,8 @@ data class NotesUiState(
     /** The export preview, when its sheet is up. */
     val export: NotesExportState = NotesExportState(),
     /** Cover keys by library id, from the latest library snapshot. */
-    val covers: Map<String, String?> = emptyMap(),
+    /** The library's books by id, for the rows' covers. */
+    val covers: Map<String, BookItem> = emptyMap(),
     /** A short message to show once; the app's notice host takes it. */
     val notice: NotesNotice? = null,
 )
@@ -236,7 +238,7 @@ class NotesViewModel(
         }
         viewModelScope.launch {
             core.library.librarySnapshot.collect { snapshot ->
-                val covers = snapshot?.books.orEmpty().associate { it.id to it.coverKey }
+                val covers = snapshot?.books.orEmpty().associateBy { it.id }
                 _state.update { if (it.covers == covers) it else it.copy(covers = covers) }
             }
         }

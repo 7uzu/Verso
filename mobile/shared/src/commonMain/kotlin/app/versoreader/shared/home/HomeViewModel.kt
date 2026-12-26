@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -53,6 +54,8 @@ class HomeViewModel(
     private val core: VersoCore,
     /** [AudioPlayer.saves][app.versoreader.shared.core.AudioPlayer.saves]. */
     listened: Flow<String> = emptyFlow(),
+    /** [SettingsStore.goalCounting][app.versoreader.shared.settings.SettingsStore.goalCounting]. */
+    goalCounting: Flow<Boolean> = emptyFlow(),
 ) : ViewModel() {
     private val _state = MutableStateFlow(
         HomeUiState(
@@ -114,6 +117,10 @@ class HomeViewModel(
         // Listening is saved at every pause and jump, and a close may tell of it twice.
         val saved = MergedRefresh(viewModelScope, ::refreshReading)
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { listened.collect { saved.request() } }
+        // The first value is the setting as loaded, which the card already follows.
+        viewModelScope.launch {
+            goalCounting.drop(1).collect { refreshReading() }
+        }
         val initial = core.stats.changes.value
         viewModelScope.launch {
             core.stats.changes.collect { if (it != initial) refreshReading() }

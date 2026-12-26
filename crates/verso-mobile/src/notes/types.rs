@@ -100,6 +100,16 @@ pub struct NotesBook {
     pub authors: String,
 }
 
+/// Where an audio bookmark is.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct NoteAudio {
+    /// The index into the audiobook's tracks.
+    pub track: u32,
+    pub position_ms: u64,
+    /// The time into the track as shown: "14:22".
+    pub time: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct NoteEntry {
     pub id: String,
@@ -114,6 +124,8 @@ pub struct NoteEntry {
     pub created: String,
     pub start_position: String,
     pub end_position: String,
+    /// Set for an audio bookmark, which has no passage.
+    pub audio: Option<NoteAudio>,
 }
 
 /// Records Notes couldn't read and left out.
@@ -312,6 +324,11 @@ impl From<&notes::Item> for NoteEntry {
             created: crate::reader::created_minute(&a.created),
             start_position: a.range.start.0.clone(),
             end_position: a.range.end.0.clone(),
+            audio: item.audio.map(|(track, position_ms)| NoteAudio {
+                track: u32::try_from(track).unwrap_or(u32::MAX),
+                position_ms,
+                time: verso_core::annotations::audio::timestamp(position_ms),
+            }),
         }
     }
 }

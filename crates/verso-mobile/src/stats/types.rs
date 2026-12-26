@@ -201,8 +201,10 @@ pub struct StatsOverview {
     pub goal_done: u64,
     /// Today reached the goal; false with no goal.
     pub goal_met_today: bool,
-    /// Nothing read and nothing finished yet.
+    /// Nothing read, listened to or finished yet.
     pub empty: bool,
+    /// Listening is all that was ever recorded: no reading session.
+    pub listen_only: bool,
     /// Books read in the period, most time first, as Most read and See all
     /// show them.
     pub books: Vec<StatsBook>,
@@ -226,6 +228,8 @@ pub struct StatsHome {
     pub days: Vec<StatsTotals>,
     /// Any reading session has been recorded.
     pub has_reading: bool,
+    /// As [`StatsOverview::listen_only`].
+    pub listen_only: bool,
 }
 
 /// How a book is going, from its reading state: the Books tab's filters and
@@ -395,11 +399,24 @@ pub struct StatsDayBook {
     pub end: Option<String>,
 }
 
-/// What one day read.
+/// What one book was listened to on one day.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct StatsListened {
+    pub book_id: String,
+    /// Empty when no record names the book.
+    pub title: String,
+    /// Listening only.
+    pub totals: StatsTotals,
+}
+
+/// What one day read and listened to.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct StatsDay {
     pub day: String,
+    /// The reading, with the day's listening in `listening_secs`.
     pub totals: StatsTotals,
+    /// Most first.
+    pub listened: Vec<StatsListened>,
     /// Newest first.
     pub sessions: Vec<StatsSession>,
     /// The same sessions summed by book, most time first.

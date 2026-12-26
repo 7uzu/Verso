@@ -44,8 +44,9 @@ use crate::library::Library;
 use crate::reader::{HighlightColor, HighlightStyle, ReaderSession};
 
 pub use types::{
-    NoteEntry, NotesBook, NotesBookLine, NotesBookSort, NotesBooks, NotesCounts, NotesEditFailure, NotesEntries,
-    NotesEvent, NotesExport, NotesExportFormat, NotesQuery, NotesScope, NotesShow, NotesSkipped, NotesSort,
+    NoteAudio, NoteEntry, NotesBook, NotesBookLine, NotesBookSort, NotesBooks, NotesCounts, NotesEditFailure,
+    NotesEntries, NotesEvent, NotesExport, NotesExportFormat, NotesQuery, NotesScope, NotesShow, NotesSkipped,
+    NotesSort,
 };
 
 /// The most entries or books one reply holds.

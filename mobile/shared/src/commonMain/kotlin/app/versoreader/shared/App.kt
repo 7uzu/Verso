@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.LocalRippleConfiguration
@@ -50,6 +51,7 @@ import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.AudioKind
 import app.versoreader.shared.core.AudioPlayer
+import app.versoreader.shared.core.AudioPoint
 import app.versoreader.shared.core.BatteryMonitor
 import app.versoreader.shared.core.BookAction
 import app.versoreader.shared.core.BookFont
@@ -137,6 +139,7 @@ import app.versoreader.shared.notes.NotesScreen
 import app.versoreader.shared.notes.NotesUiState
 import app.versoreader.shared.notes.NotesViewModel
 import app.versoreader.shared.notes.ScopedNotesScreen
+import app.versoreader.shared.notes.audioLabel
 import app.versoreader.shared.playback.MiniPlayer
 import app.versoreader.shared.reader.FooterTarget
 import app.versoreader.shared.reader.LinkOpener
@@ -320,7 +323,7 @@ private fun AppContent(
     beginTrace("verso.app")
     val homeViewModel: HomeViewModel = viewModel(
         key = "home:$coreKey",
-        factory = viewModelFactory { initializer { HomeViewModel(core, audioPlayer.saves) } },
+        factory = viewModelFactory { initializer { HomeViewModel(core, audioPlayer.saves, settingsViewModel.store.goalCounting) } },
     )
     val libraryViewModel: LibraryViewModel = viewModel(
         key = "library:$coreKey",
@@ -390,7 +393,7 @@ private fun AppContent(
     )
     val statsViewModel: StatsViewModel = viewModel(
         key = "stats:$coreKey",
-        factory = viewModelFactory { initializer { StatsViewModel(core, audioPlayer.saves) } },
+        factory = viewModelFactory { initializer { StatsViewModel(core, audioPlayer.saves, settingsViewModel.store) } },
     )
     // The day may have changed while the app was away.
     LifecycleEventEffect(Lifecycle.Event.ON_START) { statsViewModel.returned() }
@@ -437,6 +440,10 @@ private fun AppContent(
     // its details until the player has a screen.
     val openPlayer: (BookItem) -> Unit = { book ->
         libraryViewModel.openBook(book, fromHome = tab == Tab.Home)
+    }
+    // The one way to play from a bookmarked place; Phase 10 opens the player here too.
+    val playBookmark: (String, AudioPoint) -> Unit = remember(audioPlayer) {
+        { bookId, at -> audioPlayer.play(bookId, at) }
     }
     val openBook: (BookItem) -> Unit = { book ->
         if (book.audio?.kind == AudioKind.Audiobook) {
@@ -550,6 +557,7 @@ private fun AppContent(
         viewport = viewport,
         dark = dark,
         selectTab = selectTab,
+        playBookmark = playBookmark,
     )
     var linkFailed by remember { mutableStateOf(false) }
     val settingsScrollKeys = rememberSaveable(
@@ -727,6 +735,18 @@ private fun AppContent(
                                 actions = notesActions,
                                 savedPosition = notesViewModel::savedPosition,
                                 onPositionChange = notesViewModel::rememberPosition,
+                                // No tab bar here, so the player keeps clear of the navigation bar itself.
+                                bottomBar = {
+                                    MiniPlayer(
+                                        player = audioPlayer,
+                                        library = core.library,
+                                        skipBackSecs = phoneSettings?.skipBackSecs ?: 15,
+                                        imageLoader = imageLoader,
+                                        onOpen = openPlayer,
+                                        onHeight = { miniPlayerHeight = it },
+                                        modifier = Modifier.navigationBarsPadding(),
+                                    )
+                                },
                             )
                         }
                     }
@@ -1079,6 +1099,7 @@ private fun rememberStatsActions(
         onResetConfirm = statsViewModel::confirmReset,
         onGoalChoice = statsViewModel::setGoalChoice,
         onGoalStep = statsViewModel::stepGoal,
+        onCountListening = statsViewModel::setCountListening,
         onGoalDone = statsViewModel::dismissGoal,
         onGoalDismiss = statsViewModel::dismissGoal,
         onSheetDismiss = statsViewModel::dismissSheet,
@@ -1300,6 +1321,7 @@ private fun rememberNotesActions(
     viewport: ReaderViewport,
     dark: Boolean,
     selectTab: (Tab) -> Unit,
+    playBookmark: (String, AudioPoint) -> Unit,
 ): NotesActions {
     // Opens a saved passage: in the live reader, or by opening its book there.
     val openNote: (NoteEntry) -> Unit = { entry ->
@@ -1307,6 +1329,8 @@ private fun rememberNotesActions(
             NotesJump.Removed -> notesViewModel.showNotice("notes-book-removed")
             NotesJump.Unavailable -> notesViewModel.showNotice("notes-book-unavailable")
             NotesJump.NoPlace -> Unit
+            // The player tells on the Mini-Player what it can't play.
+            is NotesJump.Listen -> playBookmark(jump.bookId, jump.at)
             is NotesJump.Passage -> {
                 notesViewModel.readerRaised()
                 if (readerViewModel.openBookId == jump.bookId) {
@@ -1317,7 +1341,7 @@ private fun rememberNotesActions(
             }
         }
     }
-    return remember(notesViewModel, libraryViewModel, homeViewModel, readerViewModel, viewport, dark) {
+    return remember(notesViewModel, libraryViewModel, homeViewModel, readerViewModel, playBookmark, viewport, dark) {
         NotesActions(
             onTab = notesViewModel::setTab,
             onToggleSearch = notesViewModel::toggleSearch,
@@ -1333,9 +1357,12 @@ private fun rememberNotesActions(
             onSetNote = notesViewModel::setNote,
             onSetStyle = notesViewModel::setStyle,
             onRemove = notesViewModel::remove,
-            onCopy = { entry -> sharing.copyText(entry.quotation) },
+            onCopy = { entry -> sharing.copyText(entry.audioLabel ?: entry.quotation) },
             onShare = { entry ->
-                sharing.shareText(entry.quotation.ifBlank { entry.book.title })
+                sharing.shareText(
+                    entry.audioLabel?.let { "${entry.book.title}\n$it" }
+                        ?: entry.quotation.ifBlank { entry.book.title },
+                )
             },
             onCloseScoped = notesViewModel::closeScoped,
             onScopedToggleSearch = notesViewModel::scopedToggleSearch,

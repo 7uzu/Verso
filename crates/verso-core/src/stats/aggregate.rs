@@ -507,7 +507,7 @@ impl History {
         let earliest = sessions.first().map(|(day, _)| *day).into_iter().chain(first).min();
         let latest = sessions.last().map(|(day, _)| *day).into_iter().chain(last).max();
         // An empty history with no clock shows nothing, so any day will do.
-        let today = today.or(latest).unwrap_or(Day(0));
+        let today = today.or(latest.max(listening.keys().next_back().copied())).unwrap_or(Day(0));
         let (earliest, latest) = (earliest.unwrap_or(today).min(today), latest.unwrap_or(today));
         let lines = book_lines(&sessions, &books);
         let mut finished: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].ever_finished()).collect();
@@ -531,9 +531,42 @@ impl History {
         self.listening.get(&day).map_or(0, |books| books.values().sum())
     }
 
-    /// Nothing read and nothing finished.
+    /// Nothing read, listened to or finished.
     pub fn is_empty(&self) -> bool {
-        self.sessions.is_empty() && !self.books.values().any(|r| r.finished || !r.dates.is_empty())
+        self.sessions.is_empty()
+            && self.listening.is_empty()
+            && !self.books.values().any(|r| r.finished || !r.dates.is_empty())
+    }
+
+    /// Listening is all the time recorded here: no reading session, but
+    /// some listening.
+    pub fn listen_only(&self) -> bool {
+        self.sessions.is_empty() && !self.listening.is_empty()
+    }
+
+    /// What each book was listened to on `day`, in seconds, most first, with
+    /// its name (empty when no record names it). `only` limits it to one book.
+    pub fn listened_books(&self, day: Day, only: Option<&str>) -> Vec<(&str, &str, u64)> {
+        let mut books: Vec<(&str, &str, u64)> = self
+            .listening
+            .get(&day)
+            .into_iter()
+            .flatten()
+            .filter(|(id, _)| only.is_none_or(|only| only == *id))
+            .map(|(id, secs)| (id.as_str(), self.books.get(id).map_or("", |r| r.title.as_str()), *secs))
+            .collect();
+        books.sort_by(|a, b| b.2.cmp(&a.2).then((a.1, a.0).cmp(&(b.1, b.0))));
+        books
+    }
+
+    /// The first day read, listened to or finished; today without any.
+    fn first_day(&self) -> Day {
+        self.listening.keys().next().map_or(self.earliest, |&day| day.min(self.earliest))
+    }
+
+    /// The last such day.
+    fn last_day(&self) -> Day {
+        self.listening.keys().next_back().map_or(self.latest, |&day| day.max(self.latest))
     }
 
     /// Whether any reading session has been recorded, even if a finished date isn't.
@@ -561,8 +594,8 @@ impl History {
             // one boot with the clock decades ahead must not widen the chart
             // for good.
             Span::AllTime => {
-                let last = self.latest.max(self.today).year().min(self.today.year() + 1);
-                (year(self.earliest.year()).0, year(last).1)
+                let last = self.last_day().max(self.today).year().min(self.today.year() + 1);
+                (year(self.first_day().year()).0, year(last).1)
             }
         };
         Period { span, first, last }
@@ -578,7 +611,7 @@ impl History {
             true => self.around(period.span, period.last.next()),
             false => self.around(period.span, Day(period.first.0 - 1)),
         };
-        (next.last >= self.earliest && next.first <= self.today).then_some(next)
+        (next.last >= self.first_day() && next.first <= self.today).then_some(next)
     }
 
     fn totals(&self, first: Day, last: Day) -> Totals {
@@ -603,7 +636,7 @@ impl History {
             _ => r.dates.iter().any(|d| period.contains(*d)),
         };
         summary.books_finished = self.books.values().filter(finished).count() as u32;
-        // All-time's bounds are reading's; listening may lie outside them.
+        // All-time counts every day listened.
         summary.totals.listening_secs = match period.span {
             Span::AllTime => self.listening.values().flat_map(BTreeMap::values).sum(),
             _ => self.listening.range(period.first..=period.last).flat_map(|(_, books)| books.values()).sum(),
@@ -622,7 +655,12 @@ impl History {
             today,
             week: summary.totals,
             days_read: summary.days_read,
-            days: self.bars(period).iter().map(|bar| bar.totals).collect(),
+            // A week's bars are days, so each can say what was listened to on it.
+            days: self
+                .bars(period)
+                .iter()
+                .map(|bar| Totals { listening_secs: self.listened_on(bar.first), ..bar.totals })
+                .collect(),
             today_index: (self.today.0 - period.first.0).clamp(0, 6) as u32,
             has_reading: self.has_reading(),
             goal_met_today: goal.met(&today),
@@ -1486,8 +1524,19 @@ mod tests {
         let weekly = h.weekly(time_goal(30));
         assert_eq!((weekly.today.secs / 60, weekly.today.listening_secs / 60), (20, 15));
         assert_eq!((weekly.week.secs / 60, weekly.week.listening_secs / 60), (40, 25));
-        // Listening alone, before any reading, is still in All-time.
+        assert_eq!(weekly.days[1].listening_secs / 60, 10, "each day of the week says its listening");
+        // Listening alone, before any reading, is still in All-time, and
+        // stepping reaches it.
         assert_eq!(h.summary(h.period(Span::AllTime)).totals.listening_secs / 60, 85);
+        assert!(h.step(h.around(Span::Month, day("2026-11-01")), false).is_some());
+        assert!(!h.is_empty() && !h.listen_only());
+        // With nothing read, the listening is still a history.
+        let listener = history(vec![listened("2026-10-05", 60)], &[], "2026-11-25");
+        assert!(!listener.is_empty() && listener.listen_only() && !listener.has_reading());
+        assert_eq!(listener.period(Span::AllTime).first, day("2026-01-01"));
+        assert!(listener.step(listener.period(Span::Month), false).is_some());
+        assert_eq!(listener.listened_books(day("2026-10-05"), None), [("b", "", 3600)]);
+        assert!(listener.listened_books(day("2026-10-05"), Some("a")).is_empty());
         // Reading's figures don't see it.
         assert_eq!(h.summary(h.period(Span::AllTime)).days_read, 2);
         assert_eq!(h.books(Filter::All).len(), 1);

@@ -48,8 +48,8 @@ use crate::settings::{SavedSettings, settings_error};
 
 pub use types::{
     StatsBar, StatsBook, StatsBookDetail, StatsBookStatus, StatsCalendar, StatsCalendarDay, StatsCalendarKind,
-    StatsDay, StatsDayBook, StatsEvent, StatsGoal, StatsGoalKind, StatsHabits, StatsHome, StatsOverview, StatsRead,
-    StatsSession, StatsSpan, StatsTotals,
+    StatsDay, StatsDayBook, StatsEvent, StatsGoal, StatsGoalKind, StatsHabits, StatsHome, StatsListened, StatsOverview,
+    StatsRead, StatsSession, StatsSpan, StatsTotals,
 };
 
 /// The longest daily goal, in minutes (8 hours) and in pages, as on the Kindle.
@@ -710,6 +710,7 @@ fn home_summary(history: &History, goal: StatsGoal, counted: Goal) -> StatsHome 
         days_read: weekly.days_read,
         days: weekly.days.iter().map(|totals| (*totals).into()).collect(),
         has_reading: weekly.has_reading,
+        listen_only: history.listen_only(),
     }
 }
 
@@ -764,6 +765,7 @@ fn overview(
         goal_done: counted.amount(&weekly.today),
         goal_met_today: weekly.goal_met_today,
         empty: history.is_empty(),
+        listen_only: history.listen_only(),
         books: history.books_in(period).iter().map(|line| stats_book(line, states)).collect(),
     }
 }
@@ -820,9 +822,19 @@ fn day_detail(history: &History, day: Day, book_id: Option<&str>) -> StatsDay {
         Some(id) => history.book_day(id, day),
         None => history.day(day),
     };
+    let listened = history.listened_books(day, book_id);
+    let listening_secs = listened.iter().map(|(_, _, secs)| secs).sum();
     StatsDay {
         day: day.to_string(),
-        totals: detail.totals.into(),
+        totals: Totals { listening_secs, ..detail.totals }.into(),
+        listened: listened
+            .into_iter()
+            .map(|(id, title, secs)| StatsListened {
+                book_id: id.to_owned(),
+                title: title.to_owned(),
+                totals: Totals { listening_secs: secs, ..Default::default() }.into(),
+            })
+            .collect(),
         sessions: detail
             .sessions
             .iter()

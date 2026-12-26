@@ -7,6 +7,7 @@ import android.os.LocaleList
 import java.io.File
 import java.io.InputStream
 import java.time.LocalDate
+import java.util.SortedMap
 import java.util.Locale
 import java.util.Properties
 
@@ -210,8 +211,11 @@ internal enum class DebugScenario(val canonicalName: String) {
     /** A year of reading across the Home books, for the statistics screens. */
     Stats("stats"),
 
-    /** An audiobook in progress on Home, with ebooks after it. */
+    /** An audiobook in progress on Home, with ebooks after it, bookmarks in both and a history of both. */
     Audio("audio"),
+
+    /** An audiobook alone, listened to and never read: today's time goal is met by listening. */
+    Listening("listening"),
 }
 
 internal fun parseScenario(raw: String): DebugScenario? = when (raw.trim().lowercase(Locale.ROOT)) {
@@ -224,6 +228,7 @@ internal fun parseScenario(raw: String): DebugScenario? = when (raw.trim().lower
     "folders", "covers" -> DebugScenario.Folders
     "stats", "statistics" -> DebugScenario.Stats
     "audio" -> DebugScenario.Audio
+    "listening" -> DebugScenario.Listening
     else -> null
 }
 
@@ -296,7 +301,9 @@ internal class DebugScenarioSeeder(
         check(cacheDir.mkdirs() || cacheDir.isDirectory) { "cannot create $cacheDir" }
 
         if (scenario != DebugScenario.FirstLaunch) {
-            File(filesDir, "verso/settings.json").writeText(seededSettings)
+            val goal = scenario == DebugScenario.Audio || scenario == DebugScenario.Listening
+            val settings = if (goal) seededSettings.replaceFirst("{", """{"daily_reading_goal_mins": 30,""") else seededSettings
+            File(filesDir, "verso/settings.json").writeText(settings)
         }
         if (scenario == DebugScenario.Folders) {
             // An empty folder, so the Folders tab shows its larger drawing.
@@ -338,6 +345,15 @@ internal class DebugScenarioSeeder(
         if (scenario == DebugScenario.Stats) {
             seedStatsHistory(filesDir, idsByPath)
         }
+        if (scenario == DebugScenario.Audio) {
+            val audiobook = ids.first()
+            seedAnnotations(filesDir, idsByPath)
+            seedAudioBookmarks(filesDir, audiobook)
+            seedStatsHistory(filesDir, idsByPath, audiobook)
+        }
+        if (scenario == DebugScenario.Listening) {
+            seedListeningOnly(filesDir, ids.first())
+        }
         return ids
     }
 
@@ -346,7 +362,7 @@ internal class DebugScenarioSeeder(
      * so, relative to today, so the Overview has a week, months, a previous
      * period to compare with, habits and records to show.
      */
-    private fun seedStatsHistory(filesDir: File, idsByPath: Map<String, String>) {
+    private fun seedStatsHistory(filesDir: File, idsByPath: Map<String, String>, audiobook: String? = null) {
         val dir = File(filesDir, "verso/stats")
         check(dir.mkdirs() || dir.isDirectory) { "cannot create $dir" }
         val today = LocalDate.now()
@@ -392,6 +408,7 @@ internal class DebugScenarioSeeder(
                 """"secs":${minutes * 60L},"pages":${minutes * 2},""" +
                 """"chars":${minutes * 1500},"timed_secs":${minutes * 60L}}"""
         }
+        audiobook?.let { addListening(sessionsByYear, it, firstId = id + 1) }
         for ((year, sessions) in sessionsByYear) {
             File(dir, "$year.json").writeText("""{"version":1,"sessions":[${sessions.joinToString(",")}]}""")
         }
@@ -413,6 +430,7 @@ internal class DebugScenarioSeeder(
                 """"finished_dates":[]},""" +
                 """"$gone":{"title":"The Vanished Volume","authors":"A. Nomad","finished":true,""" +
                 """"finished_dates":["${today.minusDays(7)}"]}""" +
+                (audiobook?.let { ",\"$it\":$audiobookRecord" } ?: "") +
                 """}}""",
         )
         // Dune's reading state agrees with its finish record, so the Books
@@ -421,6 +439,54 @@ internal class DebugScenarioSeeder(
         if (duneState.isFile) {
             duneState.writeText(duneState.readText().removeSuffix("}") + ""","finished":true}""")
         }
+    }
+
+    private val audiobookRecord =
+        """{"title":"The Lighthouse Road","authors":"Ada Marsh","finished":false,"finished_dates":[]}"""
+
+    /** Sessions of listening to [audiobook] over the last weeks, 35 minutes of them today. */
+    private fun addListening(sessions: SortedMap<Int, MutableList<String>>, audiobook: String, firstId: Long) {
+        val today = LocalDate.now()
+        val listened = listOf(0L to 35L, 1L to 22L, 2L to 48L, 5L to 15L, 9L to 30L, 33L to 40L)
+        listened.forEachIndexed { index, (back, minutes) ->
+            val day = today.minusDays(back)
+            val start = day.toEpochDay() * 86_400L + 12 * 3_600L
+            sessions.getOrPut(day.year) { mutableListOf() } +=
+                """{"id":${firstId + index},"book_id":"$audiobook","date":"$day","start":$start,""" +
+                """"end":${start + minutes * 60L},"tz_offset_mins":0,"secs":0,"pages":0,"chars":0,""" +
+                """"timed_secs":0,"listening_secs":${minutes * 60L}}"""
+        }
+    }
+
+    private fun seedListeningOnly(filesDir: File, audiobook: String) {
+        val dir = File(filesDir, "verso/stats")
+        check(dir.mkdirs() || dir.isDirectory) { "cannot create $dir" }
+        val sessionsByYear = sortedMapOf<Int, MutableList<String>>()
+        addListening(sessionsByYear, audiobook, firstId = 1)
+        for ((year, sessions) in sessionsByYear) {
+            File(dir, "$year.json").writeText("""{"version":1,"sessions":[${sessions.joinToString(",")}]}""")
+        }
+        File(dir, "books.json").writeText("""{"version":1,"books":{"$audiobook":$audiobookRecord}}""")
+    }
+
+    /** Two bookmarks in the audiobook, one with a note, beside the ebooks' entries. */
+    private fun seedAudioBookmarks(filesDir: File, audiobook: String) {
+        val dir = File(filesDir, "verso/annotations")
+        val marks = listOf(
+            Triple("audio-1", 134_000L, "The harbour" to null),
+            Triple("audio-2", 760_000L, "The keeper’s daughter" to "Listen to this passage again."),
+        )
+        for ((index, mark) in marks.withIndex()) {
+            val (id, ms, text) = mark
+            File(dir, "$id.json").writeText(
+                """{"version":1,"kind":"bookmark","id":"$id","book":"$audiobook","fingerprint":"",""" +
+                    """"range":{"start":"","end":""},"quotation":"","created":"2026-12-${19 + index} 18:30:00",""" +
+                    """"chapter":${jsonString(text.first)},"note":${text.second?.let(::jsonString) ?: "null"},""" +
+                    """"provenance":null,"audio_ms":$ms,"audio_track":0}""",
+            )
+        }
+        val ids = marks.joinToString(",") { "\"" + it.first + "\"" }
+        File(dir, "book-$audiobook.json").writeText(manifest(ids, "The Lighthouse Road", "Ada Marsh"))
     }
 
     /**
@@ -686,6 +752,7 @@ internal class DebugScenarioSeeder(
                 SeedBookSpec("pocket-almanac.epub", "Plain/Pocket Almanac.epub", progressBp = 0, lastOpenedEpochSec = 0),
                 SeedBookSpec("winter-ledger.epub", "Plain/Winter Ledger.epub", progressBp = 0, lastOpenedEpochSec = 0),
             )
+            DebugScenario.Listening -> specsFor(DebugScenario.Audio).take(1)
             // The Home books, after an audiobook of 20 minutes.
             DebugScenario.Audio -> listOf(
                 SeedBookSpec(

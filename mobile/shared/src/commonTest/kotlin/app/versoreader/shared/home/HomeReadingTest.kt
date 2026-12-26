@@ -26,6 +26,19 @@ class HomeReadingTest {
     }
 
     @Test
+    fun aListenerIsShownTheWeeksListeningRatherThanAStart() {
+        val week = StatsTotals(0, 0, 0, null, listeningSecs = 2700, listeningMinutes = 45)
+        val days = List(7) { if (it == 0) week else StatsTotals(0, 0, 0, null) }
+        val display = homeReadingDisplay(home(week = week, days = days, listenOnly = true))
+        assertEquals(HomeReadingTotal.Listened(45), display.total)
+        assertEquals(45, display.dayAmounts[0], "a listener's bars show the listening")
+        // What was counted toward today's goal still comes first.
+        val goal = StatsGoal(StatsGoalKind.Time, 30, 0)
+        val met = home(goal = goal, week = week, listenOnly = true, goalDone = 45, goalMetToday = true)
+        assertEquals(HomeReadingTotal.Goal(StatsGoalKind.Time, 45, 30, true), homeReadingDisplay(met).total)
+    }
+
+    @Test
     fun aGoalWithReadingTodayShowsTodayProgressInTheGoalsMeasure() {
         val timeDays = List(7) { index -> day(if (index == 0) 20 else if (index == 2) 12 else 0) }
         val timeGoal = StatsGoal(StatsGoalKind.Time, 30, 0)
@@ -169,6 +182,7 @@ class HomeReadingTest {
         daysRead: Int = 0,
         days: List<StatsTotals> = List(7) { StatsTotals(0, 0, 0, null) },
         hasReading: Boolean = false,
+        listenOnly: Boolean = false,
         goalDone: Long = 0,
         goalMetToday: Boolean = false,
     ) = StatsHome(
@@ -181,6 +195,7 @@ class HomeReadingTest {
         daysRead = daysRead,
         days = days,
         hasReading = hasReading,
+        listenOnly = listenOnly,
     )
 
     private class TestStrings : Strings {

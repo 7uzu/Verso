@@ -311,6 +311,10 @@ class StatsTextTest {
         assertEquals("No books read yet.", strings.booksEmpty(scoped = false, allEmpty = true))
         assertEquals("No matching books.", strings.booksEmpty(scoped = false, allEmpty = false))
         assertEquals("No matching books.", strings.booksEmpty(scoped = true, allEmpty = true))
+        assertEquals(
+            "This list shows books you've read. Your listening is under Overview.",
+            strings.booksEmpty(scoped = false, allEmpty = true, listenOnly = true),
+        )
     }
 
     @Test
@@ -446,6 +450,7 @@ class StatsTextTest {
             "stats-removed" -> "Removed"
             "stats-removed-from-library" -> "Removed from library"
             "stats-books-none" -> "No books read yet."
+            "stats-books-none-listener" -> "This list shows books you've read. Your listening is under Overview."
             "stats-books-no-match" -> "No matching books."
             "stats-book-no-time" -> "No time logged"
             "stats-time-read" -> "Time read"

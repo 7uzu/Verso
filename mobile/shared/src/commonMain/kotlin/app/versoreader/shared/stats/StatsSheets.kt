@@ -15,11 +15,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.MAX_GOAL_MINUTES
 import app.versoreader.shared.core.MAX_GOAL_PAGES
 import app.versoreader.shared.core.StatsDay
 import app.versoreader.shared.core.StatsGoalKind
+import app.versoreader.shared.core.StatsListened
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoButton
@@ -29,6 +32,7 @@ import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoRow
 import app.versoreader.shared.design.VersoSheet
 import app.versoreader.shared.design.VersoStepper
+import app.versoreader.shared.design.VersoToggle
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
@@ -117,7 +121,7 @@ fun StatsSheets(state: StatsUiState, actions: StatsActions, showDays: Boolean) {
             BookDaySheet(day, state.bookDay?.takeIf { it.day == day }, state.loadFailed, actions.onBookTimelineDayDismiss)
         }
     }
-    state.goalDraft?.let { GoalEditorSheet(it, actions) }
+    state.goalDraft?.let { GoalEditorSheet(it, state.countListening, actions) }
     if (state.confirmReset) {
         VersoConfirmation(
             title = tr("stats-reset-title"),
@@ -182,6 +186,11 @@ private fun DaySheet(day: String, detail: StatsDay?, failed: Boolean, group: Sta
             if (failed) Text(tr("stats-load-failed"), style = MaterialTheme.typography.bodyMedium)
             return@VersoSheet
         }
+        // A day of listening alone has no reading to sum or group.
+        if (detail.sessions.isEmpty() && detail.listened.isNotEmpty()) {
+            ListenedRows(detail) { book -> actions.onDayBook(book.bookId, book.title) }
+            return@VersoSheet
+        }
         Text(
             strings.daySummary(detail),
             style = MaterialTheme.typography.bodyMedium,
@@ -225,6 +234,33 @@ private fun DaySheet(day: String, detail: StatsDay?, failed: Boolean, group: Sta
                 ) { actions.onDayBook(book.bookId, book.title) }
             }
         }
+        ListenedRows(detail) { book -> actions.onDayBook(book.bookId, book.title) }
+    }
+}
+
+/**
+ * What a day was listened to, apart from its reading. A row leads to the book's page only for a
+ * book that was read too, as only those have one.
+ */
+@Composable
+private fun ListenedRows(detail: StatsDay, onBook: ((StatsListened) -> Unit)?) {
+    if (detail.listened.isEmpty()) return
+    val strings = LocalStrings.current
+    Text(
+        tr("stats-listening") + " · " + strings.duration(detail.totals.listeningMinutes),
+        style = MaterialTheme.typography.titleSmall,
+        modifier = Modifier.padding(top = Space.s).semantics { heading() },
+    )
+    detail.listened.forEach { book ->
+        val read = detail.books.any { it.bookId == book.bookId }
+        StatsReadingRow(
+            title = book.title,
+            sub = "",
+            minutes = book.totals.listeningMinutes,
+            pages = null,
+            inset = 0.dp,
+            onClick = if (read && onBook != null) ({ onBook(book) }) else null,
+        )
     }
 }
 
@@ -242,6 +278,10 @@ private fun BookDaySheet(day: String, detail: StatsDay?, failed: Boolean, onDism
     ) {
         if (detail == null) {
             if (failed) Text(tr("stats-load-failed"), style = MaterialTheme.typography.bodyMedium)
+            return@VersoSheet
+        }
+        if (detail.sessions.isEmpty() && detail.listened.isNotEmpty()) {
+            ListenedRows(detail, onBook = null)
             return@VersoSheet
         }
         Text(
@@ -266,12 +306,13 @@ private fun BookDaySheet(day: String, detail: StatsDay?, failed: Boolean, onDism
                 )
             }
         }
+        ListenedRows(detail, onBook = null)
     }
 }
 
 /** Off, Time or Pages over the kind's stepper; every change saves at once, as the prototype. */
 @Composable
-private fun GoalEditorSheet(draft: GoalDraft, actions: StatsActions) {
+private fun GoalEditorSheet(draft: GoalDraft, countListening: Boolean, actions: StatsActions) {
     val strings = LocalStrings.current
     val time = draft.kind == StatsGoalKind.Time
     VersoSheet(
@@ -294,8 +335,12 @@ private fun GoalEditorSheet(draft: GoalDraft, actions: StatsActions) {
                 onStep = { delta -> actions.onGoalStep(delta > 0) },
             )
         }
+        // Only a time goal takes listening in.
+        if (draft.choice == StatsGoalChoice.Time) {
+            VersoToggle(tr("stats-count-listening"), checked = countListening, onChange = actions.onCountListening)
+        }
         Text(
-            tr("stats-goal-note"),
+            tr("stats-goal-progress-note"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

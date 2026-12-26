@@ -123,6 +123,7 @@ internal fun MiniPlayer(
     imageLoader: ImageLoader,
     onOpen: (BookItem) -> Unit,
     onHeight: (Dp) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val current by remember(player) { player.state.map(::miniPlayerView).distinctUntilChanged() }
         .collectAsState(miniPlayerView(player.state.value))
@@ -140,7 +141,7 @@ internal fun MiniPlayer(
     val density = LocalDensity.current
     DisposableEffect(Unit) { onDispose { onHeight(0.dp) } }
     Column(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
+        modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
             .onSizeChanged { onHeight(with(density) { it.height.toDp() }) },
     ) {
         PlayedBar(player)

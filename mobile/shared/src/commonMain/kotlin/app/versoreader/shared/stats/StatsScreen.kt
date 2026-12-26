@@ -155,6 +155,7 @@ class StatsActions(
     val onResetConfirm: () -> Unit,
     val onGoalChoice: (StatsGoalChoice) -> Unit,
     val onGoalStep: (Boolean) -> Unit,
+    val onCountListening: (Boolean) -> Unit,
     val onGoalDone: () -> Unit,
     val onGoalDismiss: () -> Unit,
     val onSheetDismiss: () -> Unit,
@@ -262,11 +263,19 @@ private fun OverviewTab(state: StatsUiState, actions: StatsActions, listState: L
                     }
                 }
                 item(key = "period") { PeriodStepper(state, overview, actions) }
-                item(key = "card") {
-                    PeriodSwap(overview) { ChartCard(it, state.metric, actions, listState) }
+                // A listener who has read nothing gets no chart of reading that stays empty.
+                if (!overview.listenOnly) {
+                    item(key = "card") {
+                        PeriodSwap(overview) { ChartCard(it, state.metric, actions, listState) }
+                    }
+                    item(key = "figures") {
+                        PeriodSwap(overview) { Figures(it, strings) }
+                    }
                 }
-                item(key = "figures") {
-                    PeriodSwap(overview) { Figures(it, strings) }
+                if (overview.listenOnly || overview.totals.listeningSecs > 0) {
+                    item(key = "listening") {
+                        PeriodSwap(overview) { Listening(it, strings) }
+                    }
                 }
             }
             item(key = "goal") { GoalArea(overview, actions.onEditGoal) }
@@ -275,7 +284,7 @@ private fun OverviewTab(state: StatsUiState, actions: StatsActions, listState: L
                     item(key = "most-read") { MostRead(overview, actions) }
                     item(key = "habits") { Habits(overview, strings) }
                     item(key = "records") { Records(overview, strings) }
-                } else {
+                } else if (!overview.listenOnly) {
                     item(key = "no-reading") {
                         Text(
                             tr("stats-no-reading"),
@@ -502,6 +511,30 @@ private fun Figures(overview: StatsOverview, strings: Strings) {
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 row.forEach { (label, value) -> Figure(label, value, Modifier.weight(1f)) }
                 if (row.size == 1) Box(modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** The period's listening beside its reading; alone for a listener who has read nothing. */
+@Composable
+private fun Listening(overview: StatsOverview, strings: Strings) {
+    val totals = overview.totals
+    Column(Modifier.fillMaxWidth().padding(horizontal = Space.l).padding(bottom = Space.s)) {
+        SectionTitle(tr(if (overview.listenOnly) "stats-listening" else "stats-listening-split"))
+        when {
+            !overview.listenOnly -> RhythmRows(
+                listOf(tr("stats-reading") to totals.secs, tr("stats-listening") to totals.listeningSecs),
+                strings,
+            )
+            totals.listeningSecs == 0L -> Text(
+                tr("stats-no-listening"),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            else -> Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                Figure(tr("stats-time-listened"), strings.duration(totals.listeningMinutes), Modifier.weight(1f))
+                Figure(tr("stats-books-finished"), overview.booksFinished.toString(), Modifier.weight(1f))
             }
         }
     }
@@ -802,7 +835,7 @@ private fun BooksTab(state: StatsUiState, actions: StatsActions, listState: Lazy
         if (source != null && books.isEmpty()) {
             item(key = "empty") {
                 Text(
-                    strings.booksEmpty(state.bookScope != null, source.isEmpty()),
+                    strings.booksEmpty(state.bookScope != null, source.isEmpty(), state.overview?.listenOnly == true),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = Space.l, vertical = Space.s),
@@ -996,12 +1029,24 @@ private fun CalendarTotal(calendar: StatsCalendar, unit: StatsCalendarUnit, onUn
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.s),
     ) {
-        Text(
-            strings.calendarTotal(calendar.days),
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.weight(1f),
-        )
+        Column(Modifier.weight(1f)) {
+            val listened = strings.calendarListened(calendar.days)
+            // A period only listened in has no "0 min · 0 days" over its listening.
+            if (listened == null || calendar.days.any { it.totals.secs > 0 }) {
+                Text(
+                    strings.calendarTotal(calendar.days),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            listened?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         // The chips keep their own width, so the total beside them keeps its room.
         Box(Modifier.widthIn(max = 200.dp)) {
             val labels = calendarUnits.associateWith { tr(it.labelId) }

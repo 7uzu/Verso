@@ -121,4 +121,5 @@ private fun RustNoteEntry.toModel() = NoteEntry(
     created = created,
     startPosition = startPosition,
     endPosition = endPosition,
+    audio = audio?.let { NoteAudio(it.track.toInt(), it.positionMs.toLong(), it.time) },
 )

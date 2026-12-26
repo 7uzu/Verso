@@ -78,7 +78,7 @@ enum class ChoiceLook { Chips, List, ThemeCards, PaperPreviews, TapZones, Highli
 enum class SettingIcon {
     BookOpen, Typeface, BookText, BookA, Palette, Languages, HelpCircle, Info, ScrollText, Heart,
     Sun, Moon, Smartphone, Monitor, ExternalLink, Library, Folder, File, Refresh, Trash, Close, Chart,
-    ArrowRight, ArrowDownUp, Highlighter, Goal, Cloud, Globe, CircleCheck,
+    ArrowRight, ArrowDownUp, Highlighter, Goal, Cloud, Globe, CircleCheck, Headphones,
 }
 
 /** A localized message, or a proper name such as a font family that is not translated. */
@@ -401,6 +401,7 @@ internal object SettingIds {
     const val BookStyles = "book-styles"
     const val BookMargins = "book-margins"
     const val DailyGoal = "daily-goal"
+    const val CountListening = "count-listening"
     const val ResetReading = "reset-reading"
     const val TapZones = "tap-zones"
     const val TurnsNote = "turns-note"
@@ -1410,6 +1411,16 @@ private fun homeAndLibraryRows(
         value = goalValue(goal),
         icon = SettingIcon.Goal,
         words = "settings-words-daily-goal",
+    ),
+    SettingSwitch(
+        id = SettingIds.CountListening,
+        name = key("stats-count-listening"),
+        checked = settings?.countListeningInGoal ?: true,
+        hint = key("stats-count-listening-hint"),
+        words = "settings-words-count-listening",
+        icon = SettingIcon.Headphones,
+        // Only a time goal takes listening in.
+        enabled = goal == null || (goal.kind == StatsGoalKind.Time && goal.target > 0),
     ),
     SettingChoice(
         id = SettingIds.CollectionPreviews,

@@ -99,6 +99,9 @@ data class NotesBook(
     val removed: Boolean get() = bookId == null
 }
 
+/** Where an audio bookmark is: a track of the audiobook and the time into it, [time] as shown ("14:22"). */
+data class NoteAudio(val track: Int, val positionMs: Long, val time: String)
+
 /** One saved highlight or bookmark as the Notes lists show it. */
 data class NoteEntry(
     val id: String,
@@ -122,12 +125,17 @@ data class NoteEntry(
     val pageLabel: String? = null,
     /** Stays with this row when an edit replaces its record. */
     val rowKey: String = "${book.key.length}:${book.key}$id",
+    /** Set for an audio bookmark, which has no passage. */
+    val audio: NoteAudio? = null,
 )
 
 /** What tapping a Notes entry does: jump to its passage, or why it can't. */
 sealed interface NotesJump {
     /** Open [bookId] at [position]; a reader already holding it jumps there. */
     data class Passage(val bookId: String, val position: String) : NotesJump
+
+    /** Play [bookId] from the bookmarked place. */
+    data class Listen(val bookId: String, val at: AudioPoint) : NotesJump
 
     /** The book was deleted from the library. */
     data object Removed : NotesJump
@@ -143,6 +151,7 @@ sealed interface NotesJump {
 fun notesJump(entry: NoteEntry): NotesJump = when {
     entry.book.bookId == null -> NotesJump.Removed
     !entry.book.available -> NotesJump.Unavailable
+    entry.audio != null -> NotesJump.Listen(entry.book.bookId, AudioPoint(entry.audio.track, entry.audio.positionMs))
     entry.startPosition.isEmpty() -> NotesJump.NoPlace
     else -> NotesJump.Passage(entry.book.bookId, entry.startPosition)
 }

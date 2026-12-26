@@ -911,4 +911,5 @@ internal fun SettingIcon.vector(): ImageVector = when (this) {
     SettingIcon.Cloud -> VersoIcons.Cloud
     SettingIcon.Globe -> VersoIcons.Globe
     SettingIcon.CircleCheck -> VersoIcons.CircleCheck
+    SettingIcon.Headphones -> VersoIcons.Headphones
 }

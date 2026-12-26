@@ -129,6 +129,25 @@ fn a_scoped_query_in_book_order_lists_entries_as_the_scoped_view_reads_them() {
     assert_eq!(ids, ["early", "middle", "late"], "positions compare numbers by value");
 }
 
+/// An audio bookmark has no passage: it crosses with its track and time.
+#[test]
+fn an_audio_bookmark_says_where_in_the_audio_it_is() {
+    let (_dir, app, notes) = notes_app();
+    let mut mark = record("mark", "2026-11-01");
+    mark.kind = Kind::Bookmark;
+    mark.quotation.clear();
+    mark.range.start.0.clear();
+    mark.range.end.0.clear();
+    mark.audio_ms = Some(862_000);
+    mark.audio_track = Some(2);
+    commit_gone(&app, [mark, record("text", "2026-11-02")]);
+
+    let request = notes.entries(all(NotesSort::Oldest), MAX_PAGE).unwrap();
+    let entries = entries_of(&wait(&notes, |_| true), request);
+    let audio: Vec<_> = entries.entries.iter().map(|e| e.audio.clone()).collect();
+    assert_eq!(audio, [Some(NoteAudio { track: 2, position_ms: 862_000, time: "14:22".into() }), None]);
+}
+
 #[test]
 fn replaced_queries_never_arrive_and_pages_of_replaced_lists_say_so() {
     let (_dir, app, notes) = notes_app();

@@ -14,7 +14,7 @@
 #   --abi <abi>                build native code only for this ABI (default: arm64-v8a and x86_64)
 #
 # Deterministic comparison options (for `run` and `capture`):
-#   --scenario <name>          debug scenario: home (default), empty, single, first-launch, last-pages, folders, stats, audio, normal
+#   --scenario <name>          debug scenario: home (default), empty, single, first-launch, last-pages, folders, stats, audio, listening, normal
 #                              (refused when the installed app isn't a debug build)
 #   --no-reset                 keep existing scenario state instead of resetting it
 #   --locale <tag>             app locale tag (e.g. en, es, ru, system)

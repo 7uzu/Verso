@@ -95,6 +95,7 @@ internal fun RustStatsOverview.toModel() = StatsOverview(
     goalMetToday = goalMetToday,
     empty = empty,
     books = books.map { it.toModel() },
+    listenOnly = listenOnly,
 )
 
 internal fun RustStatsHome.toModel() = StatsHome(
@@ -107,6 +108,7 @@ internal fun RustStatsHome.toModel() = StatsHome(
     daysRead = daysRead.toInt(),
     days = days.map { it.toModel() },
     hasReading = hasReading,
+    listenOnly = listenOnly,
 )
 
 internal fun RustStatsBook.toModel() = StatsBook(
@@ -208,4 +210,5 @@ internal fun RustStatsDay.toModel() = StatsDay(
     sessions = sessions.map { it.toModel() },
     books = books.map { it.toModel() },
     bookId = bookId,
+    listened = listened.map { StatsListened(it.bookId, it.title, it.totals.toModel()) },
 )

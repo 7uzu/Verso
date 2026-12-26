@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.LocalPageShown
 import app.versoreader.shared.core.AnnotationKind
+import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.NoteEntry
@@ -82,7 +83,9 @@ import app.versoreader.shared.core.NotesCounts
 import app.versoreader.shared.core.NotesExportFormat
 import app.versoreader.shared.core.NotesShow
 import app.versoreader.shared.core.NotesSort
+import app.versoreader.shared.covers.AudioBadge
 import app.versoreader.shared.covers.BookCover
+import app.versoreader.shared.covers.CoverSlot
 import app.versoreader.shared.design.Button
 import app.versoreader.shared.design.DropdownMenuItem
 import app.versoreader.shared.design.HighlightColorDots
@@ -105,11 +108,19 @@ import app.versoreader.shared.design.highlightSwatch
 import app.versoreader.shared.design.readingFont
 import app.versoreader.shared.design.shortDate
 import app.versoreader.shared.i18n.isolateBidi
+import app.versoreader.shared.i18n.safeDisplayName
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.reader.colorLabel
 import app.versoreader.shared.reader.styleLabel
 import coil3.ImageLoader
 import kotlinx.coroutines.flow.distinctUntilChanged
+
+/** How an audio bookmark reads, "14:22 · Ch. 3"; null for a passage. The chapter is the file's own text. */
+internal val NoteEntry.audioLabel: String?
+    get() = audio?.let { place ->
+        listOfNotNull(place.time, safeDisplayName(chapter).takeIf { it.isNotBlank() }?.let(::isolateBidi))
+            .joinToString(" · ")
+    }
 
 /** What the Notes screens ask of their view model. */
 class NotesActions(
@@ -245,9 +256,15 @@ fun ScopedNotesScreen(
     actions: NotesActions,
     savedPosition: (String) -> NotesPosition = { NotesPosition() },
     onPositionChange: (String, NotesPosition) -> Unit = { _, _ -> },
+    /** The Mini-Player, which a tapped audio bookmark brings up. */
+    bottomBar: @Composable () -> Unit = {},
 ) {
     LaunchedEffect(scoped.scope) { actions.onScopedShown() }
-    Scaffold(modifier = Modifier.imePadding(), contentWindowInsets = WindowInsets(0, 0, 0, 0)) { padding ->
+    Scaffold(
+        modifier = Modifier.imePadding(),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        bottomBar = bottomBar,
+    ) { padding ->
         BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(padding).statusBarsPadding()) {
             val gutter = Layout.gutter(maxWidth)
             Column(modifier = Modifier.fillMaxSize()) {
@@ -761,7 +778,7 @@ private fun ColorFilterChip(color: HighlightColor?, onColor: (HighlightColor?) -
 private fun EntriesList(
     list: NotesEntriesState,
     scoped: Boolean,
-    covers: Map<String, String?>,
+    covers: Map<String, BookItem>,
     imageLoader: ImageLoader,
     viewKey: String,
     emptyFiltered: Boolean,
@@ -836,7 +853,7 @@ private fun EntriesList(
             NotesEntryCard(
                 entry = entry,
                 scoped = scoped,
-                coverKey = entry.book.bookId?.let { covers[it] },
+                book = entry.book.bookId?.let { covers[it] },
                 imageLoader = imageLoader,
                 onOpen = { actions.onJump(entry) },
                 onMenu = { menuKey = entry.rowKey },
@@ -905,7 +922,7 @@ private fun EntriesList(
 @Composable
 private fun BooksList(
     list: NotesBooksState,
-    covers: Map<String, String?>,
+    covers: Map<String, BookItem>,
     imageLoader: ImageLoader,
     searched: Boolean,
     viewKey: String,
@@ -960,7 +977,7 @@ private fun BooksList(
         items(list.lines, key = { it.book.key }) { line ->
             NotesBookRow(
                 line = line,
-                coverKey = line.book.bookId?.let { covers[it] },
+                book = line.book.bookId?.let { covers[it] },
                 imageLoader = imageLoader,
                 onClick = { onOpenBook(line.book) },
             )
@@ -1020,7 +1037,7 @@ private fun NotesEmpty(
 private fun NotesEntryCard(
     entry: NoteEntry,
     scoped: Boolean,
-    coverKey: String?,
+    book: BookItem?,
     imageLoader: ImageLoader,
     onOpen: () -> Unit,
     onMenu: () -> Unit,
@@ -1033,14 +1050,7 @@ private fun NotesEntryCard(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (!scoped) {
-                BookCover(
-                    coverKey = coverKey,
-                    title = entry.book.title,
-                    imageLoader = imageLoader,
-                    modifier = Modifier.width(34.dp).aspectRatio(2f / 3f),
-                    small = true,
-                    elevation = 1.dp,
-                )
+                RowCover(book, entry.book.title, imageLoader, width = 34.dp, elevation = 1.dp)
                 Spacer(Modifier.width(Space.m))
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -1083,14 +1093,14 @@ private fun NotesEntryCard(
             AnnotationKind.Bookmark -> Column {
                 Row(verticalAlignment = Alignment.Top) {
                     Icon(
-                        imageVector = DesignIcons.Bookmark,
+                        imageVector = if (entry.audio == null) DesignIcons.Bookmark else DesignIcons.Headphones,
                         contentDescription = tr("reader-annotations-bookmark"),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp).padding(top = 1.dp),
                     )
                     Spacer(Modifier.width(Space.s))
                     Text(
-                        text = entry.quotation.ifBlank { tr("notes-bookmarked-page") },
+                        text = entry.audioLabel ?: entry.quotation.ifBlank { tr("notes-bookmarked-page") },
                         style = MaterialTheme.typography.bodyMedium.copy(fontFamily = reading),
                     )
                 }
@@ -1262,6 +1272,27 @@ private fun NotesNoteEditorSheet(
     }
 }
 
+/** A row's cover, [width] wide in the room of a tall one; [book] is null once it left the library. */
+@Composable
+private fun RowCover(
+    book: BookItem?,
+    title: String,
+    imageLoader: ImageLoader,
+    width: Dp,
+    elevation: Dp = 2.dp,
+    badge: Boolean = false,
+) {
+    if (book == null) {
+        BookCover(null, title, imageLoader, Modifier.width(width).aspectRatio(2f / 3f), small = true, elevation = elevation)
+        return
+    }
+    CoverSlot(book, Modifier.width(width), Alignment.Center) {
+        BookCover(book.coverKey, title, imageLoader, Modifier.fillMaxSize(), small = true, elevation = elevation)
+        val kind = book.audio?.kind
+        if (badge && kind != null) AudioBadge(kind, Modifier.align(Alignment.BottomEnd).padding(2.dp), small = true)
+    }
+}
+
 /** The Removed or Unavailable tag beside a book's name. */
 @Composable
 private fun BookStateTag(book: NotesBook) {
@@ -1284,7 +1315,7 @@ private fun BookStateTag(book: NotesBook) {
 @Composable
 private fun NotesBookRow(
     line: NotesBookLine,
-    coverKey: String?,
+    book: BookItem?,
     imageLoader: ImageLoader,
     onClick: () -> Unit,
 ) {
@@ -1292,13 +1323,7 @@ private fun NotesBookRow(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = Space.m),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BookCover(
-            coverKey = coverKey,
-            title = line.book.title,
-            imageLoader = imageLoader,
-            modifier = Modifier.width(50.dp).aspectRatio(2f / 3f),
-            small = true,
-        )
+        RowCover(book, line.book.title, imageLoader, width = 50.dp, badge = true)
         Spacer(Modifier.width(Space.l))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -1343,7 +1368,8 @@ private fun NotesBookRow(
 @Composable
 private fun entryMeta(entry: NoteEntry): String = listOfNotNull(
     if (entry.kind == AnnotationKind.Bookmark) tr("reader-annotations-bookmark") else null,
-    entry.chapter.takeIf { it.isNotBlank() },
+    // An audio bookmark's line already says its chapter.
+    entry.chapter.takeIf { entry.audio == null && it.isNotBlank() },
     entry.pageLabel?.takeIf { it.isNotBlank() }?.let { tr("reader-annotations-page", mapOf("page" to it)) },
     entry.created.takeIf { it.isNotBlank() }?.let { shortDate(it) }?.takeIf { it.isNotBlank() },
 ).joinToString(" · ")

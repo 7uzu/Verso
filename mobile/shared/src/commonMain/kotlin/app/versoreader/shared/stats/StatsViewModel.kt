@@ -18,6 +18,7 @@ import app.versoreader.shared.core.StatsOverview
 import app.versoreader.shared.core.StatsRead
 import app.versoreader.shared.core.StatsSpan
 import app.versoreader.shared.core.StatsTotals
+import app.versoreader.shared.settings.SettingsStore
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.library.MergedRefresh
 import kotlinx.coroutines.CoroutineStart
@@ -252,6 +253,8 @@ data class StatsUiState(
     val confirmBookReread: Boolean = false,
     /** The saved goal, as the settings row and the editor's seed. */
     val goal: StatsGoal? = null,
+    /** Whether listening counts toward a time goal; the goal editor's switch. */
+    val countListening: Boolean = true,
     val goalDraft: GoalDraft? = null,
     val confirmReset: Boolean = false,
     /** A reset is in flight; the menu's row waits for it. */
@@ -269,6 +272,8 @@ class StatsViewModel(
     private val core: VersoCore,
     /** [AudioPlayer.saves][app.versoreader.shared.core.AudioPlayer.saves]. */
     listened: Flow<String> = emptyFlow(),
+    /** Null leaves what counts toward the goal as it is saved. */
+    private val settings: SettingsStore? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(StatsUiState())
     val state: StateFlow<StatsUiState> = _state.asStateFlow()
@@ -286,6 +291,17 @@ class StatsViewModel(
     private var savingGoal: StatsGoal? = null
 
     init {
+        // A change of what counts toward the goal changes every figure judged by it.
+        settings?.let { store ->
+            viewModelScope.launch {
+                var seen: Boolean? = null
+                store.goalCounting.collect { counting ->
+                    _state.update { it.copy(countListening = counting) }
+                    if (seen != null) returned()
+                    seen = counting
+                }
+            }
+        }
         // The settings row and the goal editor read the saved goal.
         viewModelScope.launch {
             core.stats.goal()?.let { goal -> _state.update { it.copy(goal = goal) } }
@@ -905,6 +921,11 @@ class StatsViewModel(
         if (next == draft) return
         _state.update { it.copy(goalDraft = next) }
         saveGoal(next)
+    }
+
+    fun setCountListening(value: Boolean) {
+        val store = settings ?: return
+        viewModelScope.launch { store.edit { it.copy(countListeningInGoal = value) } }
     }
 
     fun dismissGoal() {

@@ -253,6 +253,12 @@ internal fun Strings.calendarTotal(days: List<StatsCalendarDay>): String {
     )
 }
 
+/** What was listened to in the period, said apart from the reading's total; null with no listening. */
+internal fun Strings.calendarListened(days: List<StatsCalendarDay>): String? {
+    val secs = days.sumOf { it.totals.listeningSecs }
+    return if (secs == 0L) null else fmt("stats-calendar-listened", mapOf("time" to duration((secs + 30) / 60)))
+}
+
 /** One calendar day for a screen reader: its date, its figure, and a met goal. */
 internal fun Strings.calendarDayLabel(day: StatsCalendarDay, unit: StatsCalendarUnit): String {
     val amount = day.totals.calendarAmount(unit)
@@ -348,8 +354,11 @@ internal fun List<StatsBook>.matching(query: String): List<StatsBook> {
  * An empty Books list's message. With nothing scoped and nothing read at all,
  * it says so; otherwise the chip or the search found no match.
  */
-internal fun Strings.booksEmpty(scoped: Boolean, allEmpty: Boolean): String =
-    if (!scoped && allEmpty) t("stats-books-none") else t("stats-books-no-match")
+internal fun Strings.booksEmpty(scoped: Boolean, allEmpty: Boolean, listenOnly: Boolean = false): String = when {
+    scoped || !allEmpty -> t("stats-books-no-match")
+    listenOnly -> t("stats-books-none-listener")
+    else -> t("stats-books-none")
+}
 
 /** The books in [sort]'s order, largest first; ties keep the model's order. */
 internal fun List<StatsBook>.sorted(sort: StatsBookSort): List<StatsBook> = sortedWith(

@@ -466,6 +466,7 @@ class SettingsViewModel(
     fun onToggle(rowId: String, value: Boolean) {
         when (rowId) {
             SettingIds.ShowReadingStats -> setShowReadingStats(value)
+            SettingIds.CountListening -> edit { it.copy(countListeningInGoal = value) }
             SettingIds.StretchCovers -> setStretchCovers(value)
             SettingIds.SeriesBadges -> setSeriesBadges(value)
             SettingIds.FormatBadges -> setFormatBadges(value)

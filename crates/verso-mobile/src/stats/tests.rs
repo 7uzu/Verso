@@ -119,7 +119,30 @@ fn a_time_goal_counts_listening_apart_from_reading() {
         assert_eq!((home.today.minutes, home.today.listening_minutes), (10, 20));
         let week = overview(&history, StatsSpan::Week, 0, None, goal, counted, &states);
         assert_eq!((week.goal_done, week.goal_met_today, week.totals.secs), (done, met, 600));
+        assert!(!home.listen_only && !week.listen_only);
     }
+}
+
+/// Listening with no reading at all is a history of its own, and a day says
+/// what was listened to beside what was read.
+#[test]
+fn a_listeners_history_is_told_to_the_screens() {
+    let (_dir, app) = test_app(TestWaker::new());
+    let states = BookStates::new(&app.store);
+    let listened =
+        ReadingSession { book_id: "a".into(), date: "2026-12-16".into(), listening_secs: 1200, ..Default::default() };
+    let today = Day::parse("2026-12-16").unwrap();
+    let history = History::new(vec![listened], Books::default(), Some(today));
+    let goal = StatsGoal { kind: StatsGoalKind::Time, minutes: 30, pages: 0 };
+    let week = overview(&history, StatsSpan::Week, 0, None, goal, core_goal(goal, true), &states);
+    assert!(week.listen_only && !week.empty);
+    assert!(home_summary(&history, goal, core_goal(goal, true)).listen_only);
+    let day = day_detail(&history, today, None);
+    assert_eq!((day.totals.secs, day.totals.listening_minutes), (0, 20));
+    assert_eq!(
+        day.listened.iter().map(|b| (b.book_id.as_str(), b.totals.listening_secs)).collect::<Vec<_>>(),
+        [("a", 1200)]
+    );
 }
 
 fn history_sessions() -> Vec<ReadingSession> {

@@ -18,6 +18,7 @@ import app.versoreader.shared.core.StatsOverview
 import app.versoreader.shared.core.StatsRead
 import app.versoreader.shared.core.StatsSpan
 import app.versoreader.shared.core.StatsTotals
+import app.versoreader.shared.settings.SettingsStore
 import app.versoreader.shared.test.FakeReaderSession
 import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.CompletableDeferred
@@ -228,6 +229,26 @@ class StatsViewModelTest {
         assertEquals(1L, core.stats.changes.value.revision, "Home's card asks again")
         assertEquals(2, core.stats.overviewRequests.size, "the shown period is asked again")
         assertNull(viewModel.state.value.notice)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun theListeningSwitchSavesTheSettingAndAsksForTheFiguresAgain() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val settings = SettingsStore(core)
+        settings.load()
+        val viewModel = StatsViewModel(core, settings = settings)
+        viewModel.open()
+        advanceUntilIdle()
+        core.stats.overviews.answer(overview(StatsSpan.Week))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.countListening)
+
+        viewModel.setCountListening(false)
+        advanceUntilIdle()
+        assertFalse(core.settings.phoneSettings.countListeningInGoal)
+        assertFalse(viewModel.state.value.countListening)
+        assertEquals(2, core.stats.overviewRequests.size)
         viewModel.viewModelScope.cancel()
     }
 

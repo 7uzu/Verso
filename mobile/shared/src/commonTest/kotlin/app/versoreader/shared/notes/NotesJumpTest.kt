@@ -1,6 +1,8 @@
 package app.versoreader.shared.notes
 
 import app.versoreader.shared.core.AnnotationKind
+import app.versoreader.shared.core.AudioPoint
+import app.versoreader.shared.core.NoteAudio
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.NoteEntry
@@ -38,5 +40,8 @@ class NotesJumpTest {
         val waves = NotesBook(key = "w1", bookId = "w1", available = true, title = "The Waves", authors = "")
         assertEquals(NotesJump.Passage("w1", "/p[1]"), notesJump(entry(waves)))
         assertEquals(NotesJump.NoPlace, notesJump(entry(waves, position = "")))
+        // An audio bookmark has no passage, only a place to play from.
+        val mark = entry(waves, position = "").copy(audio = NoteAudio(track = 2, positionMs = 862_000, time = "14:22"))
+        assertEquals(NotesJump.Listen("w1", AudioPoint(2, 862_000)), notesJump(mark))
     }
 }

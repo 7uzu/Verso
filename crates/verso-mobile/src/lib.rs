@@ -52,8 +52,9 @@ pub use library::{
     LinkedBookCheck, NextBook, NextBookKind,
 };
 pub use notes::{
-    NoteEntry, Notes, NotesBook, NotesBookLine, NotesBookSort, NotesBooks, NotesCounts, NotesEditFailure, NotesEntries,
-    NotesEvent, NotesExport, NotesExportFormat, NotesQuery, NotesScope, NotesShow, NotesSkipped, NotesSort,
+    NoteAudio, NoteEntry, Notes, NotesBook, NotesBookLine, NotesBookSort, NotesBooks, NotesCounts, NotesEditFailure,
+    NotesEntries, NotesEvent, NotesExport, NotesExportFormat, NotesQuery, NotesScope, NotesShow, NotesSkipped,
+    NotesSort,
 };
 pub use online::{
     Online, OnlineError, OnlineEvent, OnlineLanguage, OnlineTool, OnlineTranslation, TranslationFallback,
@@ -82,8 +83,8 @@ pub use source::{
 };
 pub use stats::{
     Stats, StatsBar, StatsBook, StatsBookDetail, StatsBookStatus, StatsCalendar, StatsCalendarDay, StatsCalendarKind,
-    StatsDay, StatsDayBook, StatsEvent, StatsGoal, StatsGoalKind, StatsHabits, StatsHome, StatsOverview, StatsRead,
-    StatsSession, StatsSpan, StatsTotals,
+    StatsDay, StatsDayBook, StatsEvent, StatsGoal, StatsGoalKind, StatsHabits, StatsHome, StatsListened, StatsOverview,
+    StatsRead, StatsSession, StatsSpan, StatsTotals,
 };
 pub use strings::{LanguageResolution, LocaleInfo, MessagePart, Strings, resolve_language, supported_locales};
 pub use sync::{

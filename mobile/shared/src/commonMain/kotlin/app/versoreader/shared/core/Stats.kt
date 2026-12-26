@@ -137,10 +137,12 @@ data class StatsOverview(
     /** Today's amount toward the goal, in its measure: a time goal counts listening too unless the setting says otherwise. */
     val goalDone: Long,
     val goalMetToday: Boolean,
-    /** Nothing read and nothing finished yet. */
+    /** Nothing read, listened to or finished yet. */
     val empty: Boolean,
     /** Books read in the period, most time first, as Most read and See all show them. */
     val books: List<StatsBook>,
+    /** Listening is all that was ever recorded: no reading session. */
+    val listenOnly: Boolean = false,
 )
 
 /** Reading for Home's weekly card: the current Monday-first week and today. */
@@ -159,6 +161,8 @@ data class StatsHome(
     val days: List<StatsTotals>,
     /** Any reading session has been recorded. */
     val hasReading: Boolean,
+    /** As [StatsOverview.listenOnly]. */
+    val listenOnly: Boolean = false,
 )
 
 /** One book's reading. */
@@ -257,7 +261,10 @@ data class StatsDayBook(
     val end: String?,
 )
 
-/** What one day read. */
+/** What one book was listened to on one day; [totals] hold listening only. */
+data class StatsListened(val bookId: String, val title: String, val totals: StatsTotals)
+
+/** What one day read and listened to. */
 data class StatsDay(
     val day: String,
     val totals: StatsTotals,
@@ -267,4 +274,6 @@ data class StatsDay(
     val books: List<StatsDayBook>,
     /** The book this day is shown for, when it is one. */
     val bookId: String?,
+    /** Most first; their sum is in [totals]. */
+    val listened: List<StatsListened> = emptyList(),
 )

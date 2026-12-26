@@ -358,7 +358,7 @@ class SettingsSearchTest {
                 "appearance|", "appearance|mode", "appearance|theme", "appearance|animations",
                 "language|", "language|app-language",
                 "home-library|", "home-library|show-reading-stats", "home-library|daily-goal",
-                "home-library|collection-previews", "home-library|stretch-covers",
+                "home-library|count-listening", "home-library|collection-previews", "home-library|stretch-covers",
                 "home-library|series-badges", "home-library|format-badges", "storage|",
                 "storage|discovery-add-folder",
                 "storage|discovery-originals", "storage|discovery-copies",
@@ -421,7 +421,7 @@ class SettingsSearchTest {
             listOf(
                 "reading|", "appearance|", "home-library|", "home-library|show-reading-stats",
                 "home-library|daily-goal",
-                "home-library|collection-previews", "home-library|stretch-covers", "home-library|series-badges",
+                "home-library|count-listening", "home-library|collection-previews", "home-library|stretch-covers", "home-library|series-badges",
                 "home-library|format-badges",
                 "storage|", "storage|discovery-add-folder", "storage|discovery-originals",
                 "storage|discovery-copies",

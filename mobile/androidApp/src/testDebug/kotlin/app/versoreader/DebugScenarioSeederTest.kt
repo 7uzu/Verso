@@ -175,6 +175,7 @@ class DebugScenarioSeederTest {
             assertEquals(5, audioIds.size)
             val listened = File(audioRoot, "files/verso/books/${audioIds.first()}.json").readText()
             assertTrue(listened, listened.contains("\"position_ms\":420000"))
+            assertTrue(File(audioRoot, "files/verso/annotations/book-${audioIds.first()}.json").isFile)
         } finally {
             tempRoot.deleteRecursively()
         }

@@ -16,9 +16,12 @@ import app.versoreader.shared.core.TextAlignment
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.core.VersoCore
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -41,6 +44,9 @@ class SettingsStore(private val core: VersoCore) {
     /** Grows after each saved change; the live reader uses it to relayout once per save. */
     private val _saves = MutableStateFlow(0L)
     val saves: StateFlow<Long> = _saves.asStateFlow()
+
+    /** Whether listening counts toward a time goal, once loaded and after each change. */
+    val goalCounting: Flow<Boolean> = _settings.mapNotNull { it?.countListeningInGoal }.distinctUntilChanged()
 
     private val lock = Mutex()
 
