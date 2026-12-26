@@ -19,6 +19,9 @@
 //! - **Ends.** `paused`, `seeked`, `ended`, `flush` and `close_book` write what is
 //!   owed. Only the `Flushed` with the call's id, or `Closed`, says that it is on
 //!   disk. Every request gets its answer, also when a thread died.
+//! - **The library stays in reach.** A status changed there is taken over
+//!   (`follow_record`). When the book is deleted the session ends by itself,
+//!   and nothing heard since counts as saved.
 //!
 //! Children: `types` (what crosses the bridge), `open` (the worker and closing),
 //! `playing` (saving while listening) and `bookmarks`.
@@ -50,7 +53,7 @@ use crate::jobs::JobWorker;
 use crate::library::{AudioKind, Library};
 use crate::turns::Claim;
 use bookmarks::Work;
-use open::{Job, Note};
+use open::{Job, Note, Removal};
 pub use types::{
     AudioBookmark, AudioBookmarkChange, AudioChapter, AudioEvent, AudioFailure, AudioOpened, AudioPoint, AudioSource,
     AudioTrack, ReadaloudMode,
@@ -101,12 +104,17 @@ struct Session {
     status_changes: u64,
     /// `Store::book_saves` when the record's status was last asked for.
     book_saves: u64,
+    removal: Removal,
     /// One for as long as the writer, which keys sittings by it.
     stats: ListeningTracker,
     playing: bool,
     /// A `playing` came since audio started or jumped, so the next one means
     /// that it played on by itself.
     went_on: bool,
+    /// The book played out, and nothing was heard or sought since.
+    ended: bool,
+    /// The record was asked for as the audio started, and hasn't come yet.
+    asked_at_start: bool,
     /// Heard and not queued yet.
     heard: Option<AudioPosition>,
     /// The track and time of the last place heard.
@@ -163,6 +171,7 @@ impl AudioSession {
                 s.note(note);
             }
             s.receive_saves();
+            s.end_if_removed(Moment::now());
             std::mem::take(&mut s.events)
         })
     }
@@ -188,7 +197,9 @@ impl AudioSession {
     }
 
     /// The last track played to its end: the book is finished (`Finished`).
-    /// Only for audio that was playing; otherwise it just flushes.
+    /// Only for audio that was playing, or stopped or was sought to that end
+    /// just before; otherwise it just flushes. A `playing` from that end that
+    /// comes late changes nothing.
     pub fn ended(&self, duration_ms: u64) -> Result<u64, MobileError> {
         self.request("AudioSession::ended", |s, id| s.ended(id, duration_ms, Moment::now()))
     }

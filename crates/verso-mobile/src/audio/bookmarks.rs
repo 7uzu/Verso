@@ -46,28 +46,29 @@ impl Work {
     }
 
     /// Reads and writes files. `chapter` names a new bookmark's.
-    pub(super) fn run(self, store: &Store, book: &Book, chapter: String) -> Done {
+    /// `since` is `Store::book_saves` as the book opened.
+    pub(super) fn run(self, store: &Store, book: &Book, since: u64, chapter: String) -> Done {
         let failed = self.failed();
         let added = |id| Done::Change(AudioBookmarkChange::Added { id });
         let done = match self {
             Self::List => audio::list(store, book).map(|marks| Some(Done::List(Some(items(marks))))),
-            Self::Add(place) => audio::add(store, book, &place, chapter).map(|id| id.map(added)),
+            Self::Add(place) => audio::add(store, book, since, &place, chapter).map(|id| id.map(added)),
             Self::Toggle { place, confirmed } => {
-                audio::toggle(store, book, &place, chapter, confirmed).map(|toggled| match toggled {
+                audio::toggle(store, book, since, &place, chapter, confirmed).map(|toggled| match toggled {
                     Toggled::Added(id) => Some(added(id)),
                     Toggled::Removed => Some(Done::Change(AudioBookmarkChange::Removed)),
                     Toggled::Confirm => Some(Done::Change(AudioBookmarkChange::Confirm)),
                     Toggled::Held => None,
                 })
             }
-            Self::Remove(id) => audio::remove(store, book, &id)
+            Self::Remove(id) => audio::remove(store, book, since, &id)
                 .map(|removed| removed.map(|()| Done::Change(AudioBookmarkChange::Removed))),
         };
         match done {
             Ok(Some(done)) => done,
-            // No reader can hold the book while this session has its turn.
+            // Deleted: no reader can hold the book while this session has its turn.
             Ok(None) => {
-                log::error!("no bookmark change: a reader holds {}", book.id);
+                log::warn!("no bookmark change: {} is gone", book.id);
                 failed
             }
             Err(e) => {

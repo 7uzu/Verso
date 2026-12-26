@@ -4,8 +4,9 @@
 //! Home and the library show a book's new place after its first one, a pause,
 //! the end, `flush` and the close, not after each checkpoint or jump.
 
+use verso_core::reader::status::Played;
 use verso_core::stats::tracker::Moment;
-use verso_core::store::audio::{AudioPlace, AudioPosition, ReadaloudMode};
+use verso_core::store::audio::{AudioPlace, AudioPosition, ReadaloudMode, near_start};
 use verso_core::store::position::Status;
 
 use super::bookmarks::Reply;
@@ -13,6 +14,9 @@ use super::open::{Note, named};
 use super::{AudioEvent, Phase, SAVE_EVERY, Session};
 use crate::library::AudioKind;
 use crate::reader::FinishUndo;
+
+/// How far from a track's end still counts as its end, in milliseconds.
+const END_SLACK: u64 = 2_000;
 
 /// A place as the player says it, brought within the book.
 #[derive(Clone, Copy)]
@@ -46,7 +50,18 @@ impl Session {
 
     pub(super) fn playing(&mut self, track: u32, position_ms: u64, duration_ms: u64, now: Moment) {
         let Some(heard) = self.at(track, position_ms, duration_ms) else { return };
-        self.follow_record();
+        // Sent before the end, or with it, and only here now.
+        if self.ended && self.at_end((heard.track, heard.position_ms), self.last_heard.1) {
+            return;
+        }
+        self.ended = false;
+        self.follow_record(now);
+        if self.phase != Phase::Open {
+            return;
+        }
+        if !self.playing {
+            self.status.audio_started();
+        }
         self.stats.play(now);
         self.playing = true;
         self.hear(heard, now.unix);
@@ -57,7 +72,10 @@ impl Session {
             self.save(now);
         }
         if std::mem::replace(&mut self.went_on, true) {
-            let status = self.status.played(false, &self.book.id, now.unix);
+            let near = self.status.finished()
+                && near_start(&named(&self.tracks), heard.track, heard.position_ms, heard.duration_ms);
+            let how = if near { Played::NearStart } else { Played::On };
+            let status = self.status.played(how, &self.book.id, now.unix);
             self.change_status(status);
         }
         if self.stats.checkpoint_due(now.mono) {
@@ -77,6 +95,7 @@ impl Session {
 
     pub(super) fn seeked(&mut self, request_id: u64, track: u32, position_ms: u64, duration_ms: u64, now: Moment) {
         self.went_on = false;
+        self.ended = false;
         if let Some(heard) = self.at(track, position_ms, duration_ms)
             && self.started
         {
@@ -86,11 +105,18 @@ impl Session {
         self.flush(request_id, false);
     }
 
+    /// Whether a place is the end of the last track, `length` long (0 when unknown).
+    fn at_end(&self, (track, ms): (usize, u64), length: u64) -> bool {
+        track + 1 == self.tracks.len() && length > 0 && ms > 0 && ms.saturating_add(END_SLACK) >= length
+    }
+
     pub(super) fn ended(&mut self, request_id: u64, duration_ms: u64, now: Moment) {
-        if self.playing
-            && let Some(last) = self.tracks.len().checked_sub(1)
-        {
-            let length = if duration_ms > 0 { duration_ms } else { self.tracks[last].duration_ms };
+        let last = self.tracks.len().saturating_sub(1);
+        let known = self.tracks.get(last).map_or(0, |track| track.duration_ms);
+        let length = if duration_ms > 0 { duration_ms } else { known };
+        // The player may report the stop, or the jump, before the end.
+        let stopped_there = self.started && !self.ended && self.at_end(self.last_heard, length);
+        if self.phase == Phase::Open && (self.playing || stopped_there) {
             let position_ms = match self.last_heard {
                 _ if length > 0 => length,
                 (track, ms) if track == last => ms,
@@ -101,7 +127,8 @@ impl Session {
                 heard.progress = 10_000;
             }
             self.stopped(now);
-            let status = self.status.played(true, &self.book.id, now.unix);
+            self.ended = true;
+            let status = self.status.played(Played::Out, &self.book.id, now.unix);
             self.change_status(status);
         }
         self.flush(request_id, true);
@@ -190,13 +217,16 @@ impl Session {
         let answer = move |saved| Note::Event(AudioEvent::Flushed { request_id, saved });
         let reply = Reply::new(&self.bridge, answer(false));
         let library = home.then(|| self.library.clone());
+        let removal = self.removal.clone();
         let queued = writer.flush_then(move |result| {
+            // The writer drops what comes for a deleted book.
+            let saved = result.is_ok() && !removal.happened();
             if let Err(e) = &result {
                 log::error!("saving the audio place: {e:#}");
             } else if let Some(library) = library.and_then(|library| library.upgrade()) {
                 library.show_home();
             }
-            reply.answer(answer(result.is_ok()));
+            reply.answer(answer(saved));
         });
         if queued.is_err() {
             self.lost();
@@ -223,11 +253,13 @@ impl Session {
 
     /// Unlike in the reader, the library stays in reach while audio plays:
     /// when books were saved elsewhere, asks for this one's status after the
-    /// session's own changes.
-    fn follow_record(&mut self) {
+    /// session's own changes. Ends the session when it was deleted.
+    fn follow_record(&mut self, now: Moment) {
         let saves = self.store.book_saves();
+        self.end_if_removed(now);
         let Some(writer) = self.writer.as_ref().filter(|_| saves != self.book_saves) else { return };
         self.book_saves = saves;
+        self.asked_at_start |= !self.playing;
         let (store, id, bridge) = (self.store.worker_clone(), self.book.id.clone(), self.bridge.clone());
         let status_changes = self.status_changes;
         let _ = writer.flush_then(move |_| {
@@ -235,6 +267,13 @@ impl Session {
                 bridge.post_always(Note::Record { saved: Box::new(saved), status_changes });
             }
         });
+    }
+
+    pub(super) fn end_if_removed(&mut self, now: Moment) {
+        if self.phase == Phase::Open && self.removal.happened() {
+            log::info!("{} was deleted while it was open for listening", self.book.id);
+            self.end(now);
+        }
     }
 
     /// Hands a status change to the writer, and tells Kotlin of a finish.

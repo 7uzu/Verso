@@ -57,7 +57,7 @@ fn toggling_a_folder_audiobook_adds_at_another_time_and_removes_at_the_same() ->
     let dir = tempfile::tempdir()?;
     let store = Store::at(dir.path().join("data"));
     let book = folder(dir.path());
-    let flip = |at: AudioPlace, confirmed| toggle(&store, &book, &at, "Arrakis".into(), confirmed).unwrap();
+    let flip = |at: AudioPlace, confirmed| toggle(&store, &book, 0, &at, "Arrakis".into(), confirmed).unwrap();
     let added = |toggled| match toggled {
         Toggled::Added(id) => id,
         other => panic!("{other:?}"),
@@ -91,7 +91,7 @@ fn toggling_a_folder_audiobook_adds_at_another_time_and_removes_at_the_same() ->
     assert_eq!(Collection::load(&store, "dune")?.records.len(), 1);
 
     // Added and removed by themselves, in playing order.
-    let mark = |ms| add(&store, &book, &place(0, "1.mp3", ms), String::new()).unwrap().unwrap();
+    let mark = |ms| add(&store, &book, 0, &place(0, "1.mp3", ms), String::new()).unwrap().unwrap();
     let early = mark(2_000);
     assert_eq!(mark(2_900), early, "already there");
     let listed =
@@ -99,9 +99,16 @@ fn toggling_a_folder_audiobook_adds_at_another_time_and_removes_at_the_same() ->
     let all = listed();
     assert_eq!(all.iter().map(|m| (m.1, m.2)).collect::<Vec<_>>(), [(0, 2_000), (0, 5_000)]);
     for _ in 0..2 {
-        assert_eq!(remove(&store, &book, &early)?, Some(()));
+        assert_eq!(remove(&store, &book, 0, &early)?, Some(()));
     }
     assert_eq!(listed(), all[1..]);
+
+    // Not once the book was deleted, unless it is there again.
+    let since = store.book_saves();
+    store.remove_book(&book.id)?;
+    let late = |since| add(&store, &book, since, &place(0, "1.mp3", 9_000), String::new()).unwrap();
+    assert_eq!((late(since), listed().len()), (None, 1));
+    assert!(late(store.book_saves()).is_some());
     Ok(())
 }
 

@@ -37,7 +37,10 @@ class AndroidAudioSessionTest {
         override fun bookmarks(): ULong = ++requests
         override fun addBookmark(track: UInt, positionMs: ULong): ULong = ++requests
         override fun undoFinish() = true
-        override fun closeBook() = Unit
+        var closes = 0
+        override fun closeBook() {
+            closes++
+        }
         override fun drain(): List<RustAudioEvent> = next().also { next = { emptyList() } }
         override fun close() = throw IllegalStateException("letting it go panicked too")
     }
@@ -130,6 +133,17 @@ class AndroidAudioSessionTest {
         }
         assertEquals(listOf(true, null, AudioBookmarkChange.Failed, true), answers)
         assertEquals(listOf(AudioEvent.WorkerGone, AudioEvent.Closed(true)), events)
+    }
+
+    @Test
+    fun aSessionNobodyTookEndsWithItsClosedEvent() = runBlocking {
+        withTimeout(5_000) {
+            session.requestClose()
+            drain()
+            assertEquals(1 to 0, rust.closes to ends, "nothing waits for the save")
+            drain(RustAudioEvent.Closed(true))
+            assertEquals(1, ends)
+        }
     }
 
     @Test

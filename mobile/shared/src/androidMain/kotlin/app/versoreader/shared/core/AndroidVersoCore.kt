@@ -226,8 +226,7 @@ class AndroidVersoCore(
                 val result = openAudioNow(bookId)
                 continuation.resume(result) { _, _, _ ->
                     // Nobody took the session, so nobody would close it.
-                    val session = (result as? OpenAudioResult.Opened)?.session as? AndroidAudioSession
-                    if (session != null) dispatcher.post { session.end(saved = true) }
+                    ((result as? OpenAudioResult.Opened)?.session as? AndroidAudioSession)?.requestClose()
                 }
             }
             if (!posted && continuation.isActive) continuation.resume(OpenAudioResult.NotReady)

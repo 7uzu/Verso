@@ -144,6 +144,19 @@ impl AudioPosition {
     }
 }
 
+/// Whether a place is near the book's beginning, where playing on after its
+/// end is playing it again: the first tenth of its playing time. While a
+/// length is unknown, the first of several tracks, or a file's first 10
+/// minutes. Parameters as for [`AudioPosition::new`].
+pub fn near_start(tracks: &[Track], index: usize, position_ms: u64, duration_ms: u64) -> bool {
+    let known = tracks.iter().enumerate().all(|(i, t)| t.duration_ms > 0 || i == index && duration_ms > 0);
+    match tracks.len() {
+        _ if known => AudioPosition::new(tracks, index, position_ms, duration_ms, 0).progress < 1_000,
+        1 => position_ms < 10 * 60_000,
+        _ => index == 0,
+    }
+}
+
 /// A usable speed, brought within [`SPEEDS`]; None for anything that is no speed.
 fn speed(speed: f64) -> Option<f32> {
     (speed.is_finite() && speed > 0.0).then(|| (speed as f32).clamp(*SPEEDS.start(), *SPEEDS.end()))
@@ -339,6 +352,24 @@ mod tests {
         assert_eq!(of(&[100, 0, 0, 0], 1, 50, 100), 3750, "a track is a quarter");
         assert_eq!(of(&[0], 0, 50, 0), 0);
         assert_eq!(of(&[], 0, 50, 0), 0);
+    }
+
+    #[test]
+    fn the_start_is_a_tenth_of_the_book_or_a_guess_while_a_length_is_unknown() {
+        for (lengths, index, ms, duration_ms, expected) in [
+            (&[100, 300][..], 0, 39, 0, true),
+            (&[100, 300], 0, 41, 0, false),
+            (&[10, 990], 1, 20, 0, true),
+            (&[0], 0, 99, 1_000, true),
+            (&[0], 0, 101, 1_000, false),
+            (&[0], 0, 599_999, 0, true),
+            (&[0], 0, 600_000, 0, false),
+            (&[100, 0], 0, 99, 0, true),
+            (&[100, 0], 1, 0, 0, false),
+        ] {
+            let tracks: Vec<_> = lengths.iter().map(|&duration_ms| Track { name: "t", duration_ms }).collect();
+            assert_eq!(near_start(&tracks, index, ms, duration_ms), expected, "{lengths:?} {index} {ms}");
+        }
     }
 
     #[test]

@@ -128,16 +128,24 @@ pub enum Toggled {
     Removed,
     /// One there has a note: ask, then toggle with `confirmed`.
     Confirm,
-    /// A reader holds the book: it makes the change.
+    /// Nothing: a reader holds the book and makes the change, or the book is gone.
     Held,
 }
 
 /// Toggles the bookmark at `place` of `book` and commits it, unless a reader
-/// holds the book. `chapter` names a new bookmark's chapter. Reads and writes
-/// files: not for a thread that mustn't block.
-pub fn toggle(store: &Store, book: &Book, place: &AudioPlace, chapter: String, confirmed: bool) -> Result<Toggled> {
+/// holds the book or it was deleted after `since` (`Store::book_saves`).
+/// `chapter` names a new bookmark's chapter. Reads and writes files: not for a
+/// thread that mustn't block.
+pub fn toggle(
+    store: &Store,
+    book: &Book,
+    since: u64,
+    place: &AudioPlace,
+    chapter: String,
+    confirmed: bool,
+) -> Result<Toggled> {
     let fingerprint = known_fingerprint(store, book)?;
-    let toggled = edit(store, book, |c, key| {
+    let toggled = edit(store, book, since, |c, key| {
         let there = at(&c.records, place);
         if there.is_empty() {
             return (Toggled::Added(add_to(c, key, &fingerprint, place, chapter)), true);
@@ -152,19 +160,19 @@ pub fn toggle(store: &Store, book: &Book, place: &AudioPlace, chapter: String, c
 }
 
 /// The id of the bookmark at `place`, added like [`toggle`]'s unless one is
-/// there. None when a reader holds the book.
-pub fn add(store: &Store, book: &Book, place: &AudioPlace, chapter: String) -> Result<Option<String>> {
+/// there. None where [`toggle`] does nothing.
+pub fn add(store: &Store, book: &Book, since: u64, place: &AudioPlace, chapter: String) -> Result<Option<String>> {
     let fingerprint = known_fingerprint(store, book)?;
-    edit(store, book, |c, key| match at(&c.records, place).into_iter().next() {
+    edit(store, book, since, |c, key| match at(&c.records, place).into_iter().next() {
         Some(id) => (id, false),
         None => (add_to(c, key, &fingerprint, place, chapter), true),
     })
 }
 
 /// Removes the audio bookmark `id`, also one with a note; one already gone is
-/// fine. None when a reader holds the book.
-pub fn remove(store: &Store, book: &Book, id: &str) -> Result<Option<()>> {
-    edit(store, book, |c, _| {
+/// fine. None where [`toggle`] does nothing.
+pub fn remove(store: &Store, book: &Book, since: u64, id: &str) -> Result<Option<()>> {
+    edit(store, book, since, |c, _| {
         let there = c.records.iter().any(|a| a.id == id && a.is_audio());
         if there {
             c.remove(id);
@@ -205,20 +213,29 @@ fn add_to(c: &mut Collection, key: &str, fingerprint: &str, place: &AudioPlace, 
 }
 
 /// Runs `change` on `book`'s collection and commits it when that returns true.
-/// None when a reader holds the book.
-fn edit<T>(store: &Store, book: &Book, change: impl FnOnce(&mut Collection, &str) -> (T, bool)) -> Result<Option<T>> {
+/// None when a reader holds the book, or it was deleted after `since`.
+fn edit<T>(
+    store: &Store,
+    book: &Book,
+    since: u64,
+    change: impl FnOnce(&mut Collection, &str) -> (T, bool),
+) -> Result<Option<T>> {
     let key = key(book);
     let owners = store.annotation_owners().clone();
-    let edited = owners.edit(key, || -> Result<T> {
+    let edited = owners.edit(key, || -> Result<Option<T>> {
+        // Here, as the fingerprint may have taken long.
+        if store.book_removed_since(&book.id, since) {
+            return Ok(None);
+        }
         let mut c = Collection::load(store, key)?;
         let (result, changed) = change(&mut c, key);
         if changed {
             c.manifest.book = Some(Attribution::of(book));
             c.commit(store, key)?;
         }
-        Ok(result)
+        Ok(Some(result))
     });
-    edited.transpose()
+    edited.unwrap_or(Ok(None))
 }
 
 #[cfg(test)]

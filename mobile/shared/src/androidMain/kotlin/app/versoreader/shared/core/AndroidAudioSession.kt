@@ -105,6 +105,9 @@ internal class AndroidAudioSession(
         return (posted || closing.isCompleted) && closing.await()
     }
 
+    /** As [close], for a session nobody took: its `Closed` ends it, so the dispatcher never waits. */
+    fun requestClose() = run("close_book") { it.closeBook() }
+
     /** Publishes Rust's events; runs on the dispatcher for every wake. */
     fun drain() {
         val handle = handle ?: return

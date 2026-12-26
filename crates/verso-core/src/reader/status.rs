@@ -7,6 +7,12 @@
 //! last main one (the callers leave those out), and the user guide is never
 //! finished (`crate::guide`).
 //!
+//! Audio (`played`) follows the same rules, with playing on by itself as the
+//! forward turn, except that a book finished this session is re-read once it
+//! plays on near its beginning: the player stays open after the end, so that
+//! is no paging back. A status changed elsewhere meanwhile holds while the
+//! audio plays on; the next start (`audio_started`) counts as a new session's.
+//!
 //! A change waits for its page or sheet to reach the screen, like the
 //! page's position: a sleep or close before then must not save "finished"
 //! over a place the reader never saw. The reader notes it (`turned`,
@@ -28,6 +34,16 @@ enum Waiting {
     Reread,
 }
 
+/// How audio played on, for [`ReadStatus::played`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Played {
+    On,
+    /// On, near the book's beginning (`store::audio::near_start`).
+    NearStart,
+    /// To the book's end.
+    Out,
+}
+
 #[derive(Default)]
 pub struct ReadStatus {
     finished: bool,
@@ -39,6 +55,8 @@ pub struct ReadStatus {
     finish: Option<FinishUndo>,
     /// A forward turn was shown this session, or the book was finished in it.
     turned_forward: bool,
+    /// The status was taken from the record since the audio last started.
+    taken_over: bool,
     waiting: Option<Waiting>,
 }
 impl ReadStatus {
@@ -59,7 +77,14 @@ impl ReadStatus {
         let now = Self::opened(saved);
         let parts = |s: &Self| (s.finished, s.rereading, s.did_not_finish);
         if parts(&now) != parts(self) {
-            *self = Self { turned_forward: self.turned_forward, ..now };
+            *self = Self { turned_forward: self.turned_forward, taken_over: true, ..now };
+        }
+    }
+    /// The audio starts after a stop. When the status was changed elsewhere
+    /// since the last start, playing on may change it again.
+    pub fn audio_started(&mut self) {
+        if std::mem::take(&mut self.taken_over) {
+            self.turned_forward = false;
         }
     }
     pub fn finished(&self) -> bool {
@@ -128,10 +153,14 @@ impl ReadStatus {
     }
     /// The audio played on by itself, as a forward turn does for pages: the
     /// session's first time starts a re-read or resumes a did-not-finish book,
-    /// and playing to the book's end (`ended`) finishes it. Seeks, and
-    /// checkpoints near the end, are not this.
-    pub fn played(&mut self, ended: bool, id: &str, now: u64) -> Option<Status> {
-        self.turned_forward_onto(usize::from(ended), true, 1, id, now)
+    /// as does playing near the start of one finished this session, and
+    /// playing to the book's end finishes it. Seeks, and checkpoints near the
+    /// end, are not this.
+    pub fn played(&mut self, how: Played, id: &str, now: u64) -> Option<Status> {
+        if how == Played::NearStart && self.finish.is_some() {
+            self.turned_forward = false;
+        }
+        self.turned_forward_onto(usize::from(how == Played::Out), true, 1, id, now)
     }
     /// Finishes the book, unless it already is (and isn't being re-read)
     /// or is the user guide.
@@ -199,19 +228,35 @@ mod tests {
     #[test]
     fn playing_on_rereads_or_resumes_and_only_the_end_finishes() {
         let mut status = ReadStatus::opened(&BookState { did_not_finish: true, ..Default::default() });
-        assert_eq!(status.played(false, "book", 5), Some(Status::Resumed(5)));
-        assert_eq!(status.played(false, "book", 6), None);
-        assert_eq!(status.played(true, "book", 7), Some(Status::Finished(7)));
+        assert_eq!(status.played(Played::On, "book", 5), Some(Status::Resumed(5)));
+        assert_eq!(status.played(Played::On, "book", 6), None);
+        assert_eq!(status.played(Played::Out, "book", 7), Some(Status::Finished(7)));
         // Marked unfinished in the library meanwhile: the end counts again.
         let mut same = BookState { finished: true, status_at: 7, ..Default::default() };
         status.changed_elsewhere(&same);
         assert!(status.finish().is_some(), "nothing changed");
         same.finished = false;
         status.changed_elsewhere(&same);
-        assert_eq!(status.played(false, "book", 8), None);
-        assert_eq!(status.played(true, "book", 9), Some(Status::Finished(9)));
+        assert_eq!(status.played(Played::On, "book", 8), None);
+        assert_eq!(status.played(Played::Out, "book", 9), Some(Status::Finished(9)));
+        // Finished in this session, only its beginning starts it again, once.
+        assert_eq!(status.played(Played::On, "book", 10), None);
+        assert_eq!(status.played(Played::NearStart, "book", 11), Some(Status::Rereading));
+        assert_eq!(status.played(Played::NearStart, "book", 12), None);
         let mut status = ReadStatus::opened(&BookState { finished: true, ..Default::default() });
-        assert_eq!(status.played(false, "book", 8), Some(Status::Rereading));
+        assert_eq!(status.played(Played::On, "book", 8), Some(Status::Rereading));
+        // A mark made meanwhile holds until the audio starts again.
+        for (saved, expected) in [
+            (BookState { did_not_finish: true, ..Default::default() }, Status::Resumed(10)),
+            (BookState { finished: true, ..Default::default() }, Status::Rereading),
+        ] {
+            status.changed_elsewhere(&saved);
+            assert_eq!(status.played(Played::On, "book", 9), None);
+            status.audio_started();
+            assert_eq!(status.played(Played::On, "book", 10), Some(expected));
+            status.audio_started();
+            assert_eq!(status.played(Played::On, "book", 11), None);
+        }
     }
 
     #[test]

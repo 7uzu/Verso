@@ -225,7 +225,7 @@ fn playing_to_the_end_finishes_the_book_and_playing_it_again_rereads_it() {
     let (_dir, app, id) = shelf(dune);
     let (session, _) = play(&app, &id);
     let finish = |session: &AudioSession| {
-        session.playing(1, 5_000, 6_000).unwrap();
+        session.playing(1, 3_000, 6_000).unwrap();
         let request = session.ended(6_000).unwrap();
         let events =
             wait(session, |event| matches!(event, AudioEvent::Flushed { request_id, .. } if *request_id == request));
@@ -237,6 +237,9 @@ fn playing_to_the_end_finishes_the_book_and_playing_it_again_rereads_it() {
     let state = saved(&app, &id);
     assert_eq!((state.finished, state.progress, place(&app, &id)), (true, 10_000, Some((1, 6_000))));
     assert_eq!(finish(&session), 0, "it is finished already");
+    // From before the end, and late: nothing starts again.
+    session.playing(1, 5_900, 6_000).unwrap();
+    assert!(!session.state.lock_unpoisoned().playing);
     let home = |shown: bool| {
         wait_event(&app.library().unwrap(), |event| match event {
             LibraryEvent::Home { home } => home.current.as_ref().is_some_and(|b| b.book.id == id) == shown,
@@ -246,6 +249,33 @@ fn playing_to_the_end_finishes_the_book_and_playing_it_again_rereads_it() {
     home(false);
     assert!(session.undo_finish().unwrap());
     home(true);
+    // The stop comes before the end; one in the middle isn't the end.
+    for (ms, finished) in [(3_000, false), (5_500, true)] {
+        session.playing(1, 3_000, 6_000).unwrap();
+        session.paused(1, ms, 6_000).unwrap();
+        assert!(flushed(&session, session.ended(6_000)));
+        assert_eq!(saved(&app, &id).finished, finished, "{ms}");
+    }
+    // Played again from the start in the same session.
+    session.playing(0, 0, 6_000).unwrap();
+    session.playing(0, 500, 6_000).unwrap();
+    assert!(flushed(&session, session.paused(0, 500, 6_000)));
+    assert!(saved(&app, &id).rereading);
+    // Marked in the library while paused, then played on: re-read again.
+    let mark = |finished| {
+        let ids = std::slice::from_ref(&id);
+        let (_, error) = app.store.set_finished(ids, finished, app.store.book_saves(), &|_| None);
+        assert!(error.is_none(), "{error:?}");
+    };
+    mark(true);
+    assert!(!saved(&app, &id).rereading);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !saved(&app, &id).rereading {
+        session.playing(1, 1_000, 6_000).unwrap();
+        session.drain().unwrap();
+        assert!(Instant::now() < deadline, "the re-read never started");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert_eq!(finish(&session), 1);
 
     // Marked unfinished in the library while the session is open.
@@ -283,6 +313,37 @@ fn playing_to_the_end_finishes_the_book_and_playing_it_again_rereads_it() {
         std::thread::sleep(Duration::from_millis(5));
     }
     close(&session);
+}
+
+#[test]
+fn deleting_the_book_ends_its_session_and_nothing_more_counts_as_saved() {
+    let (_dir, app, id) = shelf(dune);
+    for paused in [true, false] {
+        let (session, _) = play(&app, &id);
+        session.playing(0, 1_000, 6_000).unwrap();
+        assert!(flushed(&session, session.paused(0, 2_000, 6_000)));
+        app.store.remove_book(&id).unwrap();
+        if paused {
+            let request = session.flush().unwrap();
+            let events = closed(&session);
+            assert!(events.contains(&AudioEvent::Flushed { request_id: request, saved: false }), "{events:?}");
+            assert_eq!(events.last(), Some(&AudioEvent::Closed { saved: false }));
+        } else {
+            session.playing(0, 3_000, 6_000).unwrap();
+            assert_eq!(session.state.lock_unpoisoned().phase, Phase::Ended);
+            closed(&session);
+        }
+        assert!(app.store.book_state_to_edit(&id).unwrap().is_none());
+    }
+
+    // Deleted after its record was read, before the session has it.
+    let session = app.open_audio(id.clone()).unwrap();
+    while session.bridge.is_empty() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    app.store.remove_book(&id).unwrap();
+    let events = closed(&session);
+    assert!(matches!(events[0], AudioEvent::OpenFailed { reason: AudioFailure::Missing, .. }), "{events:?}");
 }
 
 #[test]

@@ -38,7 +38,10 @@ interface AudioSession {
     /** The player landed here after a jump, playing or not. A book never played stays unstarted. */
     suspend fun seeked(track: Int, positionMs: Long, durationMs: Long): Boolean
 
-    /** The last track played to its end: [finish] follows, unless the book was finished already. */
+    /**
+     * The last track played to its end: [finish] follows, unless the book was finished already. A
+     * [paused] or [seeked] at that end may come before it.
+     */
     suspend fun ended(durationMs: Long): Boolean
 
     /** The app leaves the screen, or may be stopped soon. Audio may play on. */
@@ -154,7 +157,10 @@ sealed interface AudioEvent {
     /** Something in Rust died; the session ends. */
     data object WorkerGone : AudioEvent
 
-    /** The last event. Also comes unasked, when the same book opened in the reader or another one for listening. */
+    /**
+     * The last event. Also comes unasked: when the same book opened in the reader, another one for
+     * listening, or when the book was deleted ([saved] is false then).
+     */
     data class Closed(val saved: Boolean) : AudioEvent
 }
 

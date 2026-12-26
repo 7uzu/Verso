@@ -87,6 +87,21 @@ pub(super) fn named(tracks: &[AudioTrack]) -> Vec<saved_audio::Track<'_>> {
     tracks.iter().map(|t| saved_audio::Track { name: &t.name, duration_ms: t.duration_ms }).collect()
 }
 
+/// Tells whether the book was deleted since the session opened. Reads no file.
+#[derive(Clone)]
+pub(super) struct Removal {
+    store: Store,
+    book_id: String,
+    /// `Store::book_saves` when the session opened.
+    opened_at: u64,
+}
+
+impl Removal {
+    pub(super) fn happened(&self) -> bool {
+        self.store.book_removed_since(&self.book_id, self.opened_at)
+    }
+}
+
 /// The worker's side: the files' chapters as far as they are read.
 struct Files {
     store: Store,
@@ -192,11 +207,7 @@ impl Files {
             }
             Work::List | Work::Remove(_) => String::new(),
         };
-        if self.store.book_removed_since(&self.book.id, self.opened_at) {
-            log::warn!("no bookmark change: {} was deleted", self.book.id);
-            return;
-        }
-        reply.answer(work.run(&self.store, &self.book, chapter).note(request_id));
+        reply.answer(work.run(&self.store, &self.book, self.opened_at, chapter).note(request_id));
     }
 }
 
@@ -207,6 +218,7 @@ struct Closing {
     jobs: Option<JobWorker<Job>>,
     claim: Option<Claim>,
     library: Weak<Library>,
+    removal: Removal,
     /// Everything owed reached the writer.
     settled: bool,
     reply: Reply,
@@ -214,7 +226,7 @@ struct Closing {
 
 impl Closing {
     fn run(self) {
-        let Self { writer, jobs, claim, library, settled, reply } = self;
+        let Self { writer, jobs, claim, library, removal, settled, reply } = self;
         let saved = writer.as_ref().is_none_or(|writer| match writer.flush() {
             Ok(()) => true,
             Err(e) => {
@@ -230,7 +242,7 @@ impl Closing {
         if wrote && let Some(library) = library.upgrade() {
             let _ = library.reload_home();
         }
-        reply.answer(Note::Closed { saved: saved && settled });
+        reply.answer(Note::Closed { saved: saved && settled && !removal.happened() });
     }
 }
 
@@ -246,13 +258,15 @@ impl AudioSession {
         let bridge = Arc::new(Bridge::new(waker));
         let stop = Arc::new(AtomicBool::new(false));
         let tracks = tracks(&book, kind);
+        let opened_at = store.book_saves();
+        let removal = Removal { store: store.worker_clone(), book_id: book.id.clone(), opened_at };
         let mut files = Files {
             store: store.worker_clone(),
             book: book.clone(),
             bridge: bridge.clone(),
             stop: stop.clone(),
             tracks: tracks.clone(),
-            opened_at: store.book_saves(),
+            opened_at,
             chapters: Vec::new(),
             room: MAX_CHAPTERS,
             unread: Vec::new(),
@@ -271,7 +285,8 @@ impl AudioSession {
         jobs.send(Job::Load(claim.ticket()))?;
         let session = Session {
             kind,
-            book_saves: store.book_saves(),
+            book_saves: opened_at,
+            removal,
             store,
             library: Arc::downgrade(library),
             bridge: bridge.clone(),
@@ -287,6 +302,8 @@ impl AudioSession {
             stats: Default::default(),
             playing: false,
             went_on: false,
+            ended: false,
+            asked_at_start: false,
             heard: None,
             last_heard: (0, 0),
             last_save: None,
@@ -306,9 +323,7 @@ impl Session {
         match note {
             Note::Loaded(saved) if self.phase == Phase::Loading => self.open(&saved),
             Note::LoadFailed(reason, detail) if self.phase == Phase::Loading => {
-                log::warn!("not playing {}: {detail}", self.book.id);
-                self.events.push(AudioEvent::OpenFailed { reason, detail });
-                self.end(Moment::now());
+                self.open_failed(reason, detail);
             }
             // Closed before the state was read.
             Note::Loaded(_) | Note::LoadFailed(..) => {}
@@ -316,6 +331,10 @@ impl Session {
             Note::Record { saved, status_changes } => {
                 if status_changes == self.status_changes {
                     self.status.changed_elsewhere(&saved);
+                    // It was changed before the audio started, not during it.
+                    if std::mem::take(&mut self.asked_at_start) {
+                        self.status.audio_started();
+                    }
                 } else {
                     // Read before the session's own change: asked for again.
                     self.book_saves = u64::MAX;
@@ -326,12 +345,22 @@ impl Session {
         }
     }
 
+    fn open_failed(&mut self, reason: AudioFailure, detail: String) {
+        log::warn!("not playing {}: {detail}", self.book.id);
+        self.events.push(AudioEvent::OpenFailed { reason, detail });
+        self.end(Moment::now());
+    }
+
     fn open(&mut self, saved: &BookState) {
         self.phase = Phase::Open;
         let bridge = self.bridge.clone();
         let writer = Writer::new(self.store.clone(), self.book.id.clone(), device::Waker::new(move || bridge.wake()));
         writer.stats_title(Title::of(&self.book));
         self.writer = Some(writer);
+        // After making the writer, which only respects a later deletion itself.
+        if self.removal.happened() {
+            return self.open_failed(AudioFailure::Missing, "it was deleted".into());
+        }
         self.status = ReadStatus::opened(saved);
         let audio = saved.audio.as_ref();
         let place = audio.and_then(|a| a.place.as_ref()).and_then(|place| place.find(&named(&self.tracks)));
@@ -379,6 +408,7 @@ impl Session {
             jobs: self.jobs.take(),
             claim: self.claim.take(),
             library: self.library.clone(),
+            removal: self.removal.clone(),
             settled: settled.is_ok(),
             reply: Reply::new(&self.bridge, Note::Closed { saved: false }),
         };
