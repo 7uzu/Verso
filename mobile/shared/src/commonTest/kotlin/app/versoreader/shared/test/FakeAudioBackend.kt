@@ -100,6 +100,7 @@ class FakeAudioBackend : AudioBackend {
 
     override fun unload() {
         tracks = null
+        shown = null
         pause()
     }
 
@@ -140,8 +141,8 @@ class FakeAudioBackend : AudioBackend {
 
     fun fail(problem: PlaybackProblem) {
         ready = false
-        settle()
         wanted = false
         listener?.onProblem(problem)
+        settle()
     }
 }

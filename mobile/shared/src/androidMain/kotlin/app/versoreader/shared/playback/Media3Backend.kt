@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioManager
 import android.media.audiofx.LoudnessEnhancer
 import android.os.IBinder
 import android.os.Looper
@@ -96,10 +97,15 @@ class Media3Backend(private val context: Context, private val player: () -> Audi
     }
 
     override fun play() {
+        // Android puts off the sound until a phone call ends. ExoPlayer takes that for a yes, and the
+        // book would go on unheard.
+        val mode = context.getSystemService(AudioManager::class.java).mode
+        if (mode == AudioManager.MODE_RINGTONE || mode == AudioManager.MODE_IN_CALL) {
+            listener?.onStopped()
+            return
+        }
         hold()
         exo?.play()
-        // Denied the sound (during a call), it stays paused and may tell nothing.
-        if (exo?.playWhenReady == false) listener?.onStopped()
     }
 
     override fun pause() {

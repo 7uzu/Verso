@@ -271,6 +271,9 @@ class SessionAudioPlayerTest {
         assertEquals(AudioPoint(1, 0), failed.at)
         assertEquals(listOf(AudioPoint(1, 0)), first.pauses)
         assertEquals(listOf("linked"), core.linked.scannedAgain)
+        val heard = first.heard.size
+        assertTrue(player.flush())
+        assertEquals(heard, first.heard.size, "leaving the app doesn't tell that it still plays")
 
         linkedBook(place = AudioPoint(1, 0))
         player.play()
@@ -331,7 +334,8 @@ class SessionAudioPlayerTest {
         }
         val session = linkedBook(place = null)
         session.chapters.value = AudioChapters(listOf(AudioChapter(0, 0, 60_000, "One"), AudioChapter(1, 0, 60_000, "Two")), true)
-        player().play("linked")
+        val player = player()
+        player.play("linked")
         assertEquals("Title linked", backend.shown?.title)
         assertEquals("One", backend.shown?.subtitle)
         assertEquals(1, backend.shown?.cover?.size)
@@ -340,6 +344,18 @@ class SessionAudioPlayerTest {
         assertEquals("Two", backend.shown?.subtitle)
         backend.fail(PlaybackProblem.Damaged)
         assertEquals("audio-error-damaged", backend.shown?.subtitle)
+
+        // A book that doesn't open takes the texts away, and the next one brings its own, even the same.
+        core.library.playerCovers.clear()
+        linkedBook()
+        player.play("linked")
+        assertEquals("Author", backend.shown?.subtitle)
+        core.openAudioResult = OpenAudioResult.UnknownBook
+        player.play("gone")
+        assertNull(backend.shown)
+        linkedBook()
+        player.play("linked")
+        assertEquals("Author", backend.shown?.subtitle)
     }
 
     @Test

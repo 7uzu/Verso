@@ -434,6 +434,8 @@ class SessionAudioPlayer(
         if (linked && problem != PlaybackProblem.Damaged) core.linked.scanAgain(book.id)
         book.at = place(book)
         book.wanted = false
+        // The backend tells that the sound stopped only after this, when nobody listens to it.
+        book.sounding = false
         book.problem = if (linked && problem == PlaybackProblem.Missing) PlaybackProblem.Changed else problem
         stopped(book)
     }
@@ -447,7 +449,7 @@ class SessionAudioPlayer(
         // Tracks it can't play still opened a session.
         save(book) { close() }
         book.loaded = false
-        backend.unload()
+        unload()
         publish(book)
     }
 
@@ -496,8 +498,13 @@ class SessionAudioPlayer(
         book.scope.cancel()
         if (this.book !== book) return
         this.book = null
-        shown = null
         _state.value = null
+        unload()
+    }
+
+    /** The backend forgets the texts of the media controls too. */
+    private fun unload() {
+        shown = null
         backend.unload()
     }
 

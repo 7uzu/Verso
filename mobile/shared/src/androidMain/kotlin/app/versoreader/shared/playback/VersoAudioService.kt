@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
 import android.view.KeyEvent
 import androidx.annotation.DrawableRes
@@ -114,7 +115,12 @@ class VersoAudioService : MediaSessionService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (host.audioBackend.loaded) {
+            // After a long pause it isn't in the foreground, and Android ends the app when a play button
+            // doesn't bring it back there, also when the book can't play.
+            val promoted = intent?.asksToPlay() == true && host.audioPlayer.state.value?.active != true && promote()
             super.onStartCommand(intent, flags, startId)
+            // Behind the play it posted: without sound, the service leaves the foreground again.
+            if (promoted) Handler(mainLooper).post(::triggerNotificationUpdate)
         } else if (!promote()) {
             stopSelf()
         } else if (intent?.action == Intent.ACTION_MEDIA_BUTTON && intent.asksToPlay()) {
@@ -132,13 +138,14 @@ class VersoAudioService : MediaSessionService() {
             key == KeyEvent.KEYCODE_HEADSETHOOK
     }
 
-    /** Media3 replaces this notification with its own once the book is loaded. */
+    /** Media3 replaces this notification with its own once the book is loaded. One that already shows is kept. */
     private fun promote(): Boolean {
         // The app's language isn't read yet. The channel gets its name with the book.
         if (manager().getNotificationChannel(CHANNEL) == null) {
             channel(applicationInfo.loadLabel(packageManager).toString())
         }
-        val notification: Notification = NotificationCompat.Builder(this, CHANNEL)
+        val shown = manager().activeNotifications.firstOrNull { it.id == NOTIFICATION }?.notification
+        val notification: Notification = shown ?: NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(host.notificationIcon)
             .setContentIntent(host.openApp)
             .setSilent(true)
