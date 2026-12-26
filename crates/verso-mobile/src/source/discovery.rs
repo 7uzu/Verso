@@ -7,7 +7,7 @@
 //! because only its content tells whether it may keep that book's identity.
 //! A stream stays by name until the reader opens and checks its staged copy.
 //! A folder audiobook is read some tracks at a time, and shown after the last.
-//! An audio file joins once it is read, as it may be a ringtone, and a track
+//! An audio file joins once it is read, as it may be a song, and a track
 //! only once its folder and all below it were listed (`audio`), which tells
 //! whether it is a book.
 //!
@@ -611,6 +611,16 @@ impl Discovery {
                 }
                 Err(Unread::Provider(error)) => {
                     failures.push(failure(&key, &route.document, invalid(error)));
+                    continue;
+                }
+                // Too short now: remembered, as in `save_read`.
+                Err(Unread::Refused(ImportError::UnsupportedFormat)) if is_audio && route.document.dated() => {
+                    if let Some(prior) = prior {
+                        routes_mut(&mut directory).remove(&prior);
+                        dropped.extend(books.get(prior.as_path()).filter(|b| b.available).map(|_| prior));
+                    }
+                    (route.audio, route.previous) = (Some(AudioFiles::sound(route.document.clone())), None);
+                    routes_mut(&mut directory).insert(path, route);
                     continue;
                 }
                 Err(Unread::Refused(error)) => {

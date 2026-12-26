@@ -11,7 +11,7 @@ use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use verso_core::library::audio::{self, Refused};
-use verso_core::library::audiobook::is_sound;
+use verso_core::library::audiobook::is_too_short_to_link;
 use verso_core::library::fingerprint;
 use verso_core::library::format::{BookFormat, TextFiles};
 use verso_core::library::intake::{self, Error as IntakeError, Hasher, InvalidFormat, NameProblem};
@@ -294,8 +294,8 @@ fn linked_book_inner(
         intake::metadata(path, format)
     }
     .map_err(|e| unparsed(format, e))?;
-    // A ringtone or an alert, which the app skips without a word.
-    if format == BookFormat::Audio && is_sound(metadata.duration_ms) {
+    // A song or a ringtone, which the app skips without a word.
+    if format == BookFormat::Audio && is_too_short_to_link([metadata.duration_ms]) {
         return Err(refused(ImportError::UnsupportedFormat));
     }
     let mut size = 0;

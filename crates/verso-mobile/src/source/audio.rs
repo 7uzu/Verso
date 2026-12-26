@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use verso_core::library::audiobook::{AudioBookMeta, TrackFile, cover_rank, is_sound, may_be_one_book};
+use verso_core::library::audiobook::{AudioBookMeta, TrackFile, cover_rank, is_too_short_to_link, may_be_one_book};
 use verso_core::library::format::{TextFiles, is_audio_name, is_track_name};
 use verso_core::library::worker::audio_folders;
 use verso_core::library::{Book, Metadata, audio, fingerprint, intake, source};
@@ -51,17 +51,18 @@ pub(super) struct AudioFiles {
     pub files: Vec<LinkedDocument>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover: Option<LinkedDocument>,
-    /// They were read and are books of their own, so this is no book. Also set
-    /// for a [sound](Self::sound).
+    /// They were read and are no book together: books of their own, or too
+    /// short in all. Also set for a [sound](Self::sound).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub split: bool,
-    /// The IDs of files of a split folder that aren't books either.
+    /// The IDs of files of a split folder that aren't books either: all of
+    /// them when they are one book that is too short.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ignored: Vec<String>,
 }
 
 impl AudioFiles {
-    /// A ringtone or an alert, remembered in place of its single route so that
+    /// A song, a voice note or a ringtone, remembered in place of its single route so that
     /// no start of the app reads it again. The only kind with one file.
     pub fn sound(document: LinkedDocument) -> Self {
         Self { ignored: vec![document.id.clone()], files: vec![document], cover: None, split: true }
@@ -341,28 +342,36 @@ pub(super) fn update(
     let matched: HashSet<PathBuf> = known.iter().flatten().cloned().collect();
     let stale: HashSet<PathBuf> =
         links.stale.lock_unpoisoned().iter().filter_map(|path| path.parent().map(Path::to_owned)).collect();
-    let unchanged_sound = |route: &Route, audio: &AudioFiles| {
-        audio.files.len() == 1
-            && found
-                .get(&(route.authority.clone(), audio.files[0].id.clone()))
-                .is_some_and(|found| audio.same_files(std::slice::from_ref(&found.document)))
+    // Whether the file of a sound's route is as it was, when it is listed.
+    let same_sound = |route: &Route, audio: &AudioFiles| {
+        let [file] = audio.files.as_slice() else { return None };
+        let found = found.get(&(route.authority.clone(), file.id.clone()))?;
+        Some((found, audio.same_files(std::slice::from_ref(&found.document))))
+    };
+    // A changed one may be a book now, also in a folder whose listing isn't complete.
+    let changed_sound = |route: &Route| {
+        route.audio.as_ref().and_then(|audio| same_sound(route, audio)).is_some_and(|(found, same)| {
+            let is_known = || found.places.iter().any(|(uri, folders)| listed.has(uri, folders));
+            !same && (!is_track_name(&found.document.file_name()) || is_known())
+        })
     };
     // Before the new ones, whose files may have been in these.
     let lost: Vec<PathBuf> = directory
         .routes
         .iter()
         .filter(|(path, route)| {
-            route.audio.as_ref().is_some_and(|audio| !unchanged_sound(route, audio))
+            route.audio.as_ref().is_some_and(|audio| !same_sound(route, audio).is_some_and(|(_, same)| same))
                 && !matched.contains(*path)
-                && route.grants.iter().any(|uri| complete.contains(uri))
+                && (route.grants.iter().any(|uri| complete.contains(uri)) || changed_sound(route))
         })
         .map(|(path, _)| path.clone())
         .collect();
     for path in lost {
         let routes = &mut Arc::make_mut(directory).routes;
-        let grants = &mut routes.get_mut(&path).expect("listed above").grants;
-        grants.retain(|uri| !complete.contains(uri));
-        if grants.is_empty() {
+        let route = routes.get_mut(&path).expect("listed above");
+        let is_changed = changed_sound(route);
+        route.grants.retain(|uri| !complete.contains(uri));
+        if route.grants.is_empty() || is_changed {
             routes.remove(&path);
             if books.get(path.as_path()).is_some_and(|book| book.available) {
                 result.dropped.push(path);
@@ -601,7 +610,8 @@ impl Discovery {
             Ok(book) => book,
             Err(error) => return ended(error),
         };
-        if book.available {
+        // One too short isn't shown, only remembered.
+        if book.available && !is_short(&book) {
             book.fingerprint = if names_only {
                 of_listing(&audio.files)
             } else {
@@ -617,7 +627,8 @@ impl Discovery {
     }
 
     /// Takes a folder that was read into `directory`: its book in place of its
-    /// files, or the files in place of a book. Queues the files to be read.
+    /// files, or the files in place of a book. Queues the files to be read. A
+    /// book that is too short goes, and so do its files.
     pub(super) fn settle_folder(
         &mut self,
         directory: &mut Arc<Directory>,
@@ -646,7 +657,8 @@ impl Discovery {
             }
         }
         let links = self.links.clone();
-        if book.available {
+        let is_short = is_short(&book);
+        if book.available && !is_short {
             let routes = &mut Arc::make_mut(directory).routes;
             for path in singles.into_values() {
                 routes.remove(&path);
@@ -659,7 +671,11 @@ impl Discovery {
         let no_book = no_books(&meta);
         let mut ignored = Vec::new();
         for file in files {
-            if no_book.contains(file.file_name().as_str()) {
+            if is_short || no_book.contains(file.file_name().as_str()) {
+                if let Some(path) = singles.remove(&file.id) {
+                    Arc::make_mut(directory).routes.remove(&path);
+                    missing.push(path);
+                }
                 ignored.push(file.id);
             } else if !singles.contains_key(&file.id) {
                 let single = Route {
@@ -681,9 +697,15 @@ impl Discovery {
     }
 }
 
+/// Whether `book` is one book, but too short for a linked folder.
+fn is_short(book: &Book) -> bool {
+    let tracks = book.audio.iter().flat_map(|audio| &audio.tracks);
+    book.available && is_too_short_to_link(tracks.map(|track| track.duration_ms))
+}
+
 /// The names of a split folder's files that aren't books: damaged or too short.
 fn no_books(meta: &AudioBookMeta) -> HashSet<&str> {
-    let short = meta.tracks.iter().filter(|track| is_sound(track.duration_ms)).map(|track| &track.file);
+    let short = meta.tracks.iter().filter(|track| is_too_short_to_link([track.duration_ms])).map(|track| &track.file);
     meta.ignored.iter().chain(short).map(|file| file.name.as_str()).collect()
 }
 

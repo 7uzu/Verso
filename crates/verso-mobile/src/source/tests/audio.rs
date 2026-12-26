@@ -6,8 +6,21 @@ use verso_core::library::collections::Collections;
 
 const PHONE: &str = "com.android.externalstorage.documents";
 const CLOUD: &str = "cloud";
-/// About 6 s: a book of its own.
-const LONG: usize = 230;
+/// About 10.4 minutes: a book of its own.
+const LONG: u32 = 24_000;
+/// About 3.5 minutes: a song.
+const SONG: u32 = 8_000;
+
+/// An MP3 whose header claims so many frames, about 26 ms each.
+fn mp3(tags: &[(&str, &str)], frames: u32) -> Vec<u8> {
+    // Another length is another size.
+    let held = 2 + frames as usize % 10;
+    let mut bytes = mp3_bytes(tags, &[], held);
+    let at = bytes.len() - held * 417 + 36;
+    let header = [&b"Xing"[..], &3u32.to_be_bytes(), &frames.to_be_bytes(), &(frames * 417).to_be_bytes()];
+    bytes[at..at + 16].copy_from_slice(&header.concat());
+    bytes
+}
 
 impl Files {
     /// Writes `path`, whose folders are the document's, and lists it.
@@ -18,7 +31,7 @@ impl Files {
         LinkedDocument { folders, name, ..self.put(path, bytes, modified_ms) }
     }
     fn track(&self, path: &str) -> LinkedDocument {
-        self.at(path, &mp3_bytes(&[], &[], LONG), 500)
+        self.at(path, &mp3(&[], LONG), 500)
     }
     fn total_opens(&self) -> usize {
         self.opens.lock_unpoisoned().len()
@@ -102,7 +115,7 @@ fn a_complete_listing_shows_folders_of_tracks_as_one_book_each() {
         files.track("Box/CD1/1.mp3"),
         files.track("Box/CD1/2.mp3"),
         files.track("One/only.mp3"),
-        files.at("One/ding.mp3", &mp3_bytes(&[], &[], 10), 500),
+        files.at("One/ding.mp3", &mp3(&[], 10), 500),
     ];
     settle(&library, vec![LinkedListing { complete: false, directories: vec![], ..from(PHONE, documents.clone()) }]);
     assert_eq!(shown(&library), ["Dune/Text.epub"], "part of a listing groups nothing");
@@ -142,7 +155,7 @@ fn a_complete_listing_shows_folders_of_tracks_as_one_book_each() {
 
     // Nor does the sound hide what takes its place.
     let ding = documents.iter_mut().find(|document| document.name == "ding.mp3").unwrap();
-    *ding = files.at("One/ding.mp3", &mp3_bytes(&[], &[], LONG), 900);
+    *ding = files.at("One/ding.mp3", &mp3(&[], LONG), 900);
     settle(&library, vec![from(PHONE, documents.clone())]);
     assert!(shown(&library).contains(&"One".into()), "{:?}", shown(&library));
     documents.retain(|document| document.name != "ding.mp3");
@@ -168,7 +181,7 @@ fn a_folder_book_follows_its_tracks_and_keeps_its_identity() {
 
     // One changed and one new: only they are read, with the first to ask by.
     let opens = files.opens("Dune/1.mp3");
-    documents[1] = files.at("Dune/2.mp3", &mp3_bytes(&[("TIT2", "Arrakis")], &[], LONG), 900);
+    documents[1] = files.at("Dune/2.mp3", &mp3(&[("TIT2", "Arrakis")], LONG), 900);
     documents.push(files.track("Dune/3.mp3"));
     settle(&library, vec![from(PHONE, documents.clone())]);
     let second = book(&library, "Dune");
@@ -179,7 +192,7 @@ fn a_folder_book_follows_its_tracks_and_keeps_its_identity() {
     assert_eq!(files.opens("Dune/1.mp3") - opens, 2);
 
     // A track found changed under its old date is read again.
-    files.at("Dune/3.mp3", &mp3_bytes(&[], &[], LONG + 1), 500);
+    files.at("Dune/3.mp3", &mp3(&[], LONG + 1), 500);
     let path = second.path.join("3.mp3");
     assert!(source::is_stale(&source::open(&path).err().unwrap().into()));
     documents[2].size = Some(std::fs::metadata(files.dir.path().join("Dune/3.mp3")).unwrap().len());
@@ -294,7 +307,7 @@ fn audio_past_the_limits_is_left_out_and_told_once() {
 #[test]
 fn a_large_folder_lets_other_work_go_first_and_goes_on_after_a_stop() {
     let (_dir, _app, files, library) = start();
-    let bytes = mp3_bytes(&[], &[], LONG);
+    let bytes = mp3(&[], LONG);
     let documents: Vec<_> = (0..80).map(|n| files.at(&format!("Dune/{n:02}.mp3"), &bytes, 500)).collect();
     let hang = |id: &str| *files.hung.lock_unpoisoned() = id.into();
     hang("Dune/05.mp3");
@@ -319,11 +332,44 @@ fn a_large_folder_lets_other_work_go_first_and_goes_on_after_a_stop() {
 }
 
 #[test]
+fn linked_audio_shorter_than_ten_minutes_is_remembered_and_no_book() {
+    let (dir, app, files, library) = start();
+    let song = |name: &str| files.at(name, &mp3(&[], SONG), 500);
+    let mut documents = vec![song("Album/1.mp3"), song("Album/2.mp3"), song("Note.mp3"), files.track("Whole.mp3")];
+    settle(&library, vec![from(PHONE, documents.clone())]);
+    assert_eq!(shown(&library), ["Whole.mp3"], "nor the album's songs by themselves");
+    // A known book can become too short.
+    documents[3] = files.at("Whole.mp3", &mp3(&[], SONG + 1), 900);
+    settle(&library, vec![from(PHONE, documents.clone())]);
+    assert!(shown(&library).is_empty());
+    drop(library);
+    drop(app);
+    let (_app, library) = reopen(&dir, &files);
+    let before = files.total_opens();
+    settle(&library, vec![from(PHONE, documents.clone())]);
+    assert_eq!(files.total_opens(), before);
+
+    // Longer ones show, also when another folder can't be listed.
+    documents.push(song("Album/3.mp3"));
+    documents.push(files.at("More/only.mp3", &mp3(&[], LONG + 2), 500));
+    documents[2] = files.at("Note.mp3", &mp3(&[], LONG + 1), 900);
+    let folders = [vec!["Album".to_owned()], vec!["More".to_owned()]];
+    let partly = LinkedListing { complete: false, directories: folders.to_vec(), ..from(PHONE, documents.clone()) };
+    settle(&library, vec![partly]);
+    assert_eq!(shown(&library), ["Album", "More/only.mp3"]);
+    settle(&library, vec![from(PHONE, documents.clone())]);
+    assert_eq!(shown(&library), ["Album", "More/only.mp3", "Note.mp3"]);
+    documents.retain(|document| document.name != "3.mp3");
+    settle(&library, vec![from(PHONE, documents)]);
+    assert_eq!(shown(&library), ["More/only.mp3", "Note.mp3"]);
+}
+
+#[test]
 fn tracks_of_different_albums_stay_files_and_are_not_read_again() {
     let (dir, app, files, library) = start();
-    let track = |name: &str, album: &str| files.at(name, &mp3_bytes(&[("TALB", album)], &[], LONG), 500);
+    let track = |name: &str, album: &str| files.at(name, &mp3(&[("TALB", album)], LONG), 500);
     let mut documents = vec![track("Author/a.mp3", "Emma"), track("Author/b.mp3", "Persuasion")];
-    documents.push(files.at("Author/ding.mp3", &mp3_bytes(&[], &[], 60), 500));
+    documents.push(files.at("Author/ding.mp3", &mp3(&[], SONG), 500));
     settle(&library, vec![from(PHONE, documents.clone())]);
     assert_eq!(shown(&library), ["Author/a.mp3", "Author/b.mp3"]);
     drop(library);
@@ -331,10 +377,15 @@ fn tracks_of_different_albums_stay_files_and_are_not_read_again() {
     let (_app, library) = reopen(&dir, &files);
     let before = files.total_opens();
     settle(&library, vec![from(PHONE, documents.clone())]);
-    assert_eq!(files.total_opens(), before, "remembered, with the sound that is no book");
+    assert_eq!(files.total_opens(), before, "remembered, with the song that is no book");
+
+    // One that became a song is no book any more.
+    documents[1] = files.at("Author/b.mp3", &mp3(&[("TALB", "Persuasion")], SONG), 700);
+    settle(&library, vec![from(PHONE, documents.clone())]);
+    assert_eq!(shown(&library), ["Author/a.mp3"]);
 
     // Most of one album now: one book in place of the files.
-    documents[1] = files.at("Author/b.mp3", &mp3_bytes(&[("TALB", "Emma")], &[], LONG), 900);
+    documents[1] = files.at("Author/b.mp3", &mp3(&[("TALB", "Emma")], LONG), 900);
     settle(&library, vec![from(PHONE, documents)]);
     assert_eq!(shown(&library), ["Author"]);
 }

@@ -33,6 +33,18 @@ pub fn is_sound(duration_ms: u64) -> bool {
     (1..MIN_BOOK_MS).contains(&duration_ms)
 }
 
+/// What the app links from the user's own folders and is shorter in all is
+/// music or a voice note, not a book. Imports and the app's own scan aren't
+/// held to it.
+pub const MIN_LINKED_MS: u64 = 10 * 60 * 1_000;
+
+/// Whether linked audio with files this long is shorter than
+/// [`MIN_LINKED_MS`]. Not when any length is unknown (0).
+pub fn is_too_short_to_link(durations: impl IntoIterator<Item = u64>) -> bool {
+    let known = |sum: u64, ms| (ms > 0).then(|| sum.saturating_add(ms));
+    durations.into_iter().try_fold(0, known).is_some_and(|sum| sum < MIN_LINKED_MS)
+}
+
 /// Whether a folder with exactly these tracks directly in it may be one book,
 /// as far as a listing tells: `nested` when a subfolder holds audio. Its tags
 /// decide the rest ([`AudioBookMeta::is_one_book`]).
@@ -305,6 +317,20 @@ mod tests {
         assert!(!one_book(&[1_500, 4_999]));
         assert!(one_book(&[1_500, 5_000]));
         assert!(one_book(&[0, 0]), "unknown");
+    }
+
+    #[test]
+    fn linked_audio_is_too_short_only_when_every_length_is_known() {
+        for (durations, expected) in [
+            (&[599_999][..], true),
+            (&[600_000], false),
+            (&[300_000, 299_999], true),
+            (&[300_000, 300_000], false),
+            (&[0], false),
+            (&[1_000, 0], false),
+        ] {
+            assert_eq!(is_too_short_to_link(durations.iter().copied()), expected, "{durations:?}");
+        }
     }
 
     #[test]
