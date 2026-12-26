@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -227,6 +228,8 @@ internal fun ReaderBars(
     annotations: ReaderAnnotationUi,
     viewport: ReaderViewport,
     actions: ReaderActions,
+    /** The open readaloud, whose controls join the tools; null for other books. */
+    readaloud: (() -> ReadaloudState?)?,
     /** The height in pixels of the tools and the Return button above them. */
     onToolsHeight: (Int) -> Unit,
 ) {
@@ -387,6 +390,15 @@ internal fun ReaderBars(
                             .padding(insets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal).asPaddingValues())
                             .padding(start = gutter, end = gutter, top = 2.dp, bottom = Space.m),
                     ) {
+                        if (readaloud != null) {
+                            NarrationControls(
+                                readaloud,
+                                skipBackSecs = state.settings?.skipBackSecs ?: 15,
+                                skipForwardSecs = state.settings?.skipForwardSecs ?: 30,
+                                actions = actions.readaloud,
+                                closes = state.docked,
+                            )
+                        }
                         ReaderPlaceLine(
                             page = if (page != null && layout != null) {
                                 val label = sliderPreview?.pageLabel
@@ -562,14 +574,18 @@ internal fun ReaderBars(
     }
 }
 
-/** The Return button, whose [label] names the place it goes back to for as long as it shows. */
+/**
+ * The Return button, whose [label] names the place it goes back to for as long as it shows. Without [onClose]
+ * it can't be put away.
+ */
 @Composable
 internal fun ReaderReturnPill(
     label: String,
     onReturn: () -> Unit,
-    onClose: () -> Unit,
+    onClose: (() -> Unit)?,
     modifier: Modifier = Modifier,
     closeLabel: String = tr("reader-return-close"),
+    icon: ImageVector = VersoIcons.Undo,
 ) {
     Surface(
         // A floating control: drawn as high as any other, with the whole touch height around it.
@@ -592,10 +608,10 @@ internal fun ReaderReturnPill(
                     .weight(1f, fill = false)
                     .height(Layout.controlHeight)
                     .clickable(role = Role.Button, onClick = onReturn)
-                    .padding(start = Space.m, end = Space.xs),
+                    .padding(start = Space.m, end = if (onClose == null) Space.l else Space.xs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(VersoIcons.Undo, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(Space.s))
                 Text(
                     text = label,
@@ -604,11 +620,13 @@ internal fun ReaderReturnPill(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(
-                onClick = onClose,
-                modifier = Modifier.size(Layout.touchTarget, Layout.controlHeight),
-            ) {
-                Icon(VersoIcons.Close, contentDescription = closeLabel, modifier = Modifier.size(18.dp))
+            if (onClose != null) {
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.size(Layout.touchTarget, Layout.controlHeight),
+                ) {
+                    Icon(VersoIcons.Close, contentDescription = closeLabel, modifier = Modifier.size(18.dp))
+                }
             }
         }
     }

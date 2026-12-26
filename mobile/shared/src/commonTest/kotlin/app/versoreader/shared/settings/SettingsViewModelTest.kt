@@ -17,6 +17,7 @@ import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LocaleInfo
 import app.versoreader.shared.core.PageNumberSource
 import app.versoreader.shared.core.ProgressScope
+import app.versoreader.shared.core.ReadaloudHighlight
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.TapZone
@@ -218,6 +219,15 @@ class SettingsViewModelTest {
         assertEquals(false, reader.state.value.settings?.pageAnimation)
         val rows = settingsPage(SettingsPage.Turns, settings.settings.value).rows.filterIsInstance<SettingSwitch>()
         assertTrue(rows.none { it.checked })
+
+        settings.onChoice(SettingIds.ReadaloudHighlight, "Dim")
+        settings.onToggle(SettingIds.ReadaloudDockedBar, false)
+        settings.onToggle(SettingIds.ReadaloudDoubleTap, true)
+        advanceUntilIdle()
+        val narration = assertNotNull(reader.state.value.settings)
+        assertEquals(ReadaloudHighlight.Dim, narration.readaloudHighlight)
+        assertEquals(false, narration.readaloudDockedBar)
+        assertEquals(true, narration.readaloudDoubleTap)
 
         settings.onToggle(SettingIds.BookmarkCorner, true)
         settings.onToggle(SettingIds.PageAnimation, true)

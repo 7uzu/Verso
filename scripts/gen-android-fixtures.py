@@ -5,7 +5,7 @@ Reproduces the mockup's Home books (The Waves, Dune, The Secret Garden,
 The Odyssey) with original geometric jacket PNGs and original sample prose
 licensed with Verso. No third-party book text or artwork is included.
 
-The audiobook is silence with tags, chapters and a square cover; it needs ffmpeg.
+The audiobooks and the readaloud's narration are silence; they need ffmpeg.
 
 Outputs to mobile/androidApp/src/debug/assets/debug-fixtures/ so only debug
 builds package them; release builds never include these fixtures.
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import io
 import math
+import re
 import subprocess
 import sys
 import tempfile
@@ -222,6 +223,28 @@ COMPANION_BOOKS = [
 ]
 
 
+# The Readaloud scenario's book: each sentence has its clip of silence.
+NARRATED_BOOKS = [
+    {
+        "slug": "the-tide-clock",
+        "title": "The Tide Clock",
+        "author": "Ada Marsh",
+        "folder": "Fiction",
+        "series": "",
+        "series_index": None,
+        "genres": ["Literary fiction"],
+        "synopsis": "A clockmaker sets one last clock by the sea, and the town begins to keep its hours.",
+        "bg": "#7a2e2a",
+        "ink": "#fbe9cf",
+        "lines": ["The Tide", "Clock"],
+        "sans_title": False,
+        "art": "none",
+        "narrated": True,
+    },
+]
+SENTENCE_SECS = 4
+
+
 def load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     candidates = [
         FONTS_DIR / ("Literata-Bold.ttf" if bold else "Literata-Regular.ttf"),
@@ -343,12 +366,51 @@ def xml_escape(text: str) -> str:
     )
 
 
+def sentences(text: str) -> list[str]:
+    return re.split(r"(?<=[.”]) (?=[A-Z“])", text)
+
+
+def silent_track(seconds: int) -> bytes:
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "track.m4a"
+        subprocess.run(
+            [
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-t", str(seconds), "-i", "anullsrc=r=8000:cl=mono",
+                "-c:a", "aac", "-b:a", "8k", "-fflags", "+bitexact", "-flags:a", "+bitexact", "-f", "ipod", str(target),
+            ],
+            check=True,
+        )
+        return target.read_bytes()
+
+
+def media_overlay(chapter: int, count: int) -> bytes:
+    pars = "\n".join(
+        f'    <par><text src="ch{chapter}.xhtml#s{n}"/>'
+        f'<audio src="ch{chapter}.m4a" clipBegin="{n * SENTENCE_SECS}s" clipEnd="{(n + 1) * SENTENCE_SECS}s"/></par>'
+        for n in range(count)
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<smil xmlns="http://www.w3.org/ns/SMIL" version="3.0">\n'
+        f"  <body>\n{pars}\n  </body>\n</smil>\n"
+    ).encode("utf-8")
+
+
 def build_epub(book: dict, index: int) -> bytes:
+    narrated = book.get("narrated", False)
     with_cover = book.get("cover", True)
     chapters = list(enumerate(book.get("chapters", ["Chapter 1", "Chapter 2"]), start=1))
     chapter_items = "\n    ".join(
-        f'<item id="ch{n}" href="ch{n}.xhtml" media-type="application/xhtml+xml"/>' for n, _ in chapters
+        f'<item id="ch{n}" href="ch{n}.xhtml" media-type="application/xhtml+xml"'
+        + (f' media-overlay="mo{n}"' if narrated else "") + "/>"
+        for n, _ in chapters
     )
+    if narrated:
+        chapter_items += "".join(
+            f'\n    <item id="mo{n}" href="ch{n}.smil" media-type="application/smil+xml"/>'
+            f'\n    <item id="au{n}" href="ch{n}.m4a" media-type="audio/mp4"/>'
+            for n, _ in chapters
+        )
     spine_items = "\n    ".join(f'<itemref idref="ch{n}"/>' for n, _ in chapters)
     nav_items = "\n      ".join(f'<li><a href="ch{n}.xhtml">{xml_escape(name)}</a></li>' for n, name in chapters)
     cover_png = render_cover_png(book) if with_cover else None
@@ -408,11 +470,22 @@ def build_epub(book: dict, index: int) -> bytes:
 </html>
 """
 
+    counts: dict[int, int] = {}
+
     def chapter_xhtml(chapter_num: int, name: str) -> bytes:
         paras = []
+        count = 0
         for i in range(18):
             text = PARAGRAPHS[(i + index + chapter_num) % len(PARAGRAPHS)]
-            paras.append(f"  <p>{xml_escape(text)}</p>")
+            if not narrated:
+                paras.append(f"  <p>{xml_escape(text)}</p>")
+                continue
+            spans = []
+            for sentence in sentences(text):
+                spans.append(f'<span id="s{count}">{xml_escape(sentence)}</span>')
+                count += 1
+            paras.append(f"  <p>{' '.join(spans)}</p>")
+        counts[chapter_num] = count
         body = "\n".join(paras)
         return (
             f'<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -439,6 +512,11 @@ def build_epub(book: dict, index: int) -> bytes:
         ("OPS/nav.xhtml", nav.encode("utf-8"), ZIP_DEFLATED),
         *((f"OPS/ch{n}.xhtml", chapter_xhtml(n, name), ZIP_DEFLATED) for n, name in chapters),
     ]
+    if narrated:
+        for n, count in counts.items():
+            entries.append((f"OPS/ch{n}.smil", media_overlay(n, count), ZIP_DEFLATED))
+            # Stored, so the player can read it in place.
+            entries.append((f"OPS/ch{n}.m4a", silent_track(count * SENTENCE_SECS), 0))
     if cover_png is not None:
         entries.insert(4, ("OPS/cover.png", cover_png, ZIP_DEFLATED))
 
@@ -507,7 +585,7 @@ def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     # With slugs, only those books are written; indexes still follow the full list.
     wanted = set(sys.argv[1:])
-    for idx, book in enumerate(HOME_BOOKS + SCENARIO_BOOKS + PREVIEW_BOOKS + COMPANION_BOOKS):
+    for idx, book in enumerate(HOME_BOOKS + SCENARIO_BOOKS + PREVIEW_BOOKS + COMPANION_BOOKS + NARRATED_BOOKS):
         if wanted and book["slug"] not in wanted:
             continue
         target = OUT_DIR / f"{book['slug']}.epub"

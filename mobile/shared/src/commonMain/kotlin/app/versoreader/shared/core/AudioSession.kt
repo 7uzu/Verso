@@ -158,6 +158,8 @@ data class AudioBookmark(
     val note: String? = null,
     /** Local time, to the minute. */
     val created: String = "",
+    /** The sentence a readaloud speaks there; empty without one. */
+    val spoken: String = "",
 )
 
 /** What became of a bookmark request. */

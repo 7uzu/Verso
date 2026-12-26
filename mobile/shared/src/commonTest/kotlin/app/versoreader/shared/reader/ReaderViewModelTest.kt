@@ -6,6 +6,7 @@ import app.versoreader.shared.core.AudioKind
 import app.versoreader.shared.core.AudioPoint
 import app.versoreader.shared.core.CueGeometry
 import app.versoreader.shared.core.OpenAudioResult
+import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReaderCue
 import app.versoreader.shared.playback.SessionAudioPlayer
 import app.versoreader.shared.test.FakeAudioBackend
@@ -208,6 +209,220 @@ class ReaderViewModelTest {
         assertEquals(5, reopened.cueLookup?.cue, "the live sentence wins over the saved place")
         assertEquals(AudioPoint(2, 12_345), backend.at)
         vm.viewModelScope.cancel()
+    }
+
+    /** A readaloud with two sentences on the first page, open in the reader over [backend]. */
+    private class Narrated(
+        val core: FakeVersoCore,
+        val backend: FakeAudioBackend,
+        val player: SessionAudioPlayer,
+        val vm: ReaderViewModel,
+        val session: FakeReaderSession,
+        val store: SettingsStore,
+    )
+
+    private val narrating = mutableListOf<ReaderViewModel>()
+
+    /** A reader that follows playing audio never idles, so a failed test would hang with one left open. */
+    private fun readaloudTest(test: suspend TestScope.() -> Unit) = runTest(dispatcher) {
+        try {
+            test()
+        } finally {
+            narrating.forEach { it.viewModelScope.cancel() }
+        }
+    }
+
+    private fun TestScope.openReadaloud(settings: (PhoneSettings) -> PhoneSettings = { it }): Narrated {
+        val core = FakeVersoCore()
+        core.settings.phoneSettings = settings(core.settings.phoneSettings.copy(pageAnimation = false))
+        val backend = FakeAudioBackend()
+        val player = SessionAudioPlayer(core, backend, FakeLanguagePlatform(), backgroundScope) { currentTime }
+        val audio = FakeAudioSession("book")
+        audio.opened.value = audio.opened.value!!.copy(kind = AudioKind.Readaloud, place = AudioPoint(0, 500))
+        core.openAudioResult = OpenAudioResult.Opened(audio)
+        val store = SettingsStore(core)
+        val vm = ReaderViewModel(
+            core, FakePageDecoder(), FakeSharing(), settingsStore = store, audioPlayer = player,
+        )
+        narrating += vm
+        vm.open("book", screen)
+        runCurrent()
+        val session = core.reader.value as FakeReaderSession
+        session.page.value = session.page.value!!.copy(
+            revision = 1,
+            cueRects = listOf(
+                CueGeometry(listOf(0), listOf(SelectionRect(0, 0, 400, 100)), listOf(null)),
+                CueGeometry(listOf(1), listOf(SelectionRect(0, 200, 400, 200)), listOf(null)),
+            ),
+        )
+        session.narration.value = ReaderNarration(
+            listOf(ReaderCue(0, 0, 10_000), ReaderCue(0, 10_000, 20_000), ReaderCue(0, 20_000, null)),
+            AudioPoint(0, 500),
+            listened = true,
+        )
+        runCurrent()
+        return Narrated(core, backend, player, vm, session, store)
+    }
+
+    @Test
+    fun narrationIsMarkedAndDockedOnlyWhileThePlayerHasTheBook() = readaloudTest {
+        for (docks in listOf(true, false)) {
+            val read = openReadaloud { it.copy(readaloudDockedBar = docks) }
+            val vm = read.vm
+            assertNotNull(vm.readaloud.state.value?.geometry)
+            assertNull(vm.readaloud.state.value?.marked, "nothing is marked for who only reads")
+            assertFalse(vm.state.value.docked)
+
+            vm.readaloud.playOrPause()
+            runCurrent()
+            assertTrue(read.backend.sounding)
+            assertEquals(listOf(0), vm.readaloud.state.value?.marked?.cues)
+            assertEquals(docks, vm.state.value.docked)
+            assertEquals(if (docks) listOf(screen.docked()) else emptyList(), read.session.sizes)
+
+            // A saved highlight on the sentence that plays still opens its menu.
+            read.session.updateAnnotations(snapshot(listOf(highlight())))
+            read.session.annotationAtResult = "h1"
+            runCurrent()
+            vm.onTap(0.5f, 0.1f, 200, 50)
+            runCurrent()
+            assertEquals("h1", vm.annotations.value.highlightMenu?.id)
+            assertNotNull(vm.readaloud.state.value?.marked)
+
+            // The page stays under the open menu, and goes on once it closes.
+            read.backend.playTo(21_000)
+            advanceTimeBy(101)
+            assertNull(read.session.cueLookup)
+            vm.dismissHighlightMenu()
+            runCurrent()
+            assertEquals(2, read.session.cueLookup?.cue)
+
+            if (docks) {
+                read.store.edit { it.copy(readaloudDockedBar = false) }
+                runCurrent()
+                assertFalse(vm.state.value.docked)
+                assertEquals(screen, read.session.sizes.last())
+            }
+            vm.readaloud.stop()
+            runCurrent()
+            assertNull(read.player.state.value)
+            assertNull(vm.readaloud.state.value?.marked)
+            assertFalse(vm.state.value.docked)
+        }
+    }
+
+    @Test
+    fun aDoubleTapPlaysItsSentenceOnlyWhenTurnedOn() = readaloudTest {
+        for (on in listOf(false, true)) {
+            val read = openReadaloud { it.copy(readaloudDoubleTap = on) }
+            val vm = read.vm
+            // The middle of the second sentence: the zone that shows the controls.
+            vm.onTap(0.5f, 0.5f, 200, 300)
+            runCurrent()
+            assertEquals(!on, vm.state.value.barsVisible, "off, a tap acts at once")
+            if (!on) continue
+            vm.onTap(0.5f, 0.5f, 210, 310)
+            runCurrent()
+            assertFalse(vm.state.value.barsVisible)
+            assertEquals(AudioPoint(0, 10_000), read.backend.at)
+            assertTrue(read.backend.sounding)
+
+            // A single tap keeps its zone, after the wait; beside the text there is none.
+            vm.onTap(0.9f, 0.5f, 360, 300)
+            runCurrent()
+            assertTrue(read.session.turnCalls.isEmpty())
+            advanceTimeBy(301)
+            runCurrent()
+            assertEquals(listOf(true), read.session.turnCalls)
+
+            val beside = openReadaloud { it.copy(readaloudDoubleTap = true) }
+            beside.vm.onTap(0.5f, 0.5f, 200, 500)
+            runCurrent()
+            assertTrue(beside.vm.state.value.barsVisible)
+        }
+    }
+
+    @Test
+    fun browsingOffersTheWayBackAndPlayStartsFromTheVisiblePage() = readaloudTest {
+        val read = openReadaloud()
+        val vm = read.vm
+        vm.turn(true)
+        runCurrent()
+        assertFalse(vm.readaloud.state.value!!.offersSync, "nothing plays to go back to")
+        vm.goToPage(0)
+        runCurrent()
+        vm.readaloud.play()
+        read.session.emit(assertNotNull(read.session.cueLookup).copy(cue = 0))
+        runCurrent()
+        vm.turn(true)
+        runCurrent()
+        val away = vm.readaloud.state.value!!
+        assertTrue(away.offersSync)
+        assertTrue(showsSyncPill(vm.state.value, vm.annotations.value))
+        vm.openContents()
+        runCurrent()
+        assertFalse(showsSyncPill(vm.state.value, vm.annotations.value), "a sheet covers it")
+        vm.dismissSheet()
+        runCurrent()
+
+        vm.readaloud.syncToAudio()
+        runCurrent()
+        assertFalse(vm.readaloud.state.value!!.offersSync)
+        read.session.emit(assertNotNull(read.session.cueLookup).copy(page = 0))
+        runCurrent()
+        assertEquals(0, read.session.pageJumps.last())
+
+        // Paused and browsed, Play starts from the page on screen.
+        vm.readaloud.playOrPause()
+        vm.turn(true)
+        runCurrent()
+        vm.readaloud.playOrPause()
+        assertNull(read.session.cuePosition)
+        read.session.emit(read.session.cueLookup!!.copy(cue = 2))
+        runCurrent()
+        assertEquals(AudioPoint(0, 20_000), read.backend.at)
+        assertTrue(read.backend.sounding)
+
+        // From a selection it starts there, and the selection goes.
+        vm.startSelection(120, 200)
+        runCurrent()
+        val from = assertNotNull(vm.annotations.value.selection).startPosition
+        vm.playSelection()
+        runCurrent()
+        assertNull(vm.annotations.value.selection)
+        assertEquals(from, read.session.cuePosition)
+        read.session.emit(read.session.cueLookup!!.copy(cue = 1))
+        runCurrent()
+        assertEquals(AudioPoint(0, 10_000), read.backend.at)
+    }
+
+    @Test
+    fun listenOnlyOpensThePlayerAtTheReadersPlace() = readaloudTest {
+        // Playing: the audio isn't touched.
+        val playing = openReadaloud()
+        playing.vm.readaloud.play()
+        runCurrent()
+        playing.backend.playTo(12_345)
+        var shown = 0
+        playing.vm.readaloud.listen { shown++ }
+        runCurrent()
+        assertEquals(1, shown)
+        assertEquals(AudioPoint(0, 12_345), playing.backend.at)
+        assertTrue(playing.backend.sounding)
+        assertTrue(playing.backend.seeks.isEmpty())
+
+        // Only read: the player opens paused at the place, or at the page browsed to.
+        for (browsed in listOf(false, true)) {
+            val read = openReadaloud()
+            if (browsed) read.vm.turn(true)
+            runCurrent()
+            read.vm.readaloud.listen { shown++ }
+            if (browsed) read.session.emit(assertNotNull(read.session.cueLookup).copy(cue = 2))
+            runCurrent()
+            assertEquals(if (browsed) 3 else 2, shown)
+            assertEquals(AudioPoint(0, if (browsed) 20_000 else 500), read.backend.at)
+            assertFalse(read.backend.sounding)
+        }
     }
 
     @Test

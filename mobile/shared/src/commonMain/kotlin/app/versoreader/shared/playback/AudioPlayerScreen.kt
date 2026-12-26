@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.versoreader.shared.core.AudioKind
 import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.AudioPoint
 import app.versoreader.shared.core.BookItem
@@ -193,6 +194,8 @@ class AudioPlayerActions(
     val onDetails: () -> Unit,
     /** Leaves the audiobook for its ebook. */
     val onSwitch: () -> Unit,
+    /** Shows a readaloud's pages, at the sentence that plays. */
+    val onRead: () -> Unit,
     val onCoverColors: (Boolean) -> Unit,
     val onPlayOrPause: () -> Unit,
     val onJump: (AudioPoint) -> Unit,
@@ -285,6 +288,7 @@ private fun PlayerPage(
                 title = title.takeIf { view.chapter != null }.orEmpty(),
                 canBookmark = view.ready && view.problem == null,
                 hasEbook = state.ebook != null,
+                hasText = book?.audio?.kind == AudioKind.Readaloud,
                 coverColors = options.coverColors,
                 hasCoverColors = book?.audio?.colors != null,
                 gutter = gutter,
@@ -363,6 +367,8 @@ private fun PlayerTopBar(
     title: String,
     canBookmark: Boolean,
     hasEbook: Boolean,
+    /** The book has its own pages. */
+    hasText: Boolean,
     coverColors: Boolean,
     hasCoverColors: Boolean,
     gutter: Dp,
@@ -385,6 +391,11 @@ private fun PlayerTopBar(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        if (hasText) {
+            IconButton(onClick = actions.onRead, modifier = Modifier.size(Layout.touchTarget)) {
+                Icon(VersoIcons.BookOpen, contentDescription = tr("player-read-along"))
+            }
+        }
         IconButton(onClick = actions.onBookmark, enabled = canBookmark, modifier = Modifier.size(Layout.touchTarget)) {
             Icon(VersoIcons.BookmarkAdd, contentDescription = tr("reader-bookmark-add"))
         }

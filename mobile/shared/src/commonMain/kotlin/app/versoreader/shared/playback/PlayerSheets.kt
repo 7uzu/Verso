@@ -318,6 +318,14 @@ private fun BookmarkRow(mark: AudioBookmark, onJump: () -> Unit, onEdit: () -> U
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (mark.spoken.isNotBlank()) {
+                Text(
+                    mark.spoken,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             mark.note?.takeIf { it.isNotBlank() }?.let {
                 Text(
                     it,

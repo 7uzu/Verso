@@ -122,6 +122,10 @@ internal val NoteEntry.audioLabel: String?
             .joinToString(" · ")
     }
 
+/** What copying or sharing an entry gives: a passage, or an audio bookmark's place and what was spoken there. */
+internal val NoteEntry.plainText: String
+    get() = listOfNotNull(audioLabel, quotation.takeIf { it.isNotBlank() }).joinToString("\n")
+
 /** What the Notes screens ask of their view model. */
 class NotesActions(
     val onTab: (NotesTab) -> Unit,
@@ -1102,6 +1106,13 @@ private fun NotesEntryCard(
                     Text(
                         text = entry.audioLabel ?: entry.quotation.ifBlank { tr("notes-bookmarked-page") },
                         style = MaterialTheme.typography.bodyMedium.copy(fontFamily = reading),
+                    )
+                }
+                if (entry.audio != null && entry.quotation.isNotBlank()) {
+                    Text(
+                        text = entry.quotation,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontFamily = reading),
+                        modifier = Modifier.padding(top = Space.xs),
                     )
                 }
                 if (!note.isNullOrBlank()) {

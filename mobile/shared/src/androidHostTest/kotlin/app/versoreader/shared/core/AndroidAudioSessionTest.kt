@@ -89,7 +89,7 @@ class AndroidAudioSessionTest {
                 ),
                 RustAudioEvent.Finished(RustFinishUndo("book", 8u, null)),
                 RustAudioEvent.BookmarkChanged(4u, RustAudioBookmarkChange.Added("mark")),
-                RustAudioEvent.Bookmarks(3u, listOf(RustAudioBookmark("m", 0u, 5u, "One", null, "now"))),
+                RustAudioEvent.Bookmarks(3u, listOf(RustAudioBookmark("m", 0u, 5u, "One", "Said.", null, "now"))),
                 RustAudioEvent.Handoff(
                     5u,
                     RustAudioHandoff("ebook", RustHandoffMatch.CHAPTER_START, "Two", 2_500u, RustAudioPoint(1u, 6u)),
@@ -98,7 +98,7 @@ class AndroidAudioSessionTest {
                 RustAudioEvent.Flushed(1u, false),
             )
             assertEquals(false to true, pause.await() to flush.await())
-            assertEquals(listOf(AudioBookmark("m", 0, 5, "One", null, "now")), list.await())
+            assertEquals(listOf(AudioBookmark("m", 0, 5, "One", null, "now", "Said.")), list.await())
             assertEquals(AudioBookmarkChange.Added("mark"), add.await())
             assertEquals(
                 AudioHandoff("ebook", HandoffMatch.ChapterStart, "Two", 2_500, AudioPoint(1, 6)),

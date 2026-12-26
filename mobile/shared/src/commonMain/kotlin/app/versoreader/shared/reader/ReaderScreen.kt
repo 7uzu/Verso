@@ -30,6 +30,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +51,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDown
@@ -76,6 +78,7 @@ import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
+import app.versoreader.shared.core.ReadaloudHighlight
 import app.versoreader.shared.core.ReaderChrome
 import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderLayout
@@ -143,6 +146,7 @@ data class ReaderActions(
     val onHandoffStay: () -> Unit = {},
     /** Leaves the book for its audiobook. */
     val onSwitch: () -> Unit = {},
+    val readaloud: ReadaloudActions = ReadaloudActions(),
     val onProgress: (Int) -> Unit,
     val onNoticeShown: (Long) -> Unit,
     val onContents: () -> Unit,
@@ -284,8 +288,12 @@ fun ReaderScreen(
     limits: TextSettingsLimits? = null,
     wikipedia: WikipediaUi? = null,
     translation: TranslationUi? = null,
+    /** The open readaloud, null for other books. Read where it is used, as it changes while it plays. */
+    readaloud: () -> ReadaloudState? = { null },
 ) {
     val theme = state.paper
+    val area = viewport
+    val viewport = remember(area, state.docked) { if (state.docked) area.docked() else area }
     val density = LocalDensity.current
     val gapPx = with(density) { HANDLE_GAP.toPx() }
     val targetRadiusPx = with(density) { 24.dp.toPx() }
@@ -295,7 +303,9 @@ fun ReaderScreen(
     }
     display?.excludeSystemGestures(gestureRects)
     ReadingPaper(theme) {
-        ReaderScreenBody(state, annotations, viewport, fixedPlace, actions, display, limits, wikipedia, translation)
+        ReaderScreenBody(
+            state, annotations, viewport, area, fixedPlace, actions, display, limits, wikipedia, translation, readaloud,
+        )
     }
 }
 
@@ -303,13 +313,17 @@ fun ReaderScreen(
 private fun ReaderScreenBody(
     state: ReaderUiState,
     annotations: ReaderAnnotationUi,
+    /** The page's, above the docked narration controls. */
     viewport: ReaderViewport,
+    /** With the controls' room. */
+    area: ReaderViewport,
     fixedPlace: ContinuousPlace,
     actions: ReaderActions,
     display: ReaderDisplay?,
     limits: TextSettingsLimits?,
     wikipedia: WikipediaUi?,
     translation: TranslationUi?,
+    readaloud: () -> ReadaloudState?,
 ) {
     // To the end of this function: nothing here may return early.
     beginTrace("verso.reader")
@@ -329,6 +343,17 @@ private fun ReaderScreenBody(
         markSnapshot.generation == shownPageForMark.generation &&
         markSnapshot.bookmarkedPages.contains(shownPageForMark.page)
     val showBookmarkMark = !state.barsVisible && bookmarked
+    val spoken by remember(readaloud, state.page?.page, state.settings?.readaloudHighlight) {
+        derivedStateOf {
+            val now = readaloud()
+            val page = state.page?.page
+            now?.marked?.takeIf { page != null && now.generation == page.generation && now.page == page.page }
+        }
+    }
+    val narrated by remember(readaloud) { derivedStateOf { readaloud() != null } }
+    val playSelection = actions.readaloud.onPlaySelection.takeIf { narrated }
+    val offersSync by remember(readaloud) { derivedStateOf { readaloud()?.offersSync == true } }
+    val narrationLine = with(LocalDensity.current) { 2.5.dp.toPx() }
     val slide = state.slide
     val reducedMotion = LocalReducedMotion.current
     val animateTurns = turnsSlide(reducedMotion, state.settings?.pageAnimation)
@@ -1063,6 +1088,14 @@ private fun ReaderScreenBody(
                 // screen's own motion draws again, which sends the report held back here.
                 if (place == null && !surfaceMoving()) state.page?.let(restedPages::trySend)
             }
+            val shape = spoken
+            if (atRest && shape != null && place == null) {
+                val style = state.settings?.readaloudHighlight ?: ReadaloudHighlight.Tint
+                drawNarration(
+                    narrationMark(shape, style, narrationLine), viewport,
+                    ink = selectionAccent, paper = background, light = background.luminance() > 0.5f,
+                )
+            }
             val selection = annotations.selection
             val shownPage = state.page?.page
             if (atRest && selection != null && shownPage != null &&
@@ -1105,6 +1138,18 @@ private fun ReaderScreenBody(
                 display = display,
             )
         }
+        if (state.docked) {
+            Box(modifier = Modifier.fillMaxSize().readerContentActive(!contentExcluded)) {
+                NarrationDock(
+                    readaloud = readaloud,
+                    viewport = viewport,
+                    skipBackSecs = state.settings?.skipBackSecs ?: 15,
+                    skipForwardSecs = state.settings?.skipForwardSecs ?: 30,
+                    actions = actions.readaloud,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
+        }
         // Reading brightness: a black layer over the page and its furniture,
         // never over sheets, menus or the controls. It takes no touches and
         // has no semantics.
@@ -1142,14 +1187,16 @@ private fun ReaderScreenBody(
             currentPage = state.page?.page,
             pages = state.layout?.pages ?: 0,
             actions = actions,
+            onPlay = playSelection,
         )
         Box(modifier = Modifier.fillMaxSize().readerContentActive(!contentExcluded)) {
             ReaderBars(
                 visible = controlsVisible,
                 state = state,
                 annotations = annotations,
-                viewport = viewport,
+                viewport = area,
                 actions = actions,
+                readaloud = readaloud.takeIf { narrated },
                 onToolsHeight = { toolsHeight = it },
             )
         }
@@ -1175,6 +1222,8 @@ private fun ReaderScreenBody(
                 ?.let { tr("reader-return-page", mapOf("page" to it)) },
             onReturn = actions.onGoBack,
             onClearReturn = actions.onClearReturn,
+            audioLabel = tr("reader-sync-audio").takeIf { offersSync && showsSyncPill(state, annotations) },
+            onAudio = actions.readaloud.onSync,
             onAccept = if (state.syncOffer != null) actions.onSyncGo else actions.onHandoffGo,
             onStay = if (state.syncOffer != null) actions.onSyncStay else actions.onHandoffStay,
             onBack = actions.onGoBack,
@@ -1199,6 +1248,7 @@ private fun ReaderScreenBody(
             large = state.settings?.largeDefinitions == true,
             lookupActions = actions.lookup,
             actions = actions,
+            onPlay = playSelection,
             wikipedia = wikipedia,
             translation = translation,
         )

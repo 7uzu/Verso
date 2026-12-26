@@ -142,7 +142,7 @@ import app.versoreader.shared.notes.NotesScreen
 import app.versoreader.shared.notes.NotesUiState
 import app.versoreader.shared.notes.NotesViewModel
 import app.versoreader.shared.notes.ScopedNotesScreen
-import app.versoreader.shared.notes.audioLabel
+import app.versoreader.shared.notes.plainText
 import app.versoreader.shared.playback.AudioPlayerActions
 import app.versoreader.shared.playback.AudioPlayerScreen
 import app.versoreader.shared.playback.AudioPlayerViewModel
@@ -153,6 +153,7 @@ import app.versoreader.shared.playback.listedBook
 import app.versoreader.shared.reader.FooterTarget
 import app.versoreader.shared.reader.LinkOpener
 import app.versoreader.shared.reader.LookupActions
+import app.versoreader.shared.reader.ReadaloudActions
 import app.versoreader.shared.reader.TranslationActions
 import app.versoreader.shared.reader.WikipediaActions
 import app.versoreader.shared.reader.PageDecoder
@@ -464,6 +465,8 @@ private fun AppContent(
     val availableFonts by settingsViewModel.fonts.collectAsState()
     val textLimits by settingsViewModel.limits.collectAsState()
     val readerLimits by readerViewModel.limits.collectAsState()
+    val readaloudState = readerViewModel.readaloud.state.collectAsState()
+    val readaloud = remember(readaloudState) { { readaloudState.value } }
     val switchToAudiobook: (String) -> Unit = remember(readerViewModel, playerViewModel) {
         { audiobook ->
             // Closed rather than left under the player: opened again, the ebook offers what was heard.
@@ -478,6 +481,8 @@ private fun AppContent(
         notesViewModel = notesViewModel,
         rotates = rotates,
         onListen = switchToAudiobook,
+        // The reader closes once the player is on top.
+        onListenOnly = playerViewModel::show,
     )
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     val playBookmark: (String, AudioPoint) -> Unit = remember(playerViewModel) {
@@ -926,6 +931,10 @@ private fun AppContent(
                                 notesViewModel.readerRaised()
                                 readerViewModel.open(id, viewport.screen, dark, switching = true)
                             },
+                            onReadAlong = { id ->
+                                notesViewModel.readerRaised()
+                                readerViewModel.open(id, viewport.screen, dark)
+                            },
                             onNext = { id ->
                                 playerViewModel.dismissFinish()
                                 // A book's pages would open under the player.
@@ -950,6 +959,7 @@ private fun AppContent(
                                     limits = readerLimits,
                                     wikipedia = wikipediaState,
                                     translation = translationState,
+                                    readaloud = readaloud,
                                 )
                             }
                             val finishActions = remember(readerViewModel, statsViewModel, selectTab, openBookId) {
@@ -1237,6 +1247,19 @@ private fun rememberStatsActions(
     )
 }
 
+private fun readaloudActions(readerViewModel: ReaderViewModel, onListenOnly: () -> Unit): ReadaloudActions {
+    val readaloud = readerViewModel.readaloud
+    return ReadaloudActions(
+        onPlayOrPause = readaloud::playOrPause,
+        onSkipBack = readaloud::skipBack,
+        onSkipForward = readaloud::skipForward,
+        onListenOnly = { readaloud.listen(onListenOnly) },
+        onClose = readaloud::stop,
+        onSync = readaloud::syncToAudio,
+        onPlaySelection = readerViewModel::playSelection,
+    )
+}
+
 @Composable
 internal fun rememberReaderActions(
     readerViewModel: ReaderViewModel,
@@ -1245,8 +1268,10 @@ internal fun rememberReaderActions(
     notesViewModel: NotesViewModel,
     rotates: Boolean,
     onListen: (audiobook: String) -> Unit,
+    /** Shows the player, which has the open readaloud. */
+    onListenOnly: () -> Unit,
 ): ReaderActions = remember(
-    readerViewModel, dictionariesViewModel, settingsViewModel, notesViewModel, rotates, onListen,
+    readerViewModel, dictionariesViewModel, settingsViewModel, notesViewModel, rotates, onListen, onListenOnly,
 ) {
     // A held header or footer field opens Page layout with its row marked.
     val openFieldLayout: (String) -> Unit = { row ->
@@ -1278,6 +1303,7 @@ internal fun rememberReaderActions(
         onHandoffGo = readerViewModel::goToHandoff,
         onHandoffStay = readerViewModel::dismissHandoff,
         onSwitch = { readerViewModel.state.value.audiobook?.let(onListen) },
+        readaloud = readaloudActions(readerViewModel, onListenOnly),
         onProgress = readerViewModel::goToProgress,
         onNoticeShown = readerViewModel::noticeShown,
         onContents = readerViewModel::openContents,
@@ -1491,11 +1517,14 @@ private fun rememberNotesActions(
             onSetNote = notesViewModel::setNote,
             onSetStyle = notesViewModel::setStyle,
             onRemove = notesViewModel::remove,
-            onCopy = { entry -> sharing.copyText(entry.audioLabel ?: entry.quotation) },
+            onCopy = { entry -> sharing.copyText(entry.plainText) },
             onShare = { entry ->
                 sharing.shareText(
-                    entry.audioLabel?.let { "${entry.book.title}\n$it" }
-                        ?: entry.quotation.ifBlank { entry.book.title },
+                    if (entry.audio != null) {
+                        "${entry.book.title}\n${entry.plainText}"
+                    } else {
+                        entry.plainText.ifEmpty { entry.book.title }
+                    },
                 )
             },
             onCloseScoped = notesViewModel::closeScoped,
@@ -1997,10 +2026,12 @@ private fun PlayerDestination(
     onHome: () -> Unit,
     onOpenLibrary: () -> Unit,
     onRead: (String) -> Unit,
+    onReadAlong: (String) -> Unit,
     onNext: (String) -> Unit,
 ) {
     val state by playerViewModel.state.collectAsState()
     val read by rememberUpdatedState(onRead)
+    val readAlong by rememberUpdatedState(onReadAlong)
     val actions = remember(
         core, audioPlayer, playerViewModel, settingsViewModel, notesViewModel, libraryViewModel, readerViewModel,
     ) {
@@ -2029,6 +2060,12 @@ private fun PlayerDestination(
                     audioPlayer.pause()
                     playerViewModel.collapse()
                     read(ebook)
+                }
+            },
+            onRead = {
+                audioPlayer.state.value?.let { playing ->
+                    playerViewModel.collapse()
+                    readAlong(playing.bookId)
                 }
             },
             onCoverColors = settingsViewModel::setPlayerCoverColor,

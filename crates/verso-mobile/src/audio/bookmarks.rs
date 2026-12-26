@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use verso_core::annotations::Annotation;
-use verso_core::annotations::audio::{self, Toggled};
+use verso_core::annotations::audio::{self, Toggled, Words};
 use verso_core::library::Book;
 use verso_core::store::Store;
 use verso_core::store::audio::AudioPlace;
@@ -46,16 +46,16 @@ impl Work {
         }
     }
 
-    /// Reads and writes files. `chapter` names a new bookmark's.
+    /// Reads and writes files. `words` are a new bookmark's.
     /// `since` is `Store::book_saves` as the book opened.
-    pub(super) fn run(self, store: &Store, book: &Book, since: u64, chapter: String) -> Done {
+    pub(super) fn run(self, store: &Store, book: &Book, since: u64, words: Words) -> Done {
         let failed = self.failed();
         let added = |id| Done::Change(AudioBookmarkChange::Added { id });
         let done = match self {
             Self::List => audio::list(store, book).map(|marks| Some(Done::List(Some(items(marks))))),
-            Self::Add(place) => audio::add(store, book, since, &place, chapter).map(|id| id.map(added)),
+            Self::Add(place) => audio::add(store, book, since, &place, words).map(|id| id.map(added)),
             Self::Toggle { place, confirmed } => {
-                audio::toggle(store, book, since, &place, chapter, confirmed).map(|toggled| match toggled {
+                audio::toggle(store, book, since, &place, words, confirmed).map(|toggled| match toggled {
                     Toggled::Added(id) => Some(added(id)),
                     Toggled::Removed => Some(Done::Change(AudioBookmarkChange::Removed)),
                     Toggled::Confirm => Some(Done::Change(AudioBookmarkChange::Confirm)),
@@ -90,6 +90,7 @@ fn items(marks: Vec<(Annotation, usize, u64)>) -> Vec<AudioBookmark> {
         created: created_minute(&mark.created),
         id: mark.id,
         chapter: mark.chapter,
+        spoken: mark.quotation,
         note: mark.note,
     };
     marks.into_iter().map(item).collect()

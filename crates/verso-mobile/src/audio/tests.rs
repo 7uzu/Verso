@@ -504,6 +504,16 @@ fn a_readaloud_goes_between_the_reader_and_the_player_with_one_writer() {
     assert_eq!(&bytes[offset as usize..(offset + size) as usize], mp3_bytes(&[], &[], FRAMES));
     audio.playing(0, 100, 0).unwrap();
     audio.playing(0, 45_000, 0).unwrap();
+    // A bookmark keeps the sentence heard; past the clip there is none.
+    for ms in [45_000, 60_000] {
+        assert!(matches!(changed(&audio, audio.add_bookmark(0, ms)), AudioBookmarkChange::Added { .. }));
+    }
+    let request = audio.bookmarks().unwrap();
+    let marks =
+        wait(&audio, |event| matches!(event, AudioEvent::Bookmarks { request_id, .. } if *request_id == request));
+    let Some(AudioEvent::Bookmarks { bookmarks: Some(marks), .. }) = marks.last() else { panic!("{marks:?}") };
+    assert!(marks[0].spoken.starts_with("0. The quiet reader paused"), "{marks:?}");
+    assert_eq!((marks.len(), marks[1].spoken.as_str()), (2, ""));
 
     // A player keeps going while its reader reopens.
     assert!(flushed(&audio, audio.flush()));

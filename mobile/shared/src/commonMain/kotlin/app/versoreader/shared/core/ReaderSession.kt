@@ -351,7 +351,13 @@ interface ReaderSession {
  * The page area in pixels and its density. With [headerOutside] the header is drawn above
  * the page area, beside the camera, and pages are laid out as if it were off.
  */
-data class ReaderScreen(val width: Int, val height: Int, val dpi: Int, val headerOutside: Boolean = false)
+data class ReaderScreen(val width: Int, val height: Int, val dpi: Int, val headerOutside: Boolean = false) {
+    /** What is left for the page above the docked narration controls. */
+    fun docked(): ReaderScreen = copy(height = (height - (NARRATION_DOCK_DP * dpi + 80) / 160).coerceAtLeast(1))
+}
+
+/** The height of the narration controls docked under the page. */
+const val NARRATION_DOCK_DP = 52
 
 /** The result of [VersoCore.openReader]. */
 sealed interface OpenReaderResult {
@@ -513,6 +519,7 @@ enum class ExclusionChange {
 /** [place] is what was heard last; [listened] when that was after the last page read, so the reader goes there. */
 data class ReaderNarration(val cues: List<ReaderCue>, val place: AudioPoint?, val listened: Boolean = false)
 data class ReaderCue(val track: Int, val beginMs: Long, val endMs: Long?)
+/** The [baseline] in page pixels; the font's [xHeight] and its [underline]'s offset below the baseline. */
 data class CueLine(val baseline: Int, val xHeight: Int, val underline: Int)
 data class CueGeometry(val cues: List<Int>, val rects: List<SelectionRect>, val lines: List<CueLine?>)
 

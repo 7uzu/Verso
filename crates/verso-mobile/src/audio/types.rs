@@ -104,6 +104,8 @@ pub struct AudioBookmark {
     pub position_ms: u64,
     /// As it was called when the bookmark was made; empty without chapters.
     pub chapter: String,
+    /// The sentence a readaloud speaks there; empty without one.
+    pub spoken: String,
     pub note: Option<String>,
     /// Local time, to the minute.
     pub created: String,

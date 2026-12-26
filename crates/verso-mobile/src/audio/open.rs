@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use crate::turns::Writer;
+use verso_core::annotations::audio::Words;
 use verso_core::library::Book;
 use verso_core::library::audio::{
     BookChapter, Chapter, MAX_CHAPTERS, TrackInfo, book_chapters, bookmark_chapter, read_track, read_track_from_reader,
@@ -309,16 +310,32 @@ impl Files {
     }
 
     fn bookmark(&mut self, request_id: u64, work: Work, reply: Reply) {
-        let chapter = match &work {
+        let words = match &work {
             Work::Add(place) | Work::Toggle { place, .. } => {
                 let track = place.track_index as usize;
                 self.read(track);
                 let own = self.chapters[track].as_deref().unwrap_or_default();
-                bookmark_chapter(&self.book, own, track, place.position_ms)
+                Words {
+                    chapter: bookmark_chapter(&self.book, own, track, place.position_ms),
+                    spoken: self.spoken(track, place.position_ms),
+                }
             }
-            Work::List | Work::Remove(_) | Work::Note { .. } => String::new(),
+            Work::List | Work::Remove(_) | Work::Note { .. } => Words::default(),
         };
-        reply.answer(work.run(&self.store, &self.book, self.opened_at, chapter).note(request_id));
+        reply.answer(work.run(&self.store, &self.book, self.opened_at, words).note(request_id));
+    }
+
+    /// A readaloud's sentence there. Without one the bookmark is its time, as an audiobook's.
+    fn spoken(&self, track: usize, ms: u64) -> String {
+        if !self.book.metadata.has_readaloud {
+            return String::new();
+        }
+        verso_core::audio::smil::spoken_text(&self.store.paths().cache, &self.book, track, ms, &self.stop)
+            .unwrap_or_else(|e| {
+                log::warn!("the sentence spoken in {}: {e:#}", self.book.id);
+                None
+            })
+            .unwrap_or_default()
     }
 }
 

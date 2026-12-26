@@ -67,6 +67,7 @@ import app.versoreader.shared.settings.withFontSize
 import app.versoreader.shared.settings.withReadingTheme
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.coroutineContext
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.time.TimeSource
@@ -83,6 +84,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -113,6 +115,9 @@ internal const val SAVE_ON_THE_WAY_MS = 2_000L
 
 /** How many page turns after a jump the Return button stays on the page (and Back returns). */
 internal const val RETURN_ON_PAGE_TURNS = 5
+
+/** Android's own time for the second tap. */
+private const val DOUBLE_TAP_MS = 300L
 
 /** A short reader message: a failed page or layout, a failed save, or annotations. */
 enum class ReaderMessage {
@@ -295,6 +300,8 @@ data class ReaderUiState(
     val appDark: Boolean = false,
     /** The Text page's unsaved-settings image while a control is dragged; null otherwise. */
     val textPreview: ReaderTextPreview? = null,
+    /** The narration's controls have their own room under the page. */
+    val docked: Boolean = false,
     val failure: ReaderFailure? = null,
     val notice: ReaderNotice? = null,
 ) {
@@ -315,7 +322,7 @@ class ReaderViewModel(
     private val sharing: Sharing,
     private val linkOpener: LinkOpener = LinkOpener { false },
     private val settingsStore: SettingsStore = SettingsStore(core),
-    audioPlayer: AudioPlayer? = null,
+    private val audioPlayer: AudioPlayer? = null,
 ) : ViewModel() {
     val readaloud = ReadaloudController(viewModelScope, audioPlayer)
     private val _state = MutableStateFlow(ReaderUiState())
@@ -420,6 +427,10 @@ class ReaderViewModel(
         var cancelled = false
     }
 
+    /** A tap that may become a double tap. */
+    private var waitingTap: PageTap? = null
+    private var waitingTapJob: Job? = null
+
     private var bound: ReaderSession? = null
     private val sessionJobs = mutableListOf<Job>()
     // Serialize opening and closing. A null request means Back, even during an open.
@@ -430,7 +441,10 @@ class ReaderViewModel(
     val requestedBookId: String?
         get() = if (_state.value.visible) pendingOpen?.bookId ?: bound?.bookId else null
 
-    private var latestScreen: ReaderScreen? = null
+    /** The whole reading area; [latestScreen] is the page's part of it. */
+    private var fullScreen: ReaderScreen? = null
+    private val latestScreen: ReaderScreen?
+        get() = fullScreen?.let { if (docks()) it.docked() else it }
     private var sessionOpenedScreen: ReaderScreen? = null
     private var latestAppDark: Boolean? = null
     private var sessionAppDark: Boolean? = null
@@ -547,6 +561,7 @@ class ReaderViewModel(
                 }
             }
         }
+        if (audioPlayer != null) followPlayer(audioPlayer)
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             for (tap in pageTaps) {
                 if (bound != null) processTap(tap)
@@ -645,7 +660,7 @@ class ReaderViewModel(
         /** The reader comes from the book's audiobook, whose place is offered also when it is behind. */
         switching: Boolean = false,
     ) {
-        latestScreen = screen
+        fullScreen = screen
         latestAppDark = appDark
         untouched = true
         if (_finishNotice.value?.bookId == bookId) _finishNotice.value = null
@@ -819,11 +834,21 @@ class ReaderViewModel(
 
     /** The page area changed size (rotation, split screen), even while a book is still opening. */
     fun resize(screen: ReaderScreen) {
-        latestScreen = screen
-        val session = bound ?: return
-        if (sessionOpenedScreen == screen) return
-        sessionOpenedScreen = screen
-        session.resize(screen)
+        fullScreen = screen
+        bound?.let(::resizeBoundToLatest)
+    }
+
+    /** Whether the narration's controls take room under the page: from when the player has the book until it closes. */
+    private fun docks(): Boolean {
+        val book = pendingOpen?.bookId ?: bound?.bookId ?: return false
+        val settings = _state.value.settings ?: core.settings.current.value
+        return settings?.readaloudDockedBar != false && audioPlayer?.state?.value?.bookId == book
+    }
+
+    private fun updateDock() {
+        val docked = docks()
+        if (_state.value.docked != docked) _state.update { it.copy(docked = docked) }
+        bound?.let(::resizeBoundToLatest)
     }
 
     /**
@@ -857,8 +882,52 @@ class ReaderViewModel(
         when (decision) {
             is ReaderTap.Highlight -> annotationController.openHighlightMenu(decision.id, tap.pageX, tap.pageY)
             ReaderTap.Link -> pendingLinkTap = tap.pageX to tap.pageY
-            ReaderTap.None -> performTap(tap.zoneX, tap.zoneY)
+            ReaderTap.None -> tapPage(tap)
         }
+    }
+
+    /**
+     * With the double tap on, a tap on narrated text waits for a second one, which plays from that
+     * sentence. Everywhere else, and always with it off, a tap acts at once.
+     */
+    private fun tapPage(tap: PageTap) {
+        val first = waitingTap
+        dropWaitingTap()
+        val cue = tap.takeIf {
+            _state.value.settings?.readaloudDoubleTap == true &&
+                pageIsBare(_state.value, annotationController.ui.value) && !inBookmarkCorner(tap.zoneX, tap.zoneY)
+        }?.let { readaloud.cueAt(it.pageX, it.pageY) }
+        if (first != null) {
+            val near = 48 * (latestScreen?.dpi ?: 160) / 160
+            if (cue != null && abs(first.pageX - tap.pageX) <= near && abs(first.pageY - tap.pageY) <= near) {
+                readaloud.playCue(cue)
+                return
+            }
+            performTap(first.zoneX, first.zoneY)
+        }
+        if (cue == null || first != null) return performTap(tap.zoneX, tap.zoneY)
+        waitingTap = tap
+        waitingTapJob = viewModelScope.launch {
+            delay(DOUBLE_TAP_MS)
+            waitingTap = null
+            waitingTapJob = null
+            // Something may have opened over the page meanwhile.
+            if (pageIsBare(_state.value, annotationController.ui.value)) performTap(tap.zoneX, tap.zoneY)
+        }
+    }
+
+    private fun dropWaitingTap() {
+        waitingTap = null
+        waitingTapJob?.cancel()
+        waitingTapJob = null
+    }
+
+    /** Narration from the selected text on. */
+    fun playSelection() {
+        val start = annotationController.ui.value.selection?.startPosition ?: return
+        dismissLookup()
+        annotationController.dismissSelection()
+        readaloud.playFromHere(start)
     }
 
     /** Closes whatever covers the page, first in the tap order; false when bare. */
@@ -2358,6 +2427,7 @@ class ReaderViewModel(
     fun turn(forward: Boolean, initialProgress: Float = 0f) {
         val session = bound ?: return
         if (leaving || session.layout.value == null) return
+        dropWaitingTap()
         readaloud.browse()
         // A turn ends the search trip: the slim bar closes with it.
         if (_state.value.search?.view == ReaderSearchView.Bar) closeSearch()
@@ -2514,6 +2584,29 @@ class ReaderViewModel(
         }
     }
 
+    private fun followPlayer(player: AudioPlayer) {
+        viewModelScope.launch {
+            combine(
+                player.state.map { it?.bookId }.distinctUntilChanged(),
+                _state.map { it.settings?.readaloudDockedBar }.distinctUntilChanged(),
+            ) { _, _ -> }.collect { updateDock() }
+        }
+        viewModelScope.launch {
+            // The controls alone leave the page free to follow.
+            combine(_state, annotationController.ui) { state, annotations ->
+                state.search != null || state.sheet != null || coversPage(state, annotations)
+            }.distinctUntilChanged().collect(readaloud::hold)
+        }
+        viewModelScope.launch {
+            // Heard to the end over its own pages, a book shows its finish here, not in the player.
+            player.finished.filterNotNull().collect { finish ->
+                val session = bound?.takeIf { it.bookId == finish.bookId && _state.value.visible } ?: return@collect
+                player.dismissFinish()
+                if (_state.value.finish == null) openFinish(session, notesFollow = false)
+            }
+        }
+    }
+
     /** Leaves the finish screen for the page it was opened from. */
     fun closeFinish() {
         if (_state.value.finish == null) return
@@ -2605,6 +2698,7 @@ class ReaderViewModel(
     private fun prepareJump(): ReaderSession? {
         val session = bound ?: return null
         if (leaving) return null
+        dropWaitingTap()
         readaloud.browse()
         closeFinish()
         cancelTurnWork()
@@ -2722,7 +2816,7 @@ class ReaderViewModel(
         }
         updateCovered()
         if (_state.value.settings == null) viewModelScope.launch { settingsStore.load() }
-        resizeBoundToLatest(session)
+        updateDock()
         applyPendingOrLatestAppDark(session)
         sessionJobs += viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             session.narration.collect { narration ->
@@ -2799,6 +2893,7 @@ class ReaderViewModel(
 
     private fun teardownSession() {
         endFinish()
+        dropWaitingTap()
         readaloud.close()
         bound = null
         activeSearchId = null

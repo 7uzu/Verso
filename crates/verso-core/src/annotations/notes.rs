@@ -718,7 +718,7 @@ fn markdown_entry(
     }
     out.push('\n');
     if let Some(label) = audio {
-        out.push_str(&format!("**Bookmark** · {label}\n"));
+        out.push_str(&format!("**Bookmark** · {label}{}\n", super::export::spoken(&record.quotation)));
     } else if record.kind == Kind::Bookmark {
         out.push_str("**Bookmark**");
         let words = super::export::one_line(&record.quotation);
@@ -759,7 +759,8 @@ fn text_entry(item: &Item, record: &Annotation) -> String {
     }
     out.push('\n');
     if let Some((_, ms)) = item.audio {
-        out.push_str(&format!("Bookmark · {}\n", super::audio::label(ms, &record.chapter)));
+        let label = super::audio::label(ms, &record.chapter);
+        out.push_str(&format!("Bookmark · {label}{}\n", super::export::spoken(&record.quotation)));
     } else if record.kind == Kind::Bookmark {
         out.push_str("Bookmark");
         let words = super::export::one_line(&record.quotation);

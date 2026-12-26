@@ -241,6 +241,7 @@ class AppWiringTest {
                         notesViewModel = notesVm,
                         rotates = false,
                         onListen = {},
+                        onListenOnly = {},
                     )
                 },
             ) {

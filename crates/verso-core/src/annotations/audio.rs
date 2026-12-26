@@ -1,7 +1,8 @@
 //! Audio bookmarks: page bookmarks of a place in the audio, with no text
-//! position. The range and quotation are empty; `audio_ms` into track
-//! `audio_track` (named `audio_file` in a folder) is the place, and
-//! `chapter` is the chapter's name as saved when the bookmark was made.
+//! position. The range is empty; `audio_ms` into track
+//! `audio_track` (named `audio_file` in a folder) is the place,
+//! `chapter` is the chapter's name as saved when the bookmark was made, and
+//! `quotation` the sentence a readaloud spoke there, empty without one.
 //! `fingerprint` is never empty, so no build takes one for a bookmark
 //! awaiting its opening words; older builds list it as unresolved.
 //!
@@ -54,6 +55,14 @@ pub fn timestamp(ms: u64) -> String {
     let secs = ms / 1000;
     let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
     if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
+}
+
+/// What a new bookmark keeps of its place to be recognized by.
+#[derive(Clone, Debug, Default)]
+pub struct Words {
+    pub chapter: String,
+    /// The sentence spoken there; empty in an audiobook.
+    pub spoken: String,
 }
 
 /// An audio bookmark's label: "14:22 · Ch. 3", the time alone without a
@@ -146,21 +155,21 @@ pub enum Toggled {
 
 /// Toggles the bookmark at `place` of `book` and commits it, unless a reader
 /// holds the book or it was deleted after `since` (`Store::book_saves`).
-/// `chapter` names a new bookmark's chapter. Reads and writes files: not for a
+/// `words` are a new bookmark's. Reads and writes files: not for a
 /// thread that mustn't block.
 pub fn toggle(
     store: &Store,
     book: &Book,
     since: u64,
     place: &AudioPlace,
-    chapter: String,
+    words: Words,
     confirmed: bool,
 ) -> Result<Toggled> {
     let fingerprint = known_fingerprint(store, book)?;
     let toggled = edit(store, book, since, |c, key| {
         let there = at(&c.records, place);
         if there.is_empty() {
-            return (Toggled::Added(add_to(c, key, &fingerprint, place, chapter)), true);
+            return (Toggled::Added(add_to(c, key, &fingerprint, place, words)), true);
         }
         if !confirmed && c.records.iter().any(|a| there.contains(&a.id) && a.note.is_some()) {
             return (Toggled::Confirm, false);
@@ -173,11 +182,11 @@ pub fn toggle(
 
 /// The id of the bookmark at `place`, added like [`toggle`]'s unless one is
 /// there. None where [`toggle`] does nothing.
-pub fn add(store: &Store, book: &Book, since: u64, place: &AudioPlace, chapter: String) -> Result<Option<String>> {
+pub fn add(store: &Store, book: &Book, since: u64, place: &AudioPlace, words: Words) -> Result<Option<String>> {
     let fingerprint = known_fingerprint(store, book)?;
     edit(store, book, since, |c, key| match at(&c.records, place).into_iter().next() {
         Some(id) => (id, false),
-        None => (add_to(c, key, &fingerprint, place, chapter), true),
+        None => (add_to(c, key, &fingerprint, place, words), true),
     })
 }
 
@@ -233,8 +242,9 @@ fn known_fingerprint(store: &Store, book: &Book) -> Result<String> {
     }
 }
 
-fn add_to(c: &mut Collection, key: &str, fingerprint: &str, place: &AudioPlace, chapter: String) -> String {
-    let new = Annotation::audio_bookmark(key, fingerprint, place, chapter);
+fn add_to(c: &mut Collection, key: &str, fingerprint: &str, place: &AudioPlace, words: Words) -> String {
+    let new =
+        Annotation { quotation: words.spoken, ..Annotation::audio_bookmark(key, fingerprint, place, words.chapter) };
     let id = new.id.clone();
     c.add(new);
     id

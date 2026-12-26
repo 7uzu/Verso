@@ -101,8 +101,11 @@ impl View {
                                 Kind::Highlight => a.quotation.clone(),
                                 Kind::Bookmark => {
                                     let bm_lbl = cx.l10n.t("notes-bookmark-label");
+                                    // Below an audio bookmark's label, what was spoken there.
+                                    let spoken = Some(a.quotation.trim()).filter(|s| audio.is_some() && !s.is_empty());
+                                    let spoken = spoken.map(|s| format!("\n\n{s}")).unwrap_or_default();
                                     format!(
-                                        "{bm_lbl} · {}",
+                                        "{bm_lbl} · {}{spoken}",
                                         verso_core::gfx::isolate_bidi(
                                             &audio.unwrap_or_else(|| bookmark_label(&a.quotation, cx.l10n))
                                         )

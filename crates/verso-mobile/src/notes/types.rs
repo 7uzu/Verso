@@ -124,7 +124,7 @@ pub struct NoteEntry {
     pub created: String,
     pub start_position: String,
     pub end_position: String,
-    /// Set for an audio bookmark, which has no passage.
+    /// Set for an audio bookmark. Its quotation is the sentence spoken there, empty without one.
     pub audio: Option<NoteAudio>,
 }
 

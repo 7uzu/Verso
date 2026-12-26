@@ -3,6 +3,7 @@ package app.versoreader.shared.reader
 import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.AudioPoint
 import app.versoreader.shared.core.CueGeometry
+import app.versoreader.shared.core.PlaybackState
 import app.versoreader.shared.core.PlaybackStatus
 import app.versoreader.shared.core.ReaderCue
 import app.versoreader.shared.core.ReaderNarration
@@ -17,17 +18,28 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
+/** A readaloud open in the reader. */
 data class ReadaloudState(
     val cue: Int?,
     val geometry: CueGeometry?,
+    /** The reader was browsed away from the audio's place, and stays where it is. */
     val freeRoam: Boolean,
     val generation: Long?,
     val page: Int?,
-)
+    /** The player's, while it has this book; null with no narration to control. */
+    val playback: PlaybackState? = null,
+) {
+    /** Whether to offer the way back to the audio's place. */
+    val offersSync: Boolean get() = freeRoam && playback != null
+
+    /** The sentence to mark on a page. Nothing is marked for who only reads. */
+    val marked: CueGeometry? get() = geometry.takeIf { playback != null }
+}
 
 /**
  * Follows the application player while this reader is bound. The clip index stays stable
  * across layouts. Only a missing shape on a new cue or layout needs the book thread.
+ * The controls here ask the player, whose state comes back in [ReadaloudState.playback].
  */
 class ReadaloudController internal constructor(private val scope: CoroutineScope, private val player: AudioPlayer?) {
     private val mutable = MutableStateFlow<ReadaloudState?>(null)
@@ -44,8 +56,13 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
     private var heard: AudioPoint? = null
     private var browsing = false
     private var previewing = false
+
+    /** Something over the page is in use, which a page turned by the audio would close. */
+    private var held = false
     private var request = 0L
-    private var starting = false
+
+    /** What waits for the place of the visible page or a selection; null tells that nothing is narrated there. */
+    private var starting: ((AudioPoint?) -> Unit)? = null
     private var locatedCue: Int? = null
 
     internal fun open(session: ReaderSession, narration: ReaderNarration) {
@@ -103,7 +120,7 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
 
     private fun invalidate() {
         request++
-        starting = false
+        starting = null
         locatedCue = null
     }
 
@@ -127,6 +144,15 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         update()
     }
 
+    /** Pages stay while [active], then go to where the audio is by then. */
+    internal fun hold(active: Boolean) {
+        if (held == active) return
+        held = active
+        // The menu that asked for a place closes with it.
+        if (starting == null) invalidate()
+        update()
+    }
+
     internal fun browse() {
         browsing = true
         invalidate()
@@ -140,24 +166,89 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
     }
 
     /** Start at the selected XPointer or the top of the page. */
-    fun playFromHere(position: String? = null) {
-        val page = shown ?: return
-        if (previewing) return
+    fun playFromHere(position: String? = null) = locate(position) { it?.let(::start) }
+
+    /** Asks for the first narrated place from [position], or from the top of the page. False where it can't. */
+    private fun locate(position: String?, found: (AudioPoint?) -> Unit): Boolean {
+        val page = shown ?: return false
+        val session = reader ?: return false
+        if (previewing) return false
         invalidate()
-        starting = true
-        reader?.locateCue(page.generation, request, null, position)
+        starting = found
+        session.locateCue(page.generation, request, null, position)
+        return true
+    }
+
+    private fun start(from: AudioPoint) {
+        val session = reader ?: return
+        at = from
+        player?.play(session.bookId, from)
+        syncToAudio()
+    }
+
+    /** The sentence at a point of the page, in its pixels. */
+    internal fun cueAt(x: Int, y: Int): Int? = shown?.cueRects?.firstOrNull { shape ->
+        shape.rects.any { x in it.x..it.x + it.width && y in it.y..it.y + it.height }
+    }?.cues?.firstOrNull()
+
+    internal fun playCue(index: Int) {
+        val cue = cues.getOrNull(index) ?: return
+        invalidate()
+        start(AudioPoint(cue.track, cue.beginMs))
     }
 
     fun play() {
         val session = reader ?: return
         val player = player ?: return
         when {
-            browsing || at == null -> playFromHere()
+            // Past the last narrated page it goes on from its own place.
+            browsing || at == null -> locate(null) { if (it == null) player.play(session.bookId) else start(it) }
             // It goes on where it stands, or from the start once it played out.
-            player.state.value?.bookId == session.bookId -> player.play(session.bookId)
+            playback() != null -> player.play(session.bookId)
             else -> player.play(session.bookId, at)
         }
     }
+
+    fun playOrPause() {
+        if (playback()?.active == true) player?.pause() else play()
+    }
+
+    fun skipBack() = skip { it.skipBack() }
+
+    fun skipForward() = skip { it.skipForward() }
+
+    private fun skip(step: (AudioPlayer) -> Unit) {
+        if (playback() != null) player?.let(step)
+    }
+
+    /** Stops the narration and closes the player. The page stays. */
+    fun stop() {
+        val player = player?.takeIf { playback() != null } ?: return
+        scope.launch { player.close() }
+    }
+
+    /**
+     * Opens the book in the player for listening only, then [show]s that. Playing, it goes on. Otherwise it is
+     * paused at the reader's place: the audio's, or the page's once the reader was browsed.
+     */
+    fun listen(show: () -> Unit) {
+        val session = reader ?: return
+        val player = player ?: return
+        val here = at
+        fun open(at: AudioPoint?) {
+            player.open(session.bookId)
+            at?.let(player::seekTo)
+            show()
+        }
+        when {
+            playback()?.active == true || playback() != null && !browsing -> show()
+            !browsing && here != null -> open(here)
+            !locate(null, ::open) -> open(null)
+        }
+    }
+
+    /** The player's state, if it has this book. */
+    private fun playback(): PlaybackState? = player?.state?.value?.takeIf { it.bookId == reader?.bookId }
 
     internal fun located(answer: ReaderEvent.CueLocated) {
         val session = reader ?: return
@@ -165,15 +256,12 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         if (!foreground || previewing || answer.requestId != request || answer.generation != page.generation ||
             session.layout.value?.generation != page.generation
         ) return
-        if (starting) {
-            starting = false
-            val index = answer.cue ?: page.cueRects.firstNotNullOfOrNull { it.cues.firstOrNull() } ?: return
-            val cue = cues.getOrNull(index) ?: return
-            val start = AudioPoint(cue.track, cue.beginMs)
-            at = start
-            player?.play(session.bookId, start)
-            syncToAudio()
-        } else if (!browsing && answer.cue == mutable.value?.cue && answer.page != null && answer.page != page.page) {
+        val found = starting
+        if (found != null) {
+            starting = null
+            val index = answer.cue ?: page.cueRects.firstNotNullOfOrNull { it.cues.firstOrNull() }
+            found(index?.let(cues::getOrNull)?.let { AudioPoint(it.track, it.beginMs) })
+        } else if (!browsing && !held && answer.cue == mutable.value?.cue && answer.page != null && answer.page != page.page) {
             session.followCue(page.generation, answer.page)
         }
     }
@@ -201,8 +289,10 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         }
         val cue = at?.let(::active)
         val geometry = if (previewing || cue == null) null else page?.cueRects?.firstOrNull { cue in it.cues }
-        mutable.value = ReadaloudState(cue, geometry, browsing && at != null, page?.generation, page?.page)
-        if (!foreground || previewing || starting || browsing || page == null) return
+        mutable.value = ReadaloudState(
+            cue, geometry, browsing && at != null, page?.generation, page?.page, playback(),
+        )
+        if (!foreground || previewing || held || starting != null || browsing || page == null) return
         if (cue == null || geometry != null) {
             if (locatedCue != null) invalidate()
         } else if (locatedCue != cue) {

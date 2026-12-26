@@ -118,10 +118,13 @@ internal fun SelectionActionRow(
     onCopy: () -> Unit,
     onSearch: () -> Unit,
     onShare: () -> Unit,
+    /** Plays from here; null in a book without narration. */
+    onPlay: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val actions = listOf(
+    val actions = listOfNotNull(
         first,
+        onPlay?.let { SelectionAction(tr("reader-selection-play"), VersoIcons.Headphones, onClick = it) },
         SelectionAction(
             label = tr("reader-selection-highlight"),
             icon = VersoIcons.Highlighter,

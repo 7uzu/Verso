@@ -78,6 +78,7 @@ class DebugScenarioSeederTest {
         assertEquals(DebugScenario.Folders, parseScenario("folders"))
         assertEquals(DebugScenario.Stats, parseScenario("stats"))
         assertEquals(DebugScenario.Audio, parseScenario("audio"))
+        assertEquals(DebugScenario.Readaloud, parseScenario("readaloud"))
         assertNull(parseScenario("unknown"))
         assertTrue(DebugHarness.isScenarioControlAvailable)
 
@@ -176,6 +177,14 @@ class DebugScenarioSeederTest {
             val listened = File(audioRoot, "files/verso/books/${audioIds.first()}.json").readText()
             assertTrue(listened, listened.contains("\"position_ms\":420000"))
             assertTrue(File(audioRoot, "files/verso/annotations/book-${audioIds.first()}.json").isFile)
+
+            // Readaloud: one narrated book, with a saved passage.
+            val readaloudRoot = File(tempRoot, "readaloud")
+            val narrated = DebugScenarioSeeder(
+                assetOpener = { asset -> File(fixturesDir, asset).inputStream() },
+                scenarioRoot = readaloudRoot,
+            ).seed(DebugScenario.Readaloud).single()
+            assertTrue(File(readaloudRoot, "files/verso/annotations/book-$narrated.json").isFile)
         } finally {
             tempRoot.deleteRecursively()
         }

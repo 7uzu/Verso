@@ -15,7 +15,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use zip::CompressionMethod;
 
 mod cache;
+mod spoken;
 pub(crate) use cache::cached_tracks;
+pub use spoken::spoken_text;
 #[cfg(test)]
 pub(crate) mod tests;
 

@@ -544,6 +544,8 @@ player-bookmarks = Bookmarks
 player-audio-settings = Audio settings
 # Opens the ebook linked with this audiobook, to read on there.
 player-switch-ebook = Switch to ebook
+# Opens a readaloud's pages at the sentence that plays; the narration goes on.
+player-read-along = Read along
 player-no-chapters = This book has no chapters.
 player-no-bookmarks = No bookmarks yet. The button at the top of the player adds one.
 player-bookmarks-failed = Verso couldn't read the bookmarks.
@@ -593,6 +595,8 @@ reader-selection-note = Note
 reader-action-copy = Copy
 reader-action-share = Share
 reader-selection-lookup = Look up
+# A short label under an icon: plays the narration from the selected text.
+reader-selection-play = Play here
 reader-selection-select-more = Select more
 reader-selection-copied = Copied
 reader-selection-extend-word = Extend one word
@@ -749,6 +753,12 @@ reader-contents = Contents
 reader-more = More
 # Opens the audiobook linked with this ebook, to listen on there.
 reader-switch-audiobook = Switch to audiobook
+# A readaloud: an ebook with its own narration. The first names its controls for TalkBack.
+reader-narration = Narration
+# Shows the player in place of the pages, at the same sentence.
+reader-listen-only = Listen only
+# Goes back to the page with the sentence that plays, and follows the narration again.
+reader-sync-audio = Sync to audio
 reader-saved-passages = Saved passages
 reader-chapter-previous = Previous chapter
 reader-chapter-next = Next chapter
@@ -866,6 +876,16 @@ settings-audio-skip-forward = Skip forward
 settings-audio-seconds = { $seconds } seconds
 settings-audio-shake = Shake to extend
 settings-audio-shake-hint = Shake the phone as the sleep timer runs out to start it again.
+settings-readaloud = Readalouds
+settings-readaloud-highlight = Spoken sentence
+settings-readaloud-highlight-hint = How the sentence being read aloud is marked on the page.
+settings-readaloud-highlight-tint = Tint
+settings-readaloud-highlight-underline = Underline
+settings-readaloud-highlight-dim = Dim the rest
+settings-readaloud-docked = Controls under the page
+settings-readaloud-docked-hint = Keeps the narration's controls in view while it is open. When off, tap the middle of the page to see them.
+settings-readaloud-double-tap = Double-tap to play
+settings-readaloud-double-tap-hint = Double-tap a sentence to play from it. Single taps on the text then take a moment longer.
 settings-fixed-defaults = PDFs and comics
 settings-fixed-view = View
 settings-fixed-fit = Fit
@@ -1481,6 +1501,9 @@ settings-words-audio-volume-boost = louder, loudness, quiet
 settings-words-audio-rewind = resume, repeat, back
 settings-words-audio-shake = sleep, timer, extend, night
 settings-words-audio-colors = colour, color, theme, cover, player
+settings-words-readaloud-highlight = readaloud, read along, narration, highlight, sentence, underline
+settings-words-readaloud-docked = readaloud, read along, narration, bar, strip, buttons
+settings-words-readaloud-double-tap = readaloud, read along, narration, sentence, gesture
 settings-words-count-listening = listening, audiobook, goal, streak, time
 covers-collection-previews = Collection previews
 covers-mosaics = Mosaics

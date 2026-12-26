@@ -252,6 +252,7 @@ private fun RustAudioBookmark.toModel() = AudioBookmark(
     chapter = chapter,
     note = note,
     created = created,
+    spoken = spoken,
 )
 
 private fun RustAudioBookmarkChange.toModel(): AudioBookmarkChange = when (this) {

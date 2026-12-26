@@ -216,6 +216,9 @@ internal enum class DebugScenario(val canonicalName: String) {
 
     /** An audiobook alone, listened to and never read: today's time goal is met by listening. */
     Listening("listening"),
+
+    /** An EPUB that reads itself aloud, with a saved highlight on the page it opens at. */
+    Readaloud("readaloud"),
 }
 
 internal fun parseScenario(raw: String): DebugScenario? = when (raw.trim().lowercase(Locale.ROOT)) {
@@ -229,6 +232,7 @@ internal fun parseScenario(raw: String): DebugScenario? = when (raw.trim().lower
     "stats", "statistics" -> DebugScenario.Stats
     "audio" -> DebugScenario.Audio
     "listening" -> DebugScenario.Listening
+    "readaloud" -> DebugScenario.Readaloud
     else -> null
 }
 
@@ -241,6 +245,8 @@ internal data class SeedBookSpec(
     val audioMs: Long? = null,
     /** How many chapters of 18 paragraphs the fixture has. */
     val chapters: Int = 2,
+    /** Every sentence is in a span of its own. */
+    val narrated: Boolean = false,
 )
 
 /**
@@ -329,7 +335,7 @@ internal class DebugScenarioSeeder(
                 // Continue reading requires a position.
                 val paragraphs = spec.chapters * 18
                 val paragraph = (spec.progressBp * paragraphs / 10_000).coerceIn(0, paragraphs - 1)
-                val position = "/body[1]/DocFragment[${paragraph / 18 + 1}]/body[1]/p[${paragraph % 18 + 1}]/text()[1].0"
+                val position = "/body[1]/DocFragment[${paragraph / 18 + 1}]/body[1]/p[${paragraph % 18 + 1}]${if (spec.narrated) "/span[1]" else ""}/text()[1].0"
                 val place = if (spec.audioMs == null) {
                     """"position":"$position""""
                 } else {
@@ -339,7 +345,7 @@ internal class DebugScenarioSeeder(
                 File(bookStatesDir, "$id.json").writeText(json)
             }
         }
-        if (scenario == DebugScenario.Notes) {
+        if (scenario == DebugScenario.Notes || scenario == DebugScenario.Readaloud) {
             seedAnnotations(filesDir, idsByPath)
         }
         if (scenario == DebugScenario.LastPages) {
@@ -588,6 +594,7 @@ internal class DebugScenarioSeeder(
         "Fiction/Science fiction/Dune/dune.epub" to ("Dune" to "Frank Herbert"),
         "Classics/the-secret-garden.epub" to ("The Secret Garden" to "Frances Hodgson Burnett"),
         "Classics/the-odyssey.epub" to ("The Odyssey" to "Homer"),
+        "Fiction/the-tide-clock.epub" to ("The Tide Clock" to "Ada Marsh"),
     )
 
     /** Matches the mockup's Notes scenario entries, oldest first per book. */
@@ -673,6 +680,21 @@ internal class DebugScenarioSeeder(
                 created = "2026-12-14 22:05:00",
             ),
         ),
+        // Over the end of the first sentence and the start of the second.
+        "Fiction/the-tide-clock.epub" to listOf(
+            SeedNote(
+                id = "tide-1",
+                kind = "highlight",
+                style = null,
+                color = "yellow",
+                start = "/body[1]/DocFragment[1]/body[1]/p[1]/span[1]/text()[1].10",
+                end = "/body[1]/DocFragment[1]/body[1]/p[1]/span[2]/text()[1].20",
+                quotation = "you said. For a moment I could",
+                note = null,
+                chapter = "Chapter 1",
+                created = "2026-12-20 17:50:00",
+            ),
+        ),
         "Classics/the-odyssey.epub" to listOf(
             SeedNote(
                 id = "odyssey-1",
@@ -754,6 +776,15 @@ internal class DebugScenarioSeeder(
                 SeedBookSpec("field-notes.epub", "Plain/Field Notes.epub", progressBp = 0, lastOpenedEpochSec = 0),
                 SeedBookSpec("pocket-almanac.epub", "Plain/Pocket Almanac.epub", progressBp = 0, lastOpenedEpochSec = 0),
                 SeedBookSpec("winter-ledger.epub", "Plain/Winter Ledger.epub", progressBp = 0, lastOpenedEpochSec = 0),
+            )
+            DebugScenario.Readaloud -> listOf(
+                SeedBookSpec(
+                    assetName = "the-tide-clock.epub",
+                    relativePath = "Fiction/the-tide-clock.epub",
+                    progressBp = 100,
+                    lastOpenedEpochSec = 1_797_724_800L,
+                    narrated = true,
+                ),
             )
             DebugScenario.Listening -> specsFor(DebugScenario.Audio).take(1)
             // The Home books, after an audiobook of 20 minutes and a new one without cover or chapters.

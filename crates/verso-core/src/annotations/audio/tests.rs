@@ -57,7 +57,7 @@ fn toggling_a_folder_audiobook_adds_at_another_time_and_removes_at_the_same() ->
     let dir = tempfile::tempdir()?;
     let store = Store::at(dir.path().join("data"));
     let book = folder(dir.path());
-    let flip = |at: AudioPlace, confirmed| toggle(&store, &book, 0, &at, "Arrakis".into(), confirmed).unwrap();
+    let flip = |at: AudioPlace, confirmed| toggle(&store, &book, 0, &at, Default::default(), confirmed).unwrap();
     let added = |toggled| match toggled {
         Toggled::Added(id) => id,
         other => panic!("{other:?}"),
@@ -91,7 +91,7 @@ fn toggling_a_folder_audiobook_adds_at_another_time_and_removes_at_the_same() ->
     assert_eq!(Collection::load(&store, "dune")?.records.len(), 1);
 
     // Added and removed by themselves, in playing order.
-    let mark = |ms| add(&store, &book, 0, &place(0, "1.mp3", ms), String::new()).unwrap().unwrap();
+    let mark = |ms| add(&store, &book, 0, &place(0, "1.mp3", ms), Default::default()).unwrap().unwrap();
     let early = mark(2_000);
     assert_eq!(mark(2_900), early, "already there");
     let listed =
@@ -116,7 +116,7 @@ fn toggling_a_folder_audiobook_adds_at_another_time_and_removes_at_the_same() ->
     // Not once the book was deleted, unless it is there again.
     let since = store.book_saves();
     store.remove_book(&book.id)?;
-    let late = |since| add(&store, &book, since, &place(0, "1.mp3", 9_000), String::new()).unwrap();
+    let late = |since| add(&store, &book, since, &place(0, "1.mp3", 9_000), Default::default()).unwrap();
     assert_eq!((late(since), listed().len()), (None, 1));
     assert!(late(store.book_saves()).is_some());
     Ok(())
@@ -152,7 +152,8 @@ fn notes_and_exports_order_audio_bookmarks_by_track_and_time_after_text() -> Res
     let book = folder(dir.path());
     let mark = |at: AudioPlace, chapter: &str| Annotation::audio_bookmark("dune", "content", &at, chapter.into());
     let mut c = Collection::load(&store, "dune")?;
-    c.add(mark(place(1, "2.mp3", 3_862_000), "Ch. 3"));
+    let spoken = "He who\ncontrols the spice.".into();
+    c.add(Annotation { quotation: spoken, ..mark(place(1, "2.mp3", 3_862_000), "Ch. 3") });
     // Saved before a track was added ahead of its file: found by name.
     c.add(mark(place(5, "1.mp3", 862_000), "Arrakis"));
     c.add(mark(place(1, "2.mp3", 5_000), ""));
@@ -167,13 +168,15 @@ fn notes_and_exports_order_audio_bookmarks_by_track_and_time_after_text() -> Res
     let found: Vec<_> = notes.find(&query).items.iter().map(|i| i.audio).collect();
     assert_eq!(found, [None, Some((0, 862_000)), Some((1, 5_000)), Some((1, 3_862_000))]);
 
+    let spoken_part = "\n**Bookmark** · 1:04:22 · Ch. 3 — \"He who controls the spice.\"\n";
     let audio_part = "\n## Audio bookmarks\n\n**Bookmark** · 14:22 · Arrakis\n";
     let markdown = notes.export(&query, ExportFormat::Markdown).text;
     assert!(markdown.contains("## Chapter\n") && markdown.contains(audio_part), "{markdown}");
-    assert!(markdown.contains("\n**Bookmark** · 0:05\n") && markdown.contains("\n**Bookmark** · 1:04:22 · Ch. 3\n"));
+    assert!(markdown.contains("\n**Bookmark** · 0:05\n") && markdown.contains(spoken_part));
     assert!(!markdown.contains("## Arrakis") && !markdown.contains("## Untitled"), "{markdown}");
     let plain = notes.export(&query, ExportFormat::Text).text;
-    assert!(plain.contains("Dune\nBookmark · 14:22 · Arrakis"), "{plain}");
+    assert!(plain.contains("Dune\nBookmark · 14:22 · Arrakis\n"), "{plain}");
+    assert!(plain.contains("Bookmark · 1:04:22 · Ch. 3 — \"He who controls the spice.\""), "{plain}");
 
     // The reader's export lists them as they come, under no chapter heading.
     let records = notes.find(&query).items.iter().map(|i| i.entry.record.clone()).collect();
@@ -187,7 +190,7 @@ fn notes_and_exports_order_audio_bookmarks_by_track_and_time_after_text() -> Res
     };
     let markdown = export::markdown(&export, "today");
     assert!(markdown.contains("*1 highlight · 3 bookmarks · "), "{markdown}");
-    assert!(markdown.contains(audio_part) && markdown.contains("**Bookmark** · 1:04:22 · Ch. 3\n"), "{markdown}");
+    assert!(markdown.contains(audio_part) && markdown.contains(spoken_part), "{markdown}");
     assert_eq!(markdown.matches("\n## ").count(), 2, "{markdown}");
     Ok(())
 }

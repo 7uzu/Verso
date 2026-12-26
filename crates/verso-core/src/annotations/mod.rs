@@ -74,7 +74,8 @@ pub struct Annotation {
 /// What an annotation marks. A page bookmark's range runs from the page start
 /// to the end of its opening words, which are its `quotation`; on a page with
 /// no text both the end and the quotation are empty. An audio bookmark
-/// (`audio`) is a `Bookmark` with no range at all.
+/// (`audio`) is a `Bookmark` with no range at all; its quotation, if any, is
+/// what was spoken there.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {

@@ -20,6 +20,7 @@ import app.versoreader.shared.core.LinkedScan
 import app.versoreader.shared.core.LinkedStep
 import app.versoreader.shared.core.ParagraphsMode
 import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.ReadaloudHighlight
 import app.versoreader.shared.core.ReadestSignIn
 import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.Rotation
@@ -412,6 +413,9 @@ internal object SettingIds {
     const val SkipForward = "skip-forward"
     const val ShakeExtend = "shake-extend"
     const val PlayerCoverColor = "player-cover-color"
+    const val ReadaloudHighlight = "readaloud-highlight"
+    const val ReadaloudDockedBar = "readaloud-docked-bar"
+    const val ReadaloudDoubleTap = "readaloud-double-tap"
     const val ResetReading = "reset-reading"
     const val TapZones = "tap-zones"
     const val TurnsNote = "turns-note"
@@ -1075,6 +1079,12 @@ private val PAGE_SPEEDS = listOf(0.5f, 0.75f, 1f, 1.1f, 1.25f, 1.5f, 1.75f, 2f, 
 /** A resume's longest rewinds offered; 0 is off. */
 private val PAGE_REWINDS = listOf(0, 5, 10, 15)
 
+private val readaloudHighlights = listOf(
+    ReadaloudHighlight.Tint to "settings-readaloud-highlight-tint",
+    ReadaloudHighlight.Underline to "settings-readaloud-highlight-underline",
+    ReadaloudHighlight.Dim to "settings-readaloud-highlight-dim",
+)
+
 private fun audioRows(settings: PhoneSettings): List<SettingRow> {
     // A value set elsewhere stays selectable beside the offered ones.
     val speeds = (PAGE_SPEEDS + settings.playbackSpeed).distinct().sorted()
@@ -1143,6 +1153,29 @@ private fun audioRows(settings: PhoneSettings): List<SettingRow> {
             name = key("player-cover-colors"),
             checked = settings.playerCoverColor,
             words = "settings-words-audio-colors",
+        ),
+        SettingHeading("audio-readaloud-heading", key("settings-readaloud")),
+        SettingChoice(
+            id = SettingIds.ReadaloudHighlight,
+            name = key("settings-readaloud-highlight"),
+            options = readaloudHighlights.map { (style, name) -> SettingChoiceOption(style.name, key(name)) },
+            selected = settings.readaloudHighlight.name,
+            hint = key("settings-readaloud-highlight-hint"),
+            words = "settings-words-readaloud-highlight",
+        ),
+        SettingSwitch(
+            id = SettingIds.ReadaloudDockedBar,
+            name = key("settings-readaloud-docked"),
+            checked = settings.readaloudDockedBar,
+            hint = key("settings-readaloud-docked-hint"),
+            words = "settings-words-readaloud-docked",
+        ),
+        SettingSwitch(
+            id = SettingIds.ReadaloudDoubleTap,
+            name = key("settings-readaloud-double-tap"),
+            checked = settings.readaloudDoubleTap,
+            hint = key("settings-readaloud-double-tap-hint"),
+            words = "settings-words-readaloud-double-tap",
         ),
     )
 }

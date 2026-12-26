@@ -329,6 +329,7 @@ class SettingsPagesTest {
             listOf(
                 "playback-speed", "skip-silence", "volume-boost", "auto-rewind", "skip-back", "skip-forward",
                 "shake-extend", "player-cover-color",
+                "readaloud-highlight", "readaloud-docked-bar", "readaloud-double-tap",
             ),
             rows.filterNot { it is SettingHeading }.map { it.id },
         )

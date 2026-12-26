@@ -246,6 +246,8 @@ internal fun ReaderLookupHost(
     large: Boolean,
     lookupActions: LookupActions,
     actions: ReaderActions,
+    /** Plays from the selected text; null in a book without narration. */
+    onPlay: (() -> Unit)?,
     wikipedia: WikipediaUi?,
     translation: TranslationUi?,
 ) {
@@ -281,6 +283,7 @@ internal fun ReaderLookupHost(
                 slide = slide,
                 lookupActions = lookupActions,
                 actions = actions,
+                onPlay = onPlay,
                 wikipedia = shown.wikipedia,
                 translation = shown.translation,
             )
@@ -298,6 +301,7 @@ private fun ReaderLookupCard(
     slide: LookupSlide,
     lookupActions: LookupActions,
     actions: ReaderActions,
+    onPlay: (() -> Unit)?,
     wikipedia: WikipediaUi?,
     translation: TranslationUi?,
 ) {
@@ -342,7 +346,7 @@ private fun ReaderLookupCard(
                 }
             }
         },
-        bottom = { SelectionActions(annotations, actions) },
+        bottom = { SelectionActions(annotations, actions, onPlay) },
     )
 }
 
@@ -476,7 +480,7 @@ private fun LookupDictionaries(lookup: ReaderLookupUi, onDictionary: (String) ->
 
 /** What can be done with the text selected on the page, under every tab. */
 @Composable
-private fun SelectionActions(annotations: ReaderAnnotationUi, actions: ReaderActions) {
+private fun SelectionActions(annotations: ReaderAnnotationUi, actions: ReaderActions, onPlay: (() -> Unit)?) {
     HorizontalDivider(Modifier.padding(top = Space.xs), color = MaterialTheme.colorScheme.outlineVariant)
     SelectionActionRow(
         first = SelectionAction(
@@ -492,6 +496,7 @@ private fun SelectionActions(annotations: ReaderAnnotationUi, actions: ReaderAct
         onCopy = actions.onSelectionCopy,
         onSearch = actions.onSelectionSearch,
         onShare = actions.onSelectionShare,
+        onPlay = onPlay.takeIf { annotations.selection != null },
         modifier = Modifier.fillMaxWidth().padding(top = Space.xs),
     )
 }

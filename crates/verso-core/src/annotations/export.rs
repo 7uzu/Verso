@@ -62,7 +62,7 @@ pub fn markdown(export: &Export, exported: &str) -> String {
             }
         });
         if let Some(label) = &audio {
-            out.push_str(&format!("**Bookmark** · {label}\n"));
+            out.push_str(&format!("**Bookmark** · {label}{}\n", spoken(&a.quotation)));
         } else if a.kind == Kind::Bookmark {
             // One line: the page (none when unresolved) and the opening
             // words, or nothing more for a page without text.
@@ -148,6 +148,11 @@ pub fn write(store: &Store, book: &str, export: &Export) -> Result<PathBuf> {
 
 pub(super) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+/// What follows an audio bookmark's label: the sentence spoken there, if any.
+pub(super) fn spoken(quotation: &str) -> String {
+    let words = one_line(quotation);
+    if words.is_empty() { words } else { format!(" — \"{words}\"") }
 }
 pub(super) fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })

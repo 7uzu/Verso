@@ -55,6 +55,7 @@ import app.versoreader.shared.core.SyncOfferForm
 import app.versoreader.shared.design.AccessibilityAnnouncement
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Space
+import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.motionMillis
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.safeDisplayName
@@ -262,6 +263,9 @@ internal fun SyncOfferHost(
     returnLabel: String? = null,
     onReturn: () -> Unit = {},
     onClearReturn: () -> Unit = {},
+    /** The way back to what is being narrated, under the Return button. */
+    audioLabel: String? = null,
+    onAudio: () -> Unit = {},
 ) {
     val reducedMotion = LocalReducedMotion.current
     val enterMs = motionMillis(reducedMotion, STANDARD_MS)
@@ -279,6 +283,9 @@ internal fun SyncOfferHost(
     ) {
         if (returnLabel != null) {
             ReaderReturnPill(label = returnLabel, onReturn = onReturn, onClose = onClearReturn)
+        }
+        if (audioLabel != null) {
+            ReaderReturnPill(label = audioLabel, onReturn = onAudio, onClose = null, icon = VersoIcons.Headphones)
         }
         // One that takes another's place comes in anew, so a tap meant for the first never answers it.
         key(held?.source) {

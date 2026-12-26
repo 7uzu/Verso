@@ -209,6 +209,8 @@ internal fun ReaderAnnotationOverlays(
     /** The book's pages, for a selection to go on to. */
     pages: Int,
     actions: ReaderActions,
+    /** Plays from the selected text; null in a book without narration. */
+    onPlay: (() -> Unit)?,
 ) {
     // A selection's menu hides under a finger or another surface and is placed anew after it.
     val place = remember(ui.selectionMenu) { MenuPlace() }
@@ -230,7 +232,7 @@ internal fun ReaderAnnotationOverlays(
             if (ui.adjusting != null) {
                 AdjustMenuContent(selection, pages, actions)
             } else {
-                SelectionMenuContent(selection, pages, actions)
+                SelectionMenuContent(selection, pages, actions, onPlay)
             }
         }
     }
@@ -358,7 +360,12 @@ private fun AdjustMenuContent(selection: ReaderSelection, pages: Int, actions: R
 }
 
 @Composable
-private fun SelectionMenuContent(selection: ReaderSelection, pages: Int, actions: ReaderActions) {
+private fun SelectionMenuContent(
+    selection: ReaderSelection,
+    pages: Int,
+    actions: ReaderActions,
+    onPlay: (() -> Unit)?,
+) {
     SelectionMenuSurface {
         SelectionActionRow(
             first = SelectionAction(tr("reader-selection-lookup"), VersoIcons.BookA, onClick = actions.onSelectionLookup),
@@ -369,6 +376,7 @@ private fun SelectionMenuContent(selection: ReaderSelection, pages: Int, actions
             onCopy = actions.onSelectionCopy,
             onSearch = actions.onSelectionSearch,
             onShare = actions.onSelectionShare,
+            onPlay = onPlay,
         )
         SelectionStrip(selection, pages, actions.onSelectionAdjust, Modifier.fillMaxWidth())
     }
