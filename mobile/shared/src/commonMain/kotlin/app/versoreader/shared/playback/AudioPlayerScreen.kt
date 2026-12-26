@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout as MeasureLayout
@@ -77,6 +78,8 @@ import app.versoreader.shared.core.Library
 import app.versoreader.shared.core.PlaybackProblem
 import app.versoreader.shared.core.PlaybackState
 import app.versoreader.shared.core.PlaybackStatus
+import app.versoreader.shared.core.SleepTimer
+import app.versoreader.shared.core.SleepTimerState
 import app.versoreader.shared.covers.PlayerCover
 import app.versoreader.shared.covers.coverAspect
 import app.versoreader.shared.design.DropdownMenuItem
@@ -181,11 +184,20 @@ class AudioPlayerActions(
     val onUndoBookmark: (String) -> Unit,
     val onNoticeShown: (Long) -> Unit,
     val onSheet: (PlayerSheet) -> Unit,
-    val onDismissSheet: () -> Unit,
+    val onAudioSettings: () -> Unit,
+    val sheets: PlayerSheetActions,
 )
 
-/** The steps of the settings, and whether the player takes the cover's colors. */
-internal data class PlayerOptions(val skipBackSecs: Int, val skipForwardSecs: Int, val coverColors: Boolean)
+/** The settings the player and its sheets show. */
+internal data class PlayerOptions(
+    val skipBackSecs: Int,
+    val skipForwardSecs: Int,
+    val coverColors: Boolean,
+    val playbackSpeed: Float = 1f,
+    val skipSilence: Boolean = false,
+    val volumeBoost: Boolean = false,
+    val shakeExtend: Boolean = false,
+)
 
 /** The open audiobook, whole screen. */
 @Composable
@@ -195,6 +207,7 @@ internal fun AudioPlayerScreen(
     library: Library,
     options: PlayerOptions,
     imageLoader: ImageLoader,
+    timer: SleepTimer,
     actions: AudioPlayerActions,
 ) {
     val current by remember(player) { player.state.map { it?.let(::playerView) }.distinctUntilChanged() }
@@ -208,8 +221,8 @@ internal fun AudioPlayerScreen(
     }
     MaterialTheme(colorScheme = scheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            PlayerPage(player, view, book, state, options, imageLoader, actions)
-            PlayerSheetHost(state.sheet, actions.onDismissSheet)
+            PlayerPage(player, view, book, state, options, imageLoader, timer, actions)
+            PlayerSheetHost(player, state, options, timer, actions.sheets)
         }
     }
 }
@@ -222,6 +235,7 @@ private fun PlayerPage(
     state: AudioPlayerUiState,
     options: PlayerOptions,
     imageLoader: ImageLoader,
+    timer: SleepTimer,
     actions: AudioPlayerActions,
 ) {
     val title = view.title.ifBlank { safeDisplayName(book?.title.orEmpty()) }
@@ -231,7 +245,7 @@ private fun PlayerPage(
     val controls: @Composable () -> Unit = {
         Column(Modifier.widthIn(max = MAX_CONTROLS_WIDTH)) {
             PlayerTransport(view, options, actions)
-            PlayerTools(view.speed, actions.onSheet)
+            PlayerTools(view.speed, timer, actions.onSheet)
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -347,6 +361,13 @@ private fun PlayerTopBar(
                     modifier = Modifier.semantics {
                         role = Role.Checkbox
                         toggleableState = ToggleableState(coverColors)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(tr("player-audio-settings")) },
+                    onClick = {
+                        menu = false
+                        actions.onAudioSettings()
                     },
                 )
             }
@@ -630,37 +651,69 @@ private fun SkipButton(icon: ImageVector, seconds: Int, label: String, enabled: 
     }
 }
 
+/** What the bottom bar writes under the moon while a timer runs; null when none does. */
+internal fun timerText(state: SleepTimerState): String? = when (state) {
+    is SleepTimerState.Running -> state.leftSecs?.let { clock(it * 1_000L) }.orEmpty()
+    SleepTimerState.Off, SleepTimerState.JustPaused -> null
+}
+
 /** The bottom bar: each tool opens its sheet. */
 @Composable
-private fun PlayerTools(speed: Float, onSheet: (PlayerSheet) -> Unit) {
+private fun PlayerTools(speed: Float, timer: SleepTimer, onSheet: (PlayerSheet) -> Unit) {
     val shown = speedText(speed)
+    val state by timer.state.collectAsState()
+    val running = timerText(state)
     Row(Modifier.fillMaxWidth().padding(vertical = Space.xs)) {
         PlayerTool(VersoIcons.List, tr("player-chapters")) { onSheet(PlayerSheet.Chapters) }
         PlayerTool(
             VersoIcons.Speed, tr("player-speed-value", mapOf("speed" to shown)),
             description = tr("player-speed-button", mapOf("speed" to shown)),
         ) { onSheet(PlayerSheet.Speed) }
-        PlayerTool(VersoIcons.Moon, tr("player-sleep-timer")) { onSheet(PlayerSheet.SleepTimer) }
+        PlayerTool(
+            VersoIcons.Moon,
+            running?.ifEmpty { tr("player-sleep-on") } ?: tr("player-sleep-timer"),
+            description = when {
+                running == null -> tr("player-sleep-timer")
+                running.isEmpty() -> tr("player-sleep-button-on")
+                else -> tr("player-sleep-button-running", mapOf("time" to running))
+            },
+            on = running != null,
+        ) { onSheet(PlayerSheet.SleepTimer) }
         PlayerTool(VersoIcons.Bookmark, tr("player-bookmarks")) { onSheet(PlayerSheet.Bookmarks) }
     }
 }
 
 @Composable
-private fun RowScope.PlayerTool(icon: ImageVector, label: String, description: String = label, onClick: () -> Unit) {
+private fun RowScope.PlayerTool(
+    icon: ImageVector,
+    label: String,
+    description: String = label,
+    /** Something runs: the tool stands out, also where large text leaves no names. */
+    on: Boolean = false,
+    onClick: () -> Unit,
+) {
     // Large text has no room for four names in a row; the icons then say them to screen readers.
     val named = LocalDensity.current.fontScale <= 1.3f
+    val tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         Modifier.weight(1f).heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
     ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(
+            Modifier.background(
+                if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent, CircleShape,
+            ).padding(horizontal = Space.m, vertical = 2.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = tint)
+        }
         if (named) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = tint,
+                fontWeight = if (on) FontWeight.Bold else null,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.clearAndSetSemantics {},

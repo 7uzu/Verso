@@ -12,6 +12,7 @@ import app.versoreader.shared.core.AudioTrack
 import app.versoreader.shared.core.BookAudio
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.BookStatus
+import app.versoreader.shared.core.FinishUndo
 import app.versoreader.shared.core.LibraryListing
 import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySnapshot
@@ -216,6 +217,35 @@ class SessionAudioPlayerTest {
         assertEquals(PlaybackStatus.Paused, player.state.value?.status)
         player.play()
         assertEquals(2, session.endings)
+    }
+
+    @Test
+    fun aFinishWaitsToBeLookedAtUntilListeningGoesOnOrItsBookCloses() = runTest {
+        val player = player()
+        player.play("a")
+        // A jump to the end while paused finishes nothing.
+        player.pause()
+        player.seekTo(AudioPoint(0, 60_000))
+        backend.end()
+        assertNull(player.finished.value)
+        player.play()
+        assertEquals("a", player.finished.value?.bookId)
+        player.open("a")
+        assertNotNull(player.finished.value, "looking at the book keeps it")
+        assertTrue(player.undoFinish())
+        assertNull(player.finished.value)
+        assertNull(session.finish.value)
+
+        session.finish.value = FinishUndo("a", finishedAt = 2)
+        player.seekTo(AudioPoint(0, 5_000))
+        assertNull(player.finished.value, "listening goes on")
+        session.finish.value = FinishUndo("a", finishedAt = 3)
+        player.close()
+        assertNull(player.finished.value)
+
+        core.openAudioResult = OpenAudioResult.Opened(FakeAudioSession("a"))
+        player.open("a")
+        assertNull(player.finished.value, "an ended book opened again made no finish")
     }
 
     @Test

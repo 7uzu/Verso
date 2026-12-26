@@ -11,6 +11,8 @@ import app.versoreader.shared.core.AudioSource
 import app.versoreader.shared.core.AudioTrack
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.LibrarySnapshot
+import app.versoreader.shared.core.NotesBook
+import app.versoreader.shared.core.NotesEntries
 import app.versoreader.shared.core.OpenAudioResult
 import app.versoreader.shared.core.PlaybackProblem
 import app.versoreader.shared.core.PlaybackStatus
@@ -200,5 +202,65 @@ class AudioPlayerViewModelTest {
         session.close()
         viewModel.addBookmark()
         assertEquals("reader-error-bookmark-failed" to null, notice())
+    }
+
+    @Test
+    fun theFinishPageWaitsUnderACollapsedPlayerAndIsFilledOnceTheFinishIsSaved() = screen { _, viewModel ->
+        val session = chaptered()
+        viewModel.play("a")
+        viewModel.collapse()
+        backend.end()
+        assertFalse(viewModel.state.value.visible, "nothing is taken over")
+        assertNotNull(viewModel.state.value.finish)
+        assertEquals(1, session.flushCalls)
+        core.stats.reads.answer(null)
+        val finish = assertNotNull(viewModel.state.value.finish)
+        assertTrue(finish.readLoaded && finish.nextLoaded)
+        assertEquals(listOf("a"), core.library.nextBookIds)
+        assertEquals(60_000L, finish.listening?.lengthMs)
+        viewModel.show()
+        assertNotNull(viewModel.state.value.finish)
+        viewModel.undoFinish()
+        assertNull(viewModel.state.value.finish)
+        assertNull(session.finish.value)
+        assertEquals("finish-listening-undone", viewModel.state.value.notice?.messageId)
+    }
+
+    @Test
+    fun theBookmarkListJumpsAndEditsAndDeletesItsEntries() = screen { player, viewModel ->
+        val session = chaptered()
+        session.marks += AudioBookmark("old", 0, 40_000, note = "keep")
+        viewModel.play("a")
+        viewModel.openSheet(PlayerSheet.Bookmarks)
+        assertEquals(listOf("old"), viewModel.state.value.bookmarks?.map { it.id })
+        viewModel.jumpFromSheet(AudioPoint(0, 40_000))
+        assertNull(viewModel.state.value.sheet)
+        assertEquals(AudioPoint(0, 40_000), player.position())
+        assertNotNull(viewModel.state.value.returnTo)
+
+        viewModel.setBookmarkNote("old", " new ")
+        core.notes.answer(1, NotesEntries(book = NotesBook("key", "a", true, "a", "")))
+        core.notes.answer(2, null)
+        assertEquals(Triple("key", "old", "new"), core.notes.noteChanges.single())
+        assertEquals("notes-edit-failed", viewModel.state.value.notice?.messageId)
+        viewModel.removeBookmark("old")
+        assertEquals(emptyList(), viewModel.state.value.bookmarks)
+    }
+
+    @Test
+    fun aSpeedChangesThePhonesOrTheBooksOwn() = screen { player, viewModel ->
+        val session = chaptered()
+        viewModel.play("a")
+        viewModel.setSpeed(1.5f)
+        assertEquals(1.5f, core.settings.phoneSettings.playbackSpeed)
+        assertEquals(1.5f, player.state.value?.speed)
+        assertTrue(session.speeds.isEmpty())
+        viewModel.setOwnSpeed(true)
+        viewModel.setSpeed(2f)
+        assertEquals(listOf<Float?>(1.5f, 2f), session.speeds)
+        assertEquals(1.5f, core.settings.phoneSettings.playbackSpeed, "the others keep theirs")
+        viewModel.setOwnSpeed(false)
+        assertEquals(1.5f, player.state.value?.speed)
+        assertNull(session.speeds.last())
     }
 }

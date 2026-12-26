@@ -5,6 +5,7 @@ import app.versoreader.shared.core.AudioPoint
 import app.versoreader.shared.core.AudioSource
 import app.versoreader.shared.core.AudioTrack
 import app.versoreader.shared.core.PlaybackState
+import app.versoreader.shared.core.SleepTimerState
 import app.versoreader.shared.library.clock
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -36,7 +37,28 @@ class AudioPlayerScreenTest {
     }
 
     @Test
+    fun theSheetsListChaptersToTheirEndsAndTellWhetherATimerRuns() {
+        val tracks = state(AudioPoint(0, 0)).tracks
+        val chapters = listOf(AudioChapter(0, 0, 0, "One"), AudioChapter(0, 20_000, 0, "Two"), AudioChapter(1, 0, 0, "Three"))
+        assertEquals(
+            listOf("One" to 20_000L, "Two" to 40_000L, "Three" to 60_000L),
+            chapterRows(chapters, tracks).map { it.title to it.durationMs },
+        )
+        assertEquals(emptyList(), chapterRows(emptyList(), tracks))
+
+        assertEquals(
+            listOf(null, "2:05", "", null),
+            listOf(
+                SleepTimerState.Off, SleepTimerState.Running(125, chapterEnd = false),
+                SleepTimerState.Running(null, chapterEnd = true), SleepTimerState.JustPaused,
+            ).map(::timerText),
+        )
+        assertEquals(listOf(null, null, 1, 720, null), listOf("", "0", "1", "720", "721").map(::sleepMinutes))
+    }
+
+    @Test
     fun timesAndSpeedsReadAsPlayersWriteThem() {
+        assertEquals(listOf(0.5f, 1.25f, 3f), listOf(0.1f, 1.2400001f, 3.2f).map(::snapSpeed))
         assertEquals(listOf("0:05", "14:22", "1:02:05"), listOf(5_900L, 862_000L, 3_725_000L).map(::clock))
         assertEquals(listOf("1", "1.5", "1.25", "0.75", "3"), listOf(1f, 1.5f, 1.25f, 0.75f, 3f).map(::speedText))
     }

@@ -2,6 +2,7 @@ package app.versoreader.shared.playback
 
 import app.versoreader.shared.core.AudioChapter
 import app.versoreader.shared.core.AudioEvent
+import app.versoreader.shared.core.AudioFinish
 import app.versoreader.shared.core.AudioFailure
 import app.versoreader.shared.core.AudioKind
 import app.versoreader.shared.core.AudioPlayer
@@ -126,6 +127,8 @@ class SessionAudioPlayer(
 
     private val _state = MutableStateFlow<PlaybackState?>(null)
     override val state: StateFlow<PlaybackState?> = _state.asStateFlow()
+    private val _finished = MutableStateFlow<AudioFinish?>(null)
+    override val finished: StateFlow<AudioFinish?> = _finished.asStateFlow()
     private val _saves = MutableSharedFlow<String>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     override val saves: SharedFlow<String> = _saves.asSharedFlow()
 
@@ -139,13 +142,26 @@ class SessionAudioPlayer(
             return
         }
         open?.let { leave(it) }
+        dismissFinish()
         begin(Book(bookId).also { it.asked = at })
     }
 
     override fun open(bookId: String) {
         if (book?.id == bookId) return
         book?.let { leave(it) }
+        dismissFinish()
         begin(Book(bookId).also { it.wanted = false })
+    }
+
+    override fun dismissFinish() {
+        _finished.value = null
+    }
+
+    override suspend fun undoFinish(): Boolean {
+        val finish = _finished.value ?: return false
+        dismissFinish()
+        val session = book?.takeIf { it.id == finish.bookId }?.session ?: return false
+        return session.undoFinish()
     }
 
     private fun begin(next: Book) {
@@ -174,6 +190,8 @@ class SessionAudioPlayer(
     }
 
     override fun play() {
+        // Listening on leaves the finish behind.
+        dismissFinish()
         val book = book
         when {
             book == null -> scope.launch { playLast() }
@@ -196,6 +214,7 @@ class SessionAudioPlayer(
 
     override fun seekTo(at: AudioPoint) {
         val book = book ?: return
+        dismissFinish()
         if (book.problem != null) {
             book.jumps++
             return reopen(book, at, book.resumes)
@@ -326,6 +345,10 @@ class SessionAudioPlayer(
         // A pause asked for meanwhile stopped nothing.
         book.stoppedAt = null
         if (book.wanted) start(book) else publish(book)
+        book.scope.launch {
+            // The session says so once for each finish it makes, and never for one made before.
+            session.finish.collect { undo -> if (undo != null) _finished.value = AudioFinish(book.id, undo) }
+        }
         book.scope.launch {
             session.chapters.collect {
                 book.chapters = it?.list ?: book.chapters
@@ -545,6 +568,7 @@ class SessionAudioPlayer(
     private fun gone(book: Book) {
         book.scope.cancel()
         if (this.book !== book) return
+        dismissFinish()
         this.book = null
         _state.value = null
         unload()

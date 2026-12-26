@@ -357,6 +357,8 @@ class SettingsSearchTest {
                 "reading|reset-reading",
                 "appearance|", "appearance|mode", "appearance|theme", "appearance|animations",
                 "language|", "language|app-language",
+                "audio|", "audio|playback-speed", "audio|skip-silence", "audio|volume-boost", "audio|auto-rewind",
+                "audio|skip-back", "audio|skip-forward", "audio|shake-extend", "audio|player-cover-color",
                 "home-library|", "home-library|show-reading-stats", "home-library|daily-goal",
                 "home-library|count-listening", "home-library|collection-previews", "home-library|stretch-covers",
                 "home-library|series-badges", "home-library|format-badges", "storage|",
@@ -419,7 +421,7 @@ class SettingsSearchTest {
         val loading = settingsSearchEntries(TestStrings(), settings = null)
         assertEquals(
             listOf(
-                "reading|", "appearance|", "home-library|", "home-library|show-reading-stats",
+                "reading|", "appearance|", "audio|", "home-library|", "home-library|show-reading-stats",
                 "home-library|daily-goal",
                 "home-library|count-listening", "home-library|collection-previews", "home-library|stretch-covers", "home-library|series-badges",
                 "home-library|format-badges",

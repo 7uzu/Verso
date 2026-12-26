@@ -55,6 +55,18 @@ interface AudioPlayer {
     /** How loud to play within the phone's volume, 0 to 1. It stays until it is set again. */
     fun setVolume(volume: Float)
 
+    /**
+     * The open book's latest finish, from the moment its last track played out until it was looked
+     * at ([dismissFinish]) or listening went on. It waits, so a finish made while the app was away
+     * or another screen showed isn't lost.
+     */
+    val finished: StateFlow<AudioFinish?>
+
+    fun dismissFinish()
+
+    /** Takes [finished] back and forgets it; false when it couldn't be. */
+    suspend fun undoFinish(): Boolean
+
     /** Where the audio is right now; [state] has it only every half second. */
     fun position(): AudioPoint?
 
@@ -70,6 +82,9 @@ interface AudioPlayer {
     /** Stops, saves and closes the book; true once everything is written. */
     suspend fun close(): Boolean
 }
+
+/** A finish listening made: the book, and what takes it back. */
+data class AudioFinish(val bookId: String, val undo: FinishUndo)
 
 enum class PlaybackStatus {
     /** Asked to play, without sound yet: the book opens or its file is being read. */

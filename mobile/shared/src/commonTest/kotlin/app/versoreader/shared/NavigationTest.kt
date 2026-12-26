@@ -164,6 +164,11 @@ class NavigationTest {
             destination(Tab.Home, false, false, false, false, false, false, SettingsPage.Root),
         )
         assertEquals(Destination.Settings, top(settings = SettingsPage.Root, depth = 1).destination)
+        // Audio settings opened from the player: over it, and Back shows it again.
+        fun fromPlayer(settings: SettingsPage?) =
+            destination(Tab.Home, false, false, false, false, false, false, settings, player = true)
+        assertEquals(Destination.Settings, fromPlayer(SettingsPage.Audio))
+        assertEquals(Destination.Player, fromPlayer(null))
         assertEquals(SettingsPage.Root, top(settings = SettingsPage.Root, depth = 1).page)
         assertEquals(Destination.Settings, top(reader = true, settings = SettingsPage.Text, depth = 3).destination)
         assertEquals(SettingsPage.Text, top(reader = true, settings = SettingsPage.Text, depth = 3).page)

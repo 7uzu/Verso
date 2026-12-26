@@ -192,6 +192,10 @@ class SettingsViewModel(
     fun openFilesAndDiscovery() =
         show(SettingsPage.FilesAndDiscovery, SettingsOrigin())
 
+    /** Opens Audio directly, used by the audiobook player's menu: Back returns to the player. */
+    fun openAudio() =
+        show(SettingsPage.Audio, SettingsOrigin())
+
     /** Opens Home and Library directly, used by Home's weekly card menu. */
     fun openHomeAndLibrary() =
         show(SettingsPage.HomeAndLibrary, SettingsOrigin())
@@ -391,6 +395,8 @@ class SettingsViewModel(
             }
             SettingIds.HighlightStyle -> highlightStyleFromSettingValue(value)?.let(::setHighlightStyle)
             SettingIds.HighlightColor -> highlightColorFromSettingValue(value)?.let(::setHighlightColor)
+            SettingIds.PlaybackSpeed -> value.toFloatOrNull()?.let { speed -> edit { it.copy(playbackSpeed = speed) } }
+            SettingIds.AutoRewind -> value.toIntOrNull()?.let { secs -> edit { it.copy(autoRewindSecs = secs) } }
         }
     }
 
@@ -448,6 +454,10 @@ class SettingsViewModel(
                 return
             }
         }
+        when (rowId) {
+            SettingIds.SkipBack -> return edit { it.copy(skipBackSecs = value.coerceIn(5, 60)) }
+            SettingIds.SkipForward -> return edit { it.copy(skipForwardSecs = value.coerceIn(5, 60)) }
+        }
         val draft = _textDraft.value
         viewModelScope.launch {
             store.edit { it.withTextRange(rowId, value) ?: it }
@@ -484,6 +494,10 @@ class SettingsViewModel(
             SettingIds.BookMargins -> setBookMargins(value)
             SettingIds.FixedInvert -> setFixedView { it.copy(invert = value) }
             SettingIds.SyncAuto -> setSyncAuto(value)
+            SettingIds.SkipSilence -> edit { it.copy(skipSilence = value) }
+            SettingIds.VolumeBoost -> edit { it.copy(volumeBoost = value) }
+            SettingIds.ShakeExtend -> edit { it.copy(sleepShakeExtend = value) }
+            SettingIds.PlayerCoverColor -> setPlayerCoverColor(value)
         }
     }
 

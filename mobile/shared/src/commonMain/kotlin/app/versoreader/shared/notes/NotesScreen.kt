@@ -894,8 +894,8 @@ private fun EntriesList(
         )
     }
     if (editEntry != null) {
-        NotesNoteEditorSheet(
-            entry = editEntry,
+        NoteEditorSheet(
+            note = editEntry.note,
             capNote = actions.capNote,
             onDismiss = { editKey = null },
             onSave = { note ->
@@ -1221,21 +1221,21 @@ private fun NotesEntryMenuSheet(
     }
 }
 
-/** The note editor for one saved passage; an unsaved draft asks before it goes. */
+/** The note editor for one saved entry; an unsaved draft asks before it goes. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NotesNoteEditorSheet(
+internal fun NoteEditorSheet(
+    note: String?,
     capNote: (String) -> String,
-    entry: NoteEntry,
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // Not by the id: an edit still under way gives the entry a new one, and the draft must stay.
-    var text by remember { mutableStateOf(entry.note.orEmpty()) }
+    var text by remember { mutableStateOf(note.orEmpty()) }
     var confirmDiscard by remember { mutableStateOf(false) }
     ModalBottomSheet(
-        onDismissRequest = { if (text.trim() == entry.note.orEmpty().trim()) onDismiss() else confirmDiscard = true },
+        onDismissRequest = { if (text.trim() == note.orEmpty().trim()) onDismiss() else confirmDiscard = true },
         sheetState = sheetState,
     ) {
         Column(

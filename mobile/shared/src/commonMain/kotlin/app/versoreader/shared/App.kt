@@ -71,6 +71,7 @@ import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.notesJump
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.Sharing
+import app.versoreader.shared.core.SleepTimer
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.VersoCore
@@ -145,6 +146,7 @@ import app.versoreader.shared.playback.AudioPlayerScreen
 import app.versoreader.shared.playback.AudioPlayerViewModel
 import app.versoreader.shared.playback.MiniPlayer
 import app.versoreader.shared.playback.PlayerOptions
+import app.versoreader.shared.playback.PlayerSheetActions
 import app.versoreader.shared.playback.listedBook
 import app.versoreader.shared.reader.FooterTarget
 import app.versoreader.shared.reader.LinkOpener
@@ -206,6 +208,7 @@ fun App(
     readerDisplay: ReaderDisplay,
     battery: BatteryMonitor,
     audioPlayer: AudioPlayer,
+    sleepTimer: SleepTimer,
     mode: InterfaceMode? = null,
     /** The phone's own choice; [onReducedMotion] hears what it comes to with the Animations setting. */
     reducedMotion: Boolean = false,
@@ -284,6 +287,7 @@ fun App(
                         readerDisplay = readerDisplay,
                         battery = battery,
                         audioPlayer = audioPlayer,
+                        sleepTimer = sleepTimer,
                         settingsViewModel = settingsViewModel,
                         currentStrings = currentStrings,
                         viewport = viewport,
@@ -315,6 +319,7 @@ private fun AppContent(
     readerDisplay: ReaderDisplay,
     battery: BatteryMonitor,
     audioPlayer: AudioPlayer,
+    sleepTimer: SleepTimer,
     settingsViewModel: SettingsViewModel,
     currentStrings: Strings,
     viewport: ReaderViewport,
@@ -414,7 +419,7 @@ private fun AppContent(
     val statsState by statsViewModel.state.collectAsState()
     val playerViewModel: AudioPlayerViewModel = viewModel(
         key = "player:$coreKey",
-        factory = viewModelFactory { initializer { AudioPlayerViewModel(core, audioPlayer) } },
+        factory = viewModelFactory { initializer { AudioPlayerViewModel(core, audioPlayer, settingsViewModel.store) } },
     )
     val playerState by playerViewModel.state.collectAsState()
     // For places that know a book only by its id: an audiobook has no pages to open.
@@ -693,7 +698,8 @@ private fun AppContent(
                     Destination.DictionaryGroup -> dictionariesViewModel.closeGroupEditor()
                     Destination.Settings -> settingsViewModel.back()
                     Destination.Reader -> readerViewModel.onSystemBack()
-                    Destination.Player -> playerViewModel.collapse()
+                    Destination.Player ->
+                        if (playerState.finish != null) playerViewModel.dismissFinish() else playerViewModel.collapse()
                     Destination.Details -> {
                         if (libraryViewModel.closeDetails()) tab = Tab.Home
                     }
@@ -837,15 +843,38 @@ private fun AppContent(
                         )
                     }
                     Destination.Player -> {
+                        // Leaves everything under the finish page too, for the page it names.
+                        val leaveTo: (Tab) -> Unit = { next ->
+                            playerViewModel.dismissFinish()
+                            playerViewModel.collapse()
+                            if (readerViewModel.state.value.visible) readerViewModel.leave()
+                            statsViewModel.close()
+                            libraryViewModel.closeDetails()
+                            notesViewModel.closeScoped()
+                            selectTab(next)
+                        }
                         PlayerDestination(
                             core = core,
                             audioPlayer = audioPlayer,
+                            sleepTimer = sleepTimer,
                             playerViewModel = playerViewModel,
                             settingsViewModel = settingsViewModel,
                             notesViewModel = notesViewModel,
                             libraryViewModel = libraryViewModel,
                             phoneSettings = phoneSettings,
                             imageLoader = imageLoader,
+                            appearance = palette.toAppearancePalette(),
+                            dark = dark,
+                            onHome = { leaveTo(Tab.Home) },
+                            onOpenLibrary = { leaveTo(Tab.Library) },
+                            onNext = { id ->
+                                playerViewModel.dismissFinish()
+                                // A book's pages would open under the player.
+                                if (core.library.listedBook(id)?.audio?.kind != AudioKind.Audiobook) {
+                                    playerViewModel.collapse()
+                                }
+                                openBookId(id, false)
+                            },
                         )
                     }
                     Destination.Reader -> {
@@ -1890,12 +1919,18 @@ private class PlayerRestore(val bookId: String?)
 private fun PlayerDestination(
     core: VersoCore,
     audioPlayer: AudioPlayer,
+    sleepTimer: SleepTimer,
     playerViewModel: AudioPlayerViewModel,
     settingsViewModel: SettingsViewModel,
     notesViewModel: NotesViewModel,
     libraryViewModel: LibraryViewModel,
     phoneSettings: PhoneSettings?,
     imageLoader: ImageLoader,
+    appearance: AppearancePalette,
+    dark: Boolean,
+    onHome: () -> Unit,
+    onOpenLibrary: () -> Unit,
+    onNext: (String) -> Unit,
 ) {
     val state by playerViewModel.state.collectAsState()
     val actions = remember(core, audioPlayer, playerViewModel, settingsViewModel, notesViewModel, libraryViewModel) {
@@ -1926,22 +1961,81 @@ private fun PlayerDestination(
             onUndoBookmark = playerViewModel::undoBookmark,
             onNoticeShown = playerViewModel::noticeShown,
             onSheet = playerViewModel::openSheet,
-            onDismissSheet = playerViewModel::closeSheet,
+            onAudioSettings = settingsViewModel::openAudio,
+            sheets = PlayerSheetActions(
+                onDismiss = playerViewModel::closeSheet,
+                onJump = playerViewModel::jumpFromSheet,
+                onSetNote = playerViewModel::setBookmarkNote,
+                onRemoveBookmark = playerViewModel::removeBookmark,
+                capNote = notesViewModel::capNote,
+                onSpeed = playerViewModel::setSpeed,
+                onOwnSpeed = playerViewModel::setOwnSpeed,
+                onSkipSilence = playerViewModel::setSkipSilence,
+                onVolumeBoost = playerViewModel::setVolumeBoost,
+                onShakeExtend = playerViewModel::setShakeExtend,
+            ),
         )
     }
+    val title = remember(audioPlayer) { audioPlayer.state.map { it?.title.orEmpty() to it?.authors.orEmpty() } }
+        .collectAsState(audioPlayer.state.value.let { it?.title.orEmpty() to it?.authors.orEmpty() }).value
     DisplayStrings {
-        AudioPlayerScreen(
-            player = audioPlayer,
-            state = state,
-            library = core.library,
-            options = PlayerOptions(
-                skipBackSecs = phoneSettings?.skipBackSecs ?: 15,
-                skipForwardSecs = phoneSettings?.skipForwardSecs ?: 30,
-                coverColors = phoneSettings?.playerCoverColor == true,
-            ),
-            imageLoader = imageLoader,
-            actions = actions,
-        )
+        Box(Modifier.fillMaxSize()) {
+            // Screen readers would otherwise reach the player under the finish page.
+            Box(if (state.finish != null) Modifier.clearAndSetSemantics {} else Modifier) {
+                AudioPlayerScreen(
+                    player = audioPlayer,
+                    state = state,
+                    library = core.library,
+                    options = PlayerOptions(
+                        skipBackSecs = phoneSettings?.skipBackSecs ?: 15,
+                        skipForwardSecs = phoneSettings?.skipForwardSecs ?: 30,
+                        coverColors = phoneSettings?.playerCoverColor == true,
+                        playbackSpeed = phoneSettings?.playbackSpeed ?: 1f,
+                        skipSilence = phoneSettings?.skipSilence == true,
+                        volumeBoost = phoneSettings?.volumeBoost == true,
+                        shakeExtend = phoneSettings?.sleepShakeExtend == true,
+                    ),
+                    imageLoader = imageLoader,
+                    timer = sleepTimer,
+                    actions = actions,
+                )
+            }
+            val finishActions = ReaderFinishActions(
+                onBack = playerViewModel::dismissFinish,
+                onUndo = playerViewModel::undoFinish,
+                onContinueToNotes = {},
+                onNext = onNext,
+                onHome = onHome,
+                onOpenLibrary = onOpenLibrary,
+                onStatistics = {},
+                onNotes = {
+                    val book = audioPlayer.state.value?.let { core.library.listedBook(it.bookId) }
+                    if (book != null) {
+                        playerViewModel.dismissFinish()
+                        playerViewModel.collapse()
+                        notesViewModel.openScoped(
+                            NotesScope.LibraryBook(book.id),
+                            NotesBook(
+                                key = book.id,
+                                bookId = book.id,
+                                available = book.available,
+                                title = book.title,
+                                authors = book.authors,
+                            ),
+                        )
+                    }
+                },
+            )
+            ReaderFinishHost(
+                finish = state.finish,
+                title = title.first,
+                authors = title.second,
+                appearance = appearance,
+                dark = dark,
+                imageLoader = imageLoader,
+                actions = finishActions,
+            )
+        }
     }
 }
 

@@ -72,6 +72,7 @@ import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.NextBookKind
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.covers.BookCover
+import app.versoreader.shared.covers.coverAspect
 import app.versoreader.shared.design.AccessibilityAnnouncement
 import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
@@ -105,6 +106,8 @@ internal class ReaderFinishActions(
     val onOpenLibrary: () -> Unit,
     /** Opens the finished book's own statistics page. */
     val onStatistics: () -> Unit,
+    /** Opens a listened book's bookmarks and notes. */
+    val onNotes: () -> Unit = {},
 )
 
 /** How long a title may be before the finish page sets it smaller. */
@@ -244,10 +247,12 @@ private fun FinishMore(
     imageLoader: ImageLoader,
     actions: ReaderFinishActions,
 ) {
-    FinishFigures(finish)
+    val listening = finish.listening
+    // Statistics keep no time for one finish of an audiobook: its length is what there is to say.
+    if (listening == null) FinishFigures(finish) else FinishLength(listening.lengthMs)
     // The figures open the book's statistics, as the prototype's block does;
     // a read with no figures has none to open.
-    if (finish.read?.figures != null) FinishSeeAllStatistics(actions.onStatistics)
+    if (listening == null && finish.read?.figures != null) FinishSeeAllStatistics(actions.onStatistics)
     FinishNext(finish, nextCover, space, imageLoader, actions)
     if (finish.notesFollow) {
         Box(Modifier.padding(top = space)) {
@@ -258,7 +263,18 @@ private fun FinishMore(
             )
         }
     }
+    if (listening?.notes == true) {
+        Box(Modifier.padding(top = space)) {
+            VersoButton(tr("finish-view-notes"), icon = VersoIcons.BookText, onClick = actions.onNotes)
+        }
+    }
     Spacer(Modifier.height(Space.m))
+}
+
+@Composable
+private fun FinishLength(lengthMs: Long) {
+    if (lengthMs <= 0) return
+    FinishFigure(tr("finish-length"), LocalStrings.current.duration((lengthMs + 30_000) / 60_000))
 }
 
 private val TALL_SHAPE = RoundedCornerShape(bottomStart = Layout.cardCorner, bottomEnd = Layout.cardCorner)
@@ -324,11 +340,13 @@ private fun FinishBook(
             }
             Box(Modifier.fillMaxWidth()) {
                 val cover = @Composable { place: Modifier ->
+                    // An audiobook's square cover is as wide as a book's tall one.
+                    val width = coverHeight * 2f / 3f
                     BookCover(
                         coverKey = finish.coverKey,
                         title = title,
                         imageLoader = imageLoader,
-                        modifier = place.width(coverHeight * 2f / 3f).height(coverHeight),
+                        modifier = place.width(width).height(if (finish.listening != null) width else coverHeight),
                         elevation = 10.dp,
                     )
                 }
@@ -364,12 +382,13 @@ private fun FinishTitle(finish: ReaderFinish, title: String, authors: String, sk
     val strings = LocalStrings.current
     Column(modifier) {
         val readNumber = finish.read?.number ?: 1
+        val status = strings.t(if (finish.listening != null) "finish-listened" else "book-status-finished")
         Text(
-            text = if (readNumber > 1) {
-                strings.t("book-status-finished") + " · " +
-                    strings.fmt("finish-read", mapOf("n" to readNumber.toString()))
+            // Reads count reading, not listening.
+            text = if (readNumber > 1 && finish.listening == null) {
+                status + " · " + strings.fmt("finish-read", mapOf("n" to readNumber.toString()))
             } else {
-                strings.t("book-status-finished")
+                status
             }.uppercase(),
             color = sky,
             style = MaterialTheme.typography.labelSmall.copy(
@@ -542,7 +561,7 @@ private fun FinishNext(
                     coverKey = book.coverKey,
                     title = book.title,
                     imageLoader = imageLoader,
-                    modifier = Modifier.width(coverWidth).height(coverWidth * 1.5f),
+                    modifier = Modifier.width(coverWidth).height(coverWidth / book.coverAspect),
                     small = true,
                 )
                 Column(Modifier.weight(1f)) {

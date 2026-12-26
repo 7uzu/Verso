@@ -173,6 +173,16 @@ data class ReaderFinish(
     val next: NextBook? = null,
     /** The next-book request settled (answered or failed). */
     val nextLoaded: Boolean = false,
+    /** Set for a book that was listened to: the page says so, with a square cover and no pages. */
+    val listening: FinishedListening? = null,
+)
+
+/** What the finish page says of an audiobook. */
+data class FinishedListening(
+    /** The whole book; 0 when unknown. */
+    val lengthMs: Long,
+    /** It has bookmarks to look through. */
+    val notes: Boolean = false,
 )
 
 /** What the finish page shows about one read, from its statistics answer. */

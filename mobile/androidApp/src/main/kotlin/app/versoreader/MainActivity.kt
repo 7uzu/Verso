@@ -100,6 +100,7 @@ class MainActivity : ComponentActivity() {
                     readerDisplay = readerDisplay,
                     battery = app.battery,
                     audioPlayer = app.audioPlayer,
+                    sleepTimer = app.sleepTimer,
                     mode = mode,
                     reducedMotion = reducedMotion,
                     onReducedMotion = { stillness = it },

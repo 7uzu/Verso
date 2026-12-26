@@ -318,6 +318,23 @@ class SettingsPagesTest {
     }
 
     @Test
+    fun audioKeepsValuesSetElsewhereSelectableAndShowsEverySetting() {
+        val settings = FakeVersoCore().settings.phoneSettings.copy(playbackSpeed = 1.35f, autoRewindSecs = 7)
+        val rows = settingsPage(SettingsPage.Audio, settings).rows
+        fun select(id: String) = rows.filterIsInstance<SettingSelect>().single { it.id == id }
+        for (id in listOf("playback-speed", "auto-rewind")) {
+            assertTrue(select(id).options.any { it.value == select(id).selected }, id)
+        }
+        assertEquals(
+            listOf(
+                "playback-speed", "skip-silence", "volume-boost", "auto-rewind", "skip-back", "skip-forward",
+                "shake-extend", "player-cover-color",
+            ),
+            rows.filterNot { it is SettingHeading }.map { it.id },
+        )
+    }
+
+    @Test
     fun homeAndLibraryShowsTheHomeStatisticsSwitchUnderStatistics() {
         val settings = FakeVersoCore().settings.phoneSettings.copy(showReadingStats = false)
         val page = settingsPage(SettingsPage.HomeAndLibrary, settings = settings)

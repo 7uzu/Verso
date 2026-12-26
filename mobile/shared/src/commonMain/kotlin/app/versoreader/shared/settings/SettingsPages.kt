@@ -41,6 +41,7 @@ import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.safeDisplayName
 import app.versoreader.shared.design.nowSeconds
 import app.versoreader.shared.imports.importErrorSpec
+import app.versoreader.shared.playback.speedText
 import kotlin.math.roundToInt
 
 /** Stable page ids; navigation and settings search address pages by these. */
@@ -68,6 +69,7 @@ enum class SettingsPage(val id: String) {
     Highlights("highlights"),
     Sync("sync"),
     SyncServer("sync-server"),
+    Audio("audio"),
 }
 
 enum class SettingKind { Page, Switch, Choice, Select, Preview, Range, Stepper, Heading, Note, Paragraph, Info, Link, Action, Folder, Field }
@@ -402,6 +404,14 @@ internal object SettingIds {
     const val BookMargins = "book-margins"
     const val DailyGoal = "daily-goal"
     const val CountListening = "count-listening"
+    const val PlaybackSpeed = "playback-speed"
+    const val SkipSilence = "skip-silence"
+    const val VolumeBoost = "volume-boost"
+    const val AutoRewind = "auto-rewind"
+    const val SkipBack = "skip-back"
+    const val SkipForward = "skip-forward"
+    const val ShakeExtend = "shake-extend"
+    const val PlayerCoverColor = "player-cover-color"
     const val ResetReading = "reset-reading"
     const val TapZones = "tap-zones"
     const val TurnsNote = "turns-note"
@@ -981,6 +991,7 @@ fun settingsPage(
         SettingsPage.Search -> SettingsPageData(page, key("settings-search"), emptyList())
         SettingsPage.Sync -> SettingsPageData(page, key("sync-title"), syncRows(sync, settings))
         SettingsPage.SyncServer -> SettingsPageData(page, key("sync-server"), syncServerRows(sync))
+        SettingsPage.Audio -> SettingsPageData(page, key("settings-audio"), settings?.let(::audioRows).orEmpty())
     }
 
 private fun rootRows(
@@ -1012,6 +1023,14 @@ private fun rootRows(
         icon = SettingIcon.Palette,
         words = "settings-words-appearance",
         target = SettingsTarget.Page(SettingsPage.Appearance),
+    ),
+    SettingPageRow(
+        id = SettingsPage.Audio.id,
+        name = key("settings-audio"),
+        hint = key("settings-audio-hint"),
+        icon = SettingIcon.Headphones,
+        words = "settings-words-audio",
+        target = SettingsTarget.Page(SettingsPage.Audio),
     ),
     SettingPageRow(
         id = SettingsPage.HomeAndLibrary.id,
@@ -1049,6 +1068,84 @@ private fun rootRows(
 )
 
 private fun countText(id: String, count: Int): SettingText = SettingText.Count(id, count)
+
+/** The speeds the page offers; the player's sheet reaches every one between. */
+private val PAGE_SPEEDS = listOf(0.5f, 0.75f, 1f, 1.1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
+
+/** A resume's longest rewinds offered; 0 is off. */
+private val PAGE_REWINDS = listOf(0, 5, 10, 15)
+
+private fun audioRows(settings: PhoneSettings): List<SettingRow> {
+    // A value set elsewhere stays selectable beside the offered ones.
+    val speeds = (PAGE_SPEEDS + settings.playbackSpeed).distinct().sorted()
+    val rewinds = (PAGE_REWINDS + settings.autoRewindSecs).distinct().sorted()
+    fun step(id: String, name: String, value: Int) = SettingRange(
+        id = id,
+        name = key(name),
+        value = value,
+        min = 5,
+        max = 60,
+        step = 5,
+        valueKey = "settings-audio-seconds",
+        valueArg = "seconds",
+        words = "settings-words-audio-skip",
+    )
+    return listOf(
+        SettingHeading("audio-playback-heading", key("settings-audio-playback")),
+        SettingSelect(
+            id = SettingIds.PlaybackSpeed,
+            name = key("settings-audio-speed"),
+            options = speeds.map {
+                SettingChoiceOption(it.toString(), key("player-speed-value", "speed" to speedText(it)))
+            },
+            selected = settings.playbackSpeed.toString(),
+            hint = key("settings-audio-speed-hint"),
+            words = "settings-words-audio-speed",
+        ),
+        SettingSwitch(
+            id = SettingIds.SkipSilence,
+            name = key("settings-audio-skip-silence"),
+            checked = settings.skipSilence,
+            hint = key("settings-audio-skip-silence-hint"),
+            words = "settings-words-audio-skip-silence",
+        ),
+        SettingSwitch(
+            id = SettingIds.VolumeBoost,
+            name = key("settings-audio-volume-boost"),
+            checked = settings.volumeBoost,
+            hint = key("settings-audio-volume-boost-hint"),
+            words = "settings-words-audio-volume-boost",
+        ),
+        SettingSelect(
+            id = SettingIds.AutoRewind,
+            name = key("settings-audio-rewind"),
+            options = rewinds.map {
+                val name = if (it == 0) key("settings-audio-rewind-off") else countText("settings-audio-rewind-up-to", it)
+                SettingChoiceOption(it.toString(), name)
+            },
+            selected = settings.autoRewindSecs.toString(),
+            hint = key("settings-audio-rewind-hint"),
+            words = "settings-words-audio-rewind",
+        ),
+        step(SettingIds.SkipBack, "settings-audio-skip-back", settings.skipBackSecs),
+        step(SettingIds.SkipForward, "settings-audio-skip-forward", settings.skipForwardSecs),
+        SettingHeading("audio-sleep-heading", key("player-sleep-timer")),
+        SettingSwitch(
+            id = SettingIds.ShakeExtend,
+            name = key("settings-audio-shake"),
+            checked = settings.sleepShakeExtend,
+            hint = key("settings-audio-shake-hint"),
+            words = "settings-words-audio-shake",
+        ),
+        SettingHeading("audio-player-heading", key("settings-audio-player")),
+        SettingSwitch(
+            id = SettingIds.PlayerCoverColor,
+            name = key("player-cover-colors"),
+            checked = settings.playerCoverColor,
+            words = "settings-words-audio-colors",
+        ),
+    )
+}
 
 /** What the Settings root shows for Sync. */
 private fun syncRootValue(sync: SyncPageData): SettingText {

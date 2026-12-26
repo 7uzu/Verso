@@ -2,21 +2,34 @@ package app.versoreader.shared.playback
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.AudioBookmark
 import app.versoreader.shared.core.AudioBookmarkChange
+import app.versoreader.shared.core.AudioFinish
 import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.AudioPoint
+import app.versoreader.shared.core.AudioSession
 import app.versoreader.shared.core.AudioTrack
 import app.versoreader.shared.core.LibrarySnapshot
+import app.versoreader.shared.core.NotesEditResult
+import app.versoreader.shared.core.NotesQuery
+import app.versoreader.shared.core.NotesScope
+import app.versoreader.shared.core.NotesShow
+import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.PlaybackState
 import app.versoreader.shared.core.PlaybackStatus
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.i18n.safeDisplayName
+import app.versoreader.shared.reader.FinishedListening
+import app.versoreader.shared.reader.ReaderFinish
+import app.versoreader.shared.reader.finishRead
+import app.versoreader.shared.settings.SettingsStore
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -52,6 +65,11 @@ data class AudioPlayerUiState(
     val returnTo: ReturnPlace? = null,
     val sheet: PlayerSheet? = null,
     val notice: PlayerNotice? = null,
+    /** The open book's, in playing order; null until they are read. */
+    val bookmarks: List<AudioBookmark>? = null,
+    val bookmarksFailed: Boolean = false,
+    /** The finish page over the player; null without a finish that waits to be looked at. */
+    val finish: ReaderFinish? = null,
 )
 
 /**
@@ -60,11 +78,16 @@ data class AudioPlayerUiState(
  * when the book is deleted.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-class AudioPlayerViewModel(private val core: VersoCore, private val player: AudioPlayer) : ViewModel() {
+class AudioPlayerViewModel(
+    private val core: VersoCore,
+    private val player: AudioPlayer,
+    private val settings: SettingsStore = SettingsStore(core),
+) : ViewModel() {
     private val _state = MutableStateFlow(AudioPlayerUiState())
     val state: StateFlow<AudioPlayerUiState> = _state.asStateFlow()
 
     private var forgetting: Job? = null
+    private var listing: Job? = null
     private var notices = 0L
 
     /** The book to show again after Android ended the app; null when the player isn't open. */
@@ -73,8 +96,18 @@ class AudioPlayerViewModel(private val core: VersoCore, private val player: Audi
     init {
         viewModelScope.launch {
             player.state.map { it?.bookId }.distinctUntilChanged().collect { bookId ->
-                _state.update { if (bookId == null) AudioPlayerUiState() else it.copy(returnTo = null, sheet = null, notice = null) }
+                listing?.cancel()
+                _state.update {
+                    if (bookId == null) {
+                        AudioPlayerUiState()
+                    } else {
+                        it.copy(returnTo = null, sheet = null, notice = null, bookmarks = null, bookmarksFailed = false)
+                    }
+                }
             }
+        }
+        viewModelScope.launch {
+            player.finished.collectLatest(::showFinish)
         }
         viewModelScope.launch {
             var before: LibrarySnapshot? = null
@@ -120,7 +153,10 @@ class AudioPlayerViewModel(private val core: VersoCore, private val player: Audi
     /** The book's details open over the player. */
     fun showDetails() = _state.update { it.copy(showsDetails = true, sheet = null, notice = null) }
 
-    fun openSheet(sheet: PlayerSheet) = _state.update { it.copy(sheet = sheet) }
+    fun openSheet(sheet: PlayerSheet) {
+        _state.update { it.copy(sheet = sheet) }
+        if (sheet == PlayerSheet.Chapters || sheet == PlayerSheet.Bookmarks) loadBookmarks()
+    }
 
     fun closeSheet() = _state.update { it.copy(sheet = null) }
 
@@ -130,6 +166,12 @@ class AudioPlayerViewModel(private val core: VersoCore, private val player: Audi
 
     /** Jumps to a place chosen on the scrubber or in a list, with a way back. */
     fun jumpTo(at: AudioPoint) = jump { player.seekTo(at) }
+
+    /** A place picked in a sheet: the sheet closes over the way back. */
+    fun jumpFromSheet(at: AudioPoint) {
+        closeSheet()
+        jumpTo(at)
+    }
 
     fun previousChapter() = jump(player::previousChapter)
 
@@ -168,7 +210,7 @@ class AudioPlayerViewModel(private val core: VersoCore, private val player: Audi
     /** Bookmarks the place that plays now. */
     fun addBookmark() {
         val at = player.position()
-        val session = core.audio.value?.takeIf { it.bookId == player.state.value?.bookId }
+        val session = session()
         if (at == null || session == null) return notify(BOOKMARK_FAILED)
         viewModelScope.launch {
             // One already at this second answers as added; Undo must not take that away.
@@ -188,6 +230,99 @@ class AudioPlayerViewModel(private val core: VersoCore, private val player: Audi
         }
     }
 
+    private fun session(): AudioSession? = core.audio.value?.takeIf { it.bookId == player.state.value?.bookId }
+
+    fun loadBookmarks() {
+        listing?.cancel()
+        _state.update { it.copy(bookmarksFailed = false) }
+        listing = viewModelScope.launch {
+            val list = session()?.bookmarks()
+            _state.update { it.copy(bookmarks = list ?: it.bookmarks, bookmarksFailed = list == null) }
+        }
+    }
+
+    /** A blank note takes the note away. Notes edits it, as it does from its own lists. */
+    fun setBookmarkNote(id: String, note: String) {
+        val bookId = player.state.value?.bookId ?: return
+        viewModelScope.launch {
+            val key = core.notes.entries(
+                NotesQuery(NotesScope.LibraryBook(bookId), NotesShow.Bookmarks), limit = 1,
+            )?.book?.key
+            val cleaned = note.trim().takeIf { it.isNotEmpty() }
+            val edited = key?.let { core.notes.setNote(it, id, cleaned) }
+            if (edited !is NotesEditResult.Edited) notify(EDIT_FAILED)
+            loadBookmarks()
+        }
+    }
+
+    fun removeBookmark(id: String) {
+        val session = session() ?: return notify(EDIT_FAILED)
+        viewModelScope.launch {
+            if (session.removeBookmark(id) != AudioBookmarkChange.Removed) notify(EDIT_FAILED)
+            loadBookmarks()
+        }
+    }
+
+    /** Changes the speed where it comes from: this book's own, or the one of every book without one. */
+    fun setSpeed(speed: Float) {
+        if (player.state.value?.ownSpeed == true) {
+            player.setSpeed(speed)
+        } else {
+            edit { it.copy(playbackSpeed = speed) }
+        }
+    }
+
+    /** Gives the book the speed it plays at as its own, or takes it back to the phone's. */
+    fun setOwnSpeed(own: Boolean) {
+        val state = player.state.value ?: return
+        if (own != state.ownSpeed) player.setSpeed(state.speed.takeIf { own })
+    }
+
+    fun setSkipSilence(on: Boolean) = edit { it.copy(skipSilence = on) }
+
+    fun setVolumeBoost(on: Boolean) = edit { it.copy(volumeBoost = on) }
+
+    fun setShakeExtend(on: Boolean) = edit { it.copy(sleepShakeExtend = on) }
+
+    private fun edit(transform: (PhoneSettings) -> PhoneSettings) {
+        viewModelScope.launch { settings.edit(transform) }
+    }
+
+    /** Shows the finish page and fills it in. Nothing of an earlier one stays. */
+    private suspend fun showFinish(finish: AudioFinish?) {
+        if (finish == null) {
+            _state.update { it.copy(finish = null) }
+            return
+        }
+        val bookId = finish.bookId
+        val book = core.library.listedBook(bookId)
+        val page = ReaderFinish(
+            notesFollow = false,
+            coverKey = book?.coverKey,
+            listening = FinishedListening(player.state.value?.durationMs ?: 0),
+        )
+        _state.update { it.copy(finish = page, sheet = null) }
+        fun put(change: (ReaderFinish) -> ReaderFinish) =
+            _state.update { it.copy(finish = it.finish?.let(change)) }
+        val notes = session()?.bookmarks()?.isNotEmpty() == true
+        put { it.copy(listening = it.listening?.copy(notes = notes)) }
+        // The finish must be written before the statistics and the library are asked.
+        player.flush()
+        val read = core.stats.thisRead(bookId)?.let(::finishRead)
+        put { it.copy(read = read, readLoaded = true) }
+        val next = core.library.nextBook(bookId)
+        put { it.copy(next = next, nextLoaded = true) }
+    }
+
+    fun dismissFinish() = player.dismissFinish()
+
+    /** Marks the book unfinished again and returns to the player. */
+    fun undoFinish() {
+        viewModelScope.launch {
+            notify(if (player.undoFinish()) "finish-listening-undone" else EDIT_FAILED)
+        }
+    }
+
     private fun notify(messageId: String, bookmark: String? = null) =
         _state.update { it.copy(notice = PlayerNotice(++notices, messageId, bookmark)) }
 
@@ -196,6 +331,7 @@ class AudioPlayerViewModel(private val core: VersoCore, private val player: Audi
     private companion object {
         const val BOOKMARK_FAILED = "reader-error-bookmark-failed"
         const val UNDO_FAILED = "notes-edit-failed"
+        const val EDIT_FAILED = "notes-edit-failed"
 
         /** Listening on for this long without a pause means that the jump was meant. */
         const val RETURN_MS = 60_000L
