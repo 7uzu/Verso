@@ -1484,7 +1484,7 @@ private fun BookGridItem(
     val audioTime = remember(strings, book) { strings.audioTime(book.audio, book.status) }
     val progress = if (filled) shownProgress(book.id, book.progress) else book.progress
     val coverProgress = if (filled) bookCoverProgress(book.status, progress) else null
-    val statusDescription = if (filled && !selectionActive) bookStatusText(book, originLabel) else null
+    val statusDescription = if (filled && !selectionActive) bookStatusText(book, originLabel, time = null) else null
     Column(
         modifier = modifier.then(
             if (!filled) {
@@ -1716,7 +1716,12 @@ internal fun BookRow(
 }
 
 @Composable
-private fun bookStatusText(book: BookItem, originLabel: String? = null): String? {
+private fun bookStatusText(
+    book: BookItem,
+    originLabel: String?,
+    /** Null where the tile already says it in a line of its own. */
+    time: String?,
+): String? {
     val progress = shownProgress(book.id, book.progress)
     val status = when (book.status) {
         BookStatus.Finished -> tr("book-status-finished")
@@ -1729,13 +1734,13 @@ private fun bookStatusText(book: BookItem, originLabel: String? = null): String?
             null
         }
     }
-    val time = displayStrings().audioTime(book.audio, book.status)
     return listOfNotNull(status, time, originLabel).joinToString(" · ").ifEmpty { null }
 }
 
 @Composable
 private fun BookStatusLine(book: BookItem, originLabel: String? = null, style: TextStyle) {
-    val text = bookStatusText(book, originLabel) ?: return
+    val time = displayStrings().audioTime(book.audio, book.status)
+    val text = bookStatusText(book, originLabel, time) ?: return
     BasicText(
         text = text,
         style = style,
