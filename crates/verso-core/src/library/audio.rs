@@ -20,7 +20,7 @@ mod text;
 mod vorbis;
 
 pub use check::{check, extension, magic};
-pub use folder::read_folder;
+pub use folder::{ReadAhead, read_folder};
 
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;

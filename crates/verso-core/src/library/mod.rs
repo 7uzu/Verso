@@ -41,10 +41,13 @@ mod audio {
     pub fn outdated(_path: &Path, _metadata: &Metadata) -> bool {
         false
     }
+    #[derive(Default)]
+    pub struct ReadAhead;
     pub fn read_folder(
         _dir: &Path,
         _files: &[TrackFile],
         _known: Option<(&AudioBookMeta, &Metadata)>,
+        _ahead: &mut ReadAhead,
         _reads: &mut usize,
         _errors: &mut Vec<String>,
         _cancelled: &impl Fn() -> bool,

@@ -13,6 +13,7 @@
 //! app's provider may download a whole file to give its first bytes, so those
 //! audiobooks are known by their listing alone: names, no times, no tags.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -35,6 +36,9 @@ const MAX_FILES: usize = 20_000;
 /// The longest name and document ID of an audio file, in bytes.
 const MAX_NAME: usize = 1 << 10;
 const MAX_ID: usize = 8 << 10;
+/// The files of a folder read before the import thread's other work has its
+/// turn. Each is opened twice, for its tags and for the fingerprint.
+const TURN: usize = 32;
 
 /// What a [`Route`] to a folder of tracks knows of it. Its document has no ID,
 /// only the folder's name and place, and the files' total size and last change.
@@ -442,47 +446,118 @@ fn folder_route(
     Route { authority, document, grants, size, previous: None, audio }
 }
 
+/// What was read so far of a folder audiobook, kept between the turns of
+/// [`Discovery::read_folder`] and across stops, until the book is read.
+#[derive(Default)]
+pub(super) struct PartRead {
+    files: Vec<TrackFile>,
+    tags: audio::ReadAhead,
+    hash: Option<fingerprint::FolderHash>,
+    /// Whether the files can only be streamed, once the first was opened.
+    streams: Option<bool>,
+    /// The files that were known as changed under their old date.
+    stale: HashSet<String>,
+}
+
+impl PartRead {
+    /// Forgets what isn't about `files` as they are now.
+    fn renew(&mut self, files: &[TrackFile], stale: HashSet<String>) {
+        if self.files != files {
+            self.files = files.to_vec();
+            self.hash = None;
+        }
+        for name in stale.difference(&self.stale) {
+            self.tags.forget(name);
+            self.hash = None;
+        }
+        self.stale = stale;
+    }
+}
+
 impl Discovery {
-    /// Reads a folder's new and changed tracks. The result isn't available
-    /// when they aren't one book.
-    pub(super) fn read_folder(&self, path: &Path, route: &Route, books: &[Book]) -> Result<Book, Unread> {
+    /// Reads some of a folder's new and changed tracks, [`TURN`] at most, and
+    /// gives the book after the last ones. It isn't available when they aren't
+    /// one book.
+    pub(super) fn read_folder(&mut self, path: &Path, route: &Route, books: &[Book]) -> Result<Option<Book>, Unread> {
+        if let Ok(directory) = self.links.directory() {
+            let directory = directory.lock_unpoisoned();
+            self.parts.retain(|path, _| directory.routes.contains_key(path));
+        }
+        let mut part = self.parts.remove(path).unwrap_or_default();
+        let result = self.read_part(path, route, books, &mut part);
+        if !matches!(result, Ok(Some(_))) {
+            self.parts.insert(path.to_owned(), part);
+        }
+        result
+    }
+
+    fn read_part(
+        &self,
+        path: &Path,
+        route: &Route,
+        books: &[Book],
+        part: &mut PartRead,
+    ) -> Result<Option<Book>, Unread> {
         let Some(audio) = &route.audio else { return Err(Unread::Refused(ImportError::UnsupportedFormat)) };
         let (links, stops) = (&self.links, self.stops);
         let stopped = || links.stops() != stops;
+        // Asked before each file.
+        let asked = Cell::new(0);
+        let halted = || {
+            asked.set(asked.get() + 1);
+            stopped() || asked.get() > TURN
+        };
+        let ended = |error| match error {
+            _ if stopped() => Err(Unread::Stopped),
+            _ if asked.get() > TURN => Ok(None),
+            error => Err(import::unreadable(error)),
+        };
         let files = audio.tracks();
+        let changed = |stale: &PathBuf| Some(stale.strip_prefix(path).ok()?.to_str()?.to_owned());
+        let stale = links.stale.lock_unpoisoned().iter().filter_map(changed).collect();
+        part.renew(&files, stale);
         let mut names_only = !on_device(&route.authority);
         // What is read now becomes what is expected, as with a single file.
         *links.pending.lock_unpoisoned() = Some((path.to_owned(), route.clone()));
         let _reading = Reading(links);
         if !names_only {
             // The first one also tells how the provider is.
-            match source::open(&path.join(&files[0].name)) {
-                Ok(_) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotSeekable => names_only = true,
-                Err(error) => return Err(Unread::Provider(error)),
-            }
+            names_only = match part.streams {
+                Some(streams) => streams,
+                None => match source::open(&path.join(&files[0].name)) {
+                    Ok(_) => false,
+                    Err(error) if error.kind() == io::ErrorKind::NotSeekable => true,
+                    Err(error) => return Err(Unread::Provider(error)),
+                },
+            };
+            part.streams = Some(names_only);
         }
         let known = books.iter().find(|book| book.path == path && book.audio.is_some()).cloned().map(|mut book| {
             // One found changed is read again, also when it is listed as before.
-            let stale = links.stale.lock_unpoisoned();
             if let Some(meta) = &mut book.audio {
-                meta.tracks.retain(|track| !stale.contains(&path.join(&track.file.name)));
+                meta.tracks.retain(|track| !part.stale.contains(&track.file.name));
             }
             book
         });
         let cover = audio.cover.as_ref().map(track_file);
-        let read = audio_folders::linked_folder_book(path, &files, cover, names_only, known.as_ref(), &stopped);
-        let mut book = read.map_err(|error| if stopped() { Unread::Stopped } else { import::unreadable(error) })?;
+        let (known, tags) = (known.as_ref(), &mut part.tags);
+        let mut book = match audio_folders::linked_folder_book(path, &files, cover, names_only, known, tags, &halted) {
+            Ok(book) => book,
+            Err(error) => return ended(error),
+        };
         if book.available {
             book.fingerprint = if names_only {
                 of_listing(&audio.files)
             } else {
-                fingerprint::of_book(&book, [], &stopped)
-                    .map_err(|error| if stopped() { Unread::Stopped } else { import::unreadable(error) })?
+                let hash = part.hash.get_or_insert_with(|| fingerprint::FolderHash::new(files.iter()));
+                match hash.read(path, &halted) {
+                    Ok(fingerprint) => fingerprint,
+                    Err(error) => return ended(error),
+                }
             };
         }
         book.fingerprint_attempted = true;
-        Ok(book)
+        Ok(Some(book))
     }
 
     /// Takes a folder that was read into `directory`: its book in place of its

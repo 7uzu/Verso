@@ -6,6 +6,7 @@
 //! book's (its old document, or content of the same size) is read first,
 //! because only its content tells whether it may keep that book's identity.
 //! A stream stays by name until the reader opens and checks its staged copy.
+//! A folder audiobook is read some tracks at a time, and shown after the last.
 //! An audio file joins once it is read, as it may be a ringtone, and a track
 //! only with a complete listing (`audio`), which tells whether it is a book.
 //!
@@ -26,7 +27,7 @@ use verso_core::library::{Book, Cover, LibraryIndex, PathChange};
 use verso_core::lock::MutexExt;
 use verso_core::store::atomic;
 
-use super::audio::{self, AudioFiles, Folders, listed_book, on_device};
+use super::audio::{self, AudioFiles, Folders, PartRead, listed_book, on_device};
 use super::{Directory, LinkFailure, LinkedDocument, LinkedFolder, LinkedListing, Links, Route, invalid};
 use crate::import::{self, Unread};
 use crate::library::{BookItem, LinkedBookCheck};
@@ -61,6 +62,8 @@ pub(crate) struct Discovery {
     /// Mirror of `read`'s paths so a batch listing doesn't re-queue them before save.
     read_paths: HashSet<PathBuf>,
     gone: Vec<PathBuf>,
+    /// Folder audiobooks read in part, by path.
+    pub(super) parts: HashMap<PathBuf, PartRead>,
     /// Audio files read that are too short to be books, not yet saved.
     sounds: Vec<PathBuf>,
     failures: Vec<LinkFailure>,
@@ -119,6 +122,7 @@ impl Discovery {
             read: Vec::new(),
             read_paths: HashSet::new(),
             gone: Vec::new(),
+            parts: HashMap::new(),
             sounds: Vec::new(),
             failures: Vec::new(),
             saved: None,
@@ -731,7 +735,7 @@ impl Discovery {
         self.unread_ids.as_ref().and_then(|(_, map)| map.get(path).cloned())
     }
 
-    /// Reads one book added by name. Whether there is more to do.
+    /// Reads one book added by name, or a part of a large folder. Whether there is more to do.
     pub(crate) fn read_next(&mut self) -> bool {
         self.forget_stopped();
         let Some(item) = self.queue.pop_front() else {
@@ -762,7 +766,7 @@ impl Discovery {
             let result = if route.audio.is_some() {
                 self.read_folder(&item.path, &route, &index.books)
             } else if route.is_audio_file() && !on_device(&route.authority) {
-                Ok(listed_book(&item.path, &route))
+                Ok(Some(listed_book(&item.path, &route)))
             } else if route.document.dated() {
                 import::linked_book_unchecked(
                     &item.path,
@@ -771,20 +775,26 @@ impl Discovery {
                     &|| links.stops() != stops,
                     route.size,
                 )
+                .map(Some)
             } else {
-                import::linked_book(&item.path, &self.text, &index.books, &|| links.stops() != stops)
+                import::linked_book(&item.path, &self.text, &index.books, &|| links.stops() != stops).map(Some)
             };
             if matches!(&result, Err(Unread::Provider(e)) if e.kind() == io::ErrorKind::StaleNetworkFileHandle) {
                 self.links.mark_changed(&item.path);
             }
             let result = match result {
-                Err(Unread::Stream) if route.is_audio_file() => Ok(listed_book(&item.path, &route)),
+                Err(Unread::Stream) if route.is_audio_file() => Ok(Some(listed_book(&item.path, &route))),
                 result => result,
             };
             let late = matches!(&result, Err(Unread::Provider(e)) if e.kind() == io::ErrorKind::TimedOut);
             self.timeouts = if late { self.timeouts + 1 } else { 0 };
             match result {
-                Ok(mut book) => {
+                // Its next part, unless another job comes first.
+                Ok(None) => {
+                    self.queued.insert(item.path.clone());
+                    self.queue.push_front(item);
+                }
+                Ok(Some(mut book)) => {
                     book.id = pending_id;
                     self.read_paths.insert(book.path.clone());
                     self.read.push(book);

@@ -150,28 +150,48 @@ pub fn of_folder<'a>(
     files: impl Iterator<Item = &'a TrackFile>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<String> {
-    let mut names: Vec<&str> = files.map(|f| f.name.as_str()).collect();
-    names.sort_unstable();
-    let mut hash = Sha256::new();
-    hash.update(DOMAIN);
-    hash.update(b"tracks:");
-    hash.update((names.len() as u64).to_le_bytes());
-    let mut head = Vec::new();
-    for name in names {
-        if cancelled() {
-            return Err(Cancelled.into());
-        }
-        ensure!(is_file_name(name), "not a track's file name");
-        let reader = source::open(&dir.join(name))?;
-        let size = reader.size()?;
-        head.clear();
-        reader.take(SLICE).read_to_end(&mut head)?;
-        for bytes in [name.as_bytes(), &size.to_le_bytes(), &head] {
-            hash.update((bytes.len() as u64).to_le_bytes());
-            hash.update(bytes);
-        }
+    FolderHash::new(files).read(dir, cancelled)
+}
+
+/// [`of_folder`] in the making: a read that was cancelled or failed goes on
+/// where it was.
+pub struct FolderHash {
+    hash: Sha256,
+    names: Vec<String>,
+    done: usize,
+}
+
+impl FolderHash {
+    pub fn new<'a>(files: impl Iterator<Item = &'a TrackFile>) -> Self {
+        let mut names: Vec<String> = files.map(|f| f.name.clone()).collect();
+        names.sort_unstable();
+        let mut hash = Sha256::new();
+        hash.update(DOMAIN);
+        hash.update(b"tracks:");
+        hash.update((names.len() as u64).to_le_bytes());
+        Self { hash, names, done: 0 }
     }
-    Ok(format!("{:x}", hash.finalize()))
+
+    /// Reads the files left. `cancelled` is asked before each.
+    pub fn read(&mut self, dir: &Path, cancelled: &impl Fn() -> bool) -> Result<String> {
+        let mut head = Vec::new();
+        while let Some(name) = self.names.get(self.done) {
+            if cancelled() {
+                return Err(Cancelled.into());
+            }
+            ensure!(is_file_name(name), "not a track's file name");
+            let reader = source::open(&dir.join(name))?;
+            let size = reader.size()?;
+            head.clear();
+            reader.take(SLICE).read_to_end(&mut head)?;
+            for bytes in [name.as_bytes(), &size.to_le_bytes(), &head] {
+                self.hash.update((bytes.len() as u64).to_le_bytes());
+                self.hash.update(bytes);
+            }
+            self.done += 1;
+        }
+        Ok(format!("{:x}", self.hash.clone().finalize()))
+    }
 }
 
 /// The fingerprint of an audiobook that is known by its listing alone, as

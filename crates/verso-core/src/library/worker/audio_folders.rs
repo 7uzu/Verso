@@ -105,7 +105,8 @@ pub(super) fn settle<'a>(
         book.audio = Some(Box::default());
         return Some(Settled::Later(with_cover(book), files));
     }
-    let book = with_cover(read(&folder.path, &files, cached, reads, errors, cancelled)?);
+    let ahead = &mut audio::ReadAhead::default();
+    let book = with_cover(read(&folder.path, &files, cached, ahead, reads, errors, cancelled)?);
     Some(if book.available { Settled::Book(book) } else { Settled::Files(Some(book)) })
 }
 
@@ -133,13 +134,15 @@ fn set_cover(book: &mut Book, cover: Option<TrackFile>) {
 /// new and changed files are read, unless `names_only`: reading them may
 /// download them whole. Not available when `files` don't make one book.
 /// `cached` is the folder's book until now, wherever it was. Fails when a file
-/// can't be read for now, and in any way when `cancelled`.
+/// can't be read for now, and in any way when `cancelled`; the next call goes on
+/// from what `ahead` has.
 pub fn linked_folder_book(
     path: &Path,
     files: &[TrackFile],
     cover: Option<TrackFile>,
     names_only: bool,
     cached: Option<&Book>,
+    ahead: &mut audio::ReadAhead,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Book> {
     let book = if names_only {
@@ -160,11 +163,9 @@ pub fn linked_folder_book(
         let mut errors = Vec::new();
         let known = cached.map(|b| Book { path: path.to_owned(), available: false, ..b.clone() });
         let timed_out = || std::io::Error::from(std::io::ErrorKind::TimedOut);
-        let book = read(path, files, known.as_ref(), &mut 0, &mut errors, cancelled).ok_or_else(timed_out)?;
+        let book = read(path, files, known.as_ref(), ahead, &mut 0, &mut errors, cancelled);
         anyhow::ensure!(errors.is_empty(), "{}", errors.join("; "));
-        // A file that is gone is left out; the next listing tells of it.
-        anyhow::ensure!(book.audio.as_ref().is_some_and(|meta| meta.describes(files)), "a track is gone");
-        book
+        book.ok_or_else(timed_out)?
     };
     Ok(with_cover(&book, cover).unwrap_or(book))
 }
@@ -187,6 +188,7 @@ pub(super) fn read(
     path: &Path,
     files: &[TrackFile],
     cached: Option<&Book>,
+    ahead: &mut audio::ReadAhead,
     reads: &mut usize,
     errors: &mut Vec<String>,
     cancelled: &impl Fn() -> bool,
@@ -196,7 +198,7 @@ pub(super) fn read(
         .and_then(|b| Some((b.audio.as_deref()?, &b.metadata)));
     let mut failed = Vec::new();
     let (meta, metadata): (AudioBookMeta, Metadata) =
-        audio::read_folder(path, files, known, reads, &mut failed, cancelled)?;
+        audio::read_folder(path, files, known, ahead, reads, &mut failed, cancelled)?;
     let incomplete = !failed.is_empty();
     failed.into_iter().for_each(|e| super::types::push_error(errors, e));
     if incomplete && let Some(book) = cached.filter(|b| b.available && !b.metadata_pending) {

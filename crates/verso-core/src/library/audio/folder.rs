@@ -9,14 +9,27 @@ use crate::library::audiobook::{AudioBookMeta, AudioTrack, MIN_TRACK_MS, TrackFi
 use crate::library::{Creator, Metadata};
 use crate::library::{collections, source};
 
-/// Reads the `files` of `dir` that `known`, the last read, doesn't have
-/// unchanged, and counts them in `reads`. A file whose read may pass next time
-/// is left out and goes to `errors`. `None` when `cancelled`, or when a linked
-/// folder's provider doesn't answer.
+/// What was read of a linked folder's files, by name, so that a read that was
+/// stopped goes on where it was. Files that aren't tracks have no info.
+#[derive(Default)]
+pub struct ReadAhead(HashMap<String, (TrackFile, Option<TrackInfo>)>);
+
+impl ReadAhead {
+    /// Has the file read again.
+    pub fn forget(&mut self, name: &str) {
+        self.0.remove(name);
+    }
+}
+
+/// Reads the `files` of `dir` that neither `known`, the last read, nor `ahead`
+/// has unchanged, and counts them in `reads`. A file whose read may pass next
+/// time is left out and goes to `errors`. `None` when `cancelled`, asked before
+/// each read, or when a file of a linked folder can't be read for now.
 pub fn read_folder(
     dir: &Path,
     files: &[TrackFile],
     known: Option<(&AudioBookMeta, &Metadata)>,
+    ahead: &mut ReadAhead,
     reads: &mut usize,
     errors: &mut Vec<String>,
     cancelled: &impl Fn() -> bool,
@@ -27,6 +40,7 @@ pub fn read_folder(
         old.extend(meta.tracks.iter().map(|t| (t.file.name.as_str(), t)));
         damaged.extend(meta.ignored.iter().map(|f| (f.name.as_str(), f)));
     }
+    let linked = source::is_linked(dir);
     let mut meta = AudioBookMeta::default();
     let mut infos: HashMap<String, TrackInfo> = HashMap::new();
     for file in files {
@@ -38,13 +52,41 @@ pub fn read_folder(
             meta.ignored.push(file.clone());
             continue;
         }
-        if cancelled() {
-            return None;
-        }
-        *reads += 1;
-        match read_tags(&dir.join(&file.name)) {
-            Ok(info) if (1..MIN_TRACK_MS).contains(&info.duration_ms) => meta.ignored.push(file.clone()),
-            Ok(info) => {
+        let info = match ahead.0.get(&file.name).filter(|(read, _)| read == file) {
+            Some((_, info)) => info.clone(),
+            None => {
+                if cancelled() {
+                    return None;
+                }
+                *reads += 1;
+                let info = match read_tags(&dir.join(&file.name)) {
+                    Ok(info) => Some(info).filter(|info| !(1..MIN_TRACK_MS).contains(&info.duration_ms)),
+                    Err(e) => match failed_io(&e) {
+                        Some(ErrorKind::NotFound) if !linked => continue,
+                        // Each of the others could take as long.
+                        Some(ErrorKind::TimedOut) if linked => return None,
+                        Some(_) => {
+                            errors.push(format!("Couldn't read {}: {e:#}", dir.join(&file.name).display()));
+                            if linked {
+                                return None;
+                            }
+                            continue;
+                        }
+                        None => {
+                            log::info!("not an audiobook track: {}: {e:#}", dir.join(&file.name).display());
+                            None
+                        }
+                    },
+                };
+                if linked {
+                    ahead.0.insert(file.name.clone(), (file.clone(), info.clone()));
+                }
+                info
+            }
+        };
+        match info {
+            None => meta.ignored.push(file.clone()),
+            Some(info) => {
                 meta.tracks.push(AudioTrack {
                     file: file.clone(),
                     title: info.title.clone(),
@@ -56,16 +98,6 @@ pub fn read_folder(
                 });
                 infos.insert(file.name.clone(), info);
             }
-            Err(e) => match failed_io(&e) {
-                Some(ErrorKind::NotFound) => {}
-                // Each of the others could take as long.
-                Some(ErrorKind::TimedOut) if source::is_linked(dir) => return None,
-                Some(_) => errors.push(format!("Couldn't read {}: {e:#}", dir.join(&file.name).display())),
-                None => {
-                    log::info!("not an audiobook track: {}: {e:#}", dir.join(&file.name).display());
-                    meta.ignored.push(file.clone());
-                }
-            },
         }
     }
     meta.sort();

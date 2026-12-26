@@ -596,7 +596,8 @@ fn scan_once(
         }
         if let Some(files) = folder_files.get(&book.path) {
             let before = reads;
-            *book = audio_folders::read(&book.path, files, Some(book), &mut reads, &mut errors, cancelled)?;
+            let ahead = &mut super::super::audio::ReadAhead::default();
+            *book = audio_folders::read(&book.path, files, Some(book), ahead, &mut reads, &mut errors, cancelled)?;
             again |= !book.available;
             if reads / 64 != before / 64 {
                 checkpoint(&index);

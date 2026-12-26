@@ -208,6 +208,33 @@ fn a_folder_book_follows_its_tracks_and_keeps_its_identity() {
 }
 
 #[test]
+fn a_large_folder_lets_other_work_go_first_and_goes_on_after_a_stop() {
+    let (_dir, _app, files, library) = start();
+    let bytes = mp3_bytes(&[], &[], LONG);
+    let documents: Vec<_> = (0..80).map(|n| files.at(&format!("Dune/{n:02}.mp3"), &bytes, 500)).collect();
+    let hang = |id: &str| *files.hung.lock_unpoisoned() = id.into();
+    hang("Dune/05.mp3");
+    let request = library.reconcile_links(vec![from(PHONE, documents.clone())], false).unwrap();
+    until("the first part", || files.opens("Dune/05.mp3") == 1);
+    let other = File::open(fixture("reader.epub")).unwrap().into_raw_fd();
+    let import = library.import(other, "Other.epub".into(), None).unwrap();
+    hang("Dune/70.mp3");
+    let events = wait_event(&library, |event| matches!(event, LibraryEvent::Imported { .. }));
+    assert!(events.iter().any(|e| matches!(e, LibraryEvent::Imported { request_id, .. } if *request_id == import)));
+    assert!(events.iter().any(|e| matches!(e, LibraryEvent::Linked { request_id, .. } if *request_id == request)));
+    until("a later part", || files.opens("Dune/70.mp3") == 1);
+    assert_eq!(files.opens("Dune/79.mp3"), 0);
+
+    library.stop_linking().unwrap();
+    hang("");
+    wait_event(&library, |event| matches!(event, LibraryEvent::LinkedRead { remaining: 0, .. }));
+    settle(&library, vec![from(PHONE, documents)]);
+    assert_eq!(tracks(&book(&library, "Dune")).len(), 80);
+    // Asked once, then its tags and the fingerprint.
+    assert_eq!((files.opens("Dune/00.mp3"), files.opens("Dune/20.mp3"), files.opens("Dune/79.mp3")), (3, 2, 2));
+}
+
+#[test]
 fn tracks_of_different_albums_stay_files_and_are_not_read_again() {
     let (dir, app, files, library) = start();
     let track = |name: &str, album: &str| files.at(name, &mp3_bytes(&[("TALB", album)], &[], LONG), 500);
