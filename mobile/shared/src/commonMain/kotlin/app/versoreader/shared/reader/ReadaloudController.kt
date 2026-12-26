@@ -55,6 +55,12 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
     /** Heard last, but a page was read since: it holds only while the first page shows its sentence. */
     private var heard: AudioPoint? = null
     private var browsing = false
+
+    /** The audio's place was asked for, also before the book is open. */
+    private var synced = false
+
+    /** The paused player may stand behind what was read since: the first page then stays. */
+    private var readSince = false
     private var previewing = false
 
     /** Something over the page is in use, which a page turned by the audio would close. */
@@ -71,6 +77,7 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         tracks = cues.indices.groupBy { cues[it].track }.mapValues { (_, indices) -> indices.sortedBy { cues[it].beginMs } }
         at = narration.place?.takeIf { narration.listened }
         heard = narration.place?.takeIf { !narration.listened }
+        readSince = !narration.listened && !synced && playback()?.active == false
         shown = session.page.value
         watch()
     }
@@ -113,6 +120,8 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         heard = null
         shown = null
         browsing = false
+        synced = false
+        readSince = false
         previewing = false
         invalidate()
         mutable.value = null
@@ -155,12 +164,16 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
 
     internal fun browse() {
         browsing = true
+        synced = false
         invalidate()
         update()
     }
 
+    /** Goes to the audio's place and follows it from there. */
     fun syncToAudio() {
         browsing = false
+        synced = true
+        readSince = false
         invalidate()
         update()
     }
@@ -259,16 +272,21 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         val found = starting
         if (found != null) {
             starting = null
-            val index = answer.cue ?: page.cueRects.firstNotNullOfOrNull { it.cues.firstOrNull() }
-            found(index?.let(cues::getOrNull)?.let { AudioPoint(it.track, it.beginMs) })
-        } else if (!browsing && !held && answer.cue == mutable.value?.cue && answer.page != null && answer.page != page.page) {
+            found(answer.cue?.let(cues::getOrNull)?.let { AudioPoint(it.track, it.beginMs) })
+        } else if (!browsing && !held && answer.cue == locatedCue && answer.page != null && answer.page != page.page) {
             session.followCue(page.generation, answer.page)
         }
     }
 
     private fun ReaderPage.shows(cue: Int?) = cue != null && cueRects.any { cue in it.cues }
 
-    private fun active(point: AudioPoint): Int? {
+    /** The clip that plays at [point]; null between clips. */
+    private fun active(point: AudioPoint): Int? = nearest(point)?.takeIf {
+        point.positionMs >= cues[it].beginMs && point.positionMs < (cues[it].endMs ?: Long.MAX_VALUE)
+    }
+
+    /** The clip whose page [point] belongs to: the last one begun, or the track's first before that. */
+    private fun nearest(point: AudioPoint): Int? {
         val indices = tracks[point.track] ?: return null
         var low = 0
         var high = indices.size
@@ -276,8 +294,7 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
             val mid = (low + high) / 2
             if (cues[indices[mid]].beginMs <= point.positionMs) low = mid + 1 else high = mid
         }
-        val index = indices.getOrNull(low - 1) ?: return null
-        return index.takeIf { point.positionMs < (cues[index].endMs ?: Long.MAX_VALUE) }
+        return indices[(low - 1).coerceAtLeast(0)]
     }
 
     private fun update() {
@@ -287,17 +304,22 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
             heard?.let { place -> if (at == null && !browsing && page.shows(active(place))) at = place }
             heard = null
         }
+        val target = at?.let(::nearest)
+        if (page != null && readSince && at != null) {
+            readSince = false
+            if (!page.shows(target)) browsing = true
+        }
         val cue = at?.let(::active)
         val geometry = if (previewing || cue == null) null else page?.cueRects?.firstOrNull { cue in it.cues }
         mutable.value = ReadaloudState(
             cue, geometry, browsing && at != null, page?.generation, page?.page, playback(),
         )
         if (!foreground || previewing || held || starting != null || browsing || page == null) return
-        if (cue == null || geometry != null) {
+        if (target == null || page.shows(target)) {
             if (locatedCue != null) invalidate()
-        } else if (locatedCue != cue) {
-            locatedCue = cue
-            session.locateCue(page.generation, ++request, cue, null)
+        } else if (locatedCue != target) {
+            locatedCue = target
+            session.locateCue(page.generation, ++request, target, null)
         }
     }
 }

@@ -396,7 +396,6 @@ internal fun ReaderBars(
                                 skipBackSecs = state.settings?.skipBackSecs ?: 15,
                                 skipForwardSecs = state.settings?.skipForwardSecs ?: 30,
                                 actions = actions.readaloud,
-                                closes = state.docked,
                             )
                         }
                         ReaderPlaceLine(

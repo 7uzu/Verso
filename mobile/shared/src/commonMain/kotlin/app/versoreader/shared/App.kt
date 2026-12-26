@@ -933,7 +933,7 @@ private fun AppContent(
                             },
                             onReadAlong = { id ->
                                 notesViewModel.readerRaised()
-                                readerViewModel.open(id, viewport.screen, dark)
+                                readerViewModel.open(id, viewport.screen, dark, alongAudio = true)
                             },
                             onNext = { id ->
                                 playerViewModel.dismissFinish()

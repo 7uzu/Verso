@@ -127,7 +127,7 @@ private data class NarrationView(val open: Boolean, val active: Boolean, val pro
 
 /**
  * Play, the skips and the way to the player, in one direction as every player has them. Without a book in the
- * player only Play and the way there do something. [closes] adds the button that ends the narration.
+ * player only Play and the way there do something, and there is nothing to close.
  */
 @Composable
 internal fun NarrationControls(
@@ -135,7 +135,6 @@ internal fun NarrationControls(
     skipBackSecs: Int,
     skipForwardSecs: Int,
     actions: ReadaloudActions,
-    closes: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val view by remember(readaloud) {
@@ -199,7 +198,7 @@ internal fun NarrationControls(
                     }
                 }
             }
-            if (closes) {
+            if (view.open) {
                 IconButton(onClick = actions.onClose, modifier = Modifier.size(Layout.touchTarget)) {
                     Icon(
                         VersoIcons.Close,
@@ -247,7 +246,7 @@ internal fun NarrationDock(
             drawRect(accent, size = Size(size.width * playedFraction(readaloud()?.playback), size.height))
         }
         NarrationControls(
-            readaloud, skipBackSecs, skipForwardSecs, actions, closes = true,
+            readaloud, skipBackSecs, skipForwardSecs, actions,
             // The icons' edges, not their touch targets, line up with the text.
             Modifier.align(Alignment.BottomCenter).padding(horizontal = (gutter - Space.m).coerceAtLeast(0.dp))
                 .height(NARRATION_DOCK_DP.dp),

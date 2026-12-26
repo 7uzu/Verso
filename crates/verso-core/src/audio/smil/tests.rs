@@ -16,10 +16,12 @@ const SMIL: &str = r#"<smil xmlns="http://www.w3.org/ns/SMIL"><head><metadata><t
 
 pub(crate) fn fixture(path: &Path) -> SmilTimeline {
     // Repeated IDs in a malformed chapter must still produce one shape per target.
+    // The other IDs have no clip.
     let chapter = |text: &str| {
         format!(
             r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter</title></head>
-        <body><p>Introduction.</p><p id="s1"><span id="s1">{}</span></p></body></html>"#,
+        <body><p id="intro">Introduction.</p><p id="s1"><span id="s1">{}<i id="note">Noted.</i></span></p>
+        <p id="end">The end.</p></body></html>"#,
             text.repeat(100)
         )
     };

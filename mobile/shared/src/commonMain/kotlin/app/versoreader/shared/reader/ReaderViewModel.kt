@@ -417,6 +417,8 @@ class ReaderViewModel(
         val reread: Boolean = false,
         /** Coming from its audiobook. */
         val switching: Boolean = false,
+        /** Coming from its own player. */
+        val alongAudio: Boolean = false,
     )
 
     private data class PageTap(val zoneX: Float, val zoneY: Float, val pageX: Int, val pageY: Int)
@@ -659,6 +661,8 @@ class ReaderViewModel(
         reread: Boolean = false,
         /** The reader comes from the book's audiobook, whose place is offered also when it is behind. */
         switching: Boolean = false,
+        /** The reader comes from the readaloud's own player: it opens at the sentence there. */
+        alongAudio: Boolean = false,
     ) {
         fullScreen = screen
         latestAppDark = appDark
@@ -667,7 +671,8 @@ class ReaderViewModel(
         // Another book takes the finished one's place, and a re-read leaves the
         // finish page behind; either way the finish page closes with it.
         if (_state.value.finish != null && (reread || switching || bound?.bookId != bookId)) closeFinish()
-        val request = OpenRequest(bookId, screen, startPosition?.takeIf { it.isNotEmpty() }, reread, switching)
+        val request =
+            OpenRequest(bookId, screen, startPosition?.takeIf { it.isNotEmpty() }, reread, switching, alongAudio)
         pendingOpen = request
         if (bound != null && bound?.bookId != bookId) {
             leavePlace()
@@ -726,6 +731,7 @@ class ReaderViewModel(
             // Before binding: no page of this open is presented until then.
             if (request.reread) existing.startReread()
             bindSession(existing, browsing = request.start != null || request.reread)
+            if (request.alongAudio) readaloud.syncToAudio()
             if (request.switching) askHandoff(existing, switching = true)
             return
         }
@@ -747,6 +753,7 @@ class ReaderViewModel(
                     request.start?.let { result.session.jumpToPosition(it, ReaderJump.Passage) }
                     if (request.reread) result.session.startReread()
                     bindSession(result.session, screen, appDark, browsing = request.start != null || request.reread)
+                    if (request.alongAudio) readaloud.syncToAudio()
                     // Who chose a place to open doesn't look for another.
                     if (request.start == null && !request.reread) askHandoff(result.session, request.switching)
                     return
@@ -2946,6 +2953,7 @@ class ReaderViewModel(
                 chrome = null,
                 fixedViewport = null,
                 fixedZoom = null,
+                docked = false,
                 page = null,
                 pageText = null,
                 pageWords = null,

@@ -28,14 +28,15 @@ impl CreDocument {
         })
     }
 
-    pub fn nearest_id(&mut self, position: &Position) -> Option<(usize, String)> {
-        self.epub().nearest_id(&position.0)
-    }
-
+    /// The first cue of the narrated element around `position`, else of the
+    /// next one. Books have many ids without a clip: notes, pages, headings.
     pub(super) fn nearest_cue(&mut self, position: &Position) -> Option<usize> {
-        let (spine, id) = self.nearest_id(position)?;
-        let timeline = self.readaloud.as_ref()?;
-        timeline.indices(spine, &id).first().or_else(|| timeline.indices(spine, "").first()).copied()
+        let timeline = self.readaloud.clone()?;
+        // The rest of the book isn't searched after the last narrated chapter.
+        let last = timeline.cues.iter().map(|cue| cue.spine).max()?;
+        let narrated = |spine: usize, id: &str| !timeline.indices(spine, id).is_empty();
+        let (spine, id) = self.epub().nearest_id(&position.0, last, &narrated)?;
+        timeline.indices(spine, &id).first().copied()
     }
 
     pub(super) fn cue_page(&mut self, index: usize) -> Option<usize> {
@@ -87,10 +88,15 @@ pub(super) fn checks(engine: &super::CreEngine, layout: &super::Layout) {
         let a = doc.resolve_id(0, "s1").unwrap();
         let b = doc.resolve_id(1, "s1").unwrap();
         assert_ne!(a.range, b.range);
-        assert_eq!(doc.nearest_id(&a.range.start), Some((0, "s1".into())));
-        assert_eq!(doc.nearest_id(&b.range.start), Some((1, "s1".into())));
         let whole = doc.resolve_id(1, "").unwrap();
-        assert_eq!(doc.nearest_id(&whole.range.start), Some((1, "s1".into())));
+        // IDs without a clip are passed over, also into the next chapter. A
+        // chapter's own clip counts only after its sentences.
+        for (spine, id, cue) in
+            [(0, "s1", 0), (0, "intro", 0), (0, "note", 0), (0, "end", 1), (1, "", 1), (1, "note", 1), (1, "end", 2)]
+        {
+            let start = doc.resolve_id(spine, id).unwrap().range.start;
+            assert_eq!(doc.nearest_cue(&start), Some(cue), "{spine} {id}");
+        }
         assert!(whole.first_page <= b.first_page && whole.last_page >= b.last_page);
         doc.go_to_page(b.first_page);
         doc.draw(&mut vec![255; (layout.width * layout.height) as usize], layout.width as usize, false).unwrap();

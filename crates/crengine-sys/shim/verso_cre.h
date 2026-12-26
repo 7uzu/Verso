@@ -431,8 +431,11 @@ int verso_cre_annotation_geometry(VersoCreDoc *doc, int page, int kept);
 int verso_cre_resolve_id(VersoCreDoc *doc, int spine, const char *id, int *last);
 // Like annotation_geometry, leaves rectangles and lines in the selection.
 int verso_cre_id_geometry(VersoCreDoc *doc, int page, int spine, const char *id);
-// The innermost enclosing id, or the first following one in this fragment.
-int verso_cre_nearest_id(VersoCreDoc *doc, const char *position, int *spine, char *buf, int len);
+// The innermost enclosing id that `wanted` takes, or the first following one,
+// up to spine item `last`. A fragment's own (empty) id comes after those in it.
+typedef int (*VersoCreIdFilter)(const void *context, int spine, const char *id);
+int verso_cre_nearest_id(VersoCreDoc *doc, const char *position, int last, VersoCreIdFilter wanted, const void *context,
+                         int *spine, char *buf, int len);
 // Enumerate ids intersecting the screen, including enclosing elements.
 int verso_cre_page_ids(VersoCreDoc *doc, int page);
 int verso_cre_page_id(VersoCreDoc *doc, int index, int *spine, char *buf, int len);

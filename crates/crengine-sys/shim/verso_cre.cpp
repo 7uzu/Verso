@@ -3312,26 +3312,36 @@ static bool epub_id(ldomNode *node, int &spine, lString32 &id) {
     return true;
 }
 
-int verso_cre_nearest_id(VersoCreDoc *doc, const char *position, int *spine, char *buf, int len) {
+int verso_cre_nearest_id(VersoCreDoc *doc, const char *position, int last, VersoCreIdFilter wanted, const void *context,
+                         int *spine, char *buf, int len) {
     GUARD(-1, {
-        if (!position || !spine) return -1;
+        if (!position || !wanted || !spine) return -1;
         ldomXPointerEx p = doc->view->getDocument()->createXPointer(Utf8ToUnicode(position));
         if (p.isNull()) return -1;
+        const auto take = [&](int at, const lString32 &id) {
+            if (!wanted(context, at, UnicodeToUtf8(id).c_str())) return -1;
+            *spine = at;
+            return copy_utf8(id, buf, len);
+        };
         int fragment = -1;
+        std::unordered_set<ldomNode *> seen;
         do {
-            for (auto n = p.getNode(); n; n = n->getParentNode()) {
+            for (auto n = p.getNode(); n && seen.insert(n).second; n = n->getParentNode()) {
+                int at;
                 lString32 id;
-                if (!epub_id(n, *spine, id)) continue;
-                if (fragment >= 0 && fragment != *spine) {
-                    *spine = fragment;
-                    return copy_utf8(lString32(), buf, len);
+                if (!epub_id(n, at, id)) continue;
+                if (fragment >= 0 && at != fragment) {
+                    int found = take(fragment, lString32());
+                    if (found >= 0) return found;
                 }
-                if (!id.empty()) return copy_utf8(id, buf, len);
-                fragment = *spine;
-                break;
+                if (at > last) return -1;
+                fragment = at;
+                if (id.empty()) break;
+                int found = take(at, id);
+                if (found >= 0) return found;
             }
         } while (p.nextTextOrImage());
-        return fragment < 0 ? -1 : copy_utf8(lString32(), buf, len);
+        return fragment < 0 ? -1 : take(fragment, lString32());
     })
 }
 

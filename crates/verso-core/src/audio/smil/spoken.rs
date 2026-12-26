@@ -65,7 +65,8 @@ fn element_text(bytes: &[u8], id: &str) -> Result<String> {
                     break;
                 }
                 if matches!(e.local_name().as_ref(), b"rt" | b"rp" | b"script" | b"style") {
-                    hidden -= 1;
+                    // The end tag may be a stray one.
+                    hidden = hidden.saturating_sub(1);
                 }
             }
             Event::Text(e) if depth > 0 && hidden == 0 => text.push_str(&e.xml_content(XmlVersion::Implicit1_0)?),
@@ -107,5 +108,6 @@ mod tests {
         for (id, words) in [("b", "Tom & 漢 — late again"), ("c", ""), ("gone", "")] {
             assert_eq!(element_text(page.as_bytes(), id).unwrap(), words, "{id}");
         }
+        assert_eq!(element_text(b"<p id='a'><i>One</rt> two</p>", "a").unwrap(), "One two", "a stray end tag");
     }
 }

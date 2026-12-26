@@ -232,6 +232,12 @@ class ReaderViewModelTest {
         }
     }
 
+    private fun narration(listened: Boolean) = ReaderNarration(
+        listOf(ReaderCue(0, 0, 10_000), ReaderCue(0, 10_000, 20_000), ReaderCue(0, 20_000, 30_000)),
+        AudioPoint(0, 500),
+        listened,
+    )
+
     private fun TestScope.openReadaloud(settings: (PhoneSettings) -> PhoneSettings = { it }): Narrated {
         val core = FakeVersoCore()
         core.settings.phoneSettings = settings(core.settings.phoneSettings.copy(pageAnimation = false))
@@ -255,11 +261,7 @@ class ReaderViewModelTest {
                 CueGeometry(listOf(1), listOf(SelectionRect(0, 200, 400, 200)), listOf(null)),
             ),
         )
-        session.narration.value = ReaderNarration(
-            listOf(ReaderCue(0, 0, 10_000), ReaderCue(0, 10_000, 20_000), ReaderCue(0, 20_000, null)),
-            AudioPoint(0, 500),
-            listened = true,
-        )
+        session.narration.value = narration(listened = true)
         runCurrent()
         return Narrated(core, backend, player, vm, session, store)
     }
@@ -394,6 +396,57 @@ class ReaderViewModelTest {
         read.session.emit(read.session.cueLookup!!.copy(cue = 1))
         runCurrent()
         assertEquals(AudioPoint(0, 10_000), read.backend.at)
+    }
+
+    @Test
+    fun aPausedPlayerMovesTheReaderOnlyToWhatWasHeardLastOrWhenAsked() = readaloudTest {
+        // Opened again after reading on, after listening on, and from the player.
+        for ((listened, along) in listOf(false to false, true to false, false to true)) {
+            val read = openReadaloud()
+            val vm = read.vm
+            vm.readaloud.play()
+            runCurrent()
+            read.backend.playTo(21_000)
+            read.player.pause()
+            vm.leave()
+            runCurrent()
+            vm.open("book", screen, alongAudio = along)
+            runCurrent()
+            val again = read.core.reader.value as FakeReaderSession
+            again.narration.value = narration(listened)
+            runCurrent()
+            val stays = !listened && !along
+            assertEquals(if (stays) null else 2, again.cueLookup?.cue, "$listened $along")
+            assertEquals(stays, vm.readaloud.state.value!!.offersSync)
+        }
+    }
+
+    @Test
+    fun betweenClipsTheAudiosPlaceIsTheSentenceBefore() = readaloudTest {
+        val read = openReadaloud()
+        val vm = read.vm
+        vm.readaloud.play()
+        runCurrent()
+        // Past the last clip, where nothing is marked.
+        read.backend.playTo(31_000)
+        vm.turn(true)
+        read.player.pause()
+        runCurrent()
+        vm.readaloud.syncToAudio()
+        assertNull(vm.readaloud.state.value?.marked)
+        read.session.emit(assertNotNull(read.session.cueLookup).also { assertEquals(2, it.cue) }.copy(page = 3))
+        runCurrent()
+        assertEquals(listOf(3), read.session.pageJumps)
+    }
+
+    @Test
+    fun theStripGoesWithItsBook() = readaloudTest {
+        val read = openReadaloud()
+        read.vm.readaloud.play()
+        runCurrent()
+        assertTrue(read.vm.state.value.docked)
+        read.vm.open("another", screen)
+        assertFalse(read.vm.state.value.docked, "while the next one opens")
     }
 
     @Test

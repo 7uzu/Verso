@@ -1,7 +1,7 @@
 //! Safe access to EPUB identifiers on a live, exclusively borrowed document.
 use super::*;
 use std::cell::Cell;
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 
 fn string(f: impl Fn(*mut c_char, c_int) -> c_int) -> Option<String> {
     let mut buf = vec![0; 128];
@@ -49,11 +49,28 @@ impl VersoCreDoc {
         n.try_into().ok()
     }
 
-    pub fn nearest_id(&mut self, position: &str) -> Option<(usize, String)> {
+    /// The innermost id around `position` that is `wanted`, or the first one
+    /// after it, up to the spine item `last`. `wanted` must not panic.
+    pub fn nearest_id(
+        &mut self,
+        position: &str,
+        last: usize,
+        wanted: &dyn Fn(usize, &str) -> bool,
+    ) -> Option<(usize, String)> {
+        unsafe extern "C" fn ask(context: *const c_void, spine: c_int, id: *const c_char) -> c_int {
+            // SAFETY: `context` is the `wanted` below, which outlives the call; `id` is a C string.
+            let (wanted, id) = unsafe { (*context.cast::<&dyn Fn(usize, &str) -> bool>(), CStr::from_ptr(id)) };
+            let asked = usize::try_from(spine).ok().zip(id.to_str().ok());
+            asked.is_some_and(|(spine, id)| wanted(spine, id)).into()
+        }
         let position = CString::new(position).ok()?;
+        let last = last.try_into().ok()?;
+        let context = (&raw const wanted).cast();
         let spine = Cell::new(0);
         let doc = self as *mut Self;
-        let id = string(|buf, len| unsafe { verso_cre_nearest_id(doc, position.as_ptr(), spine.as_ptr(), buf, len) })?;
+        let id = string(|buf, len| unsafe {
+            verso_cre_nearest_id(doc, position.as_ptr(), last, ask, context, spine.as_ptr(), buf, len)
+        })?;
         Some((spine.get().try_into().ok()?, id))
     }
 

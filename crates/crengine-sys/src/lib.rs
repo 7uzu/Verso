@@ -6,6 +6,8 @@
 mod epub;
 #[cfg(feature = "audio")]
 pub use epub::ResolvedId;
+#[cfg(feature = "audio")]
+use std::os::raw::c_void;
 use std::os::raw::{c_char, c_int, c_longlong};
 
 // `verso_cre_selection_text` fields.
@@ -166,6 +168,9 @@ unsafe extern "C" {
     pub fn verso_cre_nearest_id(
         doc: *mut VersoCreDoc,
         position: *const c_char,
+        last: c_int,
+        wanted: unsafe extern "C" fn(*const c_void, c_int, *const c_char) -> c_int,
+        context: *const c_void,
         spine: *mut c_int,
         buf: *mut c_char,
         len: c_int,
