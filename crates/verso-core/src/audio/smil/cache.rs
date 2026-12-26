@@ -27,7 +27,11 @@ impl Cache {
         let mut line = Vec::new();
         reader.read_until(b'\n', &mut line).ok()?;
         let (saved, tracks): (Stamp, Vec<ZipTrack>) = serde_json::from_slice(&line).ok()?;
-        if &saved != stamp {
+        if &saved != stamp
+            || tracks.is_empty()
+            || tracks.len() > MAX_CUES
+            || tracks.iter().any(|t| !t.valid_range(stamp.size) || t.duration_ms > MAX_MS)
+        {
             return None;
         }
         let _ = reader.get_ref().set_modified(SystemTime::now());
@@ -37,7 +41,17 @@ impl Cache {
     pub(super) fn read(&self, stamp: &Stamp) -> Option<SmilTimeline> {
         let (tracks, reader) = self.header(stamp)?;
         let cues: Vec<Cue> = serde_json::from_reader(reader).ok()?;
-        if cues.is_empty() || cues.len() > MAX_CUES || cues.iter().any(|c| c.track >= tracks.len()) {
+        if cues.is_empty() || cues.len() > MAX_CUES {
+            return None;
+        }
+        let mut durations = vec![None; tracks.len()];
+        for cue in &cues {
+            if !valid_clip(cue.begin_ms, cue.end_ms) {
+                return None;
+            }
+            *durations.get_mut(cue.track)? = Some(cue.end_ms.unwrap_or_default());
+        }
+        if tracks.iter().zip(durations).any(|(track, end)| Some(track.duration_ms) != end) {
             return None;
         }
         Some(SmilTimeline { tracks, cues, ..Default::default() })

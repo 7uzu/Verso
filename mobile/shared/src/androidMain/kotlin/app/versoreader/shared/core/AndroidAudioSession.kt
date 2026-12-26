@@ -191,22 +191,33 @@ private fun Int.toRust() = coerceAtLeast(0).toUInt()
 
 private fun Long.toRust() = coerceAtLeast(0).toULong()
 
-private fun RustAudioOpened.toModel() = AudioOpened(
-    kind = kind.toModel(),
-    tracks = tracks.map {
-        AudioTrack(it.source.toModel(), name = it.name, title = it.title, durationMs = it.durationMs.toLong())
-    },
-    durationMs = durationMs.toLong(),
-    place = place?.let { AudioPoint(it.track.toInt(), it.positionMs.toLong()) },
-    speed = speed,
-    lastMode = when (lastMode) {
-        RustReadaloudMode.READ -> ReadaloudMode.Read
-        RustReadaloudMode.LISTEN -> ReadaloudMode.Listen
-        null -> null
-    },
-)
+private fun RustAudioOpened.toModel(): AudioOpened {
+    val container = epub?.location()
+    return AudioOpened(
+        kind = kind.toModel(),
+        tracks = tracks.map {
+            val source = when (val track = it.source) {
+                is RustAudioSource.Zip -> AudioSource.Zip(
+                    checkNotNull(container), track.offset.toLong(), track.compressedSize.toLong(),
+                    track.size.toLong(), track.deflated, track.crc32.toLong(),
+                )
+                else -> track.location()
+            }
+            AudioTrack(source, name = it.name, title = it.title, durationMs = it.durationMs.toLong())
+        },
+        durationMs = durationMs.toLong(),
+        place = place?.let { AudioPoint(it.track.toInt(), it.positionMs.toLong()) },
+        speed = speed,
+        lastMode = when (lastMode) {
+            RustReadaloudMode.READ -> ReadaloudMode.Read
+            RustReadaloudMode.LISTEN -> ReadaloudMode.Listen
+            null -> null
+        },
+    )
+}
 
-private fun RustAudioSource.toModel(): AudioSource = when (this) {
+private fun RustAudioSource.location(): AudioSource.Location = when (this) {
+    is RustAudioSource.Zip -> error("nested ZIP entry")
     is RustAudioSource.File -> AudioSource.File(path)
     is RustAudioSource.Document -> AudioSource.Document(
         treeUris.map { DocumentsContract.buildDocumentUriUsingTree(Uri.parse(it), documentId).toString() },

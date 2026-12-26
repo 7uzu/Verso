@@ -17,10 +17,16 @@ import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.AudioPoint
 import app.versoreader.shared.core.AudioSource
 import app.versoreader.shared.core.ImportResult
+import app.versoreader.shared.core.OpenAudioResult
+import app.versoreader.shared.core.OpenReaderResult
 import app.versoreader.shared.core.PlaybackStatus
+import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.playback.Sound
 import app.versoreader.shared.playback.VersoAudioService
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
@@ -86,6 +92,57 @@ class AudioPlaybackTest {
                 // Its duration is known once it was read.
                 while (backend.durationMs < 59_000) delay(50)
                 assertEquals(AudioPoint(0, 10_000), backend.at)
+            } finally {
+                backend.unload()
+                file.delete()
+            }
+        }
+    }
+
+    @Test
+    fun aZipTrackCanSeekThroughAProviderAfterTheReaderCloses() = inEmptyLibrary { app ->
+        val file = File(context.cacheDir, "share/readaloud.epub").apply { parentFile!!.mkdirs() }
+        ZipOutputStream(file.outputStream()).use { zip ->
+            ZipInputStream(context.assets.open("debug-fixtures/field-notes.epub")).use { original ->
+                while (true) {
+                    val name = original.nextEntry?.name ?: break
+                    zip.putNextEntry(ZipEntry(name))
+                    if (name == "OPS/book.opf") {
+                        val opf = original.readBytes().decodeToString()
+                            .replace("<item id=\"ch1\"", "<item id=\"ch1\" media-overlay=\"s\"")
+                            .replace("</manifest>", """<item id="s" href="tone.smil" media-type="application/smil+xml"/></manifest>""")
+                        zip.write(opf.toByteArray())
+                    } else {
+                        original.copyTo(zip)
+                    }
+                }
+            }
+            zip.putNextEntry(ZipEntry("OPS/tone.smil"))
+            zip.write("""<smil><body><par><text src="ch1.xhtml"/><audio src="tone.m4b"/></par></body></smil>""".toByteArray())
+            zip.putNextEntry(ZipEntry("OPS/tone.m4b"))
+            instrumentation.context.assets.open("tone.m4b").use { it.copyTo(zip) }
+        }
+        app.core.library.librarySnapshot.filterNotNull().first()
+        val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).detachFd()
+        val book = (app.core.library.importBook(fd, file.name, "application/epub+zip") as ImportResult.Imported).book
+        val audio = (app.core.openAudio(book.id) as OpenAudioResult.Opened).session
+        val track = audio.opened.filterNotNull().first().tracks.single().source as AudioSource.Zip
+        assertTrue(audio.close())
+        val reader = (app.core.openReader(book.id, ReaderScreen(1080, 2200, 440)) as OpenReaderResult.Opened).session
+        reader.page.filterNotNull().first()
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file).toString()
+        val linked = track.copy(epub = AudioSource.Document(listOf("content://app.versoreader.gone/book", uri)))
+        withContext(Dispatchers.Main) {
+            val backend = app.audioBackend
+            backend.load(listOf(linked), AudioPoint(0, 0), Sound(boost = false))
+            try {
+                while (backend.durationMs < 59_000) delay(50)
+                assertTrue(reader.close())
+                // Force a new descriptor even when Media3 buffered the whole short tone.
+                backend.unload()
+                backend.load(listOf(linked), AudioPoint(0, 45_000), Sound())
+                while (backend.durationMs < 59_000) delay(50)
+                assertEquals(AudioPoint(0, 45_000), backend.at)
             } finally {
                 backend.unload()
                 file.delete()

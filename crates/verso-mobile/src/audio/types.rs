@@ -16,6 +16,14 @@ pub enum ReadaloudMode {
 /// Where the player finds a track.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum AudioSource {
+    /// An entry inside the shared `AudioOpened::epub`.
+    Zip {
+        offset: u64,
+        compressed_size: u64,
+        size: u64,
+        deflated: bool,
+        crc32: u32,
+    },
     File {
         path: String,
     },
@@ -51,6 +59,8 @@ pub struct AudioPoint {
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct AudioOpened {
     pub kind: AudioKind,
+    /// File or document shared by all ZIP tracks, sent once even for a long SAF route.
+    pub epub: Option<AudioSource>,
     /// In playing order.
     pub tracks: Vec<AudioTrack>,
     /// Of the whole book; 0 when unknown.

@@ -46,6 +46,22 @@ pub struct ZipTrack {
     pub duration_ms: u64,
 }
 
+impl ZipTrack {
+    fn valid_range(&self, size: u64) -> bool {
+        self.size > 0
+            && self.compressed_size > 0
+            && (self.deflated || self.compressed_size == self.size)
+            && self.offset.checked_add(self.compressed_size).is_some_and(|end| end <= size)
+    }
+}
+
+// Media3 converts milliseconds to signed microseconds.
+const MAX_MS: u64 = i64::MAX as u64 / 1000;
+
+fn valid_clip(begin: u64, end: Option<u64>) -> bool {
+    begin <= MAX_MS && end.is_none_or(|end| end > begin && end <= MAX_MS)
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct SmilTimeline {
     pub tracks: Vec<ZipTrack>,
@@ -106,16 +122,11 @@ fn compile(reader: impl Read + Seek, size: u64, stop: &AtomicBool) -> Result<Smi
         track.size = file.size();
         track.crc32 = file.crc32();
         track.deflated = match file.compression() {
-            CompressionMethod::Stored if track.size == track.compressed_size => false,
+            CompressionMethod::Stored => false,
             CompressionMethod::Deflated => true,
             _ => bail!("unsupported audio compression"),
         };
-        ensure!(
-            !file.encrypted()
-                && track.size > 0
-                && track.offset.checked_add(track.compressed_size).is_some_and(|end| end <= size),
-            "invalid ZIP audio range"
-        );
+        ensure!(!file.encrypted() && track.valid_range(size), "invalid ZIP audio range");
     }
     Ok(timeline)
 }
@@ -231,7 +242,7 @@ impl Builder {
                         b"audio" => {
                             ensure!(depth == seq + 4, "invalid par child");
                             let p = par.as_mut().context("audio outside par")?;
-                            ensure!(p.audio.is_none() && end.is_none_or(|end| end > begin), "bad audio clip");
+                            ensure!(p.audio.is_none() && valid_clip(begin, end), "bad audio clip");
                             p.audio = Some((src.context("missing audio src")?.0, begin, end));
                         }
                         b"smil" => ensure!(depth == 1, "nested SMIL"),

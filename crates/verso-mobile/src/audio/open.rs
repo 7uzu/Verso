@@ -55,7 +55,7 @@ pub(super) enum Job {
 /// What the session's threads tell it.
 pub(super) enum Note {
     /// The saved state, and the tracks as the player finds them.
-    Loaded(Box<BookState>, Vec<AudioTrack>),
+    Loaded(Box<BookState>, Vec<AudioTrack>, Option<AudioSource>),
     LoadFailed(AudioFailure, String),
     Chapters {
         chapters: Vec<BookChapter>,
@@ -113,7 +113,13 @@ fn tracks(book: &Book, store: &Store, stop: &AtomicBool) -> anyhow::Result<Vec<A
             .tracks
             .into_iter()
             .map(|t| AudioTrack {
-                source: source(book.path.clone()),
+                source: AudioSource::Zip {
+                    offset: t.offset,
+                    compressed_size: t.compressed_size,
+                    size: t.size,
+                    deflated: t.deflated,
+                    crc32: t.crc32,
+                },
                 name: t.path,
                 title: String::new(),
                 duration_ms: t.duration_ms,
@@ -195,12 +201,18 @@ impl Files {
                 return self.bridge.post_always(Note::LoadFailed(AudioFailure::Unavailable, format!("{error:#}")));
             }
         };
+        let mut epub =
+            self.book.metadata.has_readaloud.then(|| AudioSource::File { path: self.book.path.display().to_string() });
         if linked {
             for track in 0..self.tracks.len() {
                 let Some(source) = self.links.audio_source(&track_path(&self.book, track)) else {
                     let detail = format!("{} was listed again", self.book.path.display());
                     return self.bridge.post_always(Note::LoadFailed(AudioFailure::Changed, detail));
                 };
+                if epub.is_some() {
+                    epub = Some(source);
+                    break;
+                }
                 self.tracks[track].source = source;
             }
         }
@@ -228,7 +240,7 @@ impl Files {
         if self.book.metadata.has_readaloud {
             // Its audio is inside the EPUB. Never scan the archive as an MP3.
             self.chapters.fill(Some(Vec::new()));
-            self.bridge.post_always(Note::Loaded(Box::new(saved), self.tracks.clone()));
+            self.bridge.post_always(Note::Loaded(Box::new(saved), self.tracks.clone(), epub));
             self.post_chapters(true);
             return;
         }
@@ -236,7 +248,7 @@ impl Files {
         if !self.tracks.is_empty() {
             self.unread.push(first);
         }
-        self.bridge.post_always(Note::Loaded(Box::new(saved), self.tracks.clone()));
+        self.bridge.post_always(Note::Loaded(Box::new(saved), self.tracks.clone(), epub));
         if self.tracks.is_empty() {
             self.post_chapters(true);
         }
@@ -442,10 +454,10 @@ impl AudioSession {
 impl Session {
     pub(super) fn note(&mut self, note: Note) {
         match note {
-            Note::Loaded(saved, tracks) if self.phase == Phase::Loading => {
+            Note::Loaded(saved, tracks, epub) if self.phase == Phase::Loading => {
                 self.lengths = tracks.iter().map(|t| t.duration_ms).collect();
                 self.tracks = tracks.into();
-                self.open(&saved);
+                self.open(&saved, epub);
             }
             Note::LoadFailed(reason, detail) if self.phase == Phase::Loading => {
                 self.open_failed(reason, detail);
@@ -487,7 +499,7 @@ impl Session {
         self.end(Moment::now());
     }
 
-    fn open(&mut self, saved: &BookState) {
+    fn open(&mut self, saved: &BookState, epub: Option<AudioSource>) {
         self.phase = Phase::Open;
         let bridge = self.bridge.clone();
         let writer = Writer::new(self.store.clone(), self.book.id.clone(), device::Waker::new(move || bridge.wake()));
@@ -512,6 +524,7 @@ impl Session {
         self.events.push(AudioEvent::Opened {
             book: AudioOpened {
                 kind: self.kind,
+                epub,
                 tracks: self.tracks.to_vec(),
                 duration_ms: playing_time_ms(&self.book),
                 place: place.map(|(track, position_ms)| AudioPoint { track: track as u32, position_ms }),

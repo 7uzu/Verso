@@ -119,3 +119,26 @@ fn cache_requires_matching_stamp_and_evicts_least_recently_used() {
     cache::trim(&folder, size).unwrap();
     assert!(a.read(&stamp).is_some() && b.read(&stamp).is_none());
 }
+
+#[test]
+fn invalid_cached_ranges_and_clip_times_are_recompiled() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.epub");
+    let original = fixture(&path);
+    let stamp = source::stamp(&path).unwrap();
+    let book = Book { path, id: "a".into(), ..crate::library::selection_tests::book(1) };
+    let cache = cache::Cache::new(dir.path(), &book.id);
+    let mut damaged = fixture(&dir.path().join("b.epub"));
+    for i in 0..5 {
+        match i {
+            0 => damaged.tracks[0].offset = u64::MAX,
+            1 => damaged.tracks[0].compressed_size = stamp.size,
+            2 => damaged.tracks[0].deflated = false,
+            3 => damaged.cues[0].begin_ms = 12_500,
+            _ => damaged.tracks[0].duration_ms = 1,
+        }
+        cache.write(&stamp, &damaged).unwrap();
+        damaged = SmilTimeline::load(dir.path(), &book, &AtomicBool::new(false)).unwrap();
+        assert_eq!(serde_json::to_value(&damaged).unwrap(), serde_json::to_value(&original).unwrap());
+    }
+}

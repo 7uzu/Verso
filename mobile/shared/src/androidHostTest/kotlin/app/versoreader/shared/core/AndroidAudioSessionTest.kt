@@ -74,11 +74,12 @@ class AndroidAudioSessionTest {
             val list = async(start = CoroutineStart.UNDISPATCHED) { session.bookmarks() }
             val add = async(start = CoroutineStart.UNDISPATCHED) { session.addBookmark(0, 1) }
             val handoff = async(start = CoroutineStart.UNDISPATCHED) { session.handoff(switching = true) }
-            val track = RustAudioTrack(RustAudioSource.File("/a.mp3"), "a.mp3", "A", 9u)
+            val track = RustAudioTrack(RustAudioSource.Zip(100u, 50u, 60u, true, 42u), "a.mp3", "A", 9u)
             drain(
                 RustAudioEvent.Opened(
                     RustAudioOpened(
                         kind = RustAudioKind.READALOUD,
+                        epub = RustAudioSource.File("/a.epub"),
                         tracks = listOf(track),
                         durationMs = 9u,
                         place = RustAudioPoint(0u, 7u),
@@ -106,7 +107,7 @@ class AndroidAudioSessionTest {
             assertEquals(listOf(Triple(0u, 0uL, 60_000uL)), rust.heard)
             val opened = AudioOpened(
                 kind = AudioKind.Readaloud,
-                tracks = listOf(AudioTrack(AudioSource.File("/a.mp3"), "a.mp3", "A", 9)),
+                tracks = listOf(AudioTrack(AudioSource.Zip(AudioSource.File("/a.epub"), 100, 50, 60, true, 42), "a.mp3", "A", 9)),
                 durationMs = 9,
                 place = AudioPoint(0, 7),
                 speed = 1.5f,

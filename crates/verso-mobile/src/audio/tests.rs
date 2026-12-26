@@ -481,6 +481,13 @@ fn a_readaloud_goes_between_the_reader_and_the_player_with_one_writer() {
     assert!(!read.position.0.is_empty() && read.progress > 0);
     assert_eq!(reader::closed(&session).last(), Some(&crate::ReaderEvent::Closed { saved: true }));
     drop(session);
+    let Some(AudioSource::File { path }) = &book.epub else { panic!() };
+    let AudioSource::Zip { offset, size, compressed_size, deflated: false, .. } = book.tracks[0].source else {
+        panic!()
+    };
+    assert_eq!(size, compressed_size);
+    let bytes = std::fs::read(path).unwrap();
+    assert_eq!(&bytes[offset as usize..(offset + size) as usize], mp3_bytes(&[], &[], FRAMES));
     audio.playing(0, 100, 0).unwrap();
     audio.playing(0, 45_000, 0).unwrap();
 

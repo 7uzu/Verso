@@ -87,7 +87,7 @@ interface AudioSession {
 /** What a book opens with for listening. */
 data class AudioOpened(
     val kind: AudioKind,
-    /** In playing order; empty for a readaloud, whose narration can't be listed yet. */
+    /** In playing order. */
     val tracks: List<AudioTrack>,
     /** Of the whole book; 0 when unknown. */
     val durationMs: Long = 0,
@@ -103,15 +103,26 @@ enum class ReadaloudMode { Read, Listen }
 
 /** Where the player finds a track. */
 sealed interface AudioSource {
-    data class File(val path: String) : AudioSource
+    sealed interface Location : AudioSource
+
+    data class File(val path: String) : Location
 
     /** A document of a chosen folder, at a content URI. More than one when several folders reach it. */
-    data class Document(val uris: List<String>) : AudioSource
+    data class Document(val uris: List<String>) : Location
+
+    data class Zip(
+        val epub: Location,
+        val offset: Long,
+        val compressedSize: Long,
+        val size: Long,
+        val deflated: Boolean,
+        val crc32: Long,
+    ) : AudioSource
 }
 
 data class AudioTrack(
     val source: AudioSource,
-    /** The file's name in a folder audiobook; empty for a single file. */
+    /** The folder filename or EPUB entry path. Empty for a single file. */
     val name: String = "",
     /** From the file's tags; may be empty. */
     val title: String = "",

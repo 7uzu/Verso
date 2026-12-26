@@ -495,7 +495,10 @@ class SessionAudioPlayer(
 
     override fun onProblem(problem: PlaybackProblem) {
         val book = sounded() ?: return
-        val linked = book.tracks.any { it.source is AudioSource.Document }
+        val linked = book.tracks.any {
+            val source = it.source
+            source is AudioSource.Document || source is AudioSource.Zip && source.epub is AudioSource.Document
+        }
         if (linked && problem != PlaybackProblem.Damaged) core.linked.scanAgain(book.id)
         remember(book)
         book.wanted = false

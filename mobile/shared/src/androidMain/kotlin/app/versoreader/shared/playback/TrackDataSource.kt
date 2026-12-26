@@ -37,11 +37,21 @@ internal class TrackDataSource(private val places: Places) : DataSource {
     }
 
     class Factory(context: Context, source: AudioSource) : DataSource.Factory {
-        private val places = when (source) {
-            is AudioSource.File -> Places(listOf(Uri.fromFile(File(source.path)))) { FileDataSource() }
-            is AudioSource.Document -> Places(
-                source.uris.map(Uri::parse).filter { it.scheme == ContentResolver.SCHEME_CONTENT },
-            ) { ContentDataSource(context) }
+        // Media3 makes a factory for every entry. Parse SAF routes only for tracks it reads.
+        private val places by lazy {
+            val zip = source as? AudioSource.Zip
+            val location = zip?.epub ?: source as AudioSource.Location
+            val addresses = when (location) {
+                is AudioSource.File -> listOf(Uri.fromFile(File(location.path)))
+                is AudioSource.Document -> location.uris.map(Uri::parse).filter { it.scheme == ContentResolver.SCHEME_CONTENT }
+            }
+            Places(addresses) {
+                when {
+                    zip != null -> EpubZipAudioDataSource(context, zip)
+                    location is AudioSource.File -> FileDataSource()
+                    else -> ContentDataSource(context)
+                }
+            }
         }
 
         override fun createDataSource(): DataSource = TrackDataSource(places)
