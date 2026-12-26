@@ -1,0 +1,43 @@
+package app.versoreader.shared.playback
+
+import app.versoreader.shared.core.AudioChapter
+import app.versoreader.shared.core.AudioPoint
+import app.versoreader.shared.core.AudioSource
+import app.versoreader.shared.core.AudioTrack
+import app.versoreader.shared.core.PlaybackState
+import app.versoreader.shared.library.clock
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+class AudioPlayerScreenTest {
+    private fun state(at: AudioPoint, vararg chapters: AudioChapter) = PlaybackState(
+        "a",
+        tracks = List(2) { AudioTrack(AudioSource.File("/$it.mp3"), durationMs = 60_000) },
+        at = at, chapters = chapters.toList(),
+    )
+
+    @Test
+    fun theScrubberCoversTheChapterOrElseTheTrackAndStaysInIt() {
+        val two = AudioChapter(1, 20_000, 40_000, "Two")
+        val chapter = scrubSpan(state(AudioPoint(1, 30_000), AudioChapter(0, 0, 60_000, "One"), two))
+        assertEquals(ScrubSpan(1, 20_000, 10_000, 40_000), chapter)
+        assertEquals(0.25f, chapter.fraction)
+        assertEquals(AudioPoint(1, 40_000), chapter.at(0.5f))
+        assertEquals(AudioPoint(1, 59_000), chapter.at(1f), "its very end would end the book")
+
+        val plain = state(AudioPoint(1, 15_000))
+        assertEquals(ScrubSpan(1, 0, 15_000, 60_000), scrubSpan(plain))
+        assertNull(playerView(plain).chapter, "nothing to list")
+        assertEquals(ScrubSpan(1, 0, 15_000, 20_000), scrubSpan(plain.copy(chapters = listOf(two))), "before the first one")
+
+        val unknown = scrubSpan(plain.copy(tracks = plain.tracks.map { it.copy(durationMs = 0) }))
+        assertEquals(0f to AudioPoint(1, 0), unknown.fraction to unknown.at(0.5f))
+    }
+
+    @Test
+    fun timesAndSpeedsReadAsPlayersWriteThem() {
+        assertEquals(listOf("0:05", "14:22", "1:02:05"), listOf(5_900L, 862_000L, 3_725_000L).map(::clock))
+        assertEquals(listOf("1", "1.5", "1.25", "0.75", "3"), listOf(1f, 1.5f, 1.25f, 0.75f, 3f).map(::speedText))
+    }
+}

@@ -65,7 +65,7 @@ internal enum class Tab(val label: String) {
 // into one destination so covered screens can't keep focus or intercept Back.
 enum class Destination(val depth: Int) {
     Home(0), Library(0), Notes(0), NotesBook(1), Group(1), Search(2), HomeSearch(2),
-    Stats(3), Details(3), BookStats(4), Reader(4), Dictionaries(6), DictionaryGroup(7), Settings(5);
+    Stats(3), Details(3), BookStats(4), Reader(4), Player(4), Dictionaries(6), DictionaryGroup(7), Settings(5);
 
     internal val tab: Tab? get() = when (this) {
         Home, HomeSearch -> Tab.Home
@@ -106,6 +106,7 @@ data class NavTarget(
         next.destination == Destination.Settings -> Motion.Push
         destination == Destination.Settings -> Motion.Pop
         destination == Destination.Reader || next.destination == Destination.Reader -> Motion.Book
+        destination == Destination.Player || next.destination == Destination.Player -> Motion.Book
         // Pagers own tab-to-tab movement; NavigationSurface handles push/pop/book transitions.
         tab != null && next.tab != null && tab != next.tab -> Motion.None
         destination == Destination.Group && next.destination == Destination.Group && libraryDepth != next.libraryDepth ->
@@ -147,6 +148,10 @@ internal fun destination(
     dictionariesGroup: String? = null,
     /** A book's statistics page is open: over the statistics screen, Book details or the reader. */
     bookStats: Boolean = false,
+    /** The audiobook player is open, over whatever a book was played from. */
+    player: Boolean = false,
+    /** Book details opened from the player, which returns after them. */
+    playerDetails: Boolean = false,
 ): Destination = when {
     dictionariesGroup != null -> Destination.DictionaryGroup
     dictionaries -> Destination.Dictionaries
@@ -154,6 +159,8 @@ internal fun destination(
     // Over whatever opened it: the statistics screen, Book details, or the
     // reader's finish screen; Back closes it and that surface returns.
     bookStats -> Destination.BookStats
+    playerDetails -> if (notesBook) Destination.NotesBook else Destination.Details
+    player -> Destination.Player
     notesBook && notesBookOnTop -> Destination.NotesBook
     reader -> Destination.Reader
     // Open from Book details, or left underneath a reader that has left the screen.

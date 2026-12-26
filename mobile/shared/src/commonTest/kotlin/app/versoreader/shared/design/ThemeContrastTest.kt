@@ -1,12 +1,15 @@
 package app.versoreader.shared.design
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import app.versoreader.shared.core.CollectionPreviews
+import app.versoreader.shared.core.CoverColors
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.covers.titleCoverColors
 import app.versoreader.shared.home.heroColors
 import app.versoreader.shared.library.groupTileColors
+import app.versoreader.shared.playback.coverScheme
 import app.versoreader.shared.reader.barAlpha
 import app.versoreader.shared.reader.syncCardSurface
 import app.versoreader.shared.reader.readerColorScheme
@@ -16,6 +19,7 @@ import kotlin.math.pow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ThemeContrastTest {
@@ -137,23 +141,44 @@ class ThemeContrastTest {
         }
     }
 
+    private fun assertReadable(scheme: ColorScheme, label: String) {
+        // A filled control has no outline, so the fill itself must show its shape.
+        assertContrast(scheme.primaryContainer, scheme.surface, 1.14, "$label fill/surface")
+        assertContrast(scheme.onSurface, scheme.surface, 4.5, "$label onSurface/surface")
+        assertContrast(scheme.onSurface, scheme.surfaceVariant, 4.5, "$label onSurface/surfaceVariant")
+        assertContrast(scheme.onSurfaceVariant, scheme.surface, 4.5, "$label onSurfaceVariant/surface")
+        assertContrast(scheme.onSurfaceVariant, scheme.surfaceVariant, 4.5, "$label onSurfaceVariant/surfaceVariant")
+        assertContrast(scheme.primary, scheme.surface, 4.5, "$label primary/surface")
+        assertContrast(scheme.primary, scheme.primaryContainer, 4.5, "$label primary/primaryContainer")
+        assertContrast(scheme.onPrimary, scheme.primary, 4.5, "$label onPrimary/primary")
+        assertContrast(scheme.onPrimaryContainer, scheme.primaryContainer, 4.5, "$label onPrimaryContainer/primaryContainer")
+        assertContrast(scheme.inverseOnSurface, scheme.inverseSurface, 4.5, "$label inverseOnSurface/inverseSurface")
+    }
+
+    private val modes = listOf(InterfaceMode.Light, InterfaceMode.Dark, InterfaceMode.Black)
+
     @Test
     fun everyAppPaletteMeetsReadableContrastInEveryMode() {
         for (palette in Palette.entries) {
-            for (mode in listOf(InterfaceMode.Light, InterfaceMode.Dark, InterfaceMode.Black)) {
-                val scheme = interfaceScheme(palette, mode, systemDark = false)
-                val label = "$palette $mode"
-                // A filled control has no outline, so the fill itself must show its shape.
-                assertContrast(scheme.primaryContainer, scheme.surface, 1.14, "$label fill/surface")
-                assertContrast(scheme.onSurface, scheme.surface, 4.5, "$label onSurface/surface")
-                assertContrast(scheme.onSurface, scheme.surfaceVariant, 4.5, "$label onSurface/surfaceVariant")
-                assertContrast(scheme.onSurfaceVariant, scheme.surface, 4.5, "$label onSurfaceVariant/surface")
-                assertContrast(scheme.onSurfaceVariant, scheme.surfaceVariant, 4.5, "$label onSurfaceVariant/surfaceVariant")
-                assertContrast(scheme.primary, scheme.surface, 4.5, "$label primary/surface")
-                assertContrast(scheme.primary, scheme.primaryContainer, 4.5, "$label primary/primaryContainer")
-                assertContrast(scheme.onPrimary, scheme.primary, 4.5, "$label onPrimary/primary")
-                assertContrast(scheme.onPrimaryContainer, scheme.primaryContainer, 4.5, "$label onPrimaryContainer/primaryContainer")
-                assertContrast(scheme.inverseOnSurface, scheme.inverseSurface, 4.5, "$label inverseOnSurface/inverseSurface")
+            for (mode in modes) assertReadable(interfaceScheme(palette, mode, systemDark = false), "$palette $mode")
+        }
+    }
+
+    /** Whatever the cover, also a single flat color. */
+    @Test
+    fun thePlayerStaysReadableInEveryCoversColorsAndKeepsTheAppsWithoutACover() {
+        val steps = listOf(0x00, 0x40, 0x80, 0xC0, 0xFF)
+        val covers = steps.flatMap { r -> steps.flatMap { g -> steps.map { b -> (r shl 16) or (g shl 8) or b } } }
+        for (palette in Palette.entries) {
+            for (mode in modes) {
+                val app = interfaceScheme(palette, mode, systemDark = false)
+                assertSame(app, coverScheme(app, null))
+                covers.forEachIndexed { index, dominant ->
+                    val colors = CoverColors(dominant, covers[(index * 37 + 11) % covers.size])
+                    val scheme = coverScheme(app, colors)
+                    assertReadable(scheme, "$palette $mode $colors")
+                    assertContrast(scheme.error, scheme.surface, 4.5, "$palette $mode $colors error/surface")
+                }
             }
         }
     }

@@ -140,7 +140,12 @@ import app.versoreader.shared.notes.NotesUiState
 import app.versoreader.shared.notes.NotesViewModel
 import app.versoreader.shared.notes.ScopedNotesScreen
 import app.versoreader.shared.notes.audioLabel
+import app.versoreader.shared.playback.AudioPlayerActions
+import app.versoreader.shared.playback.AudioPlayerScreen
+import app.versoreader.shared.playback.AudioPlayerViewModel
 import app.versoreader.shared.playback.MiniPlayer
+import app.versoreader.shared.playback.PlayerOptions
+import app.versoreader.shared.playback.listedBook
 import app.versoreader.shared.reader.FooterTarget
 import app.versoreader.shared.reader.LinkOpener
 import app.versoreader.shared.reader.LookupActions
@@ -407,9 +412,26 @@ private fun AppContent(
     )
     val homeState by homeViewModel.state.collectAsState()
     val statsState by statsViewModel.state.collectAsState()
+    val playerViewModel: AudioPlayerViewModel = viewModel(
+        key = "player:$coreKey",
+        factory = viewModelFactory { initializer { AudioPlayerViewModel(core, audioPlayer) } },
+    )
+    val playerState by playerViewModel.state.collectAsState()
+    // For places that know a book only by its id: an audiobook has no pages to open.
+    val openBookId: (String, Boolean) -> Unit = remember(readerViewModel, playerViewModel, viewport, dark) {
+        { id, again ->
+            if (core.library.listedBook(id)?.audio?.kind != AudioKind.Audiobook) {
+                readerViewModel.open(id, viewport.screen, dark, reread = again)
+            } else if (again) {
+                playerViewModel.play(id, AudioPoint(0, 0))
+            } else {
+                playerViewModel.open(id)
+            }
+        }
+    }
     // The statistics sheets and notices are hosted at the App, so the goal
     // editor opens from Settings as well as from the stats screen itself.
-    val statsActions = rememberStatsActions(statsViewModel, readerViewModel, viewport, dark)
+    val statsActions = rememberStatsActions(statsViewModel) { id -> openBookId(id, true) }
     val notesState by notesViewModel.state.collectAsState()
     val dictionariesState by dictionariesViewModel.state.collectAsState()
     val libraryState by libraryViewModel.state.collectAsState()
@@ -436,19 +458,15 @@ private fun AppContent(
         rotates = rotates,
     )
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
-    // The one way to an audiobook's page, from its tile, Home's card and the Mini-Player:
-    // its details until the player has a screen.
-    val openPlayer: (BookItem) -> Unit = { book ->
-        libraryViewModel.openBook(book, fromHome = tab == Tab.Home)
-    }
-    // The one way to play from a bookmarked place; Phase 10 opens the player here too.
-    val playBookmark: (String, AudioPoint) -> Unit = remember(audioPlayer) {
-        { bookId, at -> audioPlayer.play(bookId, at) }
+    val playBookmark: (String, AudioPoint) -> Unit = remember(playerViewModel) {
+        { bookId, at -> playerViewModel.play(bookId, at) }
     }
     val openBook: (BookItem) -> Unit = { book ->
         if (book.audio?.kind == AudioKind.Audiobook) {
-            openPlayer(book)
+            playerViewModel.open(book.id)
         } else {
+            // Another app may hand over an ebook while the player shows.
+            playerViewModel.collapse()
             readerViewModel.open(book.id, viewport.screen, dark)
         }
     }
@@ -512,6 +530,8 @@ private fun AppContent(
             notesBookOnTop = notesState.scoped?.onTop == true,
             dictionariesGroup = dictionariesState.editingGroupId,
             bookStats = statsState.bookPage != null,
+            player = playerState.visible,
+            playerDetails = playerState.visible && playerState.showsDetails && detailsBook != null,
         ),
         settingsState.page,
         settingsState.depth,
@@ -525,7 +545,8 @@ private fun AppContent(
     val covered = modal || firstLaunchShow != false || target.destination == Destination.Dictionaries ||
         target.destination == Destination.DictionaryGroup ||
         target.destination.isSettings ||
-        (target.destination == Destination.NotesBook && readerState.visible)
+        (target.destination == Destination.NotesBook && readerState.visible) ||
+        playerState.visible
     SideEffect { readerViewModel.setAppScreenCovered(covered) }
     SideEffect { readerViewModel.setAppDark(dark) }
     readerDisplay.systemBarAppearance(
@@ -588,6 +609,13 @@ private fun AppContent(
     )) { ReaderRestore(null) }
     LaunchedEffect(Unit) {
         if (importState.openBook == null) readerViewModel.restore(restore.bookId, viewport.screen, dark)
+    }
+    val restorePlayer = rememberSaveable(saver = Saver<PlayerRestore, String>(
+        save = { playerViewModel.shownBookId },
+        restore = { PlayerRestore(it) },
+    )) { PlayerRestore(null) }
+    LaunchedEffect(Unit) {
+        if (importState.openBook == null) playerViewModel.restore(restorePlayer.bookId)
     }
     LaunchedEffect(readerState.visible, viewport.screen) {
         if (readerState.visible) readerViewModel.resize(viewport.screen)
@@ -665,6 +693,7 @@ private fun AppContent(
                     Destination.DictionaryGroup -> dictionariesViewModel.closeGroupEditor()
                     Destination.Settings -> settingsViewModel.back()
                     Destination.Reader -> readerViewModel.onSystemBack()
+                    Destination.Player -> playerViewModel.collapse()
                     Destination.Details -> {
                         if (libraryViewModel.closeDetails()) tab = Tab.Home
                     }
@@ -742,7 +771,7 @@ private fun AppContent(
                                         library = core.library,
                                         skipBackSecs = phoneSettings?.skipBackSecs ?: 15,
                                         imageLoader = imageLoader,
-                                        onOpen = openPlayer,
+                                        onOpen = playerViewModel::show,
                                         onHeight = { miniPlayerHeight = it },
                                         modifier = Modifier.navigationBarsPadding(),
                                     )
@@ -768,6 +797,7 @@ private fun AppContent(
                                 if (libraryViewModel.closeDetails()) tab = Tab.Home
                             },
                             onRead = { readerViewModel.open(detailsBook.id, viewport.screen, dark) },
+                            onListen = { playerViewModel.play(detailsBook.id) },
                             onDelete = { libraryViewModel.deleteBook(detailsBook.id, detailsBook.title) },
                             onMarkFinished = { finished ->
                                 bookActionsViewModel.applyBookAction(
@@ -777,6 +807,7 @@ private fun AppContent(
                             },
                             onOpenGroup = { browse, path ->
                                 tab = Tab.Library
+                                playerViewModel.collapse()
                                 libraryViewModel.openFromDetails(browse, path)
                             },
                             onMoreActions = {
@@ -805,6 +836,18 @@ private fun AppContent(
                             },
                         )
                     }
+                    Destination.Player -> {
+                        PlayerDestination(
+                            core = core,
+                            audioPlayer = audioPlayer,
+                            playerViewModel = playerViewModel,
+                            settingsViewModel = settingsViewModel,
+                            notesViewModel = notesViewModel,
+                            libraryViewModel = libraryViewModel,
+                            phoneSettings = phoneSettings,
+                            imageLoader = imageLoader,
+                        )
+                    }
                     Destination.Reader -> {
                         Box(Modifier.fillMaxSize()) {
                             // Screen readers would otherwise reach the book under the finish page.
@@ -821,12 +864,12 @@ private fun AppContent(
                                     translation = translationState,
                                 )
                             }
-                            val finishActions = remember(readerViewModel, statsViewModel, selectTab, viewport, dark) {
+                            val finishActions = remember(readerViewModel, statsViewModel, selectTab, openBookId) {
                                 ReaderFinishActions(
                                     onBack = readerViewModel::closeFinish,
                                     onUndo = readerViewModel::undoFinish,
                                     onContinueToNotes = readerViewModel::continueToNotes,
-                                    onNext = { id -> readerViewModel.open(id, viewport.screen, dark) },
+                                    onNext = { id -> openBookId(id, false) },
                                     onHome = {
                                         readerViewModel.leave()
                                         selectTab(Tab.Home)
@@ -916,7 +959,7 @@ private fun AppContent(
                                         library = core.library,
                                         skipBackSecs = phoneSettings?.skipBackSecs ?: 15,
                                         imageLoader = imageLoader,
-                                        onOpen = openPlayer,
+                                        onOpen = playerViewModel::show,
                                         onHeight = { miniPlayerHeight = it },
                                     )
                                     TabBar(
@@ -1035,6 +1078,7 @@ private fun AppContent(
         actionSnackbar = actionSnackbar,
         miniPlayerHeight = miniPlayerHeight,
         audioPlayer = audioPlayer,
+        playerViewModel = playerViewModel,
     )
     endTrace()
 }
@@ -1042,10 +1086,8 @@ private fun AppContent(
 @Composable
 private fun rememberStatsActions(
     statsViewModel: StatsViewModel,
-    readerViewModel: ReaderViewModel,
-    viewport: ReaderViewport,
-    dark: Boolean,
-): StatsActions = remember(statsViewModel, readerViewModel, viewport, dark) {
+    openAgain: (String) -> Unit,
+): StatsActions = remember(statsViewModel, openAgain) {
     StatsActions(
         onBack = statsViewModel::back,
         onRetry = statsViewModel::refresh,
@@ -1087,9 +1129,9 @@ private fun rememberStatsActions(
         onBookRereadConfirm = {
             val id = statsViewModel.state.value.bookPage?.book?.bookId
             statsViewModel.dismissBookReread()
-            // The reader is what shows now; the page closes with it.
+            // The reader or the player is what shows now; the page closes with it.
             statsViewModel.dismissBook()
-            if (id != null) readerViewModel.open(id, viewport.screen, dark, reread = true)
+            if (id != null) openAgain(id)
         },
         onMenu = statsViewModel::openMenu,
         onEditGoal = statsViewModel::editGoal,
@@ -1712,6 +1754,7 @@ private fun AppOverlays(
     /** Notices sit above it and the tab bar. */
     miniPlayerHeight: Dp,
     audioPlayer: AudioPlayer,
+    playerViewModel: AudioPlayerViewModel,
 ) {
     if (importing) {
         ImportDialogs(
@@ -1790,15 +1833,7 @@ private fun AppOverlays(
             libraryViewModel.openBook(book, fromHome = fromHome)
         },
         playingBookId = playingBookId,
-        onListen = { book, fromDetails, fromHome ->
-            if (book.id == playingBookId) {
-                audioPlayer.pause()
-            } else {
-                audioPlayer.play(book.id)
-                // Its details pause it, and tell why when it can't play.
-                if (!fromDetails) libraryViewModel.openBook(book, fromHome = fromHome)
-            }
-        },
+        onListen = { book -> if (book.id == playingBookId) audioPlayer.pause() else playerViewModel.play(book.id) },
         onOpenGroup = libraryViewModel::openGroup,
         onSearchInGroup = libraryViewModel::searchInGroup,
         onApplyBookAction = bookActionsViewModel::applyBookAction,
@@ -1848,6 +1883,67 @@ internal fun isRtlLanguage(code: String): Boolean =
         setOf("ar", "he", "fa", "ur", "ps", "sd", "ug", "yi", "dv", "ckb")
 
 private class ReaderRestore(val bookId: String?)
+
+private class PlayerRestore(val bookId: String?)
+
+@Composable
+private fun PlayerDestination(
+    core: VersoCore,
+    audioPlayer: AudioPlayer,
+    playerViewModel: AudioPlayerViewModel,
+    settingsViewModel: SettingsViewModel,
+    notesViewModel: NotesViewModel,
+    libraryViewModel: LibraryViewModel,
+    phoneSettings: PhoneSettings?,
+    imageLoader: ImageLoader,
+) {
+    val state by playerViewModel.state.collectAsState()
+    val actions = remember(core, audioPlayer, playerViewModel, settingsViewModel, notesViewModel, libraryViewModel) {
+        AudioPlayerActions(
+            onCollapse = playerViewModel::collapse,
+            onDetails = {
+                val book = audioPlayer.state.value?.let { core.library.listedBook(it.bookId) }
+                if (book != null && libraryViewModel.state.value.detailsBook?.id == book.id) {
+                    // They are what the player was opened from.
+                    playerViewModel.collapse()
+                } else if (book != null) {
+                    // A book's Notes under the player would lie over its details.
+                    notesViewModel.closeScoped()
+                    playerViewModel.showDetails()
+                    libraryViewModel.openBook(book)
+                }
+            },
+            onCoverColors = settingsViewModel::setPlayerCoverColor,
+            onPlayOrPause = playerViewModel::playOrPause,
+            onJump = playerViewModel::jumpTo,
+            onSkipBack = audioPlayer::skipBack,
+            onSkipForward = audioPlayer::skipForward,
+            onPreviousChapter = playerViewModel::previousChapter,
+            onNextChapter = playerViewModel::nextChapter,
+            onReturn = playerViewModel::goBack,
+            onDismissReturn = playerViewModel::dismissReturn,
+            onBookmark = playerViewModel::addBookmark,
+            onUndoBookmark = playerViewModel::undoBookmark,
+            onNoticeShown = playerViewModel::noticeShown,
+            onSheet = playerViewModel::openSheet,
+            onDismissSheet = playerViewModel::closeSheet,
+        )
+    }
+    DisplayStrings {
+        AudioPlayerScreen(
+            player = audioPlayer,
+            state = state,
+            library = core.library,
+            options = PlayerOptions(
+                skipBackSecs = phoneSettings?.skipBackSecs ?: 15,
+                skipForwardSecs = phoneSettings?.skipForwardSecs ?: 30,
+                coverColors = phoneSettings?.playerCoverColor == true,
+            ),
+            imageLoader = imageLoader,
+            actions = actions,
+        )
+    }
+}
 
 @Composable
 private fun TabContent(

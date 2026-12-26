@@ -326,6 +326,18 @@ object VersoIcons {
     val SkipBack = outline("SkipBack", "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5")
     val Pause = icon("Pause", emptyList(), listOf("M6 4h4v16H6z", "M14 4h4v16h-4z"))
 
+    /** The other way round from [SkipBack], and as little mirrored. */
+    val SkipForward = outline("SkipForward", "M21 12a9 9 0 1 1-9-9 9.75 9.75 0 0 1 6.74 2.74L21 8", "M21 3v5h-5")
+    val PreviousChapter = outline("PreviousChapter", "M19 20 9 12l10-8z", "M5 19V5")
+    val NextChapter = outline("NextChapter", "m5 4 10 8-10 8z", "M19 5v14")
+    val ChevronDown = outline("ChevronDown", "m6 9 6 6 6-6")
+    val Speed = outline("Speed", "m12 14 4-4", "M3.34 19a10 10 0 1 1 17.32 0")
+    val BookmarkAdd = outline(
+        "BookmarkAdd",
+        "M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z",
+        "M12 7v6", "M15 10H9",
+    )
+
     private fun outline(name: String, vararg paths: String): ImageVector = icon(name, paths.toList())
 
     private fun icon(

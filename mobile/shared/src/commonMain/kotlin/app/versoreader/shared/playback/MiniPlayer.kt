@@ -94,10 +94,13 @@ internal fun playedFraction(state: PlaybackState?): Float {
     return if (state.durationMs > 0) (position.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f
 }
 
+/** Its tracks aren't there yet, also when it isn't to play. */
+internal val PlaybackState.opening: Boolean get() = tracks.isEmpty() && problem == null
+
 /** Whether to say that the book loads: only once it takes a moment, as most starts and jumps don't. */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal fun Flow<PlaybackState?>.slowLoading(): Flow<Boolean> =
-    map { it?.status == PlaybackStatus.Loading }.distinctUntilChanged().transformLatest { loading ->
+    map { it != null && (it.status == PlaybackStatus.Loading || it.opening) }.distinctUntilChanged().transformLatest { loading ->
         if (loading) delay(LOADING_SHOWN_MS)
         emit(loading)
     }
@@ -112,7 +115,7 @@ private val CoverSize = 44.dp
 private val BarHeight = 3.dp
 
 /**
- * The open audiobook over the tab bar, while there is one. [onOpen] opens its page and [onHeight]
+ * The open audiobook over the tab bar, while there is one. [onOpen] opens the player's screen and [onHeight]
  * hears the room taken, 0 when it goes.
  */
 @Composable
@@ -121,7 +124,7 @@ internal fun MiniPlayer(
     library: Library,
     skipBackSecs: Int,
     imageLoader: ImageLoader,
-    onOpen: (BookItem) -> Unit,
+    onOpen: () -> Unit,
     onHeight: (Dp) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -129,13 +132,7 @@ internal fun MiniPlayer(
         .collectAsState(miniPlayerView(player.state.value))
     val view = current ?: return
     val loading by remember(player) { player.state.slowLoading() }.collectAsState(false)
-    val books by library.librarySnapshot.collectAsState()
-    val home by library.homeSnapshot.collectAsState()
-    // Home knows its book before the library's list is read.
-    val book = remember(view.bookId, books, home) {
-        books?.books?.firstOrNull { it.id == view.bookId }
-            ?: home?.let { listOfNotNull(it.current) + it.others }?.firstOrNull { it.book.id == view.bookId }?.book
-    }
+    val book = rememberListedBook(library, view.bookId)
     val title = view.title.ifBlank { safeDisplayName(book?.title.orEmpty()) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -158,7 +155,7 @@ internal fun MiniPlayer(
                 ) {
                     Row(
                         Modifier.weight(1f)
-                            .clickable(enabled = book != null, role = Role.Button) { book?.let(onOpen) }
+                            .clickable(role = Role.Button, onClick = onOpen)
                             .padding(vertical = Space.s),
                         horizontalArrangement = Arrangement.spacedBy(Space.m),
                         verticalAlignment = Alignment.CenterVertically,
@@ -224,6 +221,18 @@ internal fun MiniPlayer(
             }
         }
     }
+}
+
+/** The book as the library or Home lists it: Home knows its own before the library's list is read. */
+internal fun Library.listedBook(bookId: String): BookItem? =
+    librarySnapshot.value?.books?.firstOrNull { it.id == bookId }
+        ?: homeSnapshot.value?.let { listOfNotNull(it.current) + it.others }?.firstOrNull { it.book.id == bookId }?.book
+
+@Composable
+internal fun rememberListedBook(library: Library, bookId: String): BookItem? {
+    val books by library.librarySnapshot.collectAsState()
+    val home by library.homeSnapshot.collectAsState()
+    return remember(library, bookId, books, home) { library.listedBook(bookId) }
 }
 
 /** Fills from the side reading starts on, as the bar on Home's card does. */

@@ -91,7 +91,9 @@ class MiniPlayerTest {
         val told = mutableListOf<Boolean>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { state.slowLoading().toList(told) }
         advanceTimeBy(300)
-        state.value = PlaybackState("a", status = PlaybackStatus.Playing)
+        state.value = PlaybackState(
+            "a", status = PlaybackStatus.Playing, tracks = listOf(AudioTrack(AudioSource.File("/a.m4b"))),
+        )
         advanceTimeBy(5_000)
         assertEquals(listOf(false), told)
         state.value = PlaybackState("a")

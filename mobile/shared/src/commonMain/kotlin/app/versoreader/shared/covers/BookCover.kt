@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
@@ -68,23 +69,32 @@ internal data class CoverKey(val key: String, val small: Boolean)
 /** Shared Coil memory-cache key for a cover at the given size variant. */
 internal fun coverCacheKey(key: String, small: Boolean): String = "verso-cover:$small:$key"
 
+/** The player's large cover of a book; [key] is its cover key, so a changed cover is read again. */
+internal data class PlayerCoverKey(val bookId: String, val key: String)
+
+private fun playerCacheKey(cover: PlayerCoverKey): String = "verso-player-cover:${cover.bookId}:${cover.key}"
+
+private class PlayerCoverKeyer : Keyer<PlayerCoverKey> {
+    override fun key(data: PlayerCoverKey, options: Options): String = playerCacheKey(data)
+}
+
 private class CoverKeyer : Keyer<CoverKey> {
     override fun key(data: CoverKey, options: Options): String = coverCacheKey(data.key, data.small)
 }
 
 private class CoverFetcherFactory(private val loader: CoverLoader) : Fetcher.Factory<CoverKey> {
     override fun create(data: CoverKey, options: Options, imageLoader: ImageLoader): Fetcher =
-        CoverFetcher(data.key, data.small, loader, options)
+        CoverFetcher(options) { loader.load(data.key, data.small) }
 }
 
-private class CoverFetcher(
-    private val key: String,
-    private val small: Boolean,
-    private val loader: CoverLoader,
-    private val options: Options,
-) : Fetcher {
+private class PlayerCoverFetcherFactory(private val loader: CoverLoader) : Fetcher.Factory<PlayerCoverKey> {
+    override fun create(data: PlayerCoverKey, options: Options, imageLoader: ImageLoader): Fetcher =
+        CoverFetcher(options) { loader.loadPlayer(data.bookId) }
+}
+
+private class CoverFetcher(private val options: Options, private val load: suspend () -> ByteArray?) : Fetcher {
     override suspend fun fetch(): FetchResult? {
-        val png = loader.load(key, small) ?: return null
+        val png = load() ?: return null
         return SourceFetchResult(
             source = ImageSource(Buffer().apply { write(png) }, options.fileSystem),
             mimeType = "image/png",
@@ -104,6 +114,8 @@ fun versoImageLoader(context: PlatformContext, loader: CoverLoader): ImageLoader
         .components {
             add(CoverKeyer())
             add(CoverFetcherFactory(loader))
+            add(PlayerCoverKeyer())
+            add(PlayerCoverFetcherFactory(loader))
         }
         .memoryCache {
             MemoryCache.Builder().maxSizePercent(context, COVER_MEMORY_FRACTION).build()
@@ -242,9 +254,57 @@ private fun CoverArtwork(
     )
 }
 
+/**
+ * A book's cover in the player. The large one is made on first use, so the library's own shows
+ * until it is there, and stays when it can't be made.
+ */
+@Composable
+internal fun PlayerCover(
+    bookId: String,
+    coverKey: String?,
+    title: String,
+    imageLoader: ImageLoader,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier) {
+        if (coverKey.isNullOrBlank()) {
+            // The letter of a tile would be lost on a cover of this size.
+            val letter = with(LocalDensity.current) { 96.dp.toSp() }
+            CoverPlaceholder(
+                title, Modifier.matchParentSize().shadow(6.dp, CoverShape, clip = true),
+                MaterialTheme.typography.headlineMedium.copy(fontSize = letter, lineHeight = letter),
+            )
+        } else {
+            BookCover(coverKey, title, imageLoader, Modifier.matchParentSize(), elevation = 6.dp)
+            val context = LocalPlatformContext.current
+            val fadeMs = if (LocalReducedMotion.current) 0 else COVER_FADE_MS
+            val request = remember(context, bookId, coverKey, fadeMs) {
+                val cover = PlayerCoverKey(bookId, coverKey)
+                ImageRequest.Builder(context)
+                    .data(cover)
+                    .memoryCacheKey(playerCacheKey(cover))
+                    .size(SizeResolver.ORIGINAL)
+                    .crossfade(fadeMs)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
+                contentDescription = null,
+                imageLoader = imageLoader,
+                modifier = Modifier.matchParentSize().clip(CoverShape),
+                contentScale = ContentScale.Crop,
+            )
+        }
+    }
+}
+
 /** The title cover of a book that has no art. */
 @Composable
-private fun CoverPlaceholder(title: String, modifier: Modifier) {
+private fun CoverPlaceholder(
+    title: String,
+    modifier: Modifier,
+    letterStyle: TextStyle = MaterialTheme.typography.headlineMedium,
+) {
     val description = tr("book-cover", mapOf("title" to title))
     val (card, ink) = titleCoverColors(MaterialTheme.colorScheme)
     Box(
@@ -255,7 +315,7 @@ private fun CoverPlaceholder(title: String, modifier: Modifier) {
     ) {
         Text(
             text = coverPlaceholderInitial(title),
-            style = MaterialTheme.typography.headlineMedium,
+            style = letterStyle,
             color = ink,
         )
     }

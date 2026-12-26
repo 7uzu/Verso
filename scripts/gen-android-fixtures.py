@@ -409,6 +409,7 @@ def build_epub(book: dict, index: int) -> bytes:
 
 
 AUDIOBOOK_SLUG = "the-lighthouse-road"
+PLAIN_AUDIOBOOK_SLUG = "letters-from-the-coast"
 AUDIOBOOK_CHAPTERS = [("The harbour", 5), ("A lamp in the window", 5), ("The keeper’s daughter", 6), ("Low tide", 4)]
 
 
@@ -421,6 +422,22 @@ def render_square_cover() -> Image.Image:
     draw.rectangle((0, 520, 600, 600), fill="#1d1024")
     draw.text((300, 128), "The Lighthouse Road", fill="#fff3d9", font=load_font(52, bold=True), anchor="mm")
     return img
+
+
+def build_plain_audiobook() -> bytes:
+    """An M4B of 45 silent minutes with neither cover nor chapters."""
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "book.m4b"
+        subprocess.run(
+            [
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-t", "2700", "-i", "anullsrc=r=8000:cl=mono",
+                "-metadata", "title=Letters from the Coast", "-metadata", "album=Letters from the Coast",
+                "-metadata", "artist=Ines Moreau", "-c:a", "aac", "-b:a", "8k",
+                "-fflags", "+bitexact", "-flags:a", "+bitexact", "-f", "ipod", str(target),
+            ],
+            check=True,
+        )
+        return target.read_bytes()
 
 
 def build_audiobook() -> bytes:
@@ -459,9 +476,11 @@ def main() -> None:
         data = build_epub(book, idx)
         target.write_bytes(data)
         print(f"wrote {target.relative_to(ROOT)} ({len(data)} bytes)")
-    if not wanted or AUDIOBOOK_SLUG in wanted:
-        target = OUT_DIR / f"{AUDIOBOOK_SLUG}.m4b"
-        target.write_bytes(build_audiobook())
+    for slug, build in ((AUDIOBOOK_SLUG, build_audiobook), (PLAIN_AUDIOBOOK_SLUG, build_plain_audiobook)):
+        if wanted and slug not in wanted:
+            continue
+        target = OUT_DIR / f"{slug}.m4b"
+        target.write_bytes(build())
         print(f"wrote {target.relative_to(ROOT)} ({target.stat().st_size} bytes)")
 
 

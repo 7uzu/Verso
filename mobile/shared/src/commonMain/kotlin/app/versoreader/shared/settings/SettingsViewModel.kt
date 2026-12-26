@@ -343,6 +343,8 @@ class SettingsViewModel(
 
     fun setBookmarkCorner(enabled: Boolean) = edit { it.withBookmarkCorner(enabled) }
 
+    fun setPlayerCoverColor(enabled: Boolean) = edit { it.withPlayerCoverColor(enabled) }
+
     fun setPageAnimation(enabled: Boolean) = edit { it.withPageAnimation(enabled) }
 
     fun setRotation(rotation: Rotation) = edit { it.withRotation(rotation) }

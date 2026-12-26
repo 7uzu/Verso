@@ -172,7 +172,7 @@ class DebugScenarioSeederTest {
                 assetOpener = { asset -> File(fixturesDir, asset).inputStream() },
                 scenarioRoot = audioRoot,
             ).seed(DebugScenario.Audio)
-            assertEquals(5, audioIds.size)
+            assertEquals(6, audioIds.size)
             val listened = File(audioRoot, "files/verso/books/${audioIds.first()}.json").readText()
             assertTrue(listened, listened.contains("\"position_ms\":420000"))
             assertTrue(File(audioRoot, "files/verso/annotations/book-${audioIds.first()}.json").isFile)

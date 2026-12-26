@@ -209,7 +209,11 @@ internal fun SyncOfferHost(
         verticalArrangement = Arrangement.spacedBy(Space.s),
     ) {
         if (returnPage != null) {
-            ReaderReturnPill(page = returnPage, onReturn = onReturn, onClose = onClearReturn)
+            ReaderReturnPill(
+                label = tr("reader-return-page", mapOf("page" to returnPage)),
+                onReturn = onReturn,
+                onClose = onClearReturn,
+            )
         }
         AnimatedVisibility(
             visibleState = visible,

@@ -374,7 +374,7 @@ internal fun ReaderBars(
                 }
                 returnPage?.let { page ->
                     ReaderReturnPill(
-                        page = page,
+                        label = tr("reader-return-page", mapOf("page" to page)),
                         onReturn = actions.onGoBack,
                         onClose = actions.onClearReturn,
                         modifier = Modifier.padding(bottom = Space.s),
@@ -562,13 +562,14 @@ internal fun ReaderBars(
     }
 }
 
-/** The Return button, naming the [page] it goes back to for as long as it shows. */
+/** The Return button, whose [label] names the place it goes back to for as long as it shows. */
 @Composable
 internal fun ReaderReturnPill(
-    page: String,
+    label: String,
     onReturn: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    closeLabel: String = tr("reader-return-close"),
 ) {
     Surface(
         // A floating control: drawn as high as any other, with the whole touch height around it.
@@ -597,7 +598,7 @@ internal fun ReaderReturnPill(
                 Icon(VersoIcons.Undo, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(Space.s))
                 Text(
-                    text = tr("reader-return-page", mapOf("page" to page)),
+                    text = label,
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -607,7 +608,7 @@ internal fun ReaderReturnPill(
                 onClick = onClose,
                 modifier = Modifier.size(Layout.touchTarget, Layout.controlHeight),
             ) {
-                Icon(VersoIcons.Close, contentDescription = tr("reader-return-close"), modifier = Modifier.size(18.dp))
+                Icon(VersoIcons.Close, contentDescription = closeLabel, modifier = Modifier.size(18.dp))
             }
         }
     }

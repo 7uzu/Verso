@@ -16,7 +16,8 @@ internal fun readerFailureSpec(reason: ReaderFailure): MessageSpec = when (reaso
     ReaderFailure.LinkedChanged -> MessageSpec("reader-error-linked-changed")
     ReaderFailure.LinkedUnavailable -> MessageSpec("reader-error-linked-unavailable")
     ReaderFailure.LinkedNoSpace -> MessageSpec("reader-error-linked-no-space")
-    ReaderFailure.Audiobook -> MessageSpec("reader-error-audiobook")
+    // Audiobooks open in the player, so nobody asks the reader for one.
+    ReaderFailure.Audiobook -> MessageSpec("reader-error-failed")
 }
 
 /** The message for a change to what counts toward progress that didn't take. */

@@ -69,6 +69,26 @@ class NavigationTest {
     }
 
     @Test
+    fun thePlayerSitsOverWhereABookWasPlayedFromAndUnderTheDetailsOpenedFromIt() {
+        fun shown(notes: Boolean = false, reader: Boolean = false, over: Boolean = false) = destination(
+            Tab.Notes, false, false, false, details = true, reader = reader, dictionaries = false,
+            notesBook = notes, notesBookOnTop = notes, player = true, playerDetails = over,
+        )
+        assertEquals(Destination.Player, shown(), "played from Details")
+        assertEquals(Destination.Player, shown(notes = true), "from a bookmark in a book's notes")
+        assertEquals(Destination.Player, shown(reader = true), "from the finish page")
+        assertEquals(Destination.Details, shown(reader = true, over = true))
+        assertEquals(Destination.NotesBook, shown(notes = true, over = true), "opened from those details")
+        assertEquals(
+            Destination.Settings,
+            destination(
+                Tab.Home, false, false, false, details = false, reader = false, dictionaries = false,
+                settings = SettingsPage.Root, player = true,
+            ),
+        )
+    }
+
+    @Test
     fun aBookStatisticsPageSitsOverTheStatisticsScreenDetailsAndTheReader() {
         // Opened from the statistics screen, Book details or the reader's
         // finish screen, the page is what shows; Back pops it and the surface

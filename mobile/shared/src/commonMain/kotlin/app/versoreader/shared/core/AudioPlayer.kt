@@ -25,6 +25,12 @@ interface AudioPlayer {
     fun play(bookId: String, at: AudioPoint? = null)
 
     /**
+     * Opens a book at its saved place without playing it. The book open before it is saved and
+     * closed first; when it is this one, it stays as it is, playing or not.
+     */
+    fun open(bookId: String)
+
+    /**
      * Goes on after a pause, a little earlier when it was long; starts over after the end, and tries again
      * after a problem. While another app has the sound for a moment, it asks for it back.
      */

@@ -26,7 +26,19 @@ internal fun Strings.audioLength(audio: BookAudio?): String? {
 internal fun Strings.audioTimeLeft(audio: BookAudio?, status: BookStatus): String? {
     val ms = audio?.timeLeftMs ?: 0
     if (status == BookStatus.Finished || ms <= 0 || minutes(ms) >= minutes(audio?.durationMs ?: 0)) return null
-    return fmt("book-time-left", mapOf("duration" to duration(minutes(ms))))
+    return timeLeft(ms)
+}
+
+/** "3 h 5 min left". */
+internal fun Strings.timeLeft(ms: Long): String = fmt("book-time-left", mapOf("duration" to duration(minutes(ms))))
+
+/** A time in the audio as players write it: "2:05", "1:02:05". */
+internal fun clock(ms: Long): String {
+    val seconds = ms.coerceAtLeast(0) / 1000
+    val hours = seconds / 3600
+    val minutes = (seconds / 60 % 60).toString()
+    val rest = (seconds % 60).toString().padStart(2, '0')
+    return if (hours > 0) "$hours:${minutes.padStart(2, '0')}:$rest" else "$minutes:$rest"
 }
 
 /** What a list says of an audio book's length: the time left once started, else all of it. */

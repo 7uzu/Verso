@@ -2,7 +2,6 @@ package app.versoreader.shared.imports
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import app.versoreader.shared.core.AudioKind
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.DetailsConsumer
 import app.versoreader.shared.core.ImportError
@@ -333,8 +332,6 @@ class ImportViewModel(
             duplicateBookId != null -> core.library.bookDetails(duplicateBookId, DetailsConsumer.Import)?.book
             else -> null
         }
-            // There's no player to open it in yet.
-            ?.takeUnless { it.audio?.kind == AudioKind.Audiobook }
         val matchedByIdentity = total == 1 && candidate != null && linkedBook?.id == candidate.id
         val mustCheck = candidate != null && (matchedByIdentity || duplicateBookId != null)
         var openBook: BookItem? = null

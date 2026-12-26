@@ -172,6 +172,8 @@ internal fun PhoneSettings.withBrightness(percent: Int) = copy(brightness = perc
 
 internal fun PhoneSettings.withFixedView(view: FixedPageView) = copy(fixedView = view)
 
+internal fun PhoneSettings.withPlayerCoverColor(enabled: Boolean) = copy(playerCoverColor = enabled)
+
 internal fun PhoneSettings.withSyncAuto(enabled: Boolean) = copy(syncAuto = enabled)
 
 internal fun PhoneSettings.withHighlightStyle(style: HighlightStyle) =

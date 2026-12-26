@@ -54,13 +54,14 @@ internal fun rememberListenState(player: AudioPlayer, bookId: String): State<Lis
         player.state.map { listenState(it, bookId) }.distinctUntilChanged()
     }.collectAsState(listenState(player.state.value, bookId))
 
-/** Plays the book in place, or pauses it while it plays, with why it can't under the button. */
+/** Plays the book through [onPlay], or pauses it while it plays, with why it can't under the button. */
 @Composable
 internal fun ListenButton(
     bookId: String,
     status: BookStatus,
     progress: Int,
     player: AudioPlayer,
+    onPlay: () -> Unit,
     secondary: Boolean = false,
 ) {
     val state by rememberListenState(player, bookId)
@@ -68,7 +69,7 @@ internal fun ListenButton(
         label = tr(if (state.active) "audio-pause" else listenLabelId(status, progress)),
         icon = if (state.active) VersoIcons.Pause else VersoIcons.Play,
         secondary = secondary,
-        onClick = { player.playOrPause(bookId) },
+        onClick = { if (state.active) player.pause() else onPlay() },
     )
     state.problem?.let {
         Text(

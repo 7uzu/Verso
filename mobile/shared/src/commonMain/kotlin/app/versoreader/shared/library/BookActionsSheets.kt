@@ -76,8 +76,8 @@ fun BookActionsSheets(
     onOpenAddToCollection: (List<String>) -> Unit,
     onOpenCreateCollection: (List<String>) -> Unit,
     onOpenRenameCollection: (String, String) -> Unit,
-    /** Plays an audiobook from its menu: the book, and whether the menu came from its details or Home. */
-    onListen: (BookItem, Boolean, Boolean) -> Unit,
+    /** Plays an audiobook from its menu. */
+    onListen: (BookItem) -> Unit,
     onOpenDeleteCollection: (String, String) -> Unit,
     onOpenDeleteBooks: (SelectionTitle, List<String>, String?, Map<String, String>) -> Unit,
     onConfirmDeleteBooks: (List<String>, Map<String, String>) -> Unit,
@@ -170,7 +170,7 @@ fun BookActionsSheets(
                     label = readLabel,
                     onClick = {
                         onDismiss()
-                        if (audiobook) onListen(book, sheet.fromDetails, sheet.fromHome) else onOpenBook(book)
+                        if (audiobook) onListen(book) else onOpenBook(book)
                     },
                 )
                 // Rows bring their own spacing; the sheet's gap between them would double it.

@@ -120,7 +120,7 @@ class ImportViewModelTest {
     }
 
     @Test
-    fun aSingleImportedAudiobookIsNotOpenedInTheReader() = runTest(dispatcher) {
+    fun aSingleImportedAudiobookOpensLikeAnyOtherBook() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val importer = FakeImporter()
         importer.picked = listOf(FakeImportSource("one.m4b"))
@@ -135,7 +135,7 @@ class ImportViewModelTest {
         advanceUntilIdle()
 
         assertEquals(1, viewModel.state.value.summary?.imported)
-        assertNull(viewModel.state.value.openBook)
+        assertEquals("one", viewModel.state.value.openBook?.id)
         viewModel.viewModelScope.cancel()
     }
 

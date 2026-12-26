@@ -143,6 +143,8 @@ fun BookDetailsScreen(
     audioPlayer: AudioPlayer,
     onBack: () -> Unit,
     onRead: () -> Unit,
+    /** Plays the audiobook from where it stands, in the player. */
+    onListen: () -> Unit,
     onDelete: () -> Unit,
     onMarkFinished: (Boolean) -> Unit,
     onOpenGroup: (LibraryBrowse, List<LibrarySegment>) -> Unit = { _, _ -> },
@@ -260,11 +262,11 @@ fun BookDetailsScreen(
                         }
                     }
                     if (kind == AudioKind.Audiobook) {
-                        ListenButton(book.id, status, progress, audioPlayer)
+                        ListenButton(book.id, status, progress, audioPlayer, onListen)
                     } else {
                         VersoButton(label = readLabel, onClick = onRead)
                         if (canListen(kind)) {
-                            ListenButton(book.id, status, progress, audioPlayer, secondary = true)
+                            ListenButton(book.id, status, progress, audioPlayer, onListen, secondary = true)
                         }
                     }
                     if (details == null && loading) {

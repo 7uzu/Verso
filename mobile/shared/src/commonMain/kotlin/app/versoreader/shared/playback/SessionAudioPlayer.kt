@@ -142,6 +142,12 @@ class SessionAudioPlayer(
         begin(Book(bookId).also { it.asked = at })
     }
 
+    override fun open(bookId: String) {
+        if (book?.id == bookId) return
+        book?.let { leave(it) }
+        begin(Book(bookId).also { it.wanted = false })
+    }
+
     private fun begin(next: Book) {
         book = next
         backend.listener = this

@@ -501,8 +501,24 @@ audio-skip-forward =
        *[other] Skip forward { $count } seconds
     }
 
+# The audiobook player. The first closes it; the audio plays on in the small player.
+player-collapse = Close and keep listening
+player-more = More options
+player-cover-colors = Match the cover's colors
+player-position = Position in the chapter
+player-position-value = { $time } of { $total }
+# Goes back after a jump by accident. The time is into the chapter, which is named when it is another one.
+player-return = Return to { $time }
+player-return-chapter = Return to { $time } · { $chapter }
+player-return-close = Dismiss return button
+player-chapters = Chapters
+# The speed under the speed button, "1.25×".
+player-speed-value = { $speed }×
+player-speed-button = Speed, { $speed }×
+player-sleep-timer = Sleep timer
+player-bookmarks = Bookmarks
+
 reader-error-drm = This book is DRM-protected, so Verso can't open it. Verso opens DRM-free books only.
-reader-error-audiobook = Verso can't play audiobooks yet.
 reader-error-password = This PDF needs a password, so Verso can't open it.
 reader-error-missing = This book's file is missing. Import the book again to read it.
 reader-error-damaged = Verso couldn't open this book. Its file may be damaged.

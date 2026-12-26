@@ -74,6 +74,19 @@ class SessionAudioPlayerTest {
     )
 
     @Test
+    fun openingShowsABookAtItsPlaceWithoutPlayingItAndLeavesTheOpenOneAlone() = runTest {
+        val session = linkedBook()
+        val player = player()
+        player.open("linked")
+        assertEquals(PlaybackStatus.Paused, player.state.value?.status)
+        assertEquals(AudioPoint(1, 15_000), player.state.value?.at)
+        assertTrue(session.heard.isEmpty() && session.pauses.isEmpty(), "nothing was heard, so nothing is saved")
+        player.play()
+        player.open("linked")
+        assertEquals(PlaybackStatus.Playing, player.state.value?.status)
+    }
+
+    @Test
     fun aBookPlaysFromALittleBeforeItsPlaceAndIsToldWhatPlayed() = runTest {
         val session = linkedBook()
         val player = player()

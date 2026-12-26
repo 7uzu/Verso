@@ -753,7 +753,7 @@ internal class DebugScenarioSeeder(
                 SeedBookSpec("winter-ledger.epub", "Plain/Winter Ledger.epub", progressBp = 0, lastOpenedEpochSec = 0),
             )
             DebugScenario.Listening -> specsFor(DebugScenario.Audio).take(1)
-            // The Home books, after an audiobook of 20 minutes.
+            // The Home books, after an audiobook of 20 minutes and a new one without cover or chapters.
             DebugScenario.Audio -> listOf(
                 SeedBookSpec(
                     assetName = "the-lighthouse-road.m4b",
@@ -761,6 +761,12 @@ internal class DebugScenarioSeeder(
                     progressBp = 3500,
                     lastOpenedEpochSec = 1_797_724_800L,
                     audioMs = 420_000L,
+                ),
+                SeedBookSpec(
+                    assetName = "letters-from-the-coast.m4b",
+                    relativePath = "Audiobooks/letters-from-the-coast.m4b",
+                    progressBp = 0,
+                    lastOpenedEpochSec = 0,
                 ),
             ) + specsFor(DebugScenario.Home)
             DebugScenario.Notes, DebugScenario.Home, DebugScenario.Stats -> listOf(
