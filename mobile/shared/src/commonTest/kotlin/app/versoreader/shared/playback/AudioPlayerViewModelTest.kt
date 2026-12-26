@@ -417,4 +417,38 @@ class AudioPlayerViewModelTest {
         core.storyteller.signOut()
         assertNull(viewModel.state.value.syncOffer)
     }
+
+    @Test
+    fun storytellerSyncOfferRemapsOnceChaptersLoad() = screen { _, viewModel ->
+        core.storyteller.setup.value = StorytellerSetup(address = "https://st.example", signedIn = true)
+        val session = FakeAudioSession("a").also {
+            it.opened.value = AudioOpened(
+                AudioKind.Audiobook, listOf(AudioTrack(AudioSource.File("/a.m4b"), durationMs = 60_000)), 60_000,
+            )
+            it.chapters.value = null
+            core.openAudioResult = OpenAudioResult.Opened(it)
+            core.audio.value = it
+        }
+        viewModel.play("a")
+
+        val offer = AudioSyncOffer(
+            timestampMs = 1_700_000_005_000L,
+            chapter = "Two",
+            progress = 7_500,
+            at = AudioPoint(0, 45_000),
+        )
+        session.syncOffer.value = offer
+        val beforeChapters = assertNotNull(viewModel.state.value.syncOffer)
+        assertNull(beforeChapters.place.chapterIndex)
+        assertEquals(45_000L, beforeChapters.place.chapterMs)
+
+        // Chapters arrive after the remembered sync offer: place remaps to chapter-relative time.
+        session.chapters.value = AudioChapters(
+            listOf(AudioChapter(0, 0, 30_000, "One"), AudioChapter(0, 30_000, 30_000, "Two")), complete = true,
+        )
+        val afterChapters = assertNotNull(viewModel.state.value.syncOffer)
+        assertEquals(1, afterChapters.place.chapterIndex)
+        assertEquals(15_000L, afterChapters.place.chapterMs)
+        assertEquals("Two", afterChapters.place.chapterTitle)
+    }
 }

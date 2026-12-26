@@ -49,11 +49,15 @@ class StorytellerSettingsViewModel(private val core: VersoCore) : ViewModel() {
     private val _username = MutableStateFlow("")
     private val _tested = MutableStateFlow<StorytellerTestResult?>(null)
     private val _busy = MutableStateFlow(false)
+    private val _reauthRequested = MutableStateFlow(false)
     private val _notice = MutableStateFlow<StorytellerNotice?>(null)
     private val _focus = MutableStateFlow<Pair<StorytellerField, Long>?>(null)
+    private val _signInSuccessToken = MutableStateFlow(0L)
 
     val focus: StateFlow<Pair<StorytellerField, Long>?> = _focus.asStateFlow()
     val notice: StateFlow<StorytellerNotice?> = _notice.asStateFlow()
+    /** Increments after every successful sign-in so callers like the browser can refresh. */
+    val signInSuccessToken: StateFlow<Long> = _signInSuccessToken.asStateFlow()
 
     private var noticeCounter = 0L
     private var focusCounter = 0L
@@ -77,7 +81,18 @@ class StorytellerSettingsViewModel(private val core: VersoCore) : ViewModel() {
     }.combine(_username) { data, username -> data.copy(username = username) }
         .combine(_tested) { data, tested -> data.copy(tested = tested) }
         .combine(_busy) { data, busy -> data.copy(busy = busy) }
+        .combine(_reauthRequested) { data, reauthRequested -> data.copy(reauthRequested = reauthRequested) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, StorytellerPageData())
+
+    /** Reveals the inline re-authentication form even when sync isn't auth-paused. */
+    fun requestReauth() {
+        _reauthRequested.value = true
+    }
+
+    /** Hides an explicitly requested re-authentication form (e.g. on leaving the page). */
+    fun clearReauth() {
+        _reauthRequested.value = false
+    }
 
     /** A row's switch; false when it isn't one of Storyteller's. */
     fun onToggle(rowId: String, on: Boolean): Boolean {
@@ -146,7 +161,11 @@ class StorytellerSettingsViewModel(private val core: VersoCore) : ViewModel() {
             val addressProblem = validateStorytellerAddress(address)
             if (addressProblem != null) {
                 if (current == attempt) {
-                    _tested.value = StorytellerTestResult(addressProblem, StorytellerField.Address)
+                    _tested.value = StorytellerTestResult(
+                        problem = addressProblem,
+                        field = StorytellerField.Address,
+                        source = StorytellerTestSource.SignIn,
+                    )
                     focus(StorytellerField.Address)
                 }
                 return@request
@@ -160,6 +179,7 @@ class StorytellerSettingsViewModel(private val core: VersoCore) : ViewModel() {
                                 problem = null,
                                 field = StorytellerField.Token,
                                 message = key("storyteller-token-required"),
+                                source = StorytellerTestSource.SignIn,
                             )
                             focus(StorytellerField.Token)
                         }
@@ -175,6 +195,7 @@ class StorytellerSettingsViewModel(private val core: VersoCore) : ViewModel() {
                                 problem = null,
                                 field = StorytellerField.Username,
                                 message = key("sync-username-required"),
+                                source = StorytellerTestSource.SignIn,
                             )
                             focus(StorytellerField.Username)
                         }
@@ -186,6 +207,7 @@ class StorytellerSettingsViewModel(private val core: VersoCore) : ViewModel() {
                                 problem = null,
                                 field = StorytellerField.Password,
                                 message = key("sync-password-required"),
+                                source = StorytellerTestSource.SignIn,
                             )
                             focus(StorytellerField.Password)
                         }
@@ -198,10 +220,12 @@ class StorytellerSettingsViewModel(private val core: VersoCore) : ViewModel() {
             val problem = answer.problem
             val field = problem?.field(mode)
             if (problem == null) {
+                _reauthRequested.value = false
                 if (_address.value == typedAddress) _address.value = null
                 if (_username.value == typedUsername) _username.value = ""
+                _signInSuccessToken.value += 1L
             }
-            _tested.value = StorytellerTestResult(problem, field)
+            _tested.value = StorytellerTestResult(problem, field, source = StorytellerTestSource.SignIn)
             notice(problem?.let(::storytellerProblemText) ?: key("storyteller-signed-in"))
             focus(field)
         }
@@ -217,7 +241,10 @@ class StorytellerSettingsViewModel(private val core: VersoCore) : ViewModel() {
             val problem = core.storyteller.testConnection().problem
             if (current != attempt) return@request
             val field = problem?.field(mode)
-            _tested.value = StorytellerTestResult(problem, field)
+            if (problem == StorytellerProblem.LoginRejected || problem == StorytellerProblem.NotAllowed) {
+                _reauthRequested.value = true
+            }
+            _tested.value = StorytellerTestResult(problem, field, source = StorytellerTestSource.Test)
             notice(problem?.let(::storytellerProblemText) ?: key("storyteller-test-connected"))
             focus(field)
         }
@@ -237,6 +264,7 @@ class StorytellerSettingsViewModel(private val core: VersoCore) : ViewModel() {
         if (_busy.value) return
         _address.value = null
         _username.value = ""
+        _reauthRequested.value = false
         forgetTest()
         request {
             val problem = core.storyteller.signOut().problem

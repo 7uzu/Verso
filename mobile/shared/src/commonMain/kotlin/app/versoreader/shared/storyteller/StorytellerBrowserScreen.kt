@@ -44,6 +44,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,7 +66,7 @@ import app.versoreader.shared.design.OutlinedButton
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.TextButton
 import app.versoreader.shared.design.VersoButton
-import app.versoreader.shared.design.VersoChip
+import app.versoreader.shared.design.VersoFilterChip
 import app.versoreader.shared.design.VersoIcons as DesignIcons
 import app.versoreader.shared.design.VersoScreenHeader
 import app.versoreader.shared.dictionaries.formatSize
@@ -84,6 +86,7 @@ class StorytellerBrowserActions(
     val onBack: () -> Unit,
     val onRefresh: () -> Unit,
     val onOpenSettings: () -> Unit,
+    val onReauth: () -> Unit = onOpenSettings,
     val onQueryChange: (String) -> Unit,
     val onFilterChange: (StorytellerFilter) -> Unit,
     val onDownload: (StorytellerBook, StorytellerEdition) -> Unit,
@@ -117,7 +120,7 @@ fun StorytellerBrowserScreen(
         )
         actions.onNoticeShown(notice.id)
         if (result == SnackbarResult.ActionPerformed && notice.needsReauth) {
-            actions.onOpenSettings()
+            actions.onReauth()
         }
     }
     Scaffold(
@@ -134,6 +137,7 @@ fun StorytellerBrowserScreen(
                     title = tr("storyteller-title"),
                     backLabel = tr("library-back"),
                     onBack = actions.onBack,
+                    titleStyle = MaterialTheme.typography.headlineSmall,
                 ) {
                     if (state.signedIn) {
                         IconButton(onClick = actions.onRefresh, enabled = !state.loading) {
@@ -225,7 +229,7 @@ private fun SignedInBody(
             horizontalArrangement = Arrangement.spacedBy(Space.xs),
         ) {
             for (filter in StorytellerFilter.entries) {
-                VersoChip(
+                VersoFilterChip(
                     label = tr(filterLabelId(filter)),
                     selected = state.filter == filter,
                     onClick = { actions.onFilterChange(filter) },
@@ -245,7 +249,7 @@ private fun SignedInBody(
                     needsReauth = state.errorNeedsReauth,
                     gutter = gutter,
                     onRetry = actions.onRefresh,
-                    onOpenSettings = actions.onOpenSettings,
+                    onReauth = actions.onReauth,
                 )
             }
             else -> {
@@ -258,7 +262,15 @@ private fun SignedInBody(
                         needsReauth = state.errorNeedsReauth,
                         gutter = gutter,
                         onRetry = actions.onRefresh,
-                        onOpenSettings = actions.onOpenSettings,
+                        onReauth = actions.onReauth,
+                    )
+                } else if (state.authPaused) {
+                    InlineErrorBanner(
+                        message = tr("storyteller-auth-paused-note"),
+                        needsReauth = true,
+                        gutter = gutter,
+                        onRetry = actions.onRefresh,
+                        onReauth = actions.onReauth,
                     )
                 }
                 val visibleBooks = remember(state.books, state.query, state.filter, state.downloaded) {
@@ -316,7 +328,7 @@ private fun ErrorBody(
     needsReauth: Boolean,
     gutter: androidx.compose.ui.unit.Dp,
     onRetry: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onReauth: () -> Unit,
 ) {
     Box(
         modifier = Modifier.fillMaxSize().padding(horizontal = gutter),
@@ -334,7 +346,7 @@ private fun ErrorBody(
             )
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 if (needsReauth) {
-                    Button(onClick = onOpenSettings, shape = Layout.controlShape) {
+                    Button(onClick = onReauth, shape = Layout.controlShape) {
                         Text(tr("storyteller-browser-reauth-action"))
                     }
                     OutlinedButton(onClick = onRetry, shape = Layout.controlShape) {
@@ -356,7 +368,7 @@ private fun InlineErrorBanner(
     needsReauth: Boolean,
     gutter: androidx.compose.ui.unit.Dp,
     onRetry: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onReauth: () -> Unit,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = Space.xs),
@@ -375,7 +387,7 @@ private fun InlineErrorBanner(
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )
             TextButton(
-                onClick = if (needsReauth) onOpenSettings else onRetry,
+                onClick = if (needsReauth) onReauth else onRetry,
                 shape = Layout.controlShape,
             ) {
                 Text(tr(if (needsReauth) "storyteller-browser-reauth-action" else "storyteller-browser-retry"))
@@ -494,6 +506,7 @@ private fun StorytellerBookCard(
                     for ((edition, file) in editions) {
                         val key = StorytellerEditionKey(book.uuid, edition)
                         EditionRow(
+                            bookTitle = cleanTitle,
                             edition = edition,
                             file = file,
                             localBook = downloaded[key],
@@ -511,6 +524,7 @@ private fun StorytellerBookCard(
 
 @Composable
 private fun EditionRow(
+    bookTitle: String,
     edition: StorytellerEdition,
     file: StorytellerFile,
     localBook: BookItem?,
@@ -521,6 +535,10 @@ private fun EditionRow(
 ) {
     val strings = LocalStrings.current
     val details = editionDetails(file, strings)
+    val editionLabel = strings.t(editionLabelId(edition))
+    val actionDescription: (String) -> String = { action ->
+        if (bookTitle.isNotEmpty()) "$action $editionLabel, $bookTitle" else "$action $editionLabel"
+    }
     Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -544,6 +562,7 @@ private fun EditionRow(
             }
             when {
                 localBook != null -> {
+                    val openLabel = tr("storyteller-browser-open")
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Space.xs),
@@ -561,23 +580,28 @@ private fun EditionRow(
                         )
                         TextButton(
                             onClick = { onOpenBook(localBook) },
+                            modifier = Modifier.semantics { contentDescription = actionDescription(openLabel) },
                             shape = Layout.controlShape,
                         ) {
-                            Text(tr("storyteller-browser-open"))
+                            Text(openLabel)
                         }
                     }
                 }
                 download != null -> {
+                    val cancelLabel = tr("common-cancel")
                     TextButton(
                         onClick = { onCancelDownload(download.downloadId) },
+                        modifier = Modifier.semantics { contentDescription = actionDescription(cancelLabel) },
                         shape = Layout.controlShape,
                     ) {
-                        Text(tr("common-cancel"))
+                        Text(cancelLabel)
                     }
                 }
                 else -> {
+                    val downloadLabel = tr("storyteller-browser-download")
                     OutlinedButton(
                         onClick = onDownload,
+                        modifier = Modifier.semantics { contentDescription = actionDescription(downloadLabel) },
                         shape = Layout.controlShape,
                     ) {
                         Icon(
@@ -586,7 +610,7 @@ private fun EditionRow(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(Space.xs))
-                        Text(tr("storyteller-browser-download"))
+                        Text(downloadLabel)
                     }
                 }
             }

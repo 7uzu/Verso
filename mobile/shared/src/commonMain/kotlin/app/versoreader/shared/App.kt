@@ -475,6 +475,7 @@ private fun AppContent(
     val settingsState by settingsViewModel.state.collectAsState()
     val syncState by syncViewModel.state.collectAsState()
     val storytellerState by storytellerViewModel.state.collectAsState()
+    val storytellerSignInToken by storytellerViewModel.signInSuccessToken.collectAsState()
     val storytellerBrowserState by storytellerBrowserViewModel.state.collectAsState()
     val phoneSettings by settingsViewModel.settings.collectAsState()
     val availableFonts by settingsViewModel.fonts.collectAsState()
@@ -549,6 +550,16 @@ private fun AppContent(
             actionSnackbar.currentSnackbarData?.dismiss()
             actionSnackbar.showSnackbar(currentStrings.t(message), duration = SnackbarDuration.Short)
             companionViewModel.failureShown()
+        }
+    }
+    LaunchedEffect(settingsState.page) {
+        if (settingsState.page != SettingsPage.Storyteller) {
+            storytellerViewModel.clearReauth()
+        }
+    }
+    LaunchedEffect(storytellerSignInToken) {
+        if (storytellerSignInToken > 0L) {
+            storytellerBrowserViewModel.onReauthenticated()
         }
     }
     LaunchedEffect(importer) {
@@ -853,11 +864,23 @@ private fun AppContent(
                         DisplayStrings { BookStatisticsScreen(state = statsState, actions = statsActions) }
                     }
                     Destination.StorytellerBrowser -> {
-                        val browserActions = remember(storytellerBrowserViewModel, settingsViewModel, openBook) {
+                        val browserActions = remember(
+                            storytellerBrowserViewModel,
+                            storytellerViewModel,
+                            settingsViewModel,
+                            openBook,
+                        ) {
                             StorytellerBrowserActions(
                                 onBack = storytellerBrowserViewModel::close,
                                 onRefresh = storytellerBrowserViewModel::refresh,
-                                onOpenSettings = settingsViewModel::openStoryteller,
+                                onOpenSettings = {
+                                    storytellerViewModel.clearReauth()
+                                    settingsViewModel.openStoryteller()
+                                },
+                                onReauth = {
+                                    storytellerViewModel.requestReauth()
+                                    settingsViewModel.openStoryteller()
+                                },
                                 onQueryChange = storytellerBrowserViewModel::setQuery,
                                 onFilterChange = storytellerBrowserViewModel::setFilter,
                                 onDownload = storytellerBrowserViewModel::download,

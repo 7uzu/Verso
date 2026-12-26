@@ -158,7 +158,11 @@ class AudioPlayerViewModel(
                         _state.update { it.copy(syncOffer = null) }
                         return@collectLatest
                     }
-                    session.syncOffer.collect { offer -> onSyncOffer(session, offer) }
+                    combine(
+                        session.syncOffer,
+                        session.chapters,
+                        session.opened,
+                    ) { offer, _, _ -> offer }.collect { offer -> onSyncOffer(session, offer) }
                 }
         }
         viewModelScope.launch {

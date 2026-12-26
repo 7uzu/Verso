@@ -388,11 +388,15 @@ internal fun storytellerAuthModeFromValue(value: String): StorytellerAuthMode? =
 /** The field a Storyteller form or connection error names, so the screen can focus it. */
 enum class StorytellerField { Address, Token, Username, Password }
 
+/** Which action produced a [StorytellerTestResult], so Test connection and inline Sign in stay separate. */
+enum class StorytellerTestSource { Test, SignIn }
+
 /** What the last Storyteller sign-in or connection test answered; null [problem] and [message] means it worked. */
 data class StorytellerTestResult(
     val problem: StorytellerProblem?,
     val field: StorytellerField? = null,
     val message: SettingText? = null,
+    val source: StorytellerTestSource = StorytellerTestSource.SignIn,
 ) {
     val failed: Boolean get() = problem != null || message != null
 }
@@ -410,6 +414,8 @@ data class StorytellerPageData(
     val username: String = "",
     val tested: StorytellerTestResult? = null,
     val busy: Boolean = false,
+    /** Set when the reader opened Settings from a "Sign in again" prompt. */
+    val reauthRequested: Boolean = false,
 )
 
 /** The current chosen-folder and discovery state for building and searching its rows. */
@@ -1624,13 +1630,14 @@ private fun storytellerRows(storyteller: StorytellerPageData): List<SettingRow> 
         icon = SettingIcon.Globe,
         words = "settings-words-storyteller-address",
     )
+    val testResult = storyteller.tested?.takeIf { it.source == StorytellerTestSource.Test }
     rows += SettingAction(
         id = SettingIds.StorytellerTest,
         name = key("sync-test"),
         icon = SettingIcon.CircleCheck,
-        value = storyteller.tested?.let(::storytellerTestText) ?: key("storyteller-test-hint"),
+        value = testResult?.let(::storytellerTestText) ?: key("storyteller-test-hint"),
         enabled = !storyteller.busy,
-        alert = storyteller.tested?.failed == true,
+        alert = testResult?.failed == true,
         words = "settings-words-storyteller-test",
     )
     rows += SettingAction(
@@ -1647,6 +1654,7 @@ private fun storytellerRows(storyteller: StorytellerPageData): List<SettingRow> 
         checked = setup.syncEnabled,
         hint = key(if (setup.syncEnabled) "storyteller-sync-on-hint" else "storyteller-sync-off-hint"),
         icon = SettingIcon.Cloud,
+        enabled = !storyteller.busy,
         words = "settings-words-storyteller-sync",
     )
     if (setup.syncEnabled) {
@@ -1661,6 +1669,7 @@ private fun storytellerRows(storyteller: StorytellerPageData): List<SettingRow> 
         )
     }
     val showReauth = storyteller.status.authPaused ||
+        storyteller.reauthRequested ||
         storyteller.tested?.problem == StorytellerProblem.LoginRejected ||
         storyteller.tested?.problem == StorytellerProblem.NotAllowed
     if (showReauth) {
@@ -1719,13 +1728,14 @@ private fun storytellerSignInRows(storyteller: StorytellerPageData, savedAddress
             )
         }
     }
+    val signInResult = storyteller.tested?.takeIf { it.source == StorytellerTestSource.SignIn }
     rows += SettingAction(
         id = SettingIds.StorytellerSignIn,
         name = key("storyteller-sign-in"),
         icon = SettingIcon.CircleCheck,
-        value = storyteller.tested?.let(::storytellerTestText) ?: key("storyteller-sign-in-hint"),
+        value = signInResult?.let(::storytellerTestText) ?: key("storyteller-sign-in-hint"),
         enabled = !storyteller.busy,
-        alert = storyteller.tested?.failed == true,
+        alert = signInResult?.failed == true,
         words = "settings-words-storyteller-auth",
     )
     return rows

@@ -17,10 +17,16 @@ import app.versoreader.shared.core.StorytellerProblem
 import app.versoreader.shared.core.StorytellerSeries
 import app.versoreader.shared.core.StorytellerSetup
 import app.versoreader.shared.core.StorytellerStep
+import app.versoreader.shared.core.StorytellerSyncStatus
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.destination
 import app.versoreader.shared.library.LibraryViewModel
+import app.versoreader.shared.settings.SettingIds
+import app.versoreader.shared.settings.SettingText
+import app.versoreader.shared.settings.SettingsPage
 import app.versoreader.shared.settings.SettingsStore
+import app.versoreader.shared.settings.StorytellerSettingsViewModel
+import app.versoreader.shared.settings.settingsPage
 import app.versoreader.shared.settings.storytellerProblemText
 import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.Dispatchers
@@ -350,5 +356,115 @@ class StorytellerBrowserTest {
         assertNotNull(huge)
         assertFalse(huge.contains("-"), "huge duration/size must not overflow negative: $huge")
         assertEquals("\u2068Chronicles\u2069", formatSeries(StorytellerSeries("Chronicles", Double.NaN)))
+    }
+
+    @Test
+    fun downloadCompletedAndFailedEventsEmitExpectedNotices() = runTest(dispatcher) {
+        val core = signedInCore()
+        val catalog = sampleCatalog()
+        core.storyteller.catalogResult = StorytellerCatalogResult.Books(catalog)
+        val vm = StorytellerBrowserViewModel(core)
+        vm.open()
+        advanceUntilIdle()
+
+        // Completed download emits a snackbar naming the book without re-auth.
+        vm.download(catalog[0], StorytellerEdition.Readaloud)
+        advanceUntilIdle()
+        val dl1 = assertNotNull(vm.state.value.downloads[StorytellerEditionKey(catalog[0].uuid, StorytellerEdition.Readaloud)])
+        core.storyteller.emitDownloadEvent(StorytellerDownloadEvent.Downloaded(dl1.downloadId, "local-ra"))
+        advanceUntilIdle()
+        val doneNotice = assertNotNull(vm.state.value.notice)
+        val doneKey = doneNotice.message as SettingText.Key
+        assertEquals("storyteller-browser-download-done", doneKey.id)
+        assertTrue(doneKey.args["title"]?.contains("Café at the Edge") == true)
+        assertFalse(doneNotice.needsReauth)
+        vm.noticeShown(doneNotice.id)
+        assertNull(vm.state.value.notice)
+
+        // Auth failure emits a snackbar with the re-auth action.
+        vm.download(catalog[0], StorytellerEdition.Ebook)
+        advanceUntilIdle()
+        val dl2 = assertNotNull(vm.state.value.downloads[StorytellerEditionKey(catalog[0].uuid, StorytellerEdition.Ebook)])
+        core.storyteller.emitDownloadEvent(
+            StorytellerDownloadEvent.Failed(dl2.downloadId, StorytellerProblem.LoginRejected),
+        )
+        advanceUntilIdle()
+        val authNotice = assertNotNull(vm.state.value.notice)
+        assertEquals("storyteller-problem-login", (authNotice.message as SettingText.Key).id)
+        assertTrue(authNotice.needsReauth)
+
+        // Non-auth failure emits a snackbar without the re-auth action.
+        vm.download(catalog[1], StorytellerEdition.Audiobook)
+        advanceUntilIdle()
+        val dl3 = assertNotNull(vm.state.value.downloads[StorytellerEditionKey(catalog[1].uuid, StorytellerEdition.Audiobook)])
+        core.storyteller.emitDownloadEvent(
+            StorytellerDownloadEvent.Failed(dl3.downloadId, StorytellerProblem.Offline),
+        )
+        advanceUntilIdle()
+        val offlineNotice = assertNotNull(vm.state.value.notice)
+        assertEquals("sync-problem-offline", (offlineNotice.message as SettingText.Key).id)
+        assertFalse(offlineNotice.needsReauth)
+    }
+
+    @Test
+    fun reauthFlowRevealsInlineFormAndAutoRefreshesBrowser() = runTest(dispatcher) {
+        val core = signedInCore(serverId = "srv-1")
+        core.storyteller.signInServerId = "srv-1"
+        val catalog = sampleCatalog()
+        core.storyteller.catalogResult = StorytellerCatalogResult.Failed(StorytellerProblem.NotAllowed)
+
+        val browserVm = StorytellerBrowserViewModel(core)
+        val settingsVm = StorytellerSettingsViewModel(core)
+        browserVm.open()
+        advanceUntilIdle()
+
+        assertEquals(StorytellerProblem.NotAllowed, browserVm.state.value.error)
+        assertTrue(browserVm.state.value.errorNeedsReauth)
+        assertFalse(browserVm.state.value.authPaused)
+
+        // Tapping "Sign in again" reveals the inline re-auth form even when authPaused is false.
+        settingsVm.requestReauth()
+        advanceUntilIdle()
+        assertTrue(settingsVm.state.value.reauthRequested)
+        val reauthRows = settingsPage(
+            SettingsPage.Storyteller,
+            core.settings.phoneSettings,
+            storyteller = settingsVm.state.value,
+        ).rows
+        assertTrue(reauthRows.any { it.id == SettingIds.StorytellerSignIn })
+
+        // Re-authenticating to the same server clears reauthRequested and refreshes the browser.
+        core.storyteller.catalogResult = StorytellerCatalogResult.Books(catalog)
+        settingsVm.signIn("full-access-token")
+        advanceUntilIdle()
+        assertFalse(settingsVm.state.value.reauthRequested)
+        assertEquals(1L, settingsVm.signInSuccessToken.value)
+        browserVm.onReauthenticated()
+        advanceUntilIdle()
+        assertNull(browserVm.state.value.error)
+        assertEquals(3, browserVm.state.value.books.size)
+
+        // Clearing authPaused (true -> false) also auto-refreshes a browser stuck on an auth error.
+        core.storyteller.syncStatus.value = StorytellerSyncStatus(authPaused = true)
+        core.storyteller.catalogResult = StorytellerCatalogResult.Failed(StorytellerProblem.LoginRejected)
+        browserVm.refresh()
+        advanceUntilIdle()
+        assertTrue(browserVm.state.value.authPaused)
+        assertEquals(StorytellerProblem.LoginRejected, browserVm.state.value.error)
+
+        core.storyteller.catalogResult = StorytellerCatalogResult.Books(catalog)
+        core.storyteller.syncStatus.value = StorytellerSyncStatus(authPaused = false)
+        advanceUntilIdle()
+        assertFalse(browserVm.state.value.authPaused)
+        assertNull(browserVm.state.value.error)
+        assertEquals(3, browserVm.state.value.books.size)
+
+        // Leaving Storyteller settings clears reauthRequested.
+        settingsVm.requestReauth()
+        advanceUntilIdle()
+        assertTrue(settingsVm.state.value.reauthRequested)
+        settingsVm.clearReauth()
+        advanceUntilIdle()
+        assertFalse(settingsVm.state.value.reauthRequested)
     }
 }

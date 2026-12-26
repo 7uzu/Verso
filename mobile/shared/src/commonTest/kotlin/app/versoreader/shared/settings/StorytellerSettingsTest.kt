@@ -301,4 +301,79 @@ class StorytellerSettingsTest {
         )
         assertEquals("Session expired.", syncNowText(StorytellerSyncStatus(authPaused = true, pendingCount = 3)))
     }
+
+    @Test
+    fun testConnectionAndSignInKeepResultsSeparateAndBusyDisablesSyncSwitch() = runTest(dispatcher) {
+        val setup = StorytellerSetup(
+            address = "https://storyteller.example",
+            signedIn = true,
+            serverId = "srv-1",
+            syncEnabled = true,
+        )
+
+        // Test connection error shows only on the Test connection row, not on inline Sign in.
+        val afterTestFail = rows(
+            StorytellerPageData(
+                setup = setup,
+                reauthRequested = true,
+                tested = StorytellerTestResult(
+                    problem = StorytellerProblem.NotSecure,
+                    field = StorytellerField.Address,
+                    source = StorytellerTestSource.Test,
+                ),
+            ),
+        )
+        val testRowAfterTest = afterTestFail.filterIsInstance<SettingAction>().single { it.id == SettingIds.StorytellerTest }
+        val signInRowAfterTest = afterTestFail.filterIsInstance<SettingAction>().single { it.id == SettingIds.StorytellerSignIn }
+        assertTrue(testRowAfterTest.alert)
+        assertEquals("storyteller-problem-not-secure", (testRowAfterTest.value as SettingText.Key).id)
+        assertFalse(signInRowAfterTest.alert)
+        assertEquals("storyteller-sign-in-hint", (signInRowAfterTest.value as SettingText.Key).id)
+
+        // Sign-in validation error shows only on the inline Sign in row, not on Test connection.
+        val afterSignInFail = rows(
+            StorytellerPageData(
+                setup = setup,
+                reauthRequested = true,
+                tested = StorytellerTestResult(
+                    problem = null,
+                    field = StorytellerField.Token,
+                    message = key("storyteller-token-required"),
+                    source = StorytellerTestSource.SignIn,
+                ),
+            ),
+        )
+        val testRowAfterSignIn = afterSignInFail.filterIsInstance<SettingAction>().single { it.id == SettingIds.StorytellerTest }
+        val signInRowAfterSignIn = afterSignInFail.filterIsInstance<SettingAction>().single { it.id == SettingIds.StorytellerSignIn }
+        assertFalse(testRowAfterSignIn.alert)
+        assertEquals("storyteller-test-hint", (testRowAfterSignIn.value as SettingText.Key).id)
+        assertTrue(signInRowAfterSignIn.alert)
+        assertEquals("storyteller-token-required", (signInRowAfterSignIn.value as SettingText.Key).id)
+
+        // Busy disables the position sync switch so it can't visually snap back while a request runs.
+        val busyRows = rows(StorytellerPageData(setup = setup, busy = true))
+        val syncSwitch = busyRows.filterIsInstance<SettingSwitch>().single { it.id == SettingIds.StorytellerSyncOn }
+        assertFalse(syncSwitch.enabled)
+
+        // ViewModel tags Test vs SignIn sources and keeps re-auth open after a NotAllowed test.
+        val core = FakeVersoCore()
+        core.storyteller.setup.value = setup
+        core.storyteller.testConnectionAnswer = StorytellerAnswer(StorytellerProblem.NotAllowed)
+        val vm = StorytellerSettingsViewModel(core)
+        advanceUntilIdle()
+
+        vm.testConnection()
+        advanceUntilIdle()
+        assertEquals(StorytellerTestSource.Test, vm.state.value.tested?.source)
+        assertTrue(vm.state.value.reauthRequested)
+
+        vm.signIn("   ")
+        advanceUntilIdle()
+        assertEquals(StorytellerTestSource.SignIn, vm.state.value.tested?.source)
+        assertTrue(vm.state.value.reauthRequested)
+
+        vm.signOut()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.reauthRequested)
+    }
 }

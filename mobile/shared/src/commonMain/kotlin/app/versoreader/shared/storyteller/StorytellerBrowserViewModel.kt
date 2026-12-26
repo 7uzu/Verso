@@ -189,7 +189,11 @@ class StorytellerBrowserViewModel(private val core: VersoCore) : ViewModel() {
         }
         viewModelScope.launch {
             core.storyteller.syncStatus.collect { status ->
+                val wasPaused = _state.value.authPaused
                 _state.update { it.copy(authPaused = status.authPaused) }
+                if (wasPaused && !status.authPaused && _state.value.visible && _state.value.errorNeedsReauth) {
+                    refresh()
+                }
             }
         }
         viewModelScope.launch {
@@ -266,6 +270,14 @@ class StorytellerBrowserViewModel(private val core: VersoCore) : ViewModel() {
 
     fun close() {
         _state.update { it.copy(visible = false) }
+    }
+
+    /** Refreshes the catalog after re-authenticating to the same server while showing an auth error. */
+    fun onReauthenticated() {
+        val current = _state.value
+        if (current.visible && current.signedIn && current.errorNeedsReauth) {
+            refresh()
+        }
     }
 
     fun refresh() {
