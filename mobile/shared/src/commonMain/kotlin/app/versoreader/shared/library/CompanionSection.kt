@@ -83,7 +83,8 @@ internal fun CompanionSection(state: CompanionUiState, imageLoader: ImageLoader,
             onClick = actions.onUnlink,
             enabled = !state.busy,
             shape = Layout.controlShape,
-            contentPadding = PaddingValues(horizontal = 0.dp),
+            // Past the button's least width, which would center a short word off the edge.
+            contentPadding = PaddingValues(end = Space.xl),
         ) {
             Text(tr("companion-unlink"), fontWeight = FontWeight.SemiBold)
         }
@@ -107,7 +108,7 @@ internal fun CompanionSection(state: CompanionUiState, imageLoader: ImageLoader,
                 Text(tr("companion-dismiss"))
             }
             TextButton(onClick = { actions.onLink(suggested.id) }, enabled = !state.busy, shape = Layout.controlShape) {
-                Text(tr("companion-link"), fontWeight = FontWeight.SemiBold)
+                Text(tr("companion-link"))
             }
         }
     }
