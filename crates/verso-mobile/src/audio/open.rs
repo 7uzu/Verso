@@ -31,6 +31,7 @@ use crate::handoff::{Ask, Chapters, Found, Places, Request};
 use crate::jobs::JobWorker;
 use crate::library::{AudioKind, Library};
 use crate::source::Links;
+use crate::storyteller::StorytellerSyncHub;
 use crate::turns::{Claim, Ticket};
 
 /// Work for the session's worker.
@@ -389,6 +390,7 @@ impl AudioSession {
         kind: AudioKind,
         waker: Arc<dyn Waker>,
         places: Arc<Places>,
+        storyteller_sync: Arc<StorytellerSyncHub>,
     ) -> Result<Arc<Self>, MobileError> {
         let bridge = Arc::new(Bridge::new(waker));
         let stop = Arc::new(AtomicBool::new(false));
@@ -455,6 +457,8 @@ impl AudioSession {
             last_used: 0,
             handoff: Request::default(),
             places: places.clone(),
+            storyteller: Default::default(),
+            storyteller_sync,
             last_save: None,
             started: false,
             closing: None,
@@ -536,6 +540,7 @@ impl Session {
         let again = self.status.finished() && !self.status.rereading();
         let place = place.filter(|&place| !(again && over(place)));
         self.here = place.unwrap_or_default();
+        self.start_storyteller();
         self.events.push(AudioEvent::Opened {
             book: AudioOpened {
                 kind: self.kind,
@@ -575,6 +580,7 @@ impl Session {
         // Whatever panics here, the book is let go and `Closed` comes.
         let settled = bridge::call("saving the audio at the end", || {
             self.settle(at);
+            self.storyteller_push_or_flush(at, true);
             Ok(())
         });
         let closing = Closing {

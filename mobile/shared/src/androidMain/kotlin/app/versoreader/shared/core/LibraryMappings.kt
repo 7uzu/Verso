@@ -10,6 +10,7 @@ import uniffi.verso_mobile.BookFolder as RustBookFolder
 import uniffi.verso_mobile.BookItem as RustBookItem
 import uniffi.verso_mobile.BookLink as RustBookLink
 import uniffi.verso_mobile.BookStatus as RustBookStatus
+import uniffi.verso_mobile.BookStoryteller as RustBookStoryteller
 import uniffi.verso_mobile.CollectionAction as RustCollectionAction
 import uniffi.verso_mobile.CollectionChange as RustCollectionChange
 import uniffi.verso_mobile.CollectionError as RustCollectionError
@@ -47,6 +48,13 @@ internal fun RustBookItem.toModel() = BookItem(
     pinned = pinned,
     hidden = hidden,
     audio = audio?.toModel(),
+    storyteller = storyteller?.toModel(),
+)
+
+private fun RustBookStoryteller.toModel() = BookStoryteller(
+    serverId = serverId,
+    bookUuid = bookUuid,
+    edition = edition.toModel(),
 )
 
 internal fun RustAudioKind.toModel() = when (this) {

@@ -22,6 +22,9 @@ interface AudioSession {
     /** The finish this session made, until it is taken back; still there once the book is closed. */
     val finish: StateFlow<FinishUndo?>
 
+    /** Newer remote Storyteller position for this book; null once answered or cleared. */
+    val syncOffer: StateFlow<AudioSyncOffer?>
+
     /** Everything else, kept in order for one collector; ends after [AudioEvent.Closed]. */
     val events: Flow<AudioEvent>
 
@@ -80,9 +83,24 @@ interface AudioSession {
     /** Sets a bookmark's note; null takes it away. The bookmark gets a new id. */
     suspend fun setBookmarkNote(id: String, note: String?): AudioBookmarkChange
 
+    /** Accepts the active Storyteller sync offer and returns the point to seek to; null if none. */
+    suspend fun acceptSyncOffer(): AudioPoint?
+
+    /** Dismisses the active Storyteller sync offer; false if none was shown. */
+    suspend fun dismissSyncOffer(): Boolean
+
     /** Saves and closes the book; true once everything is written. */
     suspend fun close(): Boolean
 }
+
+/** A newer remote Storyteller position in this audiobook or readaloud. */
+data class AudioSyncOffer(
+    val timestampMs: Long,
+    val chapter: String = "",
+    /** Basis points of the playing time (0..=10000). */
+    val progress: Int,
+    val at: AudioPoint,
+)
 
 /** What a book opens with for listening. */
 data class AudioOpened(

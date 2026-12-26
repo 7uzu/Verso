@@ -1,0 +1,167 @@
+//! Bridges `verso_core::storyteller::sync::SyncService` to `Storyteller`,
+//! `ReaderSession`, and `AudioSession` without letting one consumer's `drain`
+//! steal events meant for another.
+
+use std::sync::{Arc, Mutex, OnceLock};
+
+use verso_core::lock::MutexExt;
+use verso_core::network::Network;
+use verso_core::store::Store;
+use verso_core::storyteller::client::Login;
+use verso_core::storyteller::sync::{
+    OpenBookSync, StorytellerPosition, SyncCredentials, SyncEvent as CoreSyncEvent, SyncJob as CoreSyncJob,
+    SyncOffer as CoreSyncOffer, SyncService, SyncStatus as CoreSyncStatus,
+};
+
+use crate::app::PhoneNetwork;
+use crate::bridge::{self, Waker};
+use crate::credentials::SecretStore;
+use crate::settings::SavedSettings;
+
+#[derive(Default)]
+struct HubState {
+    storyteller_events: Vec<CoreSyncEvent>,
+    reader_offers: Vec<CoreSyncEvent>,
+    audio_offers: Vec<CoreSyncEvent>,
+    open_reader: Option<OpenBookSync>,
+    open_audio: Option<OpenBookSync>,
+    sign_out_epoch: u64,
+}
+
+/// Shared handle to `verso-storyteller-sync` held by `App`, `Storyteller`,
+/// `ReaderSession`, and `AudioSession`.
+pub(crate) struct StorytellerSyncHub {
+    service: Arc<SyncService>,
+    state: Mutex<HubState>,
+}
+
+impl StorytellerSyncHub {
+    pub(crate) fn new(
+        store: &Store,
+        network: Arc<PhoneNetwork>,
+        waker: Arc<dyn Waker>,
+        settings: Arc<SavedSettings>,
+        secrets: Arc<OnceLock<Arc<SecretStore>>>,
+    ) -> Arc<Self> {
+        let credentials = Box::new(move || {
+            let secrets = secrets.get()?;
+            if !secrets.is_known() {
+                return None;
+            }
+            let saved_settings = settings.get();
+            let saved = secrets.get().storyteller;
+            if saved.token.is_empty() || saved.address != saved_settings.storyteller_address {
+                return None;
+            }
+            Some(SyncCredentials {
+                login: Login { address: saved.address, token: saved.token },
+                server_id: saved.server_id,
+                enabled: saved_settings.storyteller_sync,
+            })
+        });
+        let net: Arc<dyn Network> = network;
+        let service = SyncService::new(store, net, bridge::core_waker(waker), credentials);
+        Arc::new(Self { service, state: Mutex::default() })
+    }
+
+    pub(crate) fn send(&self, job: CoreSyncJob) -> bool {
+        self.service.send(job)
+    }
+
+    pub(crate) fn status(&self) -> CoreSyncStatus {
+        self.service.status()
+    }
+
+    pub(crate) fn offers(&self) -> Vec<CoreSyncOffer> {
+        self.service.offers()
+    }
+
+    fn pump_locked(&self, state: &mut HubState) {
+        for event in self.service.take_events() {
+            match event {
+                CoreSyncEvent::Offer { .. } => {
+                    if state.open_reader.is_some() {
+                        state.reader_offers.push(event.clone());
+                    }
+                    if state.open_audio.is_some() {
+                        state.audio_offers.push(event);
+                    }
+                }
+                CoreSyncEvent::SyncNowDone { .. } | CoreSyncEvent::AuthPaused => {
+                    state.storyteller_events.push(event);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn take_storyteller_events(&self) -> Vec<CoreSyncEvent> {
+        let mut state = self.state.lock_unpoisoned();
+        self.pump_locked(&mut state);
+        std::mem::take(&mut state.storyteller_events)
+    }
+
+    pub(crate) fn take_reader_offers(&self) -> Vec<CoreSyncEvent> {
+        let mut state = self.state.lock_unpoisoned();
+        self.pump_locked(&mut state);
+        std::mem::take(&mut state.reader_offers)
+    }
+
+    pub(crate) fn take_audio_offers(&self) -> Vec<CoreSyncEvent> {
+        let mut state = self.state.lock_unpoisoned();
+        self.pump_locked(&mut state);
+        std::mem::take(&mut state.audio_offers)
+    }
+
+    pub(crate) fn sign_out(&self) {
+        {
+            let mut state = self.state.lock_unpoisoned();
+            state.sign_out_epoch = state.sign_out_epoch.wrapping_add(1);
+            state.reader_offers.clear();
+            state.audio_offers.clear();
+        }
+        let _ = self.service.send(CoreSyncJob::SignOut);
+    }
+
+    pub(crate) fn sign_out_epoch(&self) -> u64 {
+        self.state.lock_unpoisoned().sign_out_epoch
+    }
+
+    pub(crate) fn set_open_reader(&self, open: Option<OpenBookSync>) {
+        let mut state = self.state.lock_unpoisoned();
+        if open.is_none() {
+            state.reader_offers.clear();
+        }
+        state.open_reader = open;
+    }
+
+    pub(crate) fn update_reader_position(&self, book_id: &str, position: StorytellerPosition) {
+        let mut state = self.state.lock_unpoisoned();
+        if let Some(open) = &mut state.open_reader
+            && open.book_id == book_id
+        {
+            open.local = Some(position);
+        }
+    }
+
+    pub(crate) fn set_open_audio(&self, open: Option<OpenBookSync>) {
+        let mut state = self.state.lock_unpoisoned();
+        if open.is_none() {
+            state.audio_offers.clear();
+        }
+        state.open_audio = open;
+    }
+
+    pub(crate) fn update_audio_position(&self, book_id: &str, position: StorytellerPosition) {
+        let mut state = self.state.lock_unpoisoned();
+        if let Some(open) = &mut state.open_audio
+            && open.book_id == book_id
+        {
+            open.local = Some(position);
+        }
+    }
+
+    pub(crate) fn open_book(&self) -> Option<OpenBookSync> {
+        let state = self.state.lock_unpoisoned();
+        state.open_reader.clone().or_else(|| state.open_audio.clone())
+    }
+}

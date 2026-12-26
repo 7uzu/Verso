@@ -129,7 +129,7 @@ pub(super) enum LibraryJob {
         request_id: u64,
         lane: Lane,
         generation: u64,
-        book: BookItem,
+        book: Box<BookItem>,
         extras: Box<DetailsExtras>,
     },
     NextBook {
@@ -392,7 +392,8 @@ impl Library {
                         build_scope_books(&index, &collections, &groups, &user_collections, &ranks, &states, &query);
                     bridge.post_always(LibraryEvent::ScopeBooks { request_id, books });
                 }
-                LibraryJob::Details { request_id, lane, generation, mut book, extras } => {
+                LibraryJob::Details { request_id, lane, generation, book, extras } => {
+                    let mut book = *book;
                     let DetailsExtras {
                         path,
                         wants_synopsis,

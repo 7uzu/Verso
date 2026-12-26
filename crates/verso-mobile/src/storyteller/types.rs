@@ -4,6 +4,7 @@ use verso_core::net::FetchError;
 use verso_core::opds::client::ClientError;
 use verso_core::storyteller::client::{AddressError, CatalogBook, CatalogEdition, CatalogSeries, Error};
 use verso_core::storyteller::downloads::{DownloadError, Running, Step};
+use verso_core::storyteller::sync::{PositionSyncError, SyncOffer as CoreSyncOffer, SyncStatus as CoreSyncStatus};
 use verso_core::storyteller::{Edition, StorytellerSource};
 
 /// The forms the server keeps one book in.
@@ -53,6 +54,12 @@ pub enum StorytellerProblem {
     LoginRejected,
     /// The account or token may not do this. A token needs full access.
     NotAllowed,
+    /// Storyteller position sync is turned off in settings.
+    SyncOff,
+    /// The server asked to wait (`retry_after` seconds if it said).
+    Busy {
+        retry_after: Option<u64>,
+    },
     Offline,
     Unreachable,
     /// The secure connection failed.
@@ -130,6 +137,23 @@ impl StorytellerProblem {
             DownloadError::Cancelled => Self::Cancelled,
         }
     }
+
+    pub(super) fn of_sync(error: &PositionSyncError, offline: bool) -> Self {
+        match error {
+            PositionSyncError::Off => Self::SyncOff,
+            PositionSyncError::SignedOut => Self::SignedOut,
+            PositionSyncError::Unauthorized => Self::LoginRejected,
+            PositionSyncError::Forbidden => Self::NotAllowed,
+            PositionSyncError::NotFound => Self::NotFound,
+            PositionSyncError::TooManyRequests { retry_after } => Self::Busy { retry_after: *retry_after },
+            PositionSyncError::Elsewhere => Self::Redirected,
+            PositionSyncError::Status(code) => Self::ServerStatus { code: *code },
+            PositionSyncError::Network(_) if offline => Self::Offline,
+            PositionSyncError::Network(_) => Self::Unreachable,
+            PositionSyncError::Malformed => Self::NotStoryteller,
+            PositionSyncError::BadBook => Self::BadFile,
+        }
+    }
 }
 
 /// The server as saved. No token comes back out.
@@ -138,6 +162,52 @@ pub struct StorytellerSetup {
     /// The server signed in to last, also when signed out; empty before that.
     pub address: String,
     pub signed_in: bool,
+    /// Whether Storyteller bidirectional position sync is enabled.
+    pub sync_enabled: bool,
+}
+
+/// Snapshot of Storyteller position sync status.
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct StorytellerSyncStatus {
+    /// True after a 401 paused automatic sync until the user signs in again.
+    pub auth_paused: bool,
+    /// Pending local positions waiting to be pushed.
+    pub pending_count: u32,
+    pub last_problem: Option<StorytellerProblem>,
+}
+
+impl StorytellerSyncStatus {
+    pub(super) fn of(status: &CoreSyncStatus, offline: bool) -> Self {
+        Self {
+            auth_paused: status.auth_paused,
+            pending_count: status.pending_count.min(u32::MAX as usize) as u32,
+            last_problem: status.last_error.as_ref().map(|e| StorytellerProblem::of_sync(e, offline)),
+        }
+    }
+}
+
+/// A remembered newer remote Storyteller position for a library book.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct StorytellerSyncOffer {
+    pub book_id: String,
+    pub book_uuid: String,
+    /// Total progression across the book (`0.0..=1.0`), if known.
+    pub progress: Option<f64>,
+    /// UTC Unix milliseconds.
+    pub timestamp_ms: u64,
+    pub title: Option<String>,
+}
+
+impl From<CoreSyncOffer> for StorytellerSyncOffer {
+    fn from(offer: CoreSyncOffer) -> Self {
+        Self {
+            book_id: offer.book_id,
+            book_uuid: offer.book_uuid,
+            progress: offer.position.locator.total_progression(),
+            timestamp_ms: offer.position.timestamp,
+            title: offer.position.locator.title,
+        }
+    }
 }
 
 /// One book of the server's catalogue.
@@ -281,6 +351,18 @@ pub enum StorytellerEvent {
         download_id: u64,
         problem: StorytellerProblem,
     },
+    /// Answer to `sync_now`: None when it worked.
+    SyncNowDone {
+        request_id: u64,
+        problem: Option<StorytellerProblem>,
+    },
+    /// Storyteller position sync status or remembered offers changed.
+    SyncStatusChanged {
+        status: StorytellerSyncStatus,
+        offers: Vec<StorytellerSyncOffer>,
+    },
+    /// A 401 paused automatic Storyteller sync until the user signs in again.
+    AuthPaused,
     /// A thread died: ask the app for a new object. Every request that was not
     /// answered yet failed; downloads go on in the new one.
     WorkerGone,

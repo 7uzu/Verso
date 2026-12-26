@@ -33,7 +33,7 @@ mod turns;
 pub use app::{App, AppConfig, NetworkLink};
 pub use audio::{
     AudioBookmark, AudioBookmarkChange, AudioChapter, AudioEvent, AudioFailure, AudioHandoff, AudioOpened, AudioPoint,
-    AudioSession, AudioSource, AudioTrack, ReadaloudMode,
+    AudioSession, AudioSource, AudioSyncOffer, AudioTrack, ReadaloudMode,
 };
 pub use bridge::Waker;
 pub use credentials::{Credentials, CredentialsEvent, DeepLKeyError, DeepLTier, SecretCipher, Unsealed};
@@ -49,11 +49,11 @@ pub use fonts::BookFont;
 pub use handoff::HandoffMatch;
 pub use library::{
     AudioKind, BookAction, BookActionError, BookAudio, BookDetails, BookFolder, BookItem, BookLink, BookStatus,
-    CollectionAction, CollectionChange, CollectionError, CollectionSummary, CompanionBook, CompanionCandidate,
-    CompanionCandidates, CompanionError, CompanionInfo, CompanionPair, CompanionSide, CoverColors, DetailsConsumer,
-    HomeBook, HomeSnapshot, Library, LibraryBrowse, LibraryEvent, LibraryGroup, LibraryGroupCover, LibraryGroupSort,
-    LibraryListing, LibraryMediaFilter, LibraryQuery, LibraryQuerySource, LibrarySnapshot, LibrarySort, LibraryWorker,
-    LinkedBookCheck, NextBook, NextBookKind,
+    BookStoryteller, CollectionAction, CollectionChange, CollectionError, CollectionSummary, CompanionBook,
+    CompanionCandidate, CompanionCandidates, CompanionError, CompanionInfo, CompanionPair, CompanionSide, CoverColors,
+    DetailsConsumer, HomeBook, HomeSnapshot, Library, LibraryBrowse, LibraryEvent, LibraryGroup, LibraryGroupCover,
+    LibraryGroupSort, LibraryListing, LibraryMediaFilter, LibraryQuery, LibraryQuerySource, LibrarySnapshot,
+    LibrarySort, LibraryWorker, LinkedBookCheck, NextBook, NextBookKind,
 };
 pub use notes::{
     NoteAudio, NoteEntry, Notes, NotesBook, NotesBookLine, NotesBookSort, NotesBooks, NotesCounts, NotesEditFailure,
@@ -93,7 +93,8 @@ pub use stats::{
 };
 pub use storyteller::{
     Storyteller, StorytellerBook, StorytellerDownload, StorytellerEdition, StorytellerEvent, StorytellerFile,
-    StorytellerProblem, StorytellerRequest, StorytellerSeries, StorytellerSetup, StorytellerStep,
+    StorytellerProblem, StorytellerRequest, StorytellerSeries, StorytellerSetup, StorytellerStep, StorytellerSyncOffer,
+    StorytellerSyncStatus,
 };
 pub use strings::{LanguageResolution, LocaleInfo, MessagePart, Strings, resolve_language, supported_locales};
 pub use sync::{

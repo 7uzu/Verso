@@ -532,22 +532,28 @@ fn progress_settings_round_trip() {
     assert!(fresh.hide_notes, "new installs leave marked notes out");
     assert!(!fresh.skip_hidden, "new installs walk through left-out pages");
     assert!(!fresh.sync_auto, "new installs never move by themselves");
+    assert!(fresh.storyteller_sync, "storyteller position sync is enabled by default");
+    assert!(saved.config().get().storyteller_sync, "core config mirrors storyteller_sync");
 
     saved
         .update(|file| {
             file.hide_notes = false;
             file.skip_hidden = true;
             file.sync_auto = true;
+            file.storyteller_sync = false;
         })
         .unwrap();
     let updated = saved.get();
     assert!(!updated.hide_notes && updated.skip_hidden);
     assert!(updated.sync_auto);
+    assert!(!updated.storyteller_sync);
+    assert!(!saved.config().get().storyteller_sync);
     let raw: serde_json::Value =
         serde_json::from_slice(&std::fs::read(paths.data.join("settings.json")).unwrap()).unwrap();
     assert_eq!(raw["hide_notes"], false);
     assert_eq!(raw["skip_hidden"], true);
     assert_eq!(raw["sync_auto"], true);
+    assert_eq!(raw["storyteller_sync"], false);
     assert_eq!(SavedSettings::load(paths).get(), updated);
 }
 

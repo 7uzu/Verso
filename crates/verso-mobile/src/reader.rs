@@ -71,6 +71,7 @@ mod search;
 mod selection;
 #[cfg(test)]
 mod selection_tests;
+mod storyteller;
 mod sync;
 #[cfg(test)]
 mod sync_tests;
@@ -104,6 +105,7 @@ use crate::error::MobileError;
 use crate::handoff::{Ask, Chapters, LazySpot, Places, Request};
 use crate::jobs::JobWorker;
 use crate::settings::{SavedSettings, TypographySettings};
+use crate::storyteller::StorytellerSyncHub;
 pub(crate) use annotations::created_minute;
 use layout::TextSettings;
 pub use lent::LentPixels;
@@ -194,6 +196,8 @@ struct Session {
     search: search::SearchState,
     links: links::LinkState,
     sync: sync::SyncState,
+    storyteller: storyteller::StorytellerState,
+    storyteller_sync: Arc<StorytellerSyncHub>,
     images: images::ImageState,
     pages: usize,
     columns: u32,

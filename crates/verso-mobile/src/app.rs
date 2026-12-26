@@ -32,7 +32,7 @@ use crate::reader::{BookThread, OpenBook, ReaderScreen, ReaderSession};
 use crate::settings::{PhoneSettings, ReadingReset, SavedSettings, settings_error};
 use crate::source::{BookSource, Links};
 use crate::stats::Stats;
-use crate::storyteller::Storyteller;
+use crate::storyteller::{Storyteller, StorytellerSyncHub};
 use crate::strings::Strings;
 use crate::sync::ProgressSync;
 use crate::turns::Turns;
@@ -222,6 +222,7 @@ pub struct App {
     online: Mutex<Option<Arc<Online>>>,
     sync: Mutex<Option<Arc<ProgressSync>>>,
     storyteller: Mutex<Option<Arc<Storyteller>>>,
+    storyteller_sync: Arc<StorytellerSyncHub>,
     /// The reader session last opened, for Notes' edits to its book.
     reader: OpenReader,
     /// The book thread, started with the first book and kept: crengine is
@@ -257,8 +258,12 @@ impl App {
     /// progress sync's options, and returns the normalized result.
     pub fn update_settings(&self, settings: PhoneSettings) -> Result<PhoneSettings, MobileError> {
         self.guarded("App::update_settings", || {
+            let sync_before = self.settings.get().storyteller_sync;
             self.settings.update(|file| file.apply(&settings)).map_err(settings_error)?;
             let saved = self.settings.get();
+            if saved.storyteller_sync != sync_before {
+                self.storyteller_sync.send(verso_core::storyteller::sync::SyncJob::CredentialsChanged);
+            }
             if let Some(library) = self.library.lock_unpoisoned().as_ref() {
                 library.set_stretch_covers(saved.stretch_covers);
             }
@@ -314,11 +319,18 @@ impl App {
             // would go over a position another device left meanwhile.
             let service = self.store.sync();
             service.send(SyncJob::Reconnected);
+            self.storyteller_sync.send(verso_core::storyteller::sync::SyncJob::Reconnected);
             let reader = self.reader.lock_unpoisoned().upgrade();
             if let Some(reader) = reader
                 && let Err(e) = reader.reconnected()
             {
                 log::warn!("checking the open book after a reconnect: {e}");
+            }
+            let audio = self.audio.lock_unpoisoned().upgrade();
+            if let Some(audio) = audio
+                && let Err(e) = audio.reconnected()
+            {
+                log::warn!("checking the open audio after a reconnect: {e}");
             }
             for job in [
                 SyncJob::Flush { trigger: Trigger::Joined, battery: None },
@@ -454,6 +466,7 @@ impl App {
                 self.settings.clone(),
                 secrets.clone(),
                 self.network.clone(),
+                self.storyteller_sync.clone(),
                 self.waker.clone(),
                 slot.as_deref(),
             )?;
@@ -525,6 +538,7 @@ impl App {
                 self.waker.clone(),
                 self.dictionary.clone(),
                 self.places.clone(),
+                self.storyteller_sync.clone(),
             )?;
             self.places.reading(&session);
             *self.reader.lock_unpoisoned() = Arc::downgrade(&session);
@@ -556,6 +570,7 @@ impl App {
                 kind,
                 self.waker.clone(),
                 self.places.clone(),
+                self.storyteller_sync.clone(),
             )?;
             self.places.listening(&session);
             *audio = Arc::downgrade(&session);
@@ -575,6 +590,8 @@ impl App {
         let host = Arc::new(AppHost { network: network.clone(), settings: settings.clone(), secrets: secrets.clone() });
         let store =
             Store::new(paths.clone(), settings.config(), Some(host)).with_color(verso_core::gfx::ColorMode::Color32);
+        let storyteller_sync =
+            StorytellerSyncHub::new(&store, network.clone(), waker.clone(), settings.clone(), secrets.clone());
         Ok(Arc::new(Self {
             store,
             links: Links::load(&paths.data),
@@ -590,6 +607,7 @@ impl App {
             online: Mutex::new(None),
             sync: Mutex::new(None),
             storyteller: Mutex::new(None),
+            storyteller_sync,
             reader: Arc::default(),
             book_thread: Mutex::new(None),
             low_ram: AtomicBool::new(false),

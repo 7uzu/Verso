@@ -39,6 +39,7 @@ use crate::handoff::{Ask, Chapters, Found, Places, Request};
 use crate::jobs::JobWorker;
 use crate::library::Library;
 use crate::settings::SavedSettings;
+use crate::storyteller::StorytellerSyncHub;
 use crate::turns::{Claim, Ticket, Turns};
 
 /// The phone lays nothing out ahead of opening.
@@ -444,6 +445,7 @@ impl ReaderSession {
         waker: Arc<dyn Waker>,
         dictionary: crate::dictionary::DictionarySlot,
         places: Arc<Places>,
+        storyteller_sync: Arc<StorytellerSyncHub>,
     ) -> Result<Arc<Self>, MobileError> {
         let bridge = Arc::new(Bridge::new(waker));
         let stop = Arc::new(AtomicBool::new(false));
@@ -519,6 +521,8 @@ impl ReaderSession {
             selection: SelectionState::default(),
             search: Default::default(),
             links: Default::default(),
+            storyteller: Default::default(),
+            storyteller_sync,
             images: Default::default(),
             pages: 0,
             columns: 1,

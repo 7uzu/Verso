@@ -15,6 +15,7 @@
 //!
 //! Children: `types` (flat records and enums).
 
+pub(crate) mod sync;
 #[cfg(test)]
 mod tests;
 mod types;
@@ -28,6 +29,7 @@ use verso_core::store::Store;
 use verso_core::storyteller::StorytellerSource;
 use verso_core::storyteller::client::{self, Client, Login, parse_address, parse_token};
 use verso_core::storyteller::downloads::{Done, Download, Downloads, Refused};
+use verso_core::storyteller::sync::{SyncEvent as CoreSyncEvent, SyncJob as CoreSyncJob};
 
 use crate::app::PhoneNetwork;
 use crate::bridge::{self, Bridge, Waker};
@@ -36,9 +38,11 @@ use crate::error::MobileError;
 use crate::jobs::JobWorker;
 use crate::settings::SavedSettings;
 
+pub(crate) use sync::StorytellerSyncHub;
 pub use types::{
     StorytellerBook, StorytellerDownload, StorytellerEdition, StorytellerEvent, StorytellerFile, StorytellerProblem,
-    StorytellerRequest, StorytellerSeries, StorytellerSetup, StorytellerStep,
+    StorytellerRequest, StorytellerSeries, StorytellerSetup, StorytellerStep, StorytellerSyncOffer,
+    StorytellerSyncStatus,
 };
 
 /// The most taken of a typed address, username, password or token.
@@ -49,6 +53,7 @@ enum Ask {
     SignIn { address: String, username: String, password: String },
     SignInWithToken { address: String, token: String },
     SignOut,
+    SetSyncEnabled(bool),
     Check,
     Catalog,
 }
@@ -72,6 +77,7 @@ struct Session {
     secrets: Arc<SecretStore>,
     network: Arc<PhoneNetwork>,
     downloads: Arc<Downloads>,
+    sync: Arc<StorytellerSyncHub>,
 }
 
 impl Session {
@@ -110,15 +116,27 @@ impl Session {
                 log::error!("putting the Storyteller address back: {e:#}");
             }
             StorytellerProblem::Storage
-        })
+        })?;
+        self.sync.send(CoreSyncJob::CredentialsChanged);
+        Ok(())
     }
 
     fn sign_out(&self) -> Result<(), StorytellerProblem> {
         self.downloads.cancel_all();
+        self.sync.sign_out();
         self.secrets.update(|secrets| secrets.storyteller = StorytellerLogin::default()).map_err(|e| {
             log::error!("forgetting the Storyteller login: {e:#}");
             StorytellerProblem::Storage
         })
+    }
+
+    fn set_sync_enabled(&self, enabled: bool) -> Result<(), StorytellerProblem> {
+        self.settings.update(|file| file.storyteller_sync = enabled).map_err(|e| {
+            log::error!("saving Storyteller sync setting: {e:#}");
+            StorytellerProblem::Storage
+        })?;
+        self.sync.send(CoreSyncJob::CredentialsChanged);
+        Ok(())
     }
 
     fn answer(&self, Job { request_id, ask }: Job) -> StorytellerEvent {
@@ -128,6 +146,7 @@ impl Session {
                 .and_then(|login| self.save(login)),
             Ask::SignInWithToken { address, token } => self.save(Login { address, token }),
             Ask::SignOut => self.sign_out(),
+            Ask::SetSyncEnabled(enabled) => self.set_sync_enabled(enabled),
             Ask::Check => self.login().and_then(|login| self.check(&login)).map(|_| ()),
             Ask::Catalog => {
                 let books =
@@ -189,6 +208,8 @@ pub struct Storyteller {
     next_request: AtomicU64,
     /// The downloads' revision the UI was told last.
     told: Mutex<u64>,
+    /// The sync status and offers the UI was told last.
+    told_sync: Mutex<Option<(StorytellerSyncStatus, Vec<StorytellerSyncOffer>)>>,
     closed: AtomicBool,
 }
 
@@ -199,6 +220,7 @@ impl Storyteller {
         settings: Arc<SavedSettings>,
         secrets: Arc<SecretStore>,
         network: Arc<PhoneNetwork>,
+        sync: Arc<StorytellerSyncHub>,
         waker: Arc<dyn Waker>,
         closed: Option<&Self>,
     ) -> Result<Arc<Self>, MobileError> {
@@ -209,7 +231,7 @@ impl Storyteller {
                 Downloads::new(store, network, bridge::core_waker(waker.clone()))
             }
         };
-        let session = Session { settings, secrets, network, downloads };
+        let session = Session { settings, secrets, network, downloads, sync };
         let bridge = Arc::new(Bridge::new(waker));
         let started = |e| MobileError::Io { message: format!("starting a Storyteller thread: {e}") };
         let gone = StorytellerEvent::WorkerGone;
@@ -234,8 +256,12 @@ impl Storyteller {
         .map_err(started)?;
 
         let told = Mutex::new(0);
+        let told_sync = Mutex::new(None);
         let (next_request, closed) = (AtomicU64::new(0), AtomicBool::new(false));
-        Ok(Arc::new(Self { session, bridge, jobs, covers, covers_asked, next_request, told, closed }))
+        let storyteller =
+            Arc::new(Self { session, bridge, jobs, covers, covers_asked, next_request, told, told_sync, closed });
+        storyteller.session.sync.send(CoreSyncJob::CredentialsChanged);
+        Ok(storyteller)
     }
 
     pub(crate) fn is_closed(&self) -> bool {
@@ -288,8 +314,56 @@ impl Storyteller {
     /// The server as saved. `Answered` says when to read it again.
     pub fn setup(&self) -> Result<StorytellerSetup, MobileError> {
         self.guarded("Storyteller::setup", || {
-            let address = self.session.settings.get().storyteller_address;
-            Ok(StorytellerSetup { address, signed_in: self.session.saved().is_some() })
+            let settings = self.session.settings.get();
+            Ok(StorytellerSetup {
+                address: settings.storyteller_address,
+                signed_in: self.session.saved().is_some(),
+                sync_enabled: settings.storyteller_sync,
+            })
+        })
+    }
+
+    /// Enables or disables Storyteller position sync. `Answered` follows.
+    pub fn set_sync_enabled(&self, enabled: bool) -> Result<u64, MobileError> {
+        self.ask("Storyteller::set_sync_enabled", Ok(Ask::SetSyncEnabled(enabled)))
+    }
+
+    /// Current Storyteller position sync status snapshot.
+    pub fn sync_status(&self) -> Result<StorytellerSyncStatus, MobileError> {
+        self.guarded("Storyteller::sync_status", || {
+            Ok(StorytellerSyncStatus::of(&self.session.sync.status(), self.session.network.is_off()))
+        })
+    }
+
+    /// Remembered remote Storyteller offers, for offline opens or badges.
+    pub fn sync_offers(&self) -> Result<Vec<StorytellerSyncOffer>, MobileError> {
+        self.guarded("Storyteller::sync_offers", || {
+            Ok(self.session.sync.offers().into_iter().map(Into::into).collect())
+        })
+    }
+
+    /// Runs a manual Storyteller position sync (flushes pending pushes and pulls
+    /// the open Storyteller book if any), bypassing backoff and 401 pause.
+    /// `SyncNowDone` follows with the returned id.
+    pub fn sync_now(&self) -> Result<u64, MobileError> {
+        self.guarded("Storyteller::sync_now", || {
+            let request_id = self.request();
+            let open = self.session.sync.open_book();
+            if !self.session.sync.send(CoreSyncJob::SyncNow { request_id, open }) {
+                self.bridge.post_always(StorytellerEvent::SyncNowDone {
+                    request_id,
+                    problem: Some(StorytellerProblem::Storage),
+                });
+            }
+            Ok(request_id)
+        })
+    }
+
+    /// App returned to the foreground: flushes any pending Storyteller pushes.
+    pub fn returned(&self) -> Result<(), MobileError> {
+        self.guarded("Storyteller::returned", || {
+            let _ = self.session.sync.send(CoreSyncJob::Flush);
+            Ok(())
         })
     }
 
@@ -393,6 +467,29 @@ impl Storyteller {
                 ));
                 let downloads = downloads.running().into_iter().map(Into::into).collect();
                 events.push(StorytellerEvent::Downloads { downloads });
+            }
+            let offline = self.session.network.is_off();
+            for event in self.session.sync.take_storyteller_events() {
+                match event {
+                    CoreSyncEvent::SyncNowDone { request_id, result } => {
+                        let problem = result.err().map(|e| StorytellerProblem::of_sync(&e, offline));
+                        events.push(StorytellerEvent::SyncNowDone { request_id, problem });
+                    }
+                    CoreSyncEvent::AuthPaused => {
+                        events.push(StorytellerEvent::AuthPaused);
+                    }
+                    CoreSyncEvent::Offer { .. } => {}
+                }
+            }
+            let sync_now = (
+                StorytellerSyncStatus::of(&self.session.sync.status(), offline),
+                self.session.sync.offers().into_iter().map(Into::into).collect::<Vec<_>>(),
+            );
+            let mut told_sync = self.told_sync.lock_unpoisoned();
+            if told_sync.as_ref() != Some(&sync_now) {
+                let (status, offers) = sync_now.clone();
+                *told_sync = Some(sync_now);
+                events.push(StorytellerEvent::SyncStatusChanged { status, offers });
             }
             if events.contains(&StorytellerEvent::WorkerGone) {
                 self.closed.store(true, Ordering::SeqCst);

@@ -52,9 +52,9 @@ pub(super) struct SyncState {
     /// When the first page was shown, or the app came back.
     pub(super) since: Option<Instant>,
     /// Something was touched since then.
-    touched: bool,
+    pub(super) touched: bool,
     /// The page is a passage the reader chose to open, until a turn from it.
-    chosen: bool,
+    pub(super) chosen: bool,
     /// The reader moved since the last send.
     moved: bool,
     /// When the reader came to the page shown (Unix seconds).
@@ -102,6 +102,7 @@ impl Session {
     /// The book opened with `BookState::sync_seen` and `last_opened`; a pull
     /// goes with its first page.
     pub(super) fn start_sync(&mut self, seen: Option<Seen>, last_read: u64) {
+        self.start_storyteller(last_read);
         if !syncable(&self.book.path) {
             return;
         }
@@ -145,6 +146,7 @@ impl Session {
     /// `turned` when a turn led there, `relaid` when it is a fixed book's same
     /// page in another layout.
     pub(super) fn sync_presented(&mut self, new: bool, turned: bool, relaid: bool, at: Moment) {
+        self.storyteller_presented(new, relaid, at);
         self.sync_login_changed();
         // A flush asked for in the app isn't followed by a return.
         self.sync.away = false;
@@ -244,6 +246,7 @@ impl Session {
     /// The app leaves the screen, or the book closes: the page goes if the
     /// reader moved, else what still waits.
     pub(super) fn sync_leaves(&mut self, trigger: Trigger) {
+        self.storyteller_leaves(trigger);
         if self.sync.book.is_none() {
             return;
         }
@@ -261,6 +264,7 @@ impl Session {
 
     /// The app is back in front.
     pub(super) fn sync_returned(&mut self, at: Moment) {
+        self.storyteller_returned();
         self.sync_login_changed();
         // Before the first page, its own pull still goes.
         if self.sync.since.is_none() {
@@ -276,6 +280,7 @@ impl Session {
     /// pull weighs the server's record against it, and the app's flush comes
     /// after both.
     pub(super) fn sync_reconnected(&mut self) {
+        self.storyteller_reconnected();
         if self.phase != Phase::Open || self.sync.book.is_none() {
             return;
         }
@@ -381,6 +386,7 @@ impl Session {
 
     /// The offered page was drawn.
     pub(super) fn offer_drawn(&mut self, page: &Page) {
+        self.storyteller_offer_drawn(page);
         if let Some(found) = &mut self.sync.found
             && found.place == Some((page.generation, page.number))
             && page.part == 0
@@ -446,6 +452,9 @@ impl Session {
 
     /// Go there. False when nothing is offered any more.
     pub(super) fn accept_sync_offer(&mut self) -> bool {
+        if self.accept_storyteller_offer() {
+            return true;
+        }
         let generation = self.cache.generation;
         if !self.laid_out() || self.sync.landing.is_some() {
             return false;
@@ -468,6 +477,9 @@ impl Session {
 
     /// Stay here, or a move's notice was read. False when nothing is shown.
     pub(super) fn dismiss_sync_offer(&mut self) -> bool {
+        if self.dismiss_storyteller_offer() {
+            return true;
+        }
         let Some(found) = self.sync.found.take_if(|found| found.form.is_some()) else { return false };
         self.sync.touched = true;
         if found.form != Some(SyncOfferForm::Moved) {
@@ -493,6 +505,7 @@ impl Session {
 
     /// The page of a move won't come.
     pub(super) fn sync_landing_lost(&mut self) {
+        self.storyteller_landing_lost();
         if self.sync.landing.take().is_some() {
             self.drop_offer();
         }
@@ -529,16 +542,18 @@ impl Session {
 
     /// Tells the UI what is offered, when that changed.
     pub(super) fn tell_offer(&mut self) {
-        let offer = self.sync.found.as_ref().and_then(|found| {
-            let (form, (_, page)) = (found.form?, found.place?);
-            let from_label = if form == SyncOfferForm::Moved { found.left.clone() } else { self.label_here() };
-            Some(ReaderSyncOffer {
-                form,
-                device: found.remote.device.clone(),
-                left_at: found.remote.time().unwrap_or(0),
-                progress: self.share_of_page(page),
-                label: self.page_numbering().point_label(page, found.offset),
-                from_label,
+        let offer = self.storyteller_offer_snapshot().or_else(|| {
+            self.sync.found.as_ref().and_then(|found| {
+                let (form, (_, page)) = (found.form?, found.place?);
+                let from_label = if form == SyncOfferForm::Moved { found.left.clone() } else { self.label_here() };
+                Some(ReaderSyncOffer {
+                    form,
+                    device: found.remote.device.clone(),
+                    left_at: found.remote.time().unwrap_or(0),
+                    progress: self.share_of_page(page),
+                    label: self.page_numbering().point_label(page, found.offset),
+                    from_label,
+                })
             })
         });
         if offer != self.sync.told {

@@ -99,13 +99,18 @@ class AndroidVersoCore(
     override val online: OnlineLookups get() = lookupsOnline
     private val progressSync = AndroidProgressSync(dispatcher) { app }
     override val sync: ProgressSync get() = progressSync
+    private val androidStoryteller = AndroidStoryteller(dispatcher) { app }
+    override val storyteller: Storyteller get() = androidStoryteller
     private val androidSettings = AndroidSettings(dispatcher) { app }
     override val settings: Settings get() = androidSettings
     // Sync signs in with the saved logins, so it waits until they were read.
     private val androidCredentials = AndroidCredentials(
         dispatcher,
         { app?.openCredentials(secretsDir, secretCipher) },
-        onLoaded = { progressSync.start() },
+        onLoaded = {
+            progressSync.start()
+            androidStoryteller.start()
+        },
     )
     override val credentials: Credentials get() = androidCredentials
     private val androidDictionaries =
@@ -276,6 +281,7 @@ class AndroidVersoCore(
                 androidCredentials.close()
                 lookupsOnline.close()
                 progressSync.close()
+                androidStoryteller.close()
                 app?.close()
                 rustStrings?.close()
                 retiredStrings.forEach { it.close() }
@@ -434,6 +440,11 @@ class AndroidVersoCore(
             progressSync.drain()
         } catch (t: Throwable) {
             VersoLog.e("VersoCore", "sync drain failed: $t")
+        }
+        try {
+            androidStoryteller.drain()
+        } catch (t: Throwable) {
+            VersoLog.e("VersoCore", "storyteller drain failed: $t")
         }
     }
 

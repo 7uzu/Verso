@@ -280,7 +280,7 @@ class AndroidLibraryTest {
                 book = RustBookItem(
                     id = id, title = id, authors = "", series = "", seriesIndex = "", seriesNumber = "",
                     format = "epub", coverKey = null, available = true, status = RustBookStatus.UNREAD,
-                    progress = 0u, linked = false, pinned = false, hidden = false, audio = null,
+                    progress = 0u, linked = false, pinned = false, hidden = false, audio = null, storyteller = null,
                 ),
                 status = RustBookStatus.UNREAD, progress = 0u, lastOpened = 0uL, finished = false,
                 pinned = false, hidden = false, synopsis = null, annotations = 0u, authors = emptyList(),

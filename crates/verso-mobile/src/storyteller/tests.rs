@@ -88,7 +88,7 @@ impl Bench {
     }
 
     fn setup(&self) -> (String, bool) {
-        let StorytellerSetup { address, signed_in } = self.storyteller.setup().unwrap();
+        let StorytellerSetup { address, signed_in, .. } = self.storyteller.setup().unwrap();
         (address, signed_in)
     }
 
@@ -241,4 +241,406 @@ fn covers_waiting_for_a_server_that_is_down_fail_with_the_first() {
     bench.app.set_network_link(NetworkLink::Off).unwrap();
     assert_eq!(fetch(2), StorytellerProblem::Unreachable, "not asked again");
     assert_eq!(fetch(3), StorytellerProblem::Offline, "a later one is");
+}
+
+#[derive(Default)]
+struct SyncServerState {
+    remote: Option<serde_json::Value>,
+    posted: Vec<serde_json::Value>,
+    get_count: usize,
+    force_401: bool,
+}
+
+fn sync_server(state: Arc<Mutex<SyncServerState>>, audio_bytes: Option<Vec<u8>>) -> Server {
+    Server::answering(move |request: &Served| {
+        if request.path == "/api/v2/token" {
+            let token = format!(r#"{{"access_token": "{TOKEN}", "token_type": "bearer"}}"#);
+            return Serve::Ok(token.into());
+        }
+        let path = request.path.split('?').next().unwrap();
+        if path == "/api/v2/server/public" {
+            return Serve::Ok(br#"{"id": "server-7"}"#.to_vec());
+        }
+        if request.authorization != format!("Bearer {TOKEN}") {
+            return Serve::Status(401);
+        }
+        if path == "/api/v2/books" {
+            return Serve::Ok(
+                format!(
+                    r#"[{{"uuid": "{UUID}", "title": "Reader", "ebook": {{"filepath": "/r.epub", "fileSize": 5}}, "audiobook": {{"filepath": "/a.mp3", "fileSize": 5}}}}]"#
+                )
+                .into(),
+            );
+        }
+        if path.ends_with("/files") {
+            if let Some(audio) = &audio_bytes {
+                return Serve::Ok(audio.clone());
+            }
+            return Serve::Ok(EPUB.to_vec());
+        }
+        if path == format!("/api/v2/books/{UUID}/positions") {
+            let mut guard = state.lock_unpoisoned();
+            if guard.force_401 {
+                return Serve::Status(401);
+            }
+            if request.method == "GET" {
+                guard.get_count += 1;
+                return match &guard.remote {
+                    Some(v) => Serve::Ok(serde_json::to_vec(v).unwrap()),
+                    None => Serve::Status(404),
+                };
+            }
+            if request.method == "POST" {
+                let body: serde_json::Value = serde_json::from_str(&request.body).unwrap();
+                let incoming_ts = body["timestamp"].as_u64().unwrap_or(0);
+                let existing_ts = guard.remote.as_ref().and_then(|v| v["timestamp"].as_u64()).unwrap_or(0);
+                if existing_ts > 0 && incoming_ts <= existing_ts {
+                    return Serve::Status(409);
+                }
+                guard.posted.push(body.clone());
+                guard.remote = Some(body);
+                return Serve::Status(204);
+            }
+        }
+        Serve::Status(404)
+    })
+}
+
+#[test]
+fn reader_storyteller_sync_pulls_offers_accepts_pushes_401_and_sign_out() {
+    let _engine = crate::reader::tests::ENGINE.lock_unpoisoned();
+    let state = Arc::new(Mutex::new(SyncServerState {
+        remote: Some(serde_json::json!({
+            "locator": {
+                "href": "ch1.xhtml",
+                "type": "application/xhtml+xml",
+                "locations": { "totalProgression": 0.65 }
+            },
+            "timestamp": 1_700_000_000_000u64
+        })),
+        ..Default::default()
+    }));
+    let server = sync_server(state.clone(), None);
+    let (dir, cipher) = (tempfile::tempdir().unwrap(), FakeCipher::new());
+    let (app, storyteller) = open(&dir, &cipher);
+    // Provide bundled fonts on a book thread, as `reader::tests::Shelf` does.
+    let mut paths = verso_core::store::test_paths(dir.path().join("engine"));
+    std::fs::create_dir_all(&paths.cache).unwrap();
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    paths.font_dirs = vec![repo.join("assets/fonts"), repo.join("mobile/androidApp/src/main/assets/engine/fonts")];
+    paths.font_face.clone_from(&app.paths.font_face);
+    paths.fallback_face = app.paths.fallback_face;
+    let thread = crate::reader::BookThread::start(
+        Arc::new(paths),
+        crate::reader::tests::SCREEN,
+        verso_core::device::Waker::new(|| {}),
+    );
+    *app.book_thread.lock_unpoisoned() = Some(Arc::new(thread));
+    let library = app.library().unwrap();
+
+    // Sign in and download the Storyteller EPUB.
+    let sign_in_id = storyteller.sign_in_with_token(server.base.clone(), TOKEN.into()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if storyteller
+            .drain()
+            .unwrap()
+            .into_iter()
+            .any(|e| matches!(e, StorytellerEvent::Answered { request_id, problem: None } if request_id == sign_in_id))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "sign in timed out");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let dl_id = storyteller
+        .download(StorytellerRequest {
+            book_uuid: UUID.into(),
+            edition: StorytellerEdition::Ebook,
+            title: "Reader".into(),
+            author: "Verso".into(),
+            size: Some(EPUB.len() as u64),
+        })
+        .unwrap()
+        .unwrap();
+    let book_id = loop {
+        if let Some(id) = storyteller.drain().unwrap().into_iter().find_map(|e| match e {
+            StorytellerEvent::Downloaded { download_id, book_id } if download_id == dl_id => book_id,
+            _ => None,
+        }) {
+            break id;
+        }
+        assert!(Instant::now() < deadline, "download timed out");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+
+    // Verify Book.storyteller is exposed on BookItem via the library listing.
+    let worker = app.store.running_library_worker().unwrap();
+    let index = worker.current();
+    let book = index.books.iter().find(|b| b.id == book_id).unwrap();
+    let item = crate::library::BookItem::from(book);
+    assert_eq!(
+        item.storyteller,
+        Some(crate::library::BookStoryteller {
+            server_id: "server-7".into(),
+            book_uuid: UUID.into(),
+            edition: StorytellerEdition::Ebook,
+        })
+    );
+    drop(library);
+
+    // Open reader -> automatic Pull resolves remote Readium locator and emits SyncOffer.
+    let session = app.open_reader(book_id.clone(), crate::reader::tests::SCREEN, false).unwrap();
+    let (_layout, first_page) = crate::reader::tests::laid_out(&session);
+    assert!(crate::reader::tests::present(&session, &first_page));
+
+    let offer = loop {
+        let events = session.drain().unwrap();
+        if let Some(offer) = events.into_iter().find_map(|e| match e {
+            crate::reader::ReaderEvent::SyncOffer { offer: Some(offer) } => Some(offer),
+            _ => None,
+        }) {
+            break offer;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for Storyteller SyncOffer");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(offer.device, "Storyteller");
+    assert_eq!(offer.left_at, 1_700_000_000);
+    assert!(offer.progress > 0);
+
+    // Accept offer -> jumps to offered page.
+    assert!(session.accept_sync_offer().unwrap());
+    let landed = loop {
+        let events = session.drain().unwrap();
+        if let Some(page) = events.into_iter().find_map(|e| match e {
+            crate::reader::ReaderEvent::Page { page } if page.page > 0 => Some(page),
+            _ => None,
+        }) {
+            break page;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for jump page");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(crate::reader::tests::present(&session, &landed));
+
+    // Turn a page and pause (background) -> triggers Push to Storyteller server.
+    session.turn(true).unwrap();
+    let turned = loop {
+        let events = session.drain().unwrap();
+        if let Some(page) = events.into_iter().find_map(|e| match e {
+            crate::reader::ReaderEvent::Page { page } if page.page != landed.page => Some(page),
+            _ => None,
+        }) {
+            break page;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for turned page");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(crate::reader::tests::present(&session, &turned));
+    let _ = session.background().unwrap();
+    loop {
+        if !state.lock_unpoisoned().posted.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for Storyteller POST");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // Manual sync_now succeeds and returns SyncNowDone.
+    let sync_id = storyteller.sync_now().unwrap();
+    loop {
+        if storyteller
+            .drain()
+            .unwrap()
+            .into_iter()
+            .any(|e| matches!(e, StorytellerEvent::SyncNowDone { request_id, problem: None } if request_id == sync_id))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for SyncNowDone");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // 401 pauses automatic sync and emits AuthPaused.
+    state.lock_unpoisoned().force_401 = true;
+    let sync_401 = storyteller.sync_now().unwrap();
+    let mut saw_auth_paused = false;
+    let mut saw_done_401 = false;
+    loop {
+        for e in storyteller.drain().unwrap() {
+            match e {
+                StorytellerEvent::AuthPaused => saw_auth_paused = true,
+                StorytellerEvent::SyncNowDone { request_id, problem: Some(StorytellerProblem::LoginRejected) }
+                    if request_id == sync_401 =>
+                {
+                    saw_done_401 = true;
+                }
+                _ => {}
+            }
+        }
+        if saw_auth_paused && saw_done_401 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for 401 AuthPaused");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(storyteller.sync_status().unwrap().auth_paused);
+
+    // Sign out clears offers and resets auth_paused.
+    let sign_out_id = storyteller.sign_out().unwrap();
+    loop {
+        if storyteller
+            .drain()
+            .unwrap()
+            .into_iter()
+            .any(|e| matches!(e, StorytellerEvent::Answered { request_id, problem: None } if request_id == sign_out_id))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for sign_out");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!storyteller.sync_status().unwrap().auth_paused);
+    assert!(storyteller.sync_offers().unwrap().is_empty());
+
+    session.close_book().unwrap();
+    crate::reader::tests::closed(&session);
+}
+
+#[test]
+fn audio_storyteller_sync_pulls_offers_accepts_pushes_and_sign_out_clears() {
+    let audio_bytes = crate::audio::tests::mp3_bytes(&[("TIT2", "Audio"), ("TPE1", "Author")], &[], 400);
+    let state = Arc::new(Mutex::new(SyncServerState {
+        remote: Some(serde_json::json!({
+            "locator": {
+                "href": "audio.mp3",
+                "type": "audio/mpeg",
+                "locations": { "totalProgression": 0.75 }
+            },
+            "timestamp": 1_700_000_000_000u64
+        })),
+        ..Default::default()
+    }));
+    let server = sync_server(state.clone(), Some(audio_bytes.clone()));
+    let (dir, cipher) = (tempfile::tempdir().unwrap(), FakeCipher::new());
+    let (app, storyteller) = open(&dir, &cipher);
+    let _library = app.library().unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let sign_in_id = storyteller.sign_in_with_token(server.base.clone(), TOKEN.into()).unwrap();
+    loop {
+        if storyteller
+            .drain()
+            .unwrap()
+            .into_iter()
+            .any(|e| matches!(e, StorytellerEvent::Answered { request_id, problem: None } if request_id == sign_in_id))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let dl_id = storyteller
+        .download(StorytellerRequest {
+            book_uuid: UUID.into(),
+            edition: StorytellerEdition::Audiobook,
+            title: "Audio".into(),
+            author: "Author".into(),
+            size: Some(audio_bytes.len() as u64),
+        })
+        .unwrap()
+        .unwrap();
+    let book_id = loop {
+        if let Some(id) = storyteller.drain().unwrap().into_iter().find_map(|e| match e {
+            StorytellerEvent::Downloaded { download_id, book_id } if download_id == dl_id => book_id,
+            _ => None,
+        }) {
+            break id;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    };
+
+    // Open AudioSession -> Pull resolves remote totalProgression onto track and emits AudioEvent::SyncOffer.
+    let audio = app.open_audio(book_id).unwrap();
+    let mut opened = false;
+    let mut offer = None;
+    loop {
+        for e in audio.drain().unwrap() {
+            match e {
+                crate::audio::AudioEvent::Opened { .. } => opened = true,
+                crate::audio::AudioEvent::SyncOffer { offer: Some(o) } => offer = Some(o),
+                _ => {}
+            }
+        }
+        if opened && offer.is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for AudioEvent::SyncOffer");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let offer = offer.unwrap();
+    assert_eq!(offer.timestamp_ms, 1_700_000_000_000);
+    assert_eq!(offer.progress, 7500);
+    assert!(offer.at.position_ms > 0);
+
+    // Accept offer returns AudioPoint and emits SyncOffer(None).
+    let target = audio.accept_sync_offer().unwrap().unwrap();
+    assert_eq!(target, offer.at);
+    assert!(audio.drain().unwrap().contains(&crate::audio::AudioEvent::SyncOffer { offer: None }));
+
+    // Play and pause -> pushes audio position to Storyteller server.
+    audio.playing(0, 6_000, 10_000).unwrap();
+    let _ = audio.paused(0, 6_500, 10_000).unwrap();
+    loop {
+        if !state.lock_unpoisoned().posted.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for audio Storyteller POST");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let posted = state.lock_unpoisoned().posted.last().unwrap().clone();
+    assert!(posted["locator"]["locations"]["totalProgression"].as_f64().is_some());
+
+    // Push a newer remote offer via sync_now, then sign_out clears it on AudioSession.
+    state.lock_unpoisoned().remote = Some(serde_json::json!({
+        "locator": {
+            "href": "audio.mp3",
+            "type": "audio/mpeg",
+            "locations": { "totalProgression": 0.10 }
+        },
+        "timestamp": 2_100_000_000_000u64
+    }));
+    let _ = storyteller.sync_now().unwrap();
+    loop {
+        if audio
+            .drain()
+            .unwrap()
+            .into_iter()
+            .any(|e| matches!(e, crate::audio::AudioEvent::SyncOffer { offer: Some(_) }))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for second audio offer");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let sign_out_id = storyteller.sign_out().unwrap();
+    loop {
+        if storyteller
+            .drain()
+            .unwrap()
+            .into_iter()
+            .any(|e| matches!(e, StorytellerEvent::Answered { request_id, problem: None } if request_id == sign_out_id))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(audio.drain().unwrap().contains(&crate::audio::AudioEvent::SyncOffer { offer: None }));
+
+    audio.close_book().unwrap();
 }

@@ -18,6 +18,7 @@ import uniffi.verso_mobile.AudioHandoff as RustAudioHandoff
 import uniffi.verso_mobile.AudioOpened as RustAudioOpened
 import uniffi.verso_mobile.AudioSession as RustAudioSession
 import uniffi.verso_mobile.AudioSource as RustAudioSource
+import uniffi.verso_mobile.AudioSyncOffer as RustAudioSyncOffer
 import uniffi.verso_mobile.HandoffMatch as RustHandoffMatch
 import uniffi.verso_mobile.ReadaloudMode as RustReadaloudMode
 
@@ -36,6 +37,7 @@ internal class AndroidAudioSession(
     private val openedFlow = MutableStateFlow<AudioOpened?>(null)
     private val chaptersFlow = MutableStateFlow<AudioChapters?>(null)
     private val finishFlow = MutableStateFlow<FinishUndo?>(null)
+    private val syncOfferFlow = MutableStateFlow<AudioSyncOffer?>(null)
     private val eventChannel = Channel<AudioEvent>(Channel.UNLIMITED)
     private val flushes = Pending(false)
     private val lists = Pending<List<AudioBookmark>?>(null)
@@ -46,6 +48,7 @@ internal class AndroidAudioSession(
     override val opened: StateFlow<AudioOpened?> = openedFlow.asStateFlow()
     override val chapters: StateFlow<AudioChapters?> = chaptersFlow.asStateFlow()
     override val finish: StateFlow<FinishUndo?> = finishFlow.asStateFlow()
+    override val syncOffer: StateFlow<AudioSyncOffer?> = syncOfferFlow.asStateFlow()
     override val events: Flow<AudioEvent> = eventChannel.receiveAsFlow()
 
     override fun playing(track: Int, positionMs: Long, durationMs: Long) =
@@ -93,6 +96,29 @@ internal class AndroidAudioSession(
     override suspend fun setBookmarkNote(id: String, note: String?): AudioBookmarkChange =
         request("set_bookmark_note", changes) { it.setBookmarkNote(id, note) }
 
+    override suspend fun acceptSyncOffer(): AudioPoint? {
+        val answer = CompletableDeferred<AudioPoint?>()
+        val posted = dispatcher.post {
+            drain()
+            val point = handle?.let { attempt("accept_sync_offer", null) { it.acceptSyncOffer() } }
+                ?.let { AudioPoint(it.track.toInt(), it.positionMs.toLong()) }
+            if (point != null) syncOfferFlow.value = null
+            answer.complete(point)
+        }
+        return if (posted) answer.await() else null
+    }
+
+    override suspend fun dismissSyncOffer(): Boolean {
+        val answer = CompletableDeferred<Boolean>()
+        val posted = dispatcher.post {
+            drain()
+            val dismissed = handle?.let { attempt("dismiss_sync_offer", false) { it.dismissSyncOffer() } } ?: false
+            if (dismissed) syncOfferFlow.value = null
+            answer.complete(dismissed)
+        }
+        return posted && answer.await()
+    }
+
     override suspend fun close(): Boolean {
         // Nothing posted: the app is closing, which saves the book itself.
         val posted = dispatcher.post { handle?.let { attempt("close_book", Unit) { it.closeBook() } } }
@@ -133,6 +159,7 @@ internal class AndroidAudioSession(
                 lists.answer(event.requestId, event.bookmarks?.map { it.toModel() })
             is RustAudioEvent.BookmarkChanged -> changes.answer(event.requestId, event.change.toModel())
             is RustAudioEvent.Handoff -> handoffs.answer(event.requestId, event.offer?.toModel())
+            is RustAudioEvent.SyncOffer -> syncOfferFlow.value = event.offer?.toModel()
             is RustAudioEvent.Finished -> finishFlow.value = event.undo.toModel()
             is RustAudioEvent.SaveFailed -> emit(AudioEvent.SaveFailed(event.detail))
             RustAudioEvent.SaveRecovered -> emit(AudioEvent.SaveRecovered)
@@ -234,6 +261,13 @@ private fun RustAudioChapter.toModel() = AudioChapter(
 private fun RustAudioHandoff.toModel() = AudioHandoff(
     from = from,
     matched = matched.toModel(),
+    chapter = chapter,
+    progress = progress.toInt(),
+    at = AudioPoint(at.track.toInt(), at.positionMs.toLong()),
+)
+
+private fun RustAudioSyncOffer.toModel() = AudioSyncOffer(
+    timestampMs = timestampMs.toLong(),
     chapter = chapter,
     progress = progress.toInt(),
     at = AudioPoint(at.track.toInt(), at.positionMs.toLong()),

@@ -142,6 +142,22 @@ pub enum Command {
         cue: Option<usize>,
         position: Position,
     },
+    /// Builds a Storyteller Readium locator for `position` on the open EPUB.
+    #[cfg(feature = "audio")]
+    StorytellerLocator {
+        generation: u64,
+        request_id: u64,
+        position: Position,
+        total_progression: f64,
+        title: Option<String>,
+    },
+    /// Resolves a remote Storyteller Readium locator onto the open EPUB.
+    #[cfg(feature = "audio")]
+    ResolveStorytellerLocator {
+        generation: u64,
+        request_id: u64,
+        locator: crate::storyteller::sync::ReadiumLocator,
+    },
     /// Checks saved annotations against the current layout. A bookmark on a
     /// page without text holds only while the book's content `fingerprint`
     /// matches the one it was saved with.
@@ -325,6 +341,18 @@ pub enum Reply {
         request_id: u64,
         cue: Option<usize>,
         page: Option<usize>,
+    },
+    #[cfg(feature = "audio")]
+    StorytellerLocator {
+        generation: u64,
+        request_id: u64,
+        locator: Option<crate::storyteller::sync::ReadiumLocator>,
+    },
+    #[cfg(feature = "audio")]
+    StorytellerResolved {
+        generation: u64,
+        request_id: u64,
+        resolved: Option<crate::storyteller::sync::ResolvedLocator>,
     },
     Resolved {
         generation: u64,
@@ -585,6 +613,8 @@ impl Worker {
                     contents: Arc::default(),
                     contents_task: None,
                     text_map_owed: false,
+                    #[cfg(feature = "audio")]
+                    spine: None,
                 }
                 .run();
             })
@@ -764,6 +794,9 @@ struct EngineLoop {
     contents_task: Option<ContentsTask>,
     /// A layout overtook the open's contents task: its text map is still owed.
     text_map_owed: bool,
+    /// Cached EPUB spine map for Storyteller Readium locator conversion.
+    #[cfg(feature = "audio")]
+    spine: Option<crate::storyteller::sync::SpineMap>,
 }
 impl EngineLoop {
     fn run(mut self) {
@@ -1113,6 +1146,46 @@ impl EngineLoop {
                     self.out.send(Reply::Narration { generation, request_id, cue, page });
                 }
             }
+            #[cfg(feature = "audio")]
+            Command::StorytellerLocator { generation, request_id, position, total_progression, title } => {
+                if generation == self.generation {
+                    let locator = if let Some(Book::Cre(doc)) = &mut self.doc {
+                        let spine = self.spine.get_or_insert_with(|| {
+                            self.open_book
+                                .as_ref()
+                                .and_then(|(path, _, _)| crate::storyteller::sync::SpineMap::from_epub(path).ok())
+                                .unwrap_or_default()
+                        });
+                        Some(crate::storyteller::sync::to_readium_locator(
+                            doc,
+                            spine,
+                            &position,
+                            total_progression,
+                            title,
+                        ))
+                    } else {
+                        None
+                    };
+                    self.out.send(Reply::StorytellerLocator { generation, request_id, locator });
+                }
+            }
+            #[cfg(feature = "audio")]
+            Command::ResolveStorytellerLocator { generation, request_id, locator } => {
+                if generation == self.generation {
+                    let resolved = if let Some(Book::Cre(doc)) = &mut self.doc {
+                        let spine = self.spine.get_or_insert_with(|| {
+                            self.open_book
+                                .as_ref()
+                                .and_then(|(path, _, _)| crate::storyteller::sync::SpineMap::from_epub(path).ok())
+                                .unwrap_or_default()
+                        });
+                        crate::storyteller::sync::resolve_readium_locator(doc, spine, &locator)
+                    } else {
+                        None
+                    };
+                    self.out.send(Reply::StorytellerResolved { generation, request_id, resolved });
+                }
+            }
             Command::PageText(request) => {
                 if request.generation == self.generation
                     && let Some(d) = &mut self.doc
@@ -1408,6 +1481,10 @@ impl EngineLoop {
             release_freed_memory();
         }
         self.open_book = None;
+        #[cfg(feature = "audio")]
+        {
+            self.spine = None;
+        }
         self.hidden_annotation = None;
     }
     fn resolve(&mut self, g: u64, revision: u64, mut records: Vec<Annotation>, fingerprint: String, preview: bool) {
@@ -1942,7 +2019,9 @@ fn needs_full_layout(c: &Command, generation: u64) -> bool {
         | Command::Offset { generation, .. } => *generation,
         Command::Opening(r) => r.generation,
         #[cfg(feature = "audio")]
-        Command::Narration { generation, .. } => *generation,
+        Command::Narration { generation, .. }
+        | Command::StorytellerLocator { generation, .. }
+        | Command::ResolveStorytellerLocator { generation, .. } => *generation,
         Command::PageText(r) => r.generation,
         Command::PageWords(r) => r.generation,
         Command::Select { request, .. } => request.generation,

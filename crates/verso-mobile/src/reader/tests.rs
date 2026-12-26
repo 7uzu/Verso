@@ -15,9 +15,9 @@ use crate::library::LibraryEvent;
 use crate::library::tests::{TestWaker, test_app, wait_event};
 use crate::settings::Theme;
 
-pub(super) const SCREEN: ReaderScreen = ReaderScreen { width: 400, height: 600, dpi: 160, header_outside: false };
+pub(crate) const SCREEN: ReaderScreen = ReaderScreen { width: 400, height: 600, dpi: 160, header_outside: false };
 
-static ENGINE: Mutex<()> = Mutex::new(());
+pub(crate) static ENGINE: Mutex<()> = Mutex::new(());
 static ENGINE_ROOT: OnceLock<std::path::PathBuf> = OnceLock::new();
 
 extern "C" fn remove_engine_root() {

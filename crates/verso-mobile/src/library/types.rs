@@ -43,6 +43,16 @@ pub struct BookItem {
     pub hidden: bool,
     /// What an audiobook or a readaloud has on top; None for other books.
     pub audio: Option<BookAudio>,
+    /// The Storyteller book and edition this file came from; None for other books.
+    pub storyteller: Option<BookStoryteller>,
+}
+
+/// Which Storyteller server book and edition a library book came from.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct BookStoryteller {
+    pub server_id: String,
+    pub book_uuid: String,
+    pub edition: crate::storyteller::StorytellerEdition,
 }
 
 /// Which kind of book has audio.
@@ -172,6 +182,11 @@ impl From<&Book> for BookItem {
             pinned: false,
             hidden: false,
             audio: BookAudio::of(book),
+            storyteller: book.storyteller.as_ref().map(|source| BookStoryteller {
+                server_id: source.server_id.clone(),
+                book_uuid: source.book_uuid.clone(),
+                edition: source.edition.into(),
+            }),
         }
     }
 }

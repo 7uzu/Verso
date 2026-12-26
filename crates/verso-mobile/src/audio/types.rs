@@ -97,6 +97,18 @@ pub struct AudioHandoff {
     pub at: AudioPoint,
 }
 
+/// A newer remote Storyteller position in this audiobook or readaloud.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AudioSyncOffer {
+    /// UTC Unix milliseconds from Storyteller.
+    pub timestamp_ms: u64,
+    /// The chapter it falls in; empty without chapters.
+    pub chapter: String,
+    /// Basis points of the playing time (0..=10000).
+    pub progress: u32,
+    pub at: AudioPoint,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct AudioBookmark {
     pub id: String,
@@ -176,6 +188,10 @@ pub enum AudioEvent {
     Handoff {
         request_id: u64,
         offer: Option<AudioHandoff>,
+    },
+    /// A newer remote Storyteller position for this book; None once answered or cleared.
+    SyncOffer {
+        offer: Option<AudioSyncOffer>,
     },
     /// The book was finished just now.
     Finished {

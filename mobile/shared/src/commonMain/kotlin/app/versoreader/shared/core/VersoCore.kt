@@ -70,6 +70,9 @@ interface VersoCore {
     /** Progress sync's setup and requests. */
     val sync: ProgressSync
 
+    /** Storyteller v2 server setup, catalog, downloads, and position sync. */
+    val storyteller: Storyteller
+
     /** The one open reader session; null until a book opens and once it ended. */
     val reader: StateFlow<ReaderSession?>
 

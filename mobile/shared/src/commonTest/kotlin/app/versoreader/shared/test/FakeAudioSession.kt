@@ -10,6 +10,7 @@ import app.versoreader.shared.core.AudioOpened
 import app.versoreader.shared.core.AudioPoint
 import app.versoreader.shared.core.AudioSession
 import app.versoreader.shared.core.AudioSource
+import app.versoreader.shared.core.AudioSyncOffer
 import app.versoreader.shared.core.AudioTrack
 import app.versoreader.shared.core.FinishUndo
 import kotlinx.coroutines.channels.Channel
@@ -30,6 +31,7 @@ class FakeAudioSession(
     )
     override val chapters = MutableStateFlow<AudioChapters?>(AudioChapters(emptyList(), complete = true))
     override val finish = MutableStateFlow<FinishUndo?>(null)
+    override val syncOffer = MutableStateFlow<AudioSyncOffer?>(null)
     private val eventChannel = Channel<AudioEvent>(Channel.UNLIMITED)
     override val events = eventChannel.receiveAsFlow()
 
@@ -132,6 +134,23 @@ class FakeAudioSession(
         if (closed || !saves || index < 0) return AudioBookmarkChange.Failed
         marks[index] = marks[index].copy(id = "audio-${++markSequence}", note = note)
         return AudioBookmarkChange.Edited
+    }
+
+    var syncOffersAccepted = 0
+    var syncOffersDismissed = 0
+
+    override suspend fun acceptSyncOffer(): AudioPoint? {
+        val offer = syncOffer.value.takeIf { !closed } ?: return null
+        syncOffer.value = null
+        syncOffersAccepted++
+        return offer.at
+    }
+
+    override suspend fun dismissSyncOffer(): Boolean {
+        if (closed || syncOffer.value == null) return false
+        syncOffer.value = null
+        syncOffersDismissed++
+        return true
     }
 
     override suspend fun close(): Boolean {

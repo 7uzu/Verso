@@ -740,6 +740,8 @@ pub struct PhoneSettings {
     /// server can say which position that is. A phone setting: the Kindle
     /// has no such switch.
     pub sync_auto: bool,
+    /// Sync reading and listening positions with the signed-in Storyteller server.
+    pub storyteller_sync: bool,
     /// Count listening time toward a time goal.
     pub count_listening_in_goal: bool,
     /// The speed of books without their own, 0.5–3.0.
@@ -1035,6 +1037,8 @@ pub(crate) struct SettingsFile {
     /// The Storyteller server signed in to last. It stays when signed out, and
     /// the token for it is in the secrets.
     pub storyteller_address: String,
+    /// Sync reading and listening positions with the signed-in Storyteller server.
+    pub storyteller_sync: bool,
     /// What the daily reading goal counts, with the Kindle's key names; the
     /// other kind's value is kept. Read and written by `Stats`.
     pub daily_goal_kind: GoalKind,
@@ -1146,6 +1150,7 @@ impl Default for SettingsFile {
             sync_auto: false,
             sync_turned_off: false,
             storyteller_address: String::new(),
+            storyteller_sync: true,
             daily_goal_kind: GoalKind::default(),
             daily_reading_goal_mins: 0,
             daily_reading_goal_pages: 0,
@@ -1276,6 +1281,7 @@ impl From<&SettingsFile> for PhoneSettings {
             translate_language: settings.translate_language.clone(),
             translate_provider: settings.translate_provider.into(),
             sync_auto: settings.sync_auto,
+            storyteller_sync: settings.storyteller_sync,
             count_listening_in_goal: settings.count_listening_in_goal,
             playback_speed: settings.playback_speed,
             skip_silence: settings.skip_silence,
@@ -1334,6 +1340,7 @@ impl SettingsFile {
         self.translate_language = settings.translate_language.clone();
         self.translate_provider = settings.translate_provider.into();
         self.sync_auto = settings.sync_auto;
+        self.storyteller_sync = settings.storyteller_sync;
         self.count_listening_in_goal = settings.count_listening_in_goal;
         self.playback_speed = settings.playback_speed;
         self.skip_silence = settings.skip_silence;
@@ -1358,7 +1365,7 @@ const MAX_PAGE_CHARS: u32 = 5_000;
 const BRIGHTNESS: Steps = Steps::new(25, 100, 1);
 const MAX_BRIGHTNESS: u32 = BRIGHTNESS.max as u32;
 
-const KNOWN_KEYS: [&str; 52] = [
+const KNOWN_KEYS: [&str; 53] = [
     "typography",
     "page_layout",
     "brightness",
@@ -1391,6 +1398,7 @@ const KNOWN_KEYS: [&str; 52] = [
     "sync_auto",
     "sync_turned_off",
     "storyteller_address",
+    "storyteller_sync",
     "daily_goal_kind",
     "daily_reading_goal_mins",
     "daily_reading_goal_pages",
@@ -1566,6 +1574,9 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     }
                     "storyteller_address" => {
                         serde_json::from_value(value.clone()).map(|v| settings.storyteller_address = v).is_ok()
+                    }
+                    "storyteller_sync" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.storyteller_sync = v).is_ok()
                     }
                     _ => false,
                 };
@@ -1775,7 +1786,7 @@ fn core_config(paths: &CorePaths, settings: &SettingsFile, logins: &SyncLogins) 
         stretch_covers: settings.stretch_covers,
         catalog_folder: None,
         progress_sync: SyncConfig { username, key, readest, ..settings.progress_sync.clone() },
-        storyteller_sync: false,
+        storyteller_sync: settings.storyteller_sync,
         online: Default::default(),
     }
 }

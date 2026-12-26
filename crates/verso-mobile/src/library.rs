@@ -51,10 +51,10 @@ pub use companions::{
 };
 pub use types::{
     AudioKind, BookAction, BookActionError, BookAudio, BookDetails, BookFolder, BookItem, BookLink, BookStatus,
-    CollectionAction, CollectionChange, CollectionError, CollectionSummary, CoverColors, DetailsConsumer,
-    HOME_PIN_LIMIT, HomeBook, HomeSnapshot, LibraryBrowse, LibraryEvent, LibraryGroup, LibraryGroupCover,
-    LibraryGroupSort, LibraryListing, LibraryMediaFilter, LibraryQuery, LibraryQuerySource, LibrarySnapshot,
-    LibrarySort, LibraryWorker, LinkedBookCheck, NextBook, NextBookKind,
+    BookStoryteller, CollectionAction, CollectionChange, CollectionError, CollectionSummary, CoverColors,
+    DetailsConsumer, HOME_PIN_LIMIT, HomeBook, HomeSnapshot, LibraryBrowse, LibraryEvent, LibraryGroup,
+    LibraryGroupCover, LibraryGroupSort, LibraryListing, LibraryMediaFilter, LibraryQuery, LibraryQuerySource,
+    LibrarySnapshot, LibrarySort, LibraryWorker, LinkedBookCheck, NextBook, NextBookKind,
 };
 
 struct LibraryState {

@@ -305,6 +305,7 @@ data class PhoneSettings(
     val translateProvider: TranslationProvider = TranslationProvider.Google,
     /** Move to the newest position on another device by itself, when the server can say which one. */
     val syncAuto: Boolean = false,
+    val storytellerSync: Boolean = true,
     /** Count listening time toward a time goal. */
     val countListeningInGoal: Boolean = true,
     /** The speed of books without their own, 0.5 to 3.0. */

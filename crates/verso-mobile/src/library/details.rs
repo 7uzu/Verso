@@ -89,7 +89,13 @@ impl Library {
             let request_id = self.next_request();
             let lane = consumer.lane();
             let generation = self.bridge.issue(lane);
-            self.jobs.send(LibraryJob::Details { request_id, lane, generation, book, extras: Box::new(extras) })?;
+            self.jobs.send(LibraryJob::Details {
+                request_id,
+                lane,
+                generation,
+                book: Box::new(book),
+                extras: Box::new(extras),
+            })?;
             Ok(request_id)
         })
     }

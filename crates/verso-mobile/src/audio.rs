@@ -30,6 +30,7 @@ mod bookmarks;
 mod handoff;
 mod open;
 mod playing;
+mod storyteller;
 #[cfg(test)]
 pub(crate) mod tests;
 mod types;
@@ -54,12 +55,13 @@ use crate::error::MobileError;
 use crate::handoff::{Ask, Chapters, LazySpot, Places, Request};
 use crate::jobs::JobWorker;
 use crate::library::{AudioKind, Library};
+use crate::storyteller::StorytellerSyncHub;
 use crate::turns::Claim;
 use bookmarks::Work;
 use open::{Job, Note, Removal};
 pub use types::{
     AudioBookmark, AudioBookmarkChange, AudioChapter, AudioEvent, AudioFailure, AudioHandoff, AudioOpened, AudioPoint,
-    AudioSource, AudioTrack, ReadaloudMode,
+    AudioSource, AudioSyncOffer, AudioTrack, ReadaloudMode,
 };
 
 /// How often a place is saved while audio plays on in one track.
@@ -136,6 +138,8 @@ struct Session {
     last_used: u64,
     handoff: Request,
     places: Arc<Places>,
+    storyteller: storyteller::StorytellerState,
+    storyteller_sync: Arc<StorytellerSyncHub>,
     /// When a place was last queued, and its track.
     last_save: Option<(Instant, u32)>,
     /// The book has a place, saved or from this session.
@@ -193,6 +197,7 @@ impl AudioSession {
             }
             s.end_if_removed(Moment::now());
             s.step_handoff();
+            s.receive_storyteller();
             std::mem::take(&mut s.events)
         })
     }
@@ -285,6 +290,16 @@ impl AudioSession {
         self.request("AudioSession::request_handoff", |s, id| s.request_handoff(id, Ask { switching, known }))
     }
 
+    /// Accepts the active Storyteller sync offer and returns the point to seek to.
+    pub fn accept_sync_offer(&self) -> Result<Option<AudioPoint>, MobileError> {
+        self.with("AudioSession::accept_sync_offer", |s| s.accept_sync_offer())
+    }
+
+    /// Dismisses the active Storyteller sync offer.
+    pub fn dismiss_sync_offer(&self) -> Result<bool, MobileError> {
+        self.with("AudioSession::dismiss_sync_offer", |s| s.dismiss_sync_offer())
+    }
+
     /// Writes everything and lets the book go; `Closed` says how it went.
     pub fn close_book(&self) -> Result<(), MobileError> {
         self.with("AudioSession::close_book", |s| s.end(Moment::now()))
@@ -295,6 +310,11 @@ impl AudioSession {
     /// Where the audio is, for its ebook.
     pub(crate) fn spot(&self) -> Option<LazySpot> {
         self.with("AudioSession::spot", |s| s.spot()).ok().flatten()
+    }
+
+    /// Network connectivity returned while this audio session is open.
+    pub(crate) fn reconnected(&self) -> Result<(), MobileError> {
+        self.with("AudioSession::reconnected", |s| s.storyteller_reconnected())
     }
 }
 

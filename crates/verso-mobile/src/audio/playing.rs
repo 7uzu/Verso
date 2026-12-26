@@ -78,6 +78,7 @@ impl Session {
         self.stats.play(now);
         self.playing = true;
         self.hear(heard, now.unix);
+        self.storyteller_moved(now);
         let due = self.last_save.is_none_or(|(when, track)| {
             track as usize != heard.track || now.mono.saturating_duration_since(when) >= SAVE_EVERY
         });
@@ -103,6 +104,7 @@ impl Session {
             self.hear(heard, now.unix);
         }
         self.stopped(now);
+        self.storyteller_push_or_flush(now, false);
         self.flush(request_id, true);
     }
 
@@ -113,6 +115,7 @@ impl Session {
             self.arrive(at);
             if self.started {
                 self.hear(at, now.unix);
+                self.storyteller_moved(now);
                 self.save(now);
             }
         }
@@ -145,6 +148,7 @@ impl Session {
             let status = self.status.played(Played::Out, &self.book.id, now.unix);
             self.change_status(status);
         }
+        self.storyteller_push_or_flush(now, false);
         self.flush(request_id, true);
     }
 
@@ -154,6 +158,7 @@ impl Session {
         }
         self.save(now);
         self.write_stats(now);
+        self.storyteller_push_or_flush(now, false);
         self.flush(request_id, true);
     }
 

@@ -108,6 +108,7 @@ class AndroidSettingsTest {
             translateLanguage = pick(listOf(null, "de")),
             translateProvider = pick(TranslationProvider.entries),
             syncAuto = flag(),
+            storytellerSync = flag(),
             countListeningInGoal = flag(),
             playbackSpeed = number() / 4f,
             skipSilence = flag(),

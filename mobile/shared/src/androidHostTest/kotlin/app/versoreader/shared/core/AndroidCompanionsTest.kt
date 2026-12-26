@@ -76,7 +76,7 @@ class AndroidCompanionsTest {
     private fun item(id: String, available: Boolean = true) = RustBookItem(
         id = id, title = id, authors = "", series = "", seriesIndex = "", seriesNumber = "",
         format = "epub", coverKey = null, available = available, status = RustBookStatus.UNREAD,
-        progress = 0u, linked = false, pinned = false, hidden = false, audio = null,
+        progress = 0u, linked = false, pinned = false, hidden = false, audio = null, storyteller = null,
     )
 
     @Test

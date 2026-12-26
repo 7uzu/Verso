@@ -26,6 +26,7 @@ impl Session {
             self.receive_annotations();
             self.receive_language();
             self.receive_sync();
+            self.receive_storyteller();
         }
         if self.thread.is_gone() {
             self.lost();
@@ -123,6 +124,12 @@ impl Session {
                     cue: cue.map(|i| i as u32),
                     page: page.map(|i| i as u32),
                 });
+            }
+            Reply::StorytellerLocator { generation, request_id, locator } if generation == current => {
+                self.receive_storyteller_locator(generation, request_id, locator);
+            }
+            Reply::StorytellerResolved { generation, request_id, resolved } if generation == current => {
+                self.receive_storyteller_resolved(generation, request_id, resolved);
             }
             Reply::PageText { request, result } => {
                 self.receive_page_text(request, result);

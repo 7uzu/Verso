@@ -26,6 +26,15 @@ data class BookItem(
     val hidden: Boolean = false,
     /** What an audiobook or a readaloud has on top; null for other books. */
     val audio: BookAudio? = null,
+    /** The Storyteller book and edition this file came from; null for other books. */
+    val storyteller: BookStoryteller? = null,
+)
+
+/** Which Storyteller server book and edition a library book came from. */
+data class BookStoryteller(
+    val serverId: String,
+    val bookUuid: String,
+    val edition: StorytellerEdition,
 )
 
 /** Which kind of book has audio: an audiobook, or an EPUB that narrates its text. */
