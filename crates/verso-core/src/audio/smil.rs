@@ -173,6 +173,7 @@ impl Builder {
         let mut seen_body = false;
         let mut head = false;
         let mut seen_head = false;
+        let mut first_event = true;
         loop {
             match xml.read_event()? {
                 Event::Start(e) => {
@@ -253,7 +254,13 @@ impl Builder {
                     quick_xml::escape::unescape(&format!("&{};", e.decode()?))?;
                 }
                 Event::Decl(e) => {
-                    ensure!(!root && (e.encoding().is_none() || e.encoder().is_some()), "bad XML declaration")
+                    ensure!(
+                        first_event && e.version().is_ok() && (e.encoding().is_none() || e.encoder().is_some()),
+                        "bad XML declaration"
+                    )
+                }
+                Event::CData(e) => {
+                    ensure!(head || (depth > 0 && e.decode()?.trim().is_empty()), "unexpected SMIL data")
                 }
                 Event::Text(e) => {
                     ensure!(head || e.xml_content(XmlVersion::Implicit1_0)?.trim().is_empty(), "unexpected SMIL text")
@@ -261,6 +268,7 @@ impl Builder {
                 Event::Eof => break,
                 _ => {}
             }
+            first_event = false;
         }
         ensure!(root && seen_body && depth == 0, "incomplete SMIL");
         Ok(())

@@ -3258,7 +3258,10 @@ static bool epub_target(VersoCreDoc *doc, int spine, const char *id, VersoCreDoc
     lString32 key = cs32("_doc_fragment_") + fmt::decimal(spine);
     if (*id) key += cs32("_ ") + Utf8ToUnicode(id);
     auto dom = doc->view->getDocument();
-    auto node = dom->getNodeById(dom->getAttrValueIndex(key.c_str()));
+    // A missing SMIL target must not add a new string to the document.
+    auto index = dom->findAttrValueIndex(key.c_str());
+    if (index == 0xffffffff) return false;
+    auto node = dom->getNodeById(index);
     if (!node) return false;
     auto first = node->getFirstTextChild(true);
     auto last = node->getLastTextChild();

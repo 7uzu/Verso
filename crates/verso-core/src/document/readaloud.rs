@@ -41,12 +41,15 @@ impl CreDocument {
 
     pub(super) fn cue_rects(&mut self, page: usize) -> Vec<ReadaloudCueGeometry> {
         let Some(timeline) = self.readaloud.clone() else { return Vec::new() };
+        // Duplicate IDs resolve to the same node. Each target has a unique
+        // first cue, so even a long cue list is copied only once per page.
+        let mut seen = std::collections::HashSet::new();
         self.epub()
             .page_ids(page)
             .into_iter()
             .filter_map(|(spine, id)| {
                 let cues = timeline.indices(spine, &id);
-                if cues.is_empty() {
+                if !seen.insert(*cues.first()?) {
                     return None;
                 }
                 let (rects, lines) = self.id_geometry(page, spine, &id)?;
@@ -68,6 +71,7 @@ pub(super) fn checks(engine: &super::CreEngine, layout: &super::Layout) {
         let mut doc = engine.open(&path, &layout, Some((&Typography::default(), &pages))).unwrap();
         assert_eq!(doc.two_pages(), two_pages);
         doc.readaloud = Some(timeline.clone());
+        assert!(doc.resolve_id(0, "missing").is_none());
         let a = doc.resolve_id(0, "s1").unwrap();
         let b = doc.resolve_id(1, "s1").unwrap();
         assert_ne!(a.range, b.range);
@@ -80,7 +84,9 @@ pub(super) fn checks(engine: &super::CreEngine, layout: &super::Layout) {
         doc.draw(&mut vec![255; (layout.width * layout.height) as usize], layout.width as usize, false).unwrap();
         let cues = doc.cue_rects(b.first_page);
         for index in [1, 2] {
-            let shape = cues.iter().find(|g| g.cues.contains(&index)).unwrap();
+            let mut shapes = cues.iter().filter(|g| g.cues.contains(&index));
+            let shape = shapes.next().unwrap();
+            assert!(shapes.next().is_none());
             assert!(!shape.rects.is_empty());
             assert_eq!(shape.lines.len(), shape.rects.len());
         }

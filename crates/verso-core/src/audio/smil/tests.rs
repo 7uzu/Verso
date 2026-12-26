@@ -15,10 +15,11 @@ const SMIL: &str = r#"<smil xmlns="http://www.w3.org/ns/SMIL"><head><metadata><t
 <par><text src="two.xhtml"/><audio src="café.mp3" clipBegin="15.1" clipEnd="1min"/></par></seq></body></smil>"#;
 
 pub(crate) fn fixture(path: &Path) -> SmilTimeline {
+    // Repeated IDs in a malformed chapter must still produce one shape per target.
     let chapter = |text: &str| {
         format!(
             r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter</title></head>
-        <body><p>Introduction.</p><p id="s1">{}</p></body></html>"#,
+        <body><p>Introduction.</p><p id="s1"><span id="s1">{}</span></p></body></html>"#,
             text.repeat(100)
         )
     };
@@ -78,6 +79,8 @@ fn malformed_external_and_oversized_overlays_fail() {
     builder.chapters.insert("two.xhtml".into(), 1);
     for bad in [
         SMIL.replace("</seq>", ""),
+        SMIL.replace("<seq>", "<seq><![CDATA[unexpected text]]>"),
+        format!(r#"<?xml version="1.0"?><?xml version="1.0"?>{SMIL}"#),
         SMIL.replace("</body>", "</body><body/>"),
         SMIL.replace("12.5s", "1:70"),
         SMIL.replace("caf%C3%A9.mp3", "https://example.org/a"),
