@@ -89,6 +89,8 @@ pub struct GroupCover {
     /// The book's cover key when its art is ready.
     pub cover_key: Option<String>,
     pub title: String,
+    /// The cover's thumbnails are square ([`super::covers::square`]).
+    pub square: bool,
 }
 
 /// One folder, author, series, genre, status or collection group.
@@ -230,6 +232,7 @@ fn sample_covers(books: &[super::Book], indices: impl Iterator<Item = usize>) ->
                 super::Cover::Pending | super::Cover::Unavailable(_) => None,
             },
             title: book.title(),
+            square: super::covers::square(book),
         })
         .collect()
 }
@@ -1396,7 +1399,10 @@ mod tests {
         // Inside a group, its books and nested series are narrowed too.
         let (ann, scope) = ask(MediaFilter::Audiobooks, Tab::Authors, Some("ann"), "");
         assert_eq!((counts(&ann), scope), (vec![1], vec![1]));
-        assert_eq!(ann.groups[0].covers[0].title, "Book 1");
+        assert_eq!(
+            (ann.groups[0].covers[0].title.as_str(), ann.groups[0].covers[0].square),
+            ("Book 1", cfg!(feature = "audio"))
+        );
         let (saga, _) = ask(MediaFilter::Books, Tab::Series, Some("saga"), "");
         assert_eq!(saga.books, [0]);
     }

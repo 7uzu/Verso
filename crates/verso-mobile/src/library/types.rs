@@ -87,6 +87,9 @@ pub struct BookAudio {
     /// was played, without a duration, for a readaloud whose progress is a
     /// page's, for a readaloud on Home, and where `status` isn't the saved one.
     pub time_left_ms: Option<u64>,
+    /// A folder of audio files as one book. A linked one can't be moved or
+    /// deleted, nor can a folder around it.
+    pub folder: bool,
 }
 
 impl BookAudio {
@@ -100,6 +103,7 @@ impl BookAudio {
             square_cover: covers::square(book),
             colors: book.cover_seed.map(|[dominant, muted]| CoverColors { dominant: rgb(dominant), muted: rgb(muted) }),
             time_left_ms: None,
+            folder: book.audio.is_some(),
         })
     }
 }
@@ -336,6 +340,8 @@ pub struct LibraryGroupCover {
     /// The book's cover key when its art is ready; None shows the shared placeholder.
     pub cover_key: Option<String>,
     pub title: String,
+    /// The cover's thumbnails are square.
+    pub square: bool,
 }
 
 /// One folder, author, series, genre, status or collection group in the library.

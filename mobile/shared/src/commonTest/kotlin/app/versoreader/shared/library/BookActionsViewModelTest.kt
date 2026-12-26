@@ -2,7 +2,9 @@ package app.versoreader.shared.library
 
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BookAction
+import app.versoreader.shared.core.AudioKind
 import app.versoreader.shared.core.BookActionError
+import app.versoreader.shared.core.BookAudio
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.CollectionAction
@@ -534,6 +536,32 @@ class BookActionsViewModelTest {
         assertEquals(FileDeleteBlock.Mixed, mixedBooks.files.deleteBlock)
         assertFalse(mixedBooks.files.canDeleteOriginals)
         assertFalse(mixedBooks.allowFileDelete)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun linkedFolderAudiobooksBlockMoveAndDeleteAlsoOfTheFoldersAroundThem() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = BookActionsViewModel(core)
+        val audio = BookAudio(AudioKind.Audiobook, folder = true)
+        val inFolder = book("sound", "Sound", linked = true).copy(audio = audio)
+        val group = LibraryGroup("/verso-linked/store/tree/Alpha", "Alpha", 1, linked = true)
+        core.library.onScopeBooks = { listOf(inFolder) }
+
+        viewModel.openSelectionActions(LibraryBrowse.Folders, emptyList(), emptyList(), listOf(group))
+        advanceUntilIdle()
+        val folders = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
+        assertEquals(FileMoveBlock.AudioFolder, folders.files.moveBlock)
+        assertEquals(FileDeleteBlock.AudioFolder, folders.files.deleteBlock)
+
+        viewModel.openSelectionActions(LibraryBrowse.AllBooks, emptyList(), listOf(inFolder), emptyList())
+        advanceUntilIdle()
+        val books = assertIs<ActionsSheet.BatchMenu>(viewModel.state.value.sheet)
+        assertEquals(FileDeleteBlock.AudioFolder, books.files.deleteBlock)
+
+        // A copy, or one file read in place, can be changed as any book.
+        assertFalse(inFolder.copy(linked = false).isLinkedAudioFolder)
+        assertFalse(inFolder.copy(audio = audio.copy(folder = false)).isLinkedAudioFolder)
         viewModel.viewModelScope.cancel()
     }
 

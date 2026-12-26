@@ -727,6 +727,7 @@ private fun AppContent(
                             details = libraryState.details,
                             loading = libraryState.detailsLoading,
                             imageLoader = imageLoader,
+                            audioPlayer = audioPlayer,
                             onBack = {
                                 if (libraryViewModel.closeDetails()) tab = Tab.Home
                             },
@@ -985,6 +986,7 @@ private fun AppContent(
         imageLoader = imageLoader,
         openBook = openBook,
         actionSnackbar = actionSnackbar,
+        audioPlayer = audioPlayer,
     )
     endTrace()
 }
@@ -1652,6 +1654,7 @@ private fun AppOverlays(
     imageLoader: ImageLoader,
     openBook: (BookItem) -> Unit,
     actionSnackbar: SnackbarHostState,
+    audioPlayer: AudioPlayer,
 ) {
     if (importing) {
         ImportDialogs(
@@ -1724,6 +1727,11 @@ private fun AppOverlays(
         onOpenBook = openBook,
         onOpenDetails = { book, fromHome ->
             libraryViewModel.openBook(book, fromHome = fromHome)
+        },
+        onListen = { book, fromDetails, fromHome ->
+            audioPlayer.play(book.id)
+            // Its details pause it, and tell why when it can't play.
+            if (!fromDetails) libraryViewModel.openBook(book, fromHome = fromHome)
         },
         onOpenGroup = libraryViewModel::openGroup,
         onSearchInGroup = libraryViewModel::searchInGroup,

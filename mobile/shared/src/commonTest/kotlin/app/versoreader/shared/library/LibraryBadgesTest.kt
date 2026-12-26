@@ -1,5 +1,7 @@
 package app.versoreader.shared.library
 
+import app.versoreader.shared.core.AudioKind
+import app.versoreader.shared.core.BookAudio
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.SyncOffer
@@ -42,6 +44,16 @@ class LibraryBadgesTest {
         assertEquals("PDF", bookFormatBadge(book("PDF"), enabled = true))
         assertEquals("FB2", bookFormatBadge(book("FB2"), enabled = true))
         assertNull(bookFormatBadge(book("PDF"), enabled = false))
+    }
+
+    @Test
+    fun audioBooksGetTheirOwnBadgeAndAnAudiobookNoFormatOne() {
+        val audiobook = book("Audio").copy(audio = BookAudio(AudioKind.Audiobook))
+        val readaloud = book("EPUB").copy(audio = BookAudio(AudioKind.Readaloud))
+        assertEquals(AudioKind.Audiobook, bookAudioBadge(audiobook))
+        assertEquals(AudioKind.Readaloud, bookAudioBadge(readaloud))
+        assertNull(bookAudioBadge(book("PDF")))
+        assertNull(bookFormatBadge(audiobook, enabled = true))
     }
 
     @Test

@@ -78,6 +78,9 @@ internal fun statusMenuOptions(books: List<BookItem>): StatusMenuOptions {
     )
 }
 
+/** A folder of audio files read in place: Verso can't move or delete it, nor the folders around it. */
+internal val BookItem.isLinkedAudioFolder: Boolean get() = linked && audio?.folder == true
+
 /** Whether file deletion is offered for a single book or batch selection. */
 internal fun canDeleteBooks(
     books: List<BookItem>,
@@ -137,10 +140,10 @@ data class FileSelectionSummary(
 }
 
 /** Why moving a selection is unavailable. */
-enum class FileMoveBlock { Copies, Mixed, DifferentTrees, Root, NotFolders, NoItems }
+enum class FileMoveBlock { Copies, Mixed, DifferentTrees, Root, NotFolders, NoItems, AudioFolder }
 
 /** Why deleting a selection is unavailable. */
-enum class FileDeleteBlock { Mixed, Root }
+enum class FileDeleteBlock { Mixed, Root, AudioFolder }
 
 /** Which selected items are originals or copies, and which file actions apply. */
 data class FileSelectionInfo(
@@ -530,9 +533,12 @@ class BookActionsViewModel(
         val hasCopy = copyBooks.isNotEmpty() || copyFolders.isNotEmpty() || copyBookIds.isNotEmpty()
         val hasOriginal = linkedTargets.isNotEmpty()
         val hasRootFolder = linkedFolders.any { linkedRootOf(it.key) == it.key }
+        val hasAudioFolder = linkedBooks.any { it.isLinkedAudioFolder } ||
+            linkedFolders.any { group -> groupBooks[group.key].orEmpty().any { it.isLinkedAudioFolder } }
         val deleteBlock = when {
             hasRootFolder && (hasOriginal || hasCopy) -> FileDeleteBlock.Root
             hasOriginal && hasCopy -> FileDeleteBlock.Mixed
+            hasAudioFolder -> FileDeleteBlock.AudioFolder
             else -> null
         }
         val canDeleteOriginals = hasOriginal && !hasCopy && deleteBlock == null
@@ -543,6 +549,7 @@ class BookActionsViewModel(
             moveBlock = when {
                 hasOriginal && hasCopy -> FileMoveBlock.Mixed
                 !hasOriginal && hasCopy -> FileMoveBlock.Copies
+                hasAudioFolder -> FileMoveBlock.AudioFolder
                 !isFolders -> FileMoveBlock.NotFolders
                 else -> null
             }
@@ -1345,11 +1352,13 @@ internal fun fileMoveBlockMessageId(block: FileMoveBlock): String = when (block)
     FileMoveBlock.Root -> "file-move-root-note"
     FileMoveBlock.NotFolders -> "file-move-folders-note"
     FileMoveBlock.NoItems -> "file-move-no-items-note"
+    FileMoveBlock.AudioFolder -> "file-audio-folder-selection-note"
 }
 
 internal fun fileDeleteBlockMessageId(block: FileDeleteBlock): String = when (block) {
     FileDeleteBlock.Mixed -> "file-delete-mixed-hint"
     FileDeleteBlock.Root -> "file-root-note"
+    FileDeleteBlock.AudioFolder -> "file-audio-folder-selection-note"
 }
 
 private const val LINKED_ROOT = "/verso-linked"

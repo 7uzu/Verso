@@ -1,11 +1,17 @@
 package app.versoreader.shared.library
 
+import app.versoreader.shared.core.AudioKind
+import app.versoreader.shared.core.BookAudio
 import app.versoreader.shared.core.BookDetails
 import app.versoreader.shared.core.BookFolder
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.BookLink
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.LibraryBrowse
+import app.versoreader.shared.core.PlaybackProblem
+import app.versoreader.shared.core.PlaybackState
+import app.versoreader.shared.core.PlaybackStatus
+import app.versoreader.shared.core.Strings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -41,6 +47,18 @@ class BookDetailsTest {
         assertEquals(0L, details.fileSize)
         assertEquals("", details.language)
         assertEquals("", details.addedDay)
+    }
+
+    @Test
+    fun theListenButtonSaysWhatReadingWouldAndFollowsOnlyItsOwnBook() {
+        assertEquals("book-listen", listenLabelId(BookStatus.Unread, 0))
+        assertEquals("book-continue-listening", listenLabelId(BookStatus.Reading, 4_000))
+        assertEquals("book-listen-again", listenLabelId(BookStatus.Finished, 10_000))
+        val playing = PlaybackState("dune", status = PlaybackStatus.Playing)
+        assertEquals(ListenState(active = true), listenState(playing, "dune"))
+        assertEquals(ListenState(), listenState(playing, "other"))
+        val failed = playing.copy(status = PlaybackStatus.Failed, problem = PlaybackProblem.Missing)
+        assertEquals(ListenState(problem = PlaybackProblem.Missing), listenState(failed, "dune"))
     }
 
     @Test
@@ -88,5 +106,27 @@ class BookDetailsTest {
             links[2].path,
         )
         assertEquals("2.1", fileSizeNumber(details.fileSize))
+    }
+
+    @Test
+    fun timeLeftShowsOnceItReadsShorterThanTheWholeBookAndNoneWithoutALength() {
+        val strings = object : Strings {
+            override val code = "en"
+            override val name = "English"
+            override fun t(id: String) = when (id) {
+                "book-time-left" -> "{duration} left"
+                "stats-duration-min" -> "{minutes} min"
+                else -> id
+            }
+            override fun fmt(id: String, args: Map<String, String>) =
+                args.entries.fold(t(id)) { text, (key, value) -> text.replace("{$key}", value) }
+            override fun count(id: String, count: Long) = id
+        }
+        fun time(length: Long, left: Long) =
+            strings.audioTime(BookAudio(AudioKind.Audiobook, durationMs = length, timeLeftMs = left), BookStatus.Reading)
+        // A few seconds in, rounding must not leave more, or as much, as the length.
+        assertEquals("5 min", time(length = 300_100, left = 295_000))
+        assertEquals("4 min left", time(length = 300_100, left = 240_000))
+        assertNull(time(length = 0, left = 0))
     }
 }

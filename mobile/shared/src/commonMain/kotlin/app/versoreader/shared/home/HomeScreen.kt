@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -72,6 +73,14 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.versoreader.shared.core.AppearancePalette
+import app.versoreader.shared.core.AudioKind
+import app.versoreader.shared.core.BookStatus
+import app.versoreader.shared.covers.AudioBadge
+import app.versoreader.shared.covers.CoverSlot
+import app.versoreader.shared.library.audioTime
+import app.versoreader.shared.library.audioTimeLeft
+import app.versoreader.shared.library.bookAudioBadge
+import app.versoreader.shared.library.narratedBy
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.HomeBook
 import app.versoreader.shared.core.StatsHome
@@ -554,16 +563,22 @@ private fun HomeHero(
         }
         val measureText = Modifier.onSizeChanged { textHeight = it.height }
         val cover: @Composable (Modifier) -> Unit = { modifier ->
-            BookCover(
-                coverKey = entry.book.coverKey,
-                title = entry.book.title,
-                imageLoader = imageLoader,
-                // The edge keeps a cover apart from a card of its own color.
-                modifier = modifier.height(layout.coverHeight).width(layout.coverHeight * (2f / 3f))
-                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CoverShape),
-                // A higher shadow is cut off at the card's edge, which now shows on the page.
-                elevation = 4.dp,
-            )
+            // A square cover takes the same room, so the text and the card are as for any book.
+            CoverSlot(entry.book, modifier.height(layout.coverHeight).width(layout.coverHeight * (2f / 3f))) {
+                BookCover(
+                    coverKey = entry.book.coverKey,
+                    title = entry.book.title,
+                    imageLoader = imageLoader,
+                    // The edge keeps a cover apart from a card of its own color.
+                    modifier = Modifier.fillMaxSize()
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CoverShape),
+                    // A higher shadow is cut off at the card's edge, which now shows on the page.
+                    elevation = 4.dp,
+                )
+                bookAudioBadge(entry.book)?.let {
+                    AudioBadge(it, Modifier.align(Alignment.TopStart).padding(Space.xs))
+                }
+            }
         }
         if (layout.beside) {
             Row(
@@ -592,7 +607,28 @@ private fun HeroText(entry: HomeBook, colors: HeroColors, titleLines: Int, modif
     val progress = shownProgress(entry.book.id, entry.progress)
     val percent = ((progress + 50) / 100).coerceIn(0, 100)
     val fraction = (progress / 10_000f).coerceIn(0f, 1f)
-    val label = tr(if (entry.started) "continue-reading" else "home-start-reading")
+    val audio = entry.book.audio
+    val audiobook = audio?.kind == AudioKind.Audiobook
+    val label = tr(
+        when {
+            !audiobook -> if (entry.started) "continue-reading" else "home-start-reading"
+            entry.finished -> "book-listen-again"
+            entry.started -> "book-continue-listening"
+            else -> "home-start-listening"
+        },
+    )
+    val strings = displayStrings()
+    // In the percentage's place, which the bar beside it shows too.
+    val time = remember(strings, entry) {
+        val status = if (entry.finished) BookStatus.Finished else BookStatus.Reading
+        if (audiobook && !entry.finished) strings.audioTime(audio, status) else strings.audioTimeLeft(audio, status)
+    }
+    val spokenProgress = if (time == null) {
+        null
+    } else {
+        tr(if (audiobook) "book-progress-listened" else "library-progress-read", mapOf("percent" to percent.toString()))
+    }
+    val narrator = remember(strings, entry) { strings.narratedBy(audio) }
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (entry.pinned) {
@@ -617,11 +653,13 @@ private fun HeroText(entry: HomeBook, colors: HeroColors, titleLines: Int, modif
             )
         }
         Spacer(Modifier.height(Space.xs))
-        HeroTitle(entry.book.title, titleLines, colors.title)
-        if (entry.book.authors.isNotBlank()) {
-            Spacer(Modifier.height(Space.xs))
+        // The narrator's line takes the place of the title's third.
+        HeroTitle(entry.book.title, if (narrator != null) minOf(titleLines, 2) else titleLines, colors.title)
+        val bylines = listOfNotNull(entry.book.authors.takeIf { it.isNotBlank() }, narrator)
+        if (bylines.isNotEmpty()) Spacer(Modifier.height(Space.xs))
+        bylines.forEach {
             Text(
-                text = entry.book.authors,
+                text = it,
                 style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
                 color = colors.author,
                 maxLines = 1,
@@ -636,12 +674,19 @@ private fun HeroText(entry: HomeBook, colors: HeroColors, titleLines: Int, modif
         ) {
             Box(
                 Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(4.dp))
-                    .background(colors.track),
+                    .background(colors.track)
+                    .then(
+                        if (spokenProgress != null) {
+                            Modifier.semantics { contentDescription = spokenProgress }
+                        } else {
+                            Modifier
+                        },
+                    ),
             ) {
                 Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(colors.accent))
             }
             Text(
-                text = tr("reading-progress", mapOf("percent" to percent.toString())),
+                text = time ?: tr("reading-progress", mapOf("percent" to percent.toString())),
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold,
                 ),
@@ -810,21 +855,17 @@ private fun OtherBookItem(
         horizontalAlignment = alignment,
     ) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            if (coverMaxHeight != null) {
+            val slot = if (coverMaxHeight != null) Modifier.heightIn(max = coverMaxHeight) else Modifier.fillMaxWidth()
+            CoverSlot(entry.book, slot, matchHeight = coverMaxHeight != null) {
                 BookCover(
                     coverKey = entry.book.coverKey,
                     title = entry.book.title,
                     imageLoader = imageLoader,
-                    modifier = Modifier.heightIn(max = coverMaxHeight)
-                        .aspectRatio(2f / 3f, matchHeightConstraintsFirst = true),
+                    modifier = Modifier.fillMaxSize(),
                 )
-            } else {
-                BookCover(
-                    coverKey = entry.book.coverKey,
-                    title = entry.book.title,
-                    imageLoader = imageLoader,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
-                )
+                bookAudioBadge(entry.book)?.let {
+                    AudioBadge(it, Modifier.align(Alignment.TopStart).padding(Space.xs))
+                }
             }
         }
         Spacer(Modifier.height(Space.s))

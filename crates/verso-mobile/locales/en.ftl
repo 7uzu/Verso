@@ -188,6 +188,26 @@ book-status-reading = Reading
 book-status-unread = Unread
 book-status-finished = Finished
 book-status-did-not-finish = Did not finish
+# An audiobook's status, in place of "Reading" and "Unread".
+book-status-listening = Listening
+book-status-not-started = Not started
+
+# Audiobooks and readalouds (EPUBs that read their text aloud). The badges are
+# said by screen readers for the small icons on a cover.
+book-badge-audiobook = Audiobook
+book-badge-readaloud = Readaloud
+book-narrator = Read by { $narrator }
+# $duration is a length such as "3 h 5 min".
+book-time-left = { $duration } left
+book-progress-listened = { $percent }% listened
+book-listen = Listen
+book-continue-listening = Continue listening
+book-listen-again = Listen again
+home-start-listening = Start listening
+# Under "Move", or in place of a folder's file actions.
+file-audio-folder-note = Verso can’t move or delete an audiobook made of a folder of files here.
+file-audio-folder-group-note = This folder holds an audiobook made of a folder of files, so Verso can’t rename, move or delete it here.
+file-audio-folder-selection-note = The selection holds an audiobook made of a folder of files, which Verso can’t move or delete here.
 
 library-action-mark-finished = Mark finished
 library-action-mark-unfinished = Mark unfinished

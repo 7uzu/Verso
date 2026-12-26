@@ -115,7 +115,12 @@ import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LibraryGroupSort
 import app.versoreader.shared.core.LibrarySort
+import app.versoreader.shared.core.AudioKind
+import app.versoreader.shared.covers.AudioBadge
 import app.versoreader.shared.covers.BookCover
+import app.versoreader.shared.covers.CoverBadgeColor
+import app.versoreader.shared.covers.CoverSlot
+import app.versoreader.shared.i18n.displayStrings
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.versoControlBounds
@@ -1438,6 +1443,9 @@ private fun BookGridItem(
 ) {
     val seriesBadge = bookSeriesBadge(book, showSeriesBadges)
     val formatBadge = bookFormatBadge(book, showFormatBadges)
+    val audioBadge = bookAudioBadge(book)
+    val strings = displayStrings()
+    val audioTime = remember(strings, book) { strings.audioTime(book.audio, book.status) }
     val progress = if (filled) shownProgress(book.id, book.progress) else book.progress
     val coverProgress = if (filled) bookCoverProgress(book.status, progress) else null
     val statusDescription = if (filled && !selectionActive) bookStatusText(book, originLabel) else null
@@ -1463,7 +1471,7 @@ private fun BookGridItem(
             },
         ),
     ) {
-        Box(modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
+        CoverSlot(book, Modifier.fillMaxWidth()) {
             if (filled) {
                 BookCover(
                     coverKey = book.coverKey,
@@ -1488,6 +1496,9 @@ private fun BookGridItem(
                         )
                     }
                 }
+                if (audioBadge != null) {
+                    AudioBadge(audioBadge, Modifier.align(Alignment.TopStart).padding(Space.xs))
+                }
                 if (formatBadge != null) {
                     Box(modifier = Modifier.align(Alignment.BottomStart).padding(start = Space.s, bottom = Space.s)) {
                         CoverBadge(text = formatBadge, style = styles.badge)
@@ -1511,6 +1522,15 @@ private fun BookGridItem(
                 modifier = Modifier.padding(top = 2.dp),
             )
         }
+        if (audioTime != null) {
+            BasicText(
+                text = audioTime,
+                style = styles.subtitle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
     }
 }
 
@@ -1520,7 +1540,7 @@ private fun CoverBadge(text: String, style: TextStyle, description: String? = nu
         modifier = Modifier
             .heightIn(min = 20.dp)
             .clip(Layout.itemShape)
-            .background(Color(0x121522).copy(alpha = 0.72f))
+            .background(CoverBadgeColor)
             .then(
                 if (description != null) {
                     Modifier.semantics { contentDescription = description }
@@ -1557,6 +1577,9 @@ internal fun BookRow(
     modifier: Modifier = Modifier,
 ) {
     val formatBadge = bookFormatBadge(book, showFormatBadges)
+    val audioBadge = bookAudioBadge(book)
+    val strings = displayStrings()
+    val narrator = remember(strings, book) { strings.narratedBy(book.audio) }
     val authorLine = listOfNotNull(
         book.authors.takeIf { it.isNotBlank() },
         formatBadge,
@@ -1581,17 +1604,19 @@ internal fun BookRow(
                 .padding(vertical = Space.s),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val coverSize = Modifier.width(54.dp).aspectRatio(2f / 3f)
-            if (filled) {
-                BookCover(
-                    coverKey = book.coverKey,
-                    title = book.title,
-                    imageLoader = imageLoader,
-                    modifier = Modifier.movingCover("book:${book.id}").then(coverSize),
-                    small = true,
-                )
-            } else {
-                Spacer(coverSize)
+            CoverSlot(book, Modifier.width(54.dp), alignment = Alignment.Center) {
+                if (filled) {
+                    BookCover(
+                        coverKey = book.coverKey,
+                        title = book.title,
+                        imageLoader = imageLoader,
+                        modifier = Modifier.movingCover("book:${book.id}").fillMaxSize(),
+                        small = true,
+                    )
+                    if (audioBadge != null) {
+                        AudioBadge(audioBadge, Modifier.align(Alignment.TopStart).padding(2.dp), small = true)
+                    }
+                }
             }
             Spacer(Modifier.width(Space.l))
             Column(modifier = Modifier.weight(1f)) {
@@ -1604,6 +1629,15 @@ internal fun BookRow(
                 if (authorLine.isNotEmpty()) {
                     BasicText(
                         text = authorLine,
+                        style = styles.subtitle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                if (narrator != null) {
+                    BasicText(
+                        text = narrator,
                         style = styles.subtitle,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1653,12 +1687,14 @@ private fun bookStatusText(book: BookItem, originLabel: String? = null): String?
         BookStatus.DidNotFinish -> tr("book-status-did-not-finish")
         BookStatus.Reading, BookStatus.Unread -> if (progress > 0) {
             val percent = ((progress + 50) / 100).coerceIn(0, 100)
-            tr("library-progress-read", mapOf("percent" to percent.toString()))
+            val message = if (book.audio?.kind == AudioKind.Audiobook) "book-progress-listened" else "library-progress-read"
+            tr(message, mapOf("percent" to percent.toString()))
         } else {
             null
         }
     }
-    return listOfNotNull(status, originLabel).joinToString(" · ").ifEmpty { null }
+    val time = displayStrings().audioTime(book.audio, book.status)
+    return listOfNotNull(status, time, originLabel).joinToString(" · ").ifEmpty { null }
 }
 
 @Composable
@@ -1676,8 +1712,12 @@ private fun BookStatusLine(book: BookItem, originLabel: String? = null, style: T
 internal fun bookSeriesBadge(book: BookItem, enabled: Boolean): String? =
     if (!enabled) null else book.seriesNumber.takeIf { it.isNotBlank() && book.series.isNotBlank() }
 
+/** The badge of a book with audio. */
+internal fun bookAudioBadge(book: BookItem): AudioKind? = book.audio?.kind
+
+/** Other than EPUB; an audiobook has its own badge instead. */
 internal fun bookFormatBadge(book: BookItem, enabled: Boolean): String? =
-    if (!enabled) {
+    if (!enabled || book.audio?.kind == AudioKind.Audiobook) {
         null
     } else {
         book.format.takeIf { it.isNotBlank() && !it.equals("EPUB", ignoreCase = true) }

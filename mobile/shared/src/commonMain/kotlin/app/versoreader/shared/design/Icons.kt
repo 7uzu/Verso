@@ -310,6 +310,20 @@ object VersoIcons {
         "M15 19h.01",
     )
 
+    val Headphones = outline(
+        "Headphones",
+        "M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3",
+    )
+    val BookHeadphones = outline(
+        "BookHeadphones",
+        "M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20",
+        "M8 12v-2a4 4 0 0 1 8 0v2",
+        "M15 13a1 1 0 1 0 2 0v-1a1 1 0 0 0-2 0z",
+        "M7 13a1 1 0 1 0 2 0v-1a1 1 0 0 0-2 0z",
+    )
+    val Play = icon("Play", listOf("M7 4v16l13-8z"), listOf("M7 4v16l13-8z"))
+    val Pause = icon("Pause", emptyList(), listOf("M6 4h4v16H6z", "M14 4h4v16h-4z"))
+
     private fun outline(name: String, vararg paths: String): ImageVector = icon(name, paths.toList())
 
     private fun icon(

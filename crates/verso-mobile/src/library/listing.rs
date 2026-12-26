@@ -129,7 +129,11 @@ pub(super) fn build_listing(
                 covers: group
                     .covers
                     .into_iter()
-                    .map(|cover| LibraryGroupCover { cover_key: cover.cover_key, title: cover.title })
+                    .map(|cover| LibraryGroupCover {
+                        cover_key: cover.cover_key,
+                        title: cover.title,
+                        square: cover.square,
+                    })
                     .collect(),
             })
             .collect(),

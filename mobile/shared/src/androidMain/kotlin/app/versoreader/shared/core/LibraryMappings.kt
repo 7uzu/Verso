@@ -61,6 +61,7 @@ private fun RustBookAudio.toModel() = BookAudio(
     squareCover = squareCover,
     colors = colors?.let { CoverColors(it.dominant.toInt(), it.muted.toInt()) },
     timeLeftMs = timeLeftMs?.toLong(),
+    folder = folder,
 )
 
 internal fun LibraryMediaFilter.toRust(): RustLibraryMediaFilter = when (this) {
@@ -140,6 +141,7 @@ internal fun LibraryQuery.toRust() = RustLibraryQuery(
 private fun RustLibraryGroupCover.toModel() = LibraryGroupCover(
     coverKey = coverKey,
     title = title,
+    square = square,
 )
 
 private fun RustLibraryGroup.toModel() = LibraryGroup(

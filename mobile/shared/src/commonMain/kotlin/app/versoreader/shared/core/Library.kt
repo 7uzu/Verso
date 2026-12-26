@@ -47,6 +47,8 @@ data class BookAudio(
     val colors: CoverColors? = null,
     /** The time still to play from the saved audio place; null when the core can't tell. */
     val timeLeftMs: Long? = null,
+    /** A folder of audio files as one book; a linked one can't be moved or deleted, nor can its folders. */
+    val folder: Boolean = false,
 )
 
 /** How the library orders books, matching the core's sort orders. */
@@ -66,6 +68,8 @@ data class LibraryGroupCover(
     /** The book's cover key when its art is ready; null shows the shared placeholder. */
     val coverKey: String?,
     val title: String,
+    /** The cover's thumbnails are square. */
+    val square: Boolean = false,
 )
 
 /** One folder, author, series, genre, status or collection group. */

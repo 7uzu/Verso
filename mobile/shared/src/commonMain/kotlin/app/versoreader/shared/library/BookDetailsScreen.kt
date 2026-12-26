@@ -49,7 +49,13 @@ import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.BookLink
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.LibraryBrowse
+import app.versoreader.shared.core.AudioKind
+import app.versoreader.shared.core.AudioPlayer
+import app.versoreader.shared.covers.AudioBadge
 import app.versoreader.shared.covers.BookCover
+import app.versoreader.shared.covers.coverAspect
+import app.versoreader.shared.covers.squareCover
+import app.versoreader.shared.i18n.displayStrings
 import app.versoreader.shared.design.AlertDialog
 import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
@@ -134,6 +140,7 @@ fun BookDetailsScreen(
     details: BookDetails?,
     loading: Boolean,
     imageLoader: ImageLoader,
+    audioPlayer: AudioPlayer,
     onBack: () -> Unit,
     onRead: () -> Unit,
     onDelete: () -> Unit,
@@ -159,6 +166,13 @@ fun BookDetailsScreen(
     val longSynopsis = synopsis != null && synopsis.length > 150
     val genres = detailsGenres(details)
     val links = details?.let { detailsGroupLinks(book, it) }.orEmpty()
+    val kind = book.audio?.kind
+    val shown = displayStrings()
+    val audio = (details?.book ?: book).audio
+    val narrator = remember(shown, audio) { shown.narratedBy(audio) }
+    val time = remember(shown, audio, status) {
+        listOfNotNull(shown.audioLength(audio), shown.audioTimeLeft(audio, status)).joinToString(" · ")
+    }
     val readLabel = if (progress > 0) {
         tr("book-details-resume", mapOf("percent" to percent.toString()))
     } else {
@@ -207,12 +221,15 @@ fun BookDetailsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Space.l),
                     ) {
-                        BookCover(
-                            coverKey = book.coverKey,
-                            title = book.title,
-                            imageLoader = imageLoader,
-                            modifier = Modifier.width(112.dp).aspectRatio(2f / 3f),
-                        )
+                        Box(Modifier.width(if (book.squareCover) 128.dp else 112.dp).aspectRatio(book.coverAspect)) {
+                            BookCover(
+                                coverKey = book.coverKey,
+                                title = book.title,
+                                imageLoader = imageLoader,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            kind?.let { AudioBadge(it, Modifier.align(Alignment.TopStart).padding(Space.xs)) }
+                        }
                         Column(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(Space.s),
@@ -227,15 +244,29 @@ fun BookDetailsScreen(
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            listOfNotNull(narrator, time.ifEmpty { null }).forEach { line ->
+                                Text(
+                                    text = line,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             Text(
-                                text = statusLine(status, progress, finished, percent),
+                                text = statusLine(status, progress, finished, percent, kind == AudioKind.Audiobook),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
                     }
-                    VersoButton(label = readLabel, onClick = onRead)
+                    if (kind == AudioKind.Audiobook) {
+                        ListenButton(book.id, status, progress, audioPlayer)
+                    } else {
+                        VersoButton(label = readLabel, onClick = onRead)
+                        if (kind == AudioKind.Readaloud && READALOUD_LISTENING) {
+                            ListenButton(book.id, status, progress, audioPlayer, secondary = true)
+                        }
+                    }
                     if (details == null && loading) {
                         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
@@ -485,8 +516,8 @@ private fun DetailsFactRow(label: String, value: String) {
 }
 
 @Composable
-private fun statusLine(status: BookStatus, progress: Int, finished: Boolean, percent: Int): String {
-    val label = statusLabel(status)
+private fun statusLine(status: BookStatus, progress: Int, finished: Boolean, percent: Int, audiobook: Boolean): String {
+    val label = statusLabel(status, audiobook)
     return if (!finished && progress > 0) {
         tr("book-details-status-progress", mapOf("status" to label, "percent" to percent.toString()))
     } else {
@@ -495,10 +526,10 @@ private fun statusLine(status: BookStatus, progress: Int, finished: Boolean, per
 }
 
 @Composable
-private fun statusLabel(status: BookStatus): String = tr(
+private fun statusLabel(status: BookStatus, audiobook: Boolean): String = tr(
     when (status) {
-        BookStatus.Reading -> "book-status-reading"
-        BookStatus.Unread -> "book-status-unread"
+        BookStatus.Reading -> if (audiobook) "book-status-listening" else "book-status-reading"
+        BookStatus.Unread -> if (audiobook) "book-status-not-started" else "book-status-unread"
         BookStatus.Finished -> "book-status-finished"
         BookStatus.DidNotFinish -> "book-status-did-not-finish"
     },

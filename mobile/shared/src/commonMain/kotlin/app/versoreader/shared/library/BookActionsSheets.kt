@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -43,7 +44,9 @@ import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LinkedFileTarget
 import app.versoreader.shared.core.LinkedFolder
+import app.versoreader.shared.core.AudioKind
 import app.versoreader.shared.covers.BookCover
+import app.versoreader.shared.covers.CoverSlot
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.versoControlBounds
@@ -72,6 +75,8 @@ fun BookActionsSheets(
     onOpenAddToCollection: (List<String>) -> Unit,
     onOpenCreateCollection: (List<String>) -> Unit,
     onOpenRenameCollection: (String, String) -> Unit,
+    /** Plays an audiobook from its menu: the book, and whether the menu came from its details or Home. */
+    onListen: (BookItem, Boolean, Boolean) -> Unit,
     onOpenDeleteCollection: (String, String) -> Unit,
     onOpenDeleteBooks: (SelectionTitle, List<String>, String?, Map<String, String>) -> Unit,
     onConfirmDeleteBooks: (List<String>, Map<String, String>) -> Unit,
@@ -107,7 +112,10 @@ fun BookActionsSheets(
             val statusOptions = statusMenuOptions(listOf(book))
             val progress = if (book.status == BookStatus.Finished) book.progress else shownProgress(book.id, book.progress)
             val percent = ((progress + 50) / 100).coerceIn(0, 100)
-            val readLabel = if (progress > 0) {
+            val audiobook = book.audio?.kind == AudioKind.Audiobook
+            val readLabel = if (audiobook) {
+                tr(listenLabelId(book.status, progress))
+            } else if (progress > 0) {
                 tr("book-details-resume", mapOf("percent" to percent.toString()))
             } else {
                 tr("home-start-reading")
@@ -122,13 +130,15 @@ fun BookActionsSheets(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Space.m),
                 ) {
-                    BookCover(
-                        coverKey = book.coverKey,
-                        title = book.title,
-                        imageLoader = imageLoader,
-                        modifier = Modifier.width(52.dp).aspectRatio(2f / 3f),
-                        small = true,
-                    )
+                    CoverSlot(book, Modifier.width(52.dp), alignment = Alignment.Center) {
+                        BookCover(
+                            coverKey = book.coverKey,
+                            title = book.title,
+                            imageLoader = imageLoader,
+                            modifier = Modifier.fillMaxSize(),
+                            small = true,
+                        )
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = book.title,
@@ -157,7 +167,7 @@ fun BookActionsSheets(
                     label = readLabel,
                     onClick = {
                         onDismiss()
-                        onOpenBook(book)
+                        if (audiobook) onListen(book, sheet.fromDetails, sheet.fromHome) else onOpenBook(book)
                     },
                 )
                 // Rows bring their own spacing; the sheet's gap between them would double it.
@@ -208,7 +218,16 @@ fun BookActionsSheets(
                         onRemoveFromCollection = { id -> onRemoveFromCollection(id, listOf(book.id)) },
                         onApplyBookAction = onApplyBookAction,
                         beforeDelete = {
-                            if (book.linked) {
+                            if (book.isLinkedAudioFolder) {
+                                VersoRow(
+                                    title = tr("file-action-move"),
+                                    hint = tr("file-audio-folder-note"),
+                                    icon = DesignIcons.Folder,
+                                    showArrow = false,
+                                    enabled = false,
+                                    onClick = {},
+                                )
+                            } else if (book.linked) {
                                 val moveFolder = folderPath?.takeIf(::isLinkedFolderPath)
                                 VersoRow(
                                     title = tr("file-action-move"),
@@ -229,7 +248,9 @@ fun BookActionsSheets(
                                 )
                             }
                         },
-                        onDelete = if (book.linked) {
+                        onDelete = if (book.isLinkedAudioFolder) {
+                            null
+                        } else if (book.linked) {
                             {
                                 onOpenDeleteLinked(
                                     listOf(LinkedFileTarget.Book(book.id)),
@@ -377,7 +398,14 @@ fun BookActionsSheets(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                            } else {
+                            } else if (books.any { it.isLinkedAudioFolder }) {
+                                // The files of an audiobook in it would go along.
+                                Text(
+                                    text = tr("file-audio-folder-group-note"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            } else if (!sheet.loading) {
                                 val leafName = group.key.substringAfterLast('/').ifEmpty { displayName }
                                 VersoRow(
                                     title = tr("file-folder-actions-rename"),

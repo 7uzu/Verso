@@ -93,6 +93,32 @@ class GroupCoverArtTest {
     }
 
     @Test
+    fun squareCoversKeepTheirShapeOnTheBaselineOfTallOnes() {
+        for (count in 1..3) {
+            val squares = List(count) { true }
+            val mosaic = mosaicSlots(count, tileSize, LayoutDirection.Ltr, squares)
+            val tallMosaic = mosaicSlots(count, tileSize, LayoutDirection.Ltr)
+            val stack = stackSlots(count, tileSize, LayoutDirection.Ltr, squares)
+            val tallStack = stackSlots(count, tileSize, LayoutDirection.Ltr)
+            for ((slots, tall) in listOf(mosaic to tallMosaic, stack to tallStack)) {
+                slots.zip(tall).forEach { (square, was) ->
+                    assertNear(square.rect.width, square.rect.height)
+                    assertNear(was.rect.bottom, square.rect.bottom)
+                    assertNear(was.rect.center.x, square.rect.center.x)
+                    assertTrue(square.rect.height <= tileSize.height)
+                }
+            }
+        }
+        // Alone, a square is wider than a tall cover; a tall one beside it keeps its slot.
+        assertTrue(mosaicSlots(1, tileSize, LayoutDirection.Ltr, listOf(true))[0].rect.width >
+            mosaicSlots(1, tileSize, LayoutDirection.Ltr)[0].rect.width)
+        assertEquals(
+            mosaicSlots(2, tileSize, LayoutDirection.Ltr)[1].rect,
+            mosaicSlots(2, tileSize, LayoutDirection.Ltr, listOf(true, false))[1].rect,
+        )
+    }
+
+    @Test
     fun cacheKeyAndSmallFlagParityWithBookCover() {
         assertEquals("verso-cover:false:book-1", coverCacheKey("book-1", small = false))
         assertEquals("verso-cover:true:book-1", coverCacheKey("book-1", small = true))

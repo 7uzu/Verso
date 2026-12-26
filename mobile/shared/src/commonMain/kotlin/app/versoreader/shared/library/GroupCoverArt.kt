@@ -98,14 +98,22 @@ internal fun groupCoverSmall(previews: CollectionPreviews, count: Int, coverInde
         CollectionPreviews.Stacks -> coverIndex != 0
     }
 
+/** Where a square cover goes in a place made for a tall one: as wide as fits, standing on its bottom. */
+private fun Rect.squared(): Rect {
+    val side = minOf(width, height)
+    return Rect(center.x - side / 2f, bottom - side, center.x + side / 2f, bottom)
+}
+
 /**
  * Pure Mosaic (1–3) slot geometry from [size] and [layoutDirection].
- * A cover fills its slot, cropped evenly on the sides that stick out.
+ * A cover fills its slot, cropped evenly on the sides that stick out. A
+ * [squares] one keeps its shape instead; alone, it may be wider than a tall one.
  */
 internal fun mosaicSlots(
     count: Int,
     size: Size,
     layoutDirection: LayoutDirection,
+    squares: List<Boolean> = emptyList(),
 ): List<GroupCoverSlot> {
     val shown = count.coerceAtMost(MAX_COVERS)
     if (shown <= 0 || size.width <= 0f || size.height <= 0f) return emptyList()
@@ -116,7 +124,7 @@ internal fun mosaicSlots(
     val small = groupCoverSmall(CollectionPreviews.Mosaics, shown, 0)
     val ltrRects = when (shown) {
         1 -> {
-            val w = innerWidth * 0.54f
+            val w = if (squares.firstOrNull() == true) minOf(innerWidth, innerHeight) else innerWidth * 0.54f
             val left = padding + (innerWidth - w) / 2f
             listOf(Rect(left, padding, left + w, padding + innerHeight))
         }
@@ -139,7 +147,8 @@ internal fun mosaicSlots(
             )
         }
     }
-    return ltrRects.mapIndexed { index, rect ->
+    return ltrRects.mapIndexed { index, tall ->
+        val rect = if (squares.getOrNull(index) == true) tall.squared() else tall
         val placed = if (layoutDirection == LayoutDirection.Rtl) {
             Rect(size.width - rect.right, rect.top, size.width - rect.left, rect.bottom)
         } else {
@@ -169,6 +178,7 @@ internal fun stackSlots(
     count: Int,
     size: Size,
     layoutDirection: LayoutDirection,
+    squares: List<Boolean> = emptyList(),
 ): List<GroupCoverSlot> {
     val shown = count.coerceAtMost(MAX_COVERS)
     if (shown <= 0 || size.width <= 0f || size.height <= 0f) return emptyList()
@@ -183,9 +193,16 @@ internal fun stackSlots(
         val w = h * DEFAULT_COVER_ASPECT
         val cx = (if (rtl) 1f - place.center else place.center) * size.width
         val rotation = if (rtl) -place.rotation else place.rotation
+        val tall = Rect(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f)
+        // A square stands as wide as the tall ones, on their baseline; alone, as wide as they are high.
+        val rect = when {
+            squares.getOrNull(coverIndex) != true -> tall
+            shown == 1 -> minOf(h, size.width).let { Rect(cx - it / 2f, tall.bottom - it, cx + it / 2f, tall.bottom) }
+            else -> tall.squared()
+        }
         GroupCoverSlot(
             coverIndex = coverIndex,
-            rect = Rect(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f),
+            rect = rect,
             rotation = rotation,
             small = groupCoverSmall(CollectionPreviews.Stacks, shown, coverIndex),
         )
@@ -331,10 +348,11 @@ fun GroupCoverArt(
         modifier = modifier.fillMaxSize().clip(shape).drawWithCache {
             val angle = if (previews == CollectionPreviews.Stacks) 155f else 135f
             val brush = tileGradient(angle, tileColors, size)
+            val squares = visibleCovers.map { it.square }
             val slots = if (previews == CollectionPreviews.Stacks) {
-                stackSlots(visibleCovers.size, size, layoutDirection)
+                stackSlots(visibleCovers.size, size, layoutDirection, squares)
             } else {
-                mosaicSlots(visibleCovers.size, size, layoutDirection)
+                mosaicSlots(visibleCovers.size, size, layoutDirection, squares)
             }
             val maxCornerPx = 8.dp.toPx()
             val corners = slots.map { minOf(maxCornerPx, minOf(it.rect.width, it.rect.height) / 2f) }
