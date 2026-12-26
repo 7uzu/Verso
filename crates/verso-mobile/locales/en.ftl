@@ -486,6 +486,9 @@ audio-error-failed = Something went wrong while playing. Try again.
 audio-notifications = Audiobook playback
 audio-play = Play
 audio-pause = Pause
+# The small player over the tabs: the second line while a book takes long to start, and its close button.
+audio-loading = Loading…
+audio-close = Close player
 audio-skip-back =
     { $count ->
         [one] Skip back { $count } second

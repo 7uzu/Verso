@@ -322,6 +322,8 @@ object VersoIcons {
         "M7 13a1 1 0 1 0 2 0v-1a1 1 0 0 0-2 0z",
     )
     val Play = icon("Play", listOf("M7 4v16l13-8z"), listOf("M7 4v16l13-8z"))
+    /** Not mirrored right to left: it turns back time, as the play button points onward in every language. */
+    val SkipBack = outline("SkipBack", "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5")
     val Pause = icon("Pause", emptyList(), listOf("M6 4h4v16H6z", "M14 4h4v16h-4z"))
 
     private fun outline(name: String, vararg paths: String): ImageVector = icon(name, paths.toList())

@@ -263,7 +263,7 @@ fun BookDetailsScreen(
                         ListenButton(book.id, status, progress, audioPlayer)
                     } else {
                         VersoButton(label = readLabel, onClick = onRead)
-                        if (kind == AudioKind.Readaloud && READALOUD_LISTENING) {
+                        if (canListen(kind)) {
                             ListenButton(book.id, status, progress, audioPlayer, secondary = true)
                         }
                     }

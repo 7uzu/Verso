@@ -2,6 +2,7 @@ package app.versoreader.shared
 
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -46,6 +48,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import app.versoreader.shared.core.AppLanguageState
 import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
+import app.versoreader.shared.core.AudioKind
 import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.BatteryMonitor
 import app.versoreader.shared.core.BookAction
@@ -134,6 +137,7 @@ import app.versoreader.shared.notes.NotesScreen
 import app.versoreader.shared.notes.NotesUiState
 import app.versoreader.shared.notes.NotesViewModel
 import app.versoreader.shared.notes.ScopedNotesScreen
+import app.versoreader.shared.playback.MiniPlayer
 import app.versoreader.shared.reader.FooterTarget
 import app.versoreader.shared.reader.LinkOpener
 import app.versoreader.shared.reader.LookupActions
@@ -428,10 +432,20 @@ private fun AppContent(
         notesViewModel = notesViewModel,
         rotates = rotates,
     )
-    val openBook: (BookItem) -> Unit = { book ->
-        readerViewModel.open(book.id, viewport.screen, dark)
-    }
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
+    // The one way to an audiobook's page, from its tile, Home's card and the Mini-Player:
+    // its details until the player has a screen.
+    val openPlayer: (BookItem) -> Unit = { book ->
+        libraryViewModel.openBook(book, fromHome = tab == Tab.Home)
+    }
+    val openBook: (BookItem) -> Unit = { book ->
+        if (book.audio?.kind == AudioKind.Audiobook) {
+            openPlayer(book)
+        } else {
+            readerViewModel.open(book.id, viewport.screen, dark)
+        }
+    }
+    var miniPlayerHeight by remember { mutableStateOf(0.dp) }
     val pages = rememberSaveableStateHolder()
     val selectTab: (Tab) -> Unit = { next ->
         if (next != tab) {
@@ -876,21 +890,31 @@ private fun AppContent(
                         Scaffold(
                             contentWindowInsets = WindowInsets(0, 0, 0, 0),
                             bottomBar = {
-                                TabBar(
-                                    tab = tab,
-                                    position = if (target.destination == Destination.HomeSearch) {
-                                        null
-                                    } else {
-                                        {
-                                            pagerTabPosition(
-                                                pagerState.currentPage,
-                                                pagerState.currentPageOffsetFraction,
-                                                Tab.entries.size,
-                                            )
-                                        }
-                                    },
-                                    select = selectTab,
-                                )
+                                Column {
+                                    MiniPlayer(
+                                        player = audioPlayer,
+                                        library = core.library,
+                                        skipBackSecs = phoneSettings?.skipBackSecs ?: 15,
+                                        imageLoader = imageLoader,
+                                        onOpen = openPlayer,
+                                        onHeight = { miniPlayerHeight = it },
+                                    )
+                                    TabBar(
+                                        tab = tab,
+                                        position = if (target.destination == Destination.HomeSearch) {
+                                            null
+                                        } else {
+                                            {
+                                                pagerTabPosition(
+                                                    pagerState.currentPage,
+                                                    pagerState.currentPageOffsetFraction,
+                                                    Tab.entries.size,
+                                                )
+                                            }
+                                        },
+                                        select = selectTab,
+                                    )
+                                }
                             },
                         ) { padding ->
                             // Consumed, so a page's imePadding doesn't add the tab bar's height again.
@@ -957,6 +981,7 @@ private fun AppContent(
                                                 onDismissUnreadable = discoveryViewModel::dismissUnreadable,
                                                 onOpenHomeSearch = homeViewModel::openSearch,
                                                 syncRejected = syncState.status.loginRejected,
+                                                audioPlayer = audioPlayer,
                                             )
                                         }
                                     }
@@ -988,6 +1013,7 @@ private fun AppContent(
         imageLoader = imageLoader,
         openBook = openBook,
         actionSnackbar = actionSnackbar,
+        miniPlayerHeight = miniPlayerHeight,
         audioPlayer = audioPlayer,
     )
     endTrace()
@@ -1656,6 +1682,8 @@ private fun AppOverlays(
     imageLoader: ImageLoader,
     openBook: (BookItem) -> Unit,
     actionSnackbar: SnackbarHostState,
+    /** Notices sit above it and the tab bar. */
+    miniPlayerHeight: Dp,
     audioPlayer: AudioPlayer,
 ) {
     if (importing) {
@@ -1782,7 +1810,7 @@ private fun AppOverlays(
         VersoNoticeHost(
             state = actionSnackbar,
             modifier = Modifier.align(Alignment.BottomCenter)
-                .padding(horizontal = Space.l, vertical = 88.dp),
+                .padding(horizontal = Space.l).padding(bottom = 88.dp + miniPlayerHeight),
         )
     }
 }
@@ -1826,6 +1854,7 @@ private fun TabContent(
     onDismissUnreadable: () -> Unit,
     onOpenHomeSearch: () -> Unit,
     syncRejected: Boolean,
+    audioPlayer: AudioPlayer,
 ) {
     when (tab) {
         Tab.Home -> HomeScreen(
@@ -1834,6 +1863,7 @@ private fun TabContent(
             showReadingStats = showReadingStats,
             palette = palette,
             imageLoader = imageLoader,
+            audioPlayer = audioPlayer,
             onRefreshReading = onRefreshReading,
             onOpenBook = openBook,
             onShowDetails = { book ->

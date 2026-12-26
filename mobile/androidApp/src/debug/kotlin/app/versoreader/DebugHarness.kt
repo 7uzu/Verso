@@ -209,6 +209,9 @@ internal enum class DebugScenario(val canonicalName: String) {
 
     /** A year of reading across the Home books, for the statistics screens. */
     Stats("stats"),
+
+    /** An audiobook in progress on Home, with ebooks after it. */
+    Audio("audio"),
 }
 
 internal fun parseScenario(raw: String): DebugScenario? = when (raw.trim().lowercase(Locale.ROOT)) {
@@ -220,6 +223,7 @@ internal fun parseScenario(raw: String): DebugScenario? = when (raw.trim().lower
     "last-pages", "finish" -> DebugScenario.LastPages
     "folders", "covers" -> DebugScenario.Folders
     "stats", "statistics" -> DebugScenario.Stats
+    "audio" -> DebugScenario.Audio
     else -> null
 }
 
@@ -228,6 +232,8 @@ internal data class SeedBookSpec(
     val relativePath: String,
     val progressBp: Int,
     val lastOpenedEpochSec: Long,
+    /** The place in an audiobook, in place of a page. */
+    val audioMs: Long? = null,
 )
 
 /**
@@ -314,7 +320,12 @@ internal class DebugScenarioSeeder(
                 // Continue reading requires a position. Each fixture has two chapters of 18 paragraphs.
                 val paragraph = (spec.progressBp * 36 / 10_000).coerceIn(0, 35)
                 val position = "/body[1]/DocFragment[${paragraph / 18 + 1}]/body[1]/p[${paragraph % 18 + 1}]/text()[1].0"
-                val json = """{"position":"$position","progress":${spec.progressBp},"last_opened":${spec.lastOpenedEpochSec}}"""
+                val place = if (spec.audioMs == null) {
+                    """"position":"$position""""
+                } else {
+                    """"audio":{"place":{"track_index":0,"position_ms":${spec.audioMs}},"last_mode":"listen"}"""
+                }
+                val json = """{$place,"progress":${spec.progressBp},"last_opened":${spec.lastOpenedEpochSec}}"""
                 File(bookStatesDir, "$id.json").writeText(json)
             }
         }
@@ -675,6 +686,16 @@ internal class DebugScenarioSeeder(
                 SeedBookSpec("pocket-almanac.epub", "Plain/Pocket Almanac.epub", progressBp = 0, lastOpenedEpochSec = 0),
                 SeedBookSpec("winter-ledger.epub", "Plain/Winter Ledger.epub", progressBp = 0, lastOpenedEpochSec = 0),
             )
+            // The Home books, after an audiobook of 20 minutes.
+            DebugScenario.Audio -> listOf(
+                SeedBookSpec(
+                    assetName = "the-lighthouse-road.m4b",
+                    relativePath = "Audiobooks/the-lighthouse-road.m4b",
+                    progressBp = 3500,
+                    lastOpenedEpochSec = 1_797_724_800L,
+                    audioMs = 420_000L,
+                ),
+            ) + specsFor(DebugScenario.Home)
             DebugScenario.Notes, DebugScenario.Home, DebugScenario.Stats -> listOf(
                 SeedBookSpec(
                     assetName = "the-waves.epub",

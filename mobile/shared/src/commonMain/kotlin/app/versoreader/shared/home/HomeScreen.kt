@@ -31,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -74,10 +75,15 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.AudioKind
+import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.covers.AudioBadge
 import app.versoreader.shared.covers.CoverSlot
 import app.versoreader.shared.library.audioTime
+import app.versoreader.shared.library.canListen
+import app.versoreader.shared.library.listenLabelId
+import app.versoreader.shared.library.playOrPause
+import app.versoreader.shared.library.rememberListenState
 import app.versoreader.shared.library.audioTimeLeft
 import app.versoreader.shared.library.bookAudioBadge
 import app.versoreader.shared.library.narratedBy
@@ -122,6 +128,7 @@ fun HomeScreen(
     showReadingStats: Boolean,
     palette: Palette,
     imageLoader: ImageLoader,
+    audioPlayer: AudioPlayer,
     onRefreshReading: () -> Unit,
     onOpenBook: (BookItem) -> Unit,
     onShowDetails: (BookItem) -> Unit,
@@ -230,6 +237,7 @@ fun HomeScreen(
                                     appearance = appearance,
                                     height = heroHeight,
                                     imageLoader = imageLoader,
+                                    audioPlayer = audioPlayer,
                                     onClick = { onOpenBook(state.current.book) },
                                     onLongClick = { onShowDetails(state.current.book) },
                                 )
@@ -293,6 +301,7 @@ fun HomeScreen(
                             appearance = appearance,
                             height = heroHeight,
                             imageLoader = imageLoader,
+                            audioPlayer = audioPlayer,
                             onClick = { onOpenBook(state.current.book) },
                             onLongClick = { onShowDetails(state.current.book) },
                         )
@@ -529,6 +538,7 @@ private fun HomeHero(
     appearance: AppearancePalette,
     height: Dp,
     imageLoader: ImageLoader,
+    audioPlayer: AudioPlayer,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -578,6 +588,9 @@ private fun HomeHero(
                 bookAudioBadge(entry.book)?.let {
                     AudioBadge(it, Modifier.align(Alignment.TopStart).padding(Space.xs))
                 }
+                if (canListen(entry.book.audio?.kind)) {
+                    HeroPlayButton(entry, audioPlayer, Modifier.align(Alignment.BottomEnd).padding(Space.xs))
+                }
             }
         }
         if (layout.beside) {
@@ -598,6 +611,26 @@ private fun HomeHero(
                 HeroText(entry, colors, layout.titleLines, measureText.fillMaxWidth())
             }
         }
+    }
+}
+
+/** Plays or pauses the hero's book without leaving Home; the Mini-Player tells why when it can't. */
+@Composable
+private fun HeroPlayButton(entry: HomeBook, player: AudioPlayer, modifier: Modifier) {
+    val state by rememberListenState(player, entry.book.id)
+    val status = if (entry.finished) BookStatus.Finished else BookStatus.Reading
+    IconButton(
+        onClick = { player.playOrPause(entry.book.id) },
+        modifier = modifier.size(Layout.touchTarget),
+        colors = IconButtonDefaults.iconButtonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+    ) {
+        Icon(
+            if (state.active) DesignIcons.Pause else DesignIcons.Play,
+            contentDescription = tr(if (state.active) "audio-pause" else listenLabelId(status, entry.progress)),
+        )
     }
 }
 

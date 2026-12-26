@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Generate original, deterministic EPUB fixtures for Android debug comparisons.
+"""Generate original, deterministic EPUB and audiobook fixtures for Android debug comparisons.
 
 Reproduces the mockup's Home books (The Waves, Dune, The Secret Garden,
 The Odyssey) with original geometric jacket PNGs and original sample prose
 licensed with Verso. No third-party book text or artwork is included.
+
+The audiobook is silence with tags, chapters and a square cover; it needs ffmpeg.
 
 Outputs to mobile/androidApp/src/debug/assets/debug-fixtures/ so only debug
 builds package them; release builds never include these fixtures.
@@ -12,7 +14,9 @@ from __future__ import annotations
 
 import io
 import math
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
@@ -404,6 +408,46 @@ def build_epub(book: dict, index: int) -> bytes:
     return buf.getvalue()
 
 
+AUDIOBOOK_SLUG = "the-lighthouse-road"
+AUDIOBOOK_CHAPTERS = [("The harbour", 5), ("A lamp in the window", 5), ("The keeper’s daughter", 6), ("Low tide", 4)]
+
+
+def render_square_cover() -> Image.Image:
+    img = Image.new("RGB", (600, 600), "#3b1f3d")
+    draw = ImageDraw.Draw(img)
+    draw.polygon([(300, 215), (0, 165), (0, 330)], fill="#e8a65a")
+    draw.polygon([(270, 250), (330, 250), (352, 520), (248, 520)], fill="#fff3d9")
+    draw.rectangle((262, 190, 338, 250), fill="#c8553d")
+    draw.rectangle((0, 520, 600, 600), fill="#1d1024")
+    draw.text((300, 128), "The Lighthouse Road", fill="#fff3d9", font=load_font(52, bold=True), anchor="mm")
+    return img
+
+
+def build_audiobook() -> bytes:
+    """An M4B of 20 silent minutes, so it is small."""
+    meta = [";FFMETADATA1", "title=The Lighthouse Road", "album=The Lighthouse Road", "artist=Ada Marsh", "composer=Tom Ellery"]
+    start = 0
+    for title, minutes in AUDIOBOOK_CHAPTERS:
+        end = start + minutes * 60_000
+        meta += ["[CHAPTER]", "TIMEBASE=1/1000", f"START={start}", f"END={end}", f"title={title}"]
+        start = end
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        (folder / "meta.txt").write_text("\n".join(meta) + "\n", encoding="utf-8")
+        render_square_cover().save(folder / "cover.png", optimize=True)
+        subprocess.run(
+            [
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-t", str(start // 1000), "-i", "anullsrc=r=8000:cl=mono",
+                "-i", str(folder / "cover.png"), "-i", str(folder / "meta.txt"),
+                "-map", "0:a", "-map", "1:v", "-map_metadata", "2", "-map_chapters", "2",
+                "-c:a", "aac", "-b:a", "8k", "-c:v", "copy", "-disposition:v", "attached_pic",
+                "-fflags", "+bitexact", "-flags:a", "+bitexact", "-f", "ipod", str(folder / "book.m4b"),
+            ],
+            check=True,
+        )
+        return (folder / "book.m4b").read_bytes()
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     # With slugs, only those books are written; indexes still follow the full list.
@@ -415,6 +459,10 @@ def main() -> None:
         data = build_epub(book, idx)
         target.write_bytes(data)
         print(f"wrote {target.relative_to(ROOT)} ({len(data)} bytes)")
+    if not wanted or AUDIOBOOK_SLUG in wanted:
+        target = OUT_DIR / f"{AUDIOBOOK_SLUG}.m4b"
+        target.write_bytes(build_audiobook())
+        print(f"wrote {target.relative_to(ROOT)} ({target.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":

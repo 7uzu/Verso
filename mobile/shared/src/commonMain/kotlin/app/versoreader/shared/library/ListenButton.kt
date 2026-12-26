@@ -3,6 +3,7 @@ package app.versoreader.shared.library
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -10,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import app.versoreader.shared.core.AudioKind
 import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.PlaybackProblem
@@ -22,6 +24,10 @@ import kotlinx.coroutines.flow.map
 
 /** The player answers `Unsupported` for readalouds until it can play them (plan Phase 14). */
 internal const val READALOUD_LISTENING = false
+
+/** Whether the player can play a book of this [kind], so that it gets a play button. */
+internal fun canListen(kind: AudioKind?): Boolean =
+    kind == AudioKind.Audiobook || (kind == AudioKind.Readaloud && READALOUD_LISTENING)
 
 /** What the button that starts listening says, as "Start reading" and "Resume" do for reading. */
 internal fun listenLabelId(status: BookStatus, progress: Int): String = when {
@@ -36,6 +42,18 @@ internal data class ListenState(val active: Boolean = false, val problem: Playba
 internal fun listenState(state: PlaybackState?, bookId: String): ListenState =
     state?.takeIf { it.bookId == bookId }?.let { ListenState(it.active, it.problem) } ?: ListenState()
 
+/** Plays the book from where it stands, or pauses it while it plays or is about to. */
+internal fun AudioPlayer.playOrPause(bookId: String) {
+    if (listenState(state.value, bookId).active) pause() else play(bookId)
+}
+
+/** The player's state changes twice a second; this only with what is drawn of one book. */
+@Composable
+internal fun rememberListenState(player: AudioPlayer, bookId: String): State<ListenState> =
+    remember(player, bookId) {
+        player.state.map { listenState(it, bookId) }.distinctUntilChanged()
+    }.collectAsState(listenState(player.state.value, bookId))
+
 /** Plays the book in place, or pauses it while it plays, with why it can't under the button. */
 @Composable
 internal fun ListenButton(
@@ -45,15 +63,12 @@ internal fun ListenButton(
     player: AudioPlayer,
     secondary: Boolean = false,
 ) {
-    // The player's state changes twice a second; only these two parts of it are drawn.
-    val state by remember(player, bookId) {
-        player.state.map { listenState(it, bookId) }.distinctUntilChanged()
-    }.collectAsState(listenState(player.state.value, bookId))
+    val state by rememberListenState(player, bookId)
     VersoButton(
         label = tr(if (state.active) "audio-pause" else listenLabelId(status, progress)),
         icon = if (state.active) VersoIcons.Pause else VersoIcons.Play,
         secondary = secondary,
-        onClick = { if (state.active) player.pause() else player.play(bookId) },
+        onClick = { player.playOrPause(bookId) },
     )
     state.problem?.let {
         Text(

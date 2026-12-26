@@ -77,6 +77,7 @@ class DebugScenarioSeederTest {
         assertEquals(DebugScenario.LastPages, parseScenario("finish"))
         assertEquals(DebugScenario.Folders, parseScenario("folders"))
         assertEquals(DebugScenario.Stats, parseScenario("stats"))
+        assertEquals(DebugScenario.Audio, parseScenario("audio"))
         assertNull(parseScenario("unknown"))
         assertTrue(DebugHarness.isScenarioControlAvailable)
 
@@ -164,6 +165,16 @@ class DebugScenarioSeederTest {
             assertEquals(2, File(foldersRoot, "files/books/Two").listFiles()!!.size)
             assertEquals(3, File(foldersRoot, "files/books/Many").listFiles()!!.size)
             assertTrue(File(foldersRoot, "files/books/Plain/Field Notes.epub").isFile)
+
+            // Audio: an audiobook with a place to go on from, before the Home books.
+            val audioRoot = File(tempRoot, "audio")
+            val audioIds = DebugScenarioSeeder(
+                assetOpener = { asset -> File(fixturesDir, asset).inputStream() },
+                scenarioRoot = audioRoot,
+            ).seed(DebugScenario.Audio)
+            assertEquals(5, audioIds.size)
+            val listened = File(audioRoot, "files/verso/books/${audioIds.first()}.json").readText()
+            assertTrue(listened, listened.contains("\"position_ms\":420000"))
         } finally {
             tempRoot.deleteRecursively()
         }
