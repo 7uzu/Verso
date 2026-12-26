@@ -53,6 +53,15 @@ interface AudioSession {
     /** As [ReaderSession.undoFinish]; [BookActions.undoFinish] is for a closed book. */
     suspend fun undoFinish(): Boolean
 
+    /**
+     * Where the linked ebook is, when that is worth offering; null when it isn't, for a newer
+     * request, or once the book is closed. Nothing moves: seek to [AudioHandoff.at] to take it.
+     * [switching] is for a listener who comes from the ebook just now, and offers its place also
+     * when it is behind; otherwise only one that is further on and newer is. Answers once the
+     * chapters are read.
+     */
+    suspend fun handoff(switching: Boolean): AudioHandoff?
+
     /** The audio bookmarks in playing order; null when they can't be read. */
     suspend fun bookmarks(): List<AudioBookmark>?
 

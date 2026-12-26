@@ -381,6 +381,12 @@ impl Session {
         self.cancel_pending_link();
         self.cancel_pending_image();
         self.clear_selection_state();
+        let _ = bridge::call("the place at the end", || {
+            if let Some(spot) = self.spot() {
+                self.places.left_reading(&self.book.id, spot, at.unix);
+            }
+            Ok(())
+        });
         // Whatever panics here (the last page again, after a panic brought the
         // session to its end), the book is let go and `Closed` comes.
         let settled = bridge::call("saving at the end", || {

@@ -41,8 +41,9 @@ mod audio {
     pub fn outdated(_path: &Path, _metadata: &Metadata) -> bool {
         false
     }
+    /// Not a unit struct, so clippy takes `default()` as it does the real one's.
     #[derive(Default)]
-    pub struct ReadAhead;
+    pub struct ReadAhead {}
     pub fn read_folder(
         _dir: &Path,
         _files: &[TrackFile],

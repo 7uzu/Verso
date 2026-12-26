@@ -43,7 +43,16 @@ impl Session {
         Some(AudioPlace { track_index: track as u32, track: self.tracks[track].name.clone(), position_ms })
     }
 
+    /// The book is at this place, heard or not.
+    fn arrive(&mut self, at: Heard) {
+        self.here = (at.track, at.position_ms);
+        if let Some(length) = self.lengths.get_mut(at.track).filter(|length| **length == 0) {
+            *length = at.duration_ms;
+        }
+    }
+
     fn hear(&mut self, at: Heard, now: u64) {
+        self.arrive(at);
         self.last_heard = (at.track, at.position_ms);
         self.heard = Some(AudioPosition::new(&named(&self.tracks), at.track, at.position_ms, at.duration_ms, now));
     }
@@ -96,11 +105,12 @@ impl Session {
     pub(super) fn seeked(&mut self, request_id: u64, track: u32, position_ms: u64, duration_ms: u64, now: Moment) {
         self.went_on = false;
         self.ended = false;
-        if let Some(heard) = self.at(track, position_ms, duration_ms)
-            && self.started
-        {
-            self.hear(heard, now.unix);
-            self.save(now);
+        if let Some(at) = self.at(track, position_ms, duration_ms) {
+            self.arrive(at);
+            if self.started {
+                self.hear(at, now.unix);
+                self.save(now);
+            }
         }
         self.flush(request_id, false);
     }

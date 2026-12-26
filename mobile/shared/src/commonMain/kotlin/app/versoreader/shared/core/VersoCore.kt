@@ -61,6 +61,9 @@ interface VersoCore {
     /** Status, pin and Home actions on books, with their Undo. */
     val bookActions: BookActions
 
+    /** Ebooks linked with their audiobooks. */
+    val companions: Companions
+
     /** Wikipedia and translation. */
     val online: OnlineLookups
 

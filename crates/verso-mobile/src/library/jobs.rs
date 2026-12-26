@@ -20,6 +20,7 @@ use super::collections::{
     CollectionOp, CollectionUndoRecord, available_books, collection_change, collection_summary, collections_holding,
     run_collection_op,
 };
+use super::companions::{CompanionEdit, Companions};
 use super::details::{DetailsExtras, folder_display_name, plain_synopsis, root_labels};
 use super::home::{load_home, post_home_update};
 use super::listing::{build_listing, build_scope_books};
@@ -155,6 +156,27 @@ pub(super) enum LibraryJob {
         request_id: u64,
         action_request_id: u64,
     },
+    /// Sends the pairs: as the thread starts, and when they were lost.
+    ReadCompanions,
+    /// The library changed; `index` is None while a scan is still filling it.
+    Published {
+        index: Option<Arc<LibraryIndex>>,
+        since: u64,
+    },
+    Companion {
+        request_id: u64,
+        id: String,
+    },
+    CompanionCandidates {
+        request_id: u64,
+        id: String,
+        query: String,
+    },
+    CompanionEdit {
+        request_id: u64,
+        edit: CompanionEdit,
+        since: u64,
+    },
     #[cfg(test)]
     Die,
 }
@@ -237,7 +259,9 @@ impl Library {
             let mut last_collection_action: Option<CollectionUndoRecord> = None;
             let worker = worker.clone();
             let gone = LibraryEvent::WorkerGone { worker: LibraryWorker::Job };
-            JobWorker::spawn("verso-mobile-library", bridge.clone(), gone, move |job| match job {
+            let mut companions = Companions::default();
+            let (posts, saved) = (bridge.clone(), store.clone());
+            let mut handle = move |job, companions: &mut Companions| match job {
                 #[cfg(test)]
                 LibraryJob::Die => panic!("the job thread died"),
                 LibraryJob::Cover { request_id, key, small } => {
@@ -545,6 +569,39 @@ impl Library {
                         }
                     }
                 }
+                LibraryJob::ReadCompanions => companions.tell_again(&store, &bridge),
+                LibraryJob::Published { index, since } => match index {
+                    Some(index) => companions.published(index, since),
+                    None => companions.tell(&store, &bridge),
+                },
+                LibraryJob::Companion { request_id, id } => {
+                    let info = companions.info(&store, &worker.current(), &id);
+                    bridge.post_always(LibraryEvent::CompanionRead { request_id, info });
+                }
+                LibraryJob::CompanionCandidates { request_id, id, query } => {
+                    let index = worker.current();
+                    if search_index.as_ref().is_none_or(|cached| !Arc::ptr_eq(cached, &index)) {
+                        search.sync(&index);
+                        search_index = Some(index.clone());
+                    }
+                    let candidates = companions.candidates(&store, &index, &search, &id, &query);
+                    bridge.post_always(LibraryEvent::CompanionCandidates { request_id, candidates });
+                }
+                LibraryJob::CompanionEdit { request_id, edit, since } => {
+                    let (removed, error) = match companions.edit(&store, &worker.current(), &edit, since) {
+                        Ok(removed) => (removed, None),
+                        Err(error) => (Vec::new(), Some(error)),
+                    };
+                    companions.tell(&store, &bridge);
+                    bridge.post_always(LibraryEvent::CompanionEdited { request_id, removed, error });
+                }
+            };
+            JobWorker::spawn_with_idle("verso-mobile-library", posts.clone(), gone, move |job| {
+                match job {
+                    Some(job) => handle(job, &mut companions),
+                    None => companions.pass(&saved, &posts),
+                }
+                companions.waits()
             })
             .map_err(|e| MobileError::Io { message: format!("starting the library worker: {e}") })?
         };

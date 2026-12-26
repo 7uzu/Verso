@@ -4,6 +4,7 @@ import app.versoreader.shared.core.AudioBookmark
 import app.versoreader.shared.core.AudioBookmarkChange
 import app.versoreader.shared.core.AudioChapters
 import app.versoreader.shared.core.AudioEvent
+import app.versoreader.shared.core.AudioHandoff
 import app.versoreader.shared.core.AudioKind
 import app.versoreader.shared.core.AudioOpened
 import app.versoreader.shared.core.AudioPoint
@@ -85,6 +86,15 @@ class FakeAudioSession(
         val undone = !closed && finish.value != null
         if (undone) finish.value = null
         return undone
+    }
+
+    /** What [handoff] answers, and how it was asked. */
+    var handoffOffer: AudioHandoff? = null
+    val handoffAsks = mutableListOf<Boolean>()
+
+    override suspend fun handoff(switching: Boolean): AudioHandoff? {
+        handoffAsks += switching
+        return handoffOffer.takeIf { !closed }
     }
 
     override suspend fun bookmarks(): List<AudioBookmark>? =

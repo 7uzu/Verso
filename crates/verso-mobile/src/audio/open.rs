@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, Weak};
 use verso_core::device;
 use verso_core::library::Book;
 use verso_core::library::audio::{
-    Chapter, MAX_CHAPTERS, TrackInfo, book_chapters, bookmark_chapter, read_track, read_track_from_reader,
+    BookChapter, Chapter, MAX_CHAPTERS, TrackInfo, book_chapters, bookmark_chapter, read_track, read_track_from_reader,
 };
 use verso_core::library::source;
 use verso_core::reader::status::ReadStatus;
@@ -27,6 +27,7 @@ use super::{
 };
 use crate::bridge::{self, Bridge, Waker};
 use crate::error::MobileError;
+use crate::handoff::{Ask, Found, Places, Request};
 use crate::jobs::JobWorker;
 use crate::library::{AudioKind, Library};
 use crate::source::Links;
@@ -41,6 +42,11 @@ pub(super) enum Job {
         work: Work,
         reply: Reply,
     },
+    Handoff {
+        request_id: u64,
+        ask: Ask,
+        used: u64,
+    },
     #[cfg(test)]
     Panic,
 }
@@ -50,6 +56,14 @@ pub(super) enum Note {
     /// The saved state, and the tracks as the player finds them.
     Loaded(Box<BookState>, Vec<AudioTrack>),
     LoadFailed(AudioFailure, String),
+    Chapters {
+        chapters: Vec<BookChapter>,
+        complete: bool,
+    },
+    Handoff {
+        request_id: u64,
+        found: Option<Found>,
+    },
     Event(AudioEvent),
     /// The record after something else saved books, and `status_changes` when
     /// it was asked for.
@@ -256,13 +270,7 @@ impl Files {
 
     fn post_chapters(&self, complete: bool) {
         let chapters = if self.tracks.is_empty() { Vec::new() } else { book_chapters(&self.book, &self.chapters) };
-        let chapters = chapters.into_iter().map(|c| AudioChapter {
-            track: c.track as u32,
-            start_ms: c.start_ms,
-            duration_ms: c.duration_ms,
-            title: c.title,
-        });
-        self.bridge.post_always(Note::Event(AudioEvent::Chapters { chapters: chapters.collect(), complete }));
+        self.bridge.post_always(Note::Chapters { chapters, complete });
     }
 
     fn bookmark(&mut self, request_id: u64, work: Work, reply: Reply) {
@@ -319,6 +327,7 @@ impl Closing {
 }
 
 impl AudioSession {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn open(
         store: Store,
         library: &Arc<Library>,
@@ -327,6 +336,7 @@ impl AudioSession {
         book: Book,
         kind: AudioKind,
         waker: Arc<dyn Waker>,
+        places: Arc<Places>,
     ) -> Result<Arc<Self>, MobileError> {
         let bridge = Arc::new(Bridge::new(waker));
         let stop = Arc::new(AtomicBool::new(false));
@@ -349,6 +359,10 @@ impl AudioSession {
             match job {
                 Some(Job::Load(turn)) => files.load(&turn),
                 Some(Job::Bookmark { request_id, work, reply }) => files.bookmark(request_id, work, reply),
+                Some(Job::Handoff { request_id, ask, used }) => {
+                    let found = ask.look(&files.store, &files.book.id, used);
+                    files.bridge.post_always(Note::Handoff { request_id, found });
+                }
                 #[cfg(test)]
                 Some(Job::Panic) => panic!("test panic"),
                 None => return files.read_next(),
@@ -370,7 +384,10 @@ impl AudioSession {
             phase: Phase::Loading,
             events: Vec::new(),
             writer: None,
+            lengths: tracks.iter().map(|track| track.duration_ms).collect(),
             tracks,
+            chapters: Vec::new(),
+            chapters_read: false,
             status: ReadStatus::default(),
             status_changes: 0,
             stats: Default::default(),
@@ -380,6 +397,10 @@ impl AudioSession {
             asked_at_start: false,
             heard: None,
             last_heard: (0, 0),
+            here: (0, 0),
+            last_used: 0,
+            handoff: Request::default(),
+            places: places.clone(),
             last_save: None,
             started: false,
             closing: None,
@@ -388,7 +409,7 @@ impl AudioSession {
             book,
         };
         let book_id = session.book.id.clone();
-        Ok(Arc::new(Self { book_id, bridge, state: Mutex::new(session), next_request: AtomicU64::new(0) }))
+        Ok(Arc::new(Self { book_id, bridge, state: Mutex::new(session), places, next_request: AtomicU64::new(0) }))
     }
 }
 
@@ -404,6 +425,17 @@ impl Session {
             }
             // Closed before the state was read.
             Note::Loaded(..) | Note::LoadFailed(..) => {}
+            Note::Chapters { chapters, complete } => {
+                let chapter = |c: &BookChapter| AudioChapter {
+                    track: c.track as u32,
+                    start_ms: c.start_ms,
+                    duration_ms: c.duration_ms,
+                    title: c.title.clone(),
+                };
+                self.events.push(AudioEvent::Chapters { chapters: chapters.iter().map(chapter).collect(), complete });
+                (self.chapters, self.chapters_read) = (chapters, complete);
+            }
+            Note::Handoff { request_id, found } => self.handoff_found(request_id, found),
             Note::Event(event) => self.events.push(event),
             Note::Record { saved, status_changes } => {
                 if status_changes == self.status_changes {
@@ -442,12 +474,14 @@ impl Session {
         let audio = saved.audio.as_ref();
         let place = audio.and_then(|a| a.place.as_ref()).and_then(|place| place.find(&named(&self.tracks)));
         self.started = place.is_some();
+        self.last_used = saved.last_opened;
         let over = |(track, ms)| {
             saved.progress_is_audio() && saved.progress >= 10_000
                 || AudioPosition::new(&named(&self.tracks), track, ms, 0, 0).progress >= 10_000
         };
         let again = self.status.finished() && !self.status.rereading();
         let place = place.filter(|&place| !(again && over(place)));
+        self.here = place.unwrap_or_default();
         self.events.push(AudioEvent::Opened {
             book: AudioOpened {
                 kind: self.kind,
@@ -469,6 +503,12 @@ impl Session {
         if self.phase == Phase::Ended {
             return;
         }
+        let _ = bridge::call("the audio's place at the end", || {
+            if let Some(spot) = self.spot() {
+                self.places.left_listening(&self.book.id, spot, at.unix);
+            }
+            Ok(())
+        });
         if self.phase == Phase::Loading {
             // Nothing was written, and the worker may still wait for its turn.
             self.claim = None;

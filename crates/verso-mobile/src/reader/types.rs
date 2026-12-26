@@ -7,6 +7,7 @@ use verso_core::document::ThemeColors;
 use verso_core::gfx::Color;
 
 use crate::error::MobileError;
+use crate::handoff::HandoffMatch;
 use crate::settings::Theme;
 
 /// The longest side a page may have, in pixels.
@@ -770,6 +771,12 @@ pub enum ReaderEvent {
     SyncOffer {
         offer: Option<ReaderSyncOffer>,
     },
+    /// The answer to `request_handoff`: where to go on, or None when there is
+    /// nothing worth offering.
+    Handoff {
+        request_id: u64,
+        offer: Option<ReaderHandoff>,
+    },
     /// The back stack changed: `go_back()` can return to where a jump left.
     Back {
         can_go_back: bool,
@@ -845,6 +852,20 @@ pub enum SyncOfferForm {
     Pill,
     /// The reader was moved there. `go_back` returns to where it was.
     Moved,
+}
+
+/// Where the audiobook of the open book is, in this book.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReaderHandoff {
+    /// The audiobook.
+    pub from: String,
+    pub matched: HandoffMatch,
+    /// The chapter it is in; empty without one.
+    pub chapter: String,
+    /// Basis points of the main text.
+    pub progress: u32,
+    /// Its page in the phone's page numbering, give or take one.
+    pub label: Option<String>,
 }
 
 /// Another device's newer position in the open book.

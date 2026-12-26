@@ -181,6 +181,31 @@ PREVIEW_BOOKS = [
 ]
 
 
+AUDIOBOOK_SLUG = "the-lighthouse-road"
+PLAIN_AUDIOBOOK_SLUG = "letters-from-the-coast"
+AUDIOBOOK_CHAPTERS = [("The harbour", 5), ("A lamp in the window", 5), ("The keeper’s daughter", 6), ("Low tide", 4)]
+
+# The Audio scenario's ebook of its audiobook, with the same chapters, so the two get linked.
+COMPANION_BOOKS = [
+    {
+        "slug": AUDIOBOOK_SLUG,
+        "title": "The Lighthouse Road",
+        "author": "Ada Marsh",
+        "folder": "Fiction",
+        "series": "",
+        "series_index": None,
+        "genres": ["Literary fiction"],
+        "synopsis": "A keeper’s daughter comes home to a harbour that has stopped lighting its lamp.",
+        "bg": "#3b1f3d",
+        "ink": "#fff3d9",
+        "lines": ["The Lighthouse", "Road"],
+        "sans_title": False,
+        "art": "none",
+        "chapters": [title for title, _ in AUDIOBOOK_CHAPTERS],
+    },
+]
+
+
 def load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     candidates = [
         FONTS_DIR / ("Literata-Bold.ttf" if bold else "Literata-Regular.ttf"),
@@ -304,6 +329,12 @@ def xml_escape(text: str) -> str:
 
 def build_epub(book: dict, index: int) -> bytes:
     with_cover = book.get("cover", True)
+    chapters = list(enumerate(book.get("chapters", ["Chapter 1", "Chapter 2"]), start=1))
+    chapter_items = "\n    ".join(
+        f'<item id="ch{n}" href="ch{n}.xhtml" media-type="application/xhtml+xml"/>' for n, _ in chapters
+    )
+    spine_items = "\n    ".join(f'<itemref idref="ch{n}"/>' for n, _ in chapters)
+    nav_items = "\n      ".join(f'<li><a href="ch{n}.xhtml">{xml_escape(name)}</a></li>' for n, name in chapters)
     cover_png = render_cover_png(book) if with_cover else None
     title = xml_escape(book["title"])
     author = xml_escape(book["author"])
@@ -340,12 +371,10 @@ def build_epub(book: dict, index: int) -> bytes:
   <manifest>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
     {cover_item}
-    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
-    <item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+    {chapter_items}
   </manifest>
   <spine>
-    <itemref idref="ch1"/>
-    <itemref idref="ch2"/>
+    {spine_items}
   </spine>
 </package>
 """
@@ -356,15 +385,14 @@ def build_epub(book: dict, index: int) -> bytes:
 <body>
   <nav epub:type="toc">
     <ol>
-      <li><a href="ch1.xhtml">Chapter 1</a></li>
-      <li><a href="ch2.xhtml">Chapter 2</a></li>
+      {nav_items}
     </ol>
   </nav>
 </body>
 </html>
 """
 
-    def chapter_xhtml(chapter_num: int) -> bytes:
+    def chapter_xhtml(chapter_num: int, name: str) -> bytes:
         paras = []
         for i in range(18):
             text = PARAGRAPHS[(i + index + chapter_num) % len(PARAGRAPHS)]
@@ -373,9 +401,9 @@ def build_epub(book: dict, index: int) -> bytes:
         return (
             f'<?xml version="1.0" encoding="UTF-8"?>\n'
             f'<html xmlns="http://www.w3.org/1999/xhtml">\n'
-            f"<head><title>{title} — Chapter {chapter_num}</title></head>\n"
+            f"<head><title>{title} — {xml_escape(name)}</title></head>\n"
             f"<body>\n"
-            f"  <h1>Chapter {chapter_num}</h1>\n"
+            f"  <h1>{xml_escape(name)}</h1>\n"
             f"{body}\n"
             f"</body>\n"
             f"</html>\n"
@@ -393,8 +421,7 @@ def build_epub(book: dict, index: int) -> bytes:
         ),
         ("OPS/book.opf", opf.encode("utf-8"), ZIP_DEFLATED),
         ("OPS/nav.xhtml", nav.encode("utf-8"), ZIP_DEFLATED),
-        ("OPS/ch1.xhtml", chapter_xhtml(1), ZIP_DEFLATED),
-        ("OPS/ch2.xhtml", chapter_xhtml(2), ZIP_DEFLATED),
+        *((f"OPS/ch{n}.xhtml", chapter_xhtml(n, name), ZIP_DEFLATED) for n, name in chapters),
     ]
     if cover_png is not None:
         entries.insert(4, ("OPS/cover.png", cover_png, ZIP_DEFLATED))
@@ -406,11 +433,6 @@ def build_epub(book: dict, index: int) -> bytes:
             info.compress_type = compress_type
             archive.writestr(info, data)
     return buf.getvalue()
-
-
-AUDIOBOOK_SLUG = "the-lighthouse-road"
-PLAIN_AUDIOBOOK_SLUG = "letters-from-the-coast"
-AUDIOBOOK_CHAPTERS = [("The harbour", 5), ("A lamp in the window", 5), ("The keeper’s daughter", 6), ("Low tide", 4)]
 
 
 def render_square_cover() -> Image.Image:
@@ -469,7 +491,7 @@ def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     # With slugs, only those books are written; indexes still follow the full list.
     wanted = set(sys.argv[1:])
-    for idx, book in enumerate(HOME_BOOKS + SCENARIO_BOOKS + PREVIEW_BOOKS):
+    for idx, book in enumerate(HOME_BOOKS + SCENARIO_BOOKS + PREVIEW_BOOKS + COMPANION_BOOKS):
         if wanted and book["slug"] not in wanted:
             continue
         target = OUT_DIR / f"{book['slug']}.epub"

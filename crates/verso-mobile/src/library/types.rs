@@ -12,6 +12,7 @@ use verso_core::store::BookState;
 use verso_core::store::audio::{playing_time_ms, time_left_ms};
 use verso_core::store::collections::CollectionError as CoreCollectionError;
 
+use super::companions::{CompanionCandidates, CompanionError, CompanionInfo, CompanionPair};
 use super::home::home_book_of;
 use crate::bridge::Lane;
 use crate::error::ImportError;
@@ -750,6 +751,26 @@ pub enum LibraryEvent {
         request_id: u64,
         change: Option<CollectionChange>,
         error: Option<CollectionError>,
+    },
+    /// Every ebook and audiobook that are one book: once at the start, and
+    /// again when they changed, by a scan, an edit or a deletion.
+    Companions {
+        pairs: Vec<CompanionPair>,
+    },
+    CompanionRead {
+        request_id: u64,
+        info: CompanionInfo,
+    },
+    CompanionCandidates {
+        request_id: u64,
+        candidates: CompanionCandidates,
+    },
+    /// An edit is on disk, or why it isn't. `removed` are the pairs it took
+    /// apart. When any pair changed, `Companions` came before it.
+    CompanionEdited {
+        request_id: u64,
+        removed: Vec<CompanionPair>,
+        error: Option<CompanionError>,
     },
     /// A worker's thread died; every reply it had finished came before this.
     /// Only its requests are lost, and the next request that needs it starts

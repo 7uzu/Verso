@@ -65,6 +65,7 @@ class FakeVersoCore : VersoCore {
     override val notes = FakeNotes()
     override val linked = FakeLinkedFolders()
     override val bookActions = FakeBookActions { library.libraryEvents.tryEmit(LibraryEvent.BooksEdited) }
+    override val companions = FakeCompanions()
     override val online = FakeOnlineLookups()
     override val sync = FakeProgressSync()
 

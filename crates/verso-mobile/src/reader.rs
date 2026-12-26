@@ -25,8 +25,8 @@
 //! `annotations` (highlights, notes, bookmarks, export), `selection`
 //! (temporary selection with handles and highlight hit-test), `search`,
 //! `links` (links, footnotes and the way back), `history` (the return
-//! history), `sync` (progress sync's part), `images`, and `lent` (a picture
-//! Kotlin copies from Rust's memory).
+//! history), `sync` (progress sync's part), `handoff` (the place its audiobook
+//! is at), `images`, and `lent` (a picture Kotlin copies from Rust's memory).
 
 #[cfg(test)]
 mod accessibility_tests;
@@ -45,6 +45,9 @@ mod finish;
 mod fixed;
 #[cfg(test)]
 mod fixed_tests;
+mod handoff;
+#[cfg(test)]
+mod handoff_tests;
 mod history;
 #[cfg(test)]
 mod history_tests;
@@ -80,6 +83,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use verso_core::audio::handoff::Spot;
 use verso_core::document::thread::{Command, Page};
 use verso_core::document::{Metadata, PageMap, Position, TocEntry, pdf::PdfView};
 use verso_core::library::{Book, PageProgression};
@@ -97,6 +101,7 @@ use verso_core::store::{HiddenSection, Store};
 use crate::bridge::{self, Bridge};
 use crate::dictionary::DictionarySlot;
 use crate::error::MobileError;
+use crate::handoff::{Ask, Places, Request};
 use crate::jobs::JobWorker;
 use crate::settings::{SavedSettings, TypographySettings};
 pub(crate) use annotations::created_minute;
@@ -109,10 +114,10 @@ pub(crate) use sync::active_login;
 pub use types::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange, FinishUndo,
     FixedArea, FixedAreaPage, FixedViewport, HighlightColor, HighlightStyle, PagePixels, ReaderChrome, ReaderContents,
-    ReaderEvent, ReaderFailure, ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout, ReaderPage, ReaderPageText,
-    ReaderPageWords, ReaderScreen, ReaderSelection, ReaderSyncOffer, ReaderTap, ReadingDirection, ReturnHistory,
-    SearchHitMark, SearchMatch, SearchSnapshot, SelectionAdjust, SelectionHandle, SelectionHandleGeometry,
-    SelectionRect, SyncOfferForm,
+    ReaderEvent, ReaderFailure, ReaderFootnote, ReaderHandoff, ReaderImage, ReaderJump, ReaderLayout, ReaderPage,
+    ReaderPageText, ReaderPageWords, ReaderScreen, ReaderSelection, ReaderSyncOffer, ReaderTap, ReadingDirection,
+    ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot, SelectionAdjust, SelectionHandle,
+    SelectionHandleGeometry, SelectionRect, SyncOfferForm,
 };
 
 /// An open book. Dropping it without `close_book` still saves, but waits for it.
@@ -121,6 +126,7 @@ pub struct ReaderSession {
     book_id: String,
     bridge: Arc<Bridge<Note>>,
     state: Mutex<Session>,
+    places: Arc<Places>,
     next_request: AtomicU64,
 }
 
@@ -283,6 +289,13 @@ struct Session {
     covered: bool,
     background: bool,
 
+    /// When the book was last used before this session (Unix seconds).
+    last_used: u64,
+    handoff: Request,
+    /// The audiobook's place, as offered last and not taken.
+    offered: Option<Spot>,
+    places: Arc<Places>,
+
     /// The last saves couldn't be handed to the writer: the end panicked.
     unsettled: bool,
     /// `Closed` was sent.
@@ -304,6 +317,11 @@ impl ReaderSession {
     /// read here queued before.
     pub(crate) fn reconnected(&self) -> Result<(), MobileError> {
         self.with("ReaderSession::reconnected", |s| s.sync_reconnected())
+    }
+
+    /// Where the page shown is, for its audiobook.
+    pub(crate) fn spot(&self) -> Option<Spot> {
+        self.with("ReaderSession::spot", |s| s.spot()).ok().flatten()
     }
 
     /// Runs `f` on the session, waking the dispatcher for events it left.
@@ -345,6 +363,7 @@ impl ReaderSession {
                 s.note(note);
             }
             s.receive();
+            s.step_handoff();
             std::mem::take(&mut s.events)
         })
     }
@@ -518,6 +537,24 @@ impl ReaderSession {
     /// a move too. False when neither was there.
     pub fn dismiss_sync_offer(&self) -> Result<bool, MobileError> {
         self.with("ReaderSession::dismiss_sync_offer", |s| s.dismiss_sync_offer())
+    }
+
+    /// Asks where the book's audiobook is, in this text (`Handoff`). It comes
+    /// once a page is shown and the contents are read. `switching`: the reader
+    /// asked to go on here, so a place behind this one counts too. A newer
+    /// request answers this one.
+    pub fn request_handoff(&self, switching: bool) -> Result<u64, MobileError> {
+        // Before this session is locked, as it locks the player's.
+        let known = self.places.of_audio();
+        let request_id = self.next_request.fetch_add(1, Ordering::Relaxed) + 1;
+        self.with("ReaderSession::request_handoff", |s| s.request_handoff(request_id, Ask { switching, known }))?;
+        Ok(request_id)
+    }
+
+    /// Goes to the place offered last (`Handoff`), keeping the way back. False
+    /// when there is none, or during a layout.
+    pub fn accept_handoff(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::accept_handoff", Session::accept_handoff)
     }
 
     /// The phone settings changed: redraws the page for a contrast-only

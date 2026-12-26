@@ -12,10 +12,11 @@
 //!
 //! The parent keeps the object, its lifecycle, the drain and the covers.
 //! Children: `types`, `home`, `listing`, `details`, `actions`, `collections`,
-//! `jobs` and `linked`.
+//! `companions`, `jobs` and `linked`.
 
 mod actions;
 mod collections;
+mod companions;
 mod details;
 mod home;
 mod jobs;
@@ -45,6 +46,9 @@ use crate::source::{Discovery, Links};
 use actions::apply_delete;
 use jobs::{ImportJob, LibraryJob};
 
+pub use companions::{
+    CompanionBook, CompanionCandidate, CompanionCandidates, CompanionError, CompanionInfo, CompanionPair, CompanionSide,
+};
 pub use types::{
     AudioKind, BookAction, BookActionError, BookAudio, BookDetails, BookFolder, BookItem, BookLink, BookStatus,
     CollectionAction, CollectionChange, CollectionError, CollectionSummary, CoverColors, DetailsConsumer,
@@ -60,6 +64,9 @@ struct LibraryState {
     groups: Option<Arc<Groups>>,
     /// Revision, partial and cached of an index whose full Snapshot was held back.
     deferred_snapshot: Option<(u64, bool, bool)>,
+    /// `Store::book_saves` as the index before this one was taken: a deletion
+    /// since may not be in this one.
+    saves: u64,
 }
 
 /// Leftover empty folders don't keep the copies root in Folders: it shows while it holds a book.
@@ -117,6 +124,7 @@ impl Library {
         links: Arc<Links>,
     ) -> Result<Arc<Self>, MobileError> {
         let bridge = Arc::new(Bridge::new(waker.clone()));
+        let saves = store.book_saves();
         let worker = store.library_worker_with(bridge::core_waker(waker.clone()), || None);
         let books_dir = paths
             .library_folders
@@ -137,6 +145,7 @@ impl Library {
                     Self::spawn_jobs(&store, &bridge, &links, &books_dir, &covers, &ready_home, &worker, &language)?;
                 // A dead thread may have changed a book without updating Home.
                 jobs.send(LibraryJob::LoadHome { rebuild: again })?;
+                jobs.send(LibraryJob::ReadCompanions)?;
                 Ok(jobs)
             })?
         };
@@ -164,6 +173,7 @@ impl Library {
                 collections: None,
                 groups: None,
                 deferred_snapshot: None,
+                saves,
             }),
             store: store.worker_clone(),
             ready_home,
@@ -311,7 +321,14 @@ impl Library {
             let mut events = Vec::new();
             {
                 let mut state = self.state.lock_unpoisoned();
+                let saves = self.store.book_saves();
                 if let Some(snapshot) = self.worker.take() {
+                    let since = std::mem::replace(&mut state.saves, saves);
+                    // A dead thread has every book's pairs to find again once it is back.
+                    let _ = self.jobs.send(LibraryJob::Published {
+                        index: (!snapshot.partial).then(|| snapshot.index.clone()),
+                        since,
+                    });
                     let record = (!while_reading).then(|| LibrarySnapshot::from_snapshot(&snapshot));
                     state.index = Some(snapshot.index);
                     state.collections = snapshot

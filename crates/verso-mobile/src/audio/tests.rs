@@ -86,7 +86,7 @@ fn shelf(populate: impl FnOnce(&Path)) -> (tempfile::TempDir, Arc<App>, String) 
     (dir, app, id)
 }
 
-fn wait(session: &AudioSession, mut found: impl FnMut(&AudioEvent) -> bool) -> Vec<AudioEvent> {
+pub(crate) fn wait(session: &AudioSession, mut found: impl FnMut(&AudioEvent) -> bool) -> Vec<AudioEvent> {
     let deadline = Instant::now() + Duration::from_secs(20);
     let mut all = Vec::new();
     loop {
@@ -109,7 +109,7 @@ fn opened(session: &AudioSession) -> AudioOpened {
 }
 
 /// Opens `id` and waits for its place; a readaloud gets a one-minute track.
-fn play(app: &App, id: &str) -> (Arc<AudioSession>, AudioOpened) {
+pub(crate) fn play(app: &App, id: &str) -> (Arc<AudioSession>, AudioOpened) {
     let session = app.open_audio(id.to_owned()).unwrap();
     let book = opened(&session);
     if book.kind == AudioKind::Readaloud {
@@ -144,7 +144,7 @@ fn closed(session: &AudioSession) -> Vec<AudioEvent> {
     wait(session, |event| matches!(event, AudioEvent::Closed { .. }))
 }
 
-fn close(session: &AudioSession) {
+pub(crate) fn close(session: &AudioSession) {
     session.close_book().unwrap();
     assert_eq!(closed(session).last(), Some(&AudioEvent::Closed { saved: true }));
 }

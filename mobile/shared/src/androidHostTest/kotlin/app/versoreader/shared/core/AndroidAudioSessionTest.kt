@@ -12,6 +12,7 @@ import uniffi.verso_mobile.AudioBookmark as RustAudioBookmark
 import uniffi.verso_mobile.AudioBookmarkChange as RustAudioBookmarkChange
 import uniffi.verso_mobile.AudioEvent as RustAudioEvent
 import uniffi.verso_mobile.AudioFailure as RustAudioFailure
+import uniffi.verso_mobile.AudioHandoff as RustAudioHandoff
 import uniffi.verso_mobile.AudioKind as RustAudioKind
 import uniffi.verso_mobile.AudioOpened as RustAudioOpened
 import uniffi.verso_mobile.AudioPoint as RustAudioPoint
@@ -19,6 +20,7 @@ import uniffi.verso_mobile.AudioSession as RustAudioSession
 import uniffi.verso_mobile.AudioSource as RustAudioSource
 import uniffi.verso_mobile.AudioTrack as RustAudioTrack
 import uniffi.verso_mobile.FinishUndo as RustFinishUndo
+import uniffi.verso_mobile.HandoffMatch as RustHandoffMatch
 import uniffi.verso_mobile.NoHandle
 import uniffi.verso_mobile.ReadaloudMode as RustReadaloudMode
 
@@ -38,6 +40,7 @@ class AndroidAudioSessionTest {
         override fun bookmarks(): ULong = ++requests
         override fun addBookmark(track: UInt, positionMs: ULong): ULong = ++requests
         override fun undoFinish() = true
+        override fun requestHandoff(switching: Boolean): ULong = ++requests
         var closes = 0
         override fun closeBook() {
             closes++
@@ -70,6 +73,7 @@ class AndroidAudioSessionTest {
             val flush = async(start = CoroutineStart.UNDISPATCHED) { session.flush() }
             val list = async(start = CoroutineStart.UNDISPATCHED) { session.bookmarks() }
             val add = async(start = CoroutineStart.UNDISPATCHED) { session.addBookmark(0, 1) }
+            val handoff = async(start = CoroutineStart.UNDISPATCHED) { session.handoff(switching = true) }
             val track = RustAudioTrack(RustAudioSource.File("/a.mp3"), "a.mp3", "A", 9u)
             drain(
                 RustAudioEvent.Opened(
@@ -85,12 +89,20 @@ class AndroidAudioSessionTest {
                 RustAudioEvent.Finished(RustFinishUndo("book", 8u, null)),
                 RustAudioEvent.BookmarkChanged(4u, RustAudioBookmarkChange.Added("mark")),
                 RustAudioEvent.Bookmarks(3u, listOf(RustAudioBookmark("m", 0u, 5u, "One", null, "now"))),
+                RustAudioEvent.Handoff(
+                    5u,
+                    RustAudioHandoff("ebook", RustHandoffMatch.CHAPTER_START, "Two", 2_500u, RustAudioPoint(1u, 6u)),
+                ),
                 RustAudioEvent.Flushed(2u, true),
                 RustAudioEvent.Flushed(1u, false),
             )
             assertEquals(false to true, pause.await() to flush.await())
             assertEquals(listOf(AudioBookmark("m", 0, 5, "One", null, "now")), list.await())
             assertEquals(AudioBookmarkChange.Added("mark"), add.await())
+            assertEquals(
+                AudioHandoff("ebook", HandoffMatch.ChapterStart, "Two", 2_500, AudioPoint(1, 6)),
+                handoff.await(),
+            )
             assertEquals(listOf(Triple(0u, 0uL, 60_000uL)), rust.heard)
             val opened = AudioOpened(
                 kind = AudioKind.Readaloud,
@@ -124,6 +136,7 @@ class AndroidAudioSessionTest {
                 { session.flush() },
                 { session.bookmarks() },
                 { session.addBookmark(0, 1) },
+                { session.handoff(switching = false) },
                 { session.close() },
             ).map { async(start = CoroutineStart.UNDISPATCHED) { it() } }
             dispatcher.post {
@@ -143,7 +156,7 @@ class AndroidAudioSessionTest {
         val (answers, events) = ended {
             listOf(RustAudioEvent.WorkerGone, RustAudioEvent.Flushed(1u, true), RustAudioEvent.Closed(true))
         }
-        assertEquals(listOf(true, null, AudioBookmarkChange.Failed, true), answers)
+        assertEquals(listOf(true, null, AudioBookmarkChange.Failed, null, true), answers)
         assertEquals(listOf(AudioEvent.WorkerGone, AudioEvent.Closed(true)), events)
     }
 
@@ -161,7 +174,7 @@ class AndroidAudioSessionTest {
     @Test
     fun aFailedDrainEndsTheSessionWithEveryAnswer() {
         val (answers, events) = ended { throw IllegalStateException("an event that can't be read") }
-        assertEquals(listOf(false, null, AudioBookmarkChange.Failed, false), answers)
+        assertEquals(listOf(false, null, AudioBookmarkChange.Failed, null, false), answers)
         assertEquals(listOf(AudioEvent.WorkerGone, AudioEvent.Closed(false)), events)
     }
 }

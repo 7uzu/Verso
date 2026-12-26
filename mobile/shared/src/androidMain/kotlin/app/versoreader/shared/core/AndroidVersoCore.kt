@@ -94,6 +94,7 @@ class AndroidVersoCore(
     override val library: Library get() = books
     override val linked: LinkedFolders get() = books.linkedFolders
     override val bookActions: BookActions get() = books.bookActions
+    override val companions: Companions get() = books.companions
     private val lookupsOnline = AndroidOnline(dispatcher) { app }
     override val online: OnlineLookups get() = lookupsOnline
     private val progressSync = AndroidProgressSync(dispatcher) { app }

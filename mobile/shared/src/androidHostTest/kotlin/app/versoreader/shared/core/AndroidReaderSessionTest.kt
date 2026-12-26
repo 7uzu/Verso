@@ -18,15 +18,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import uniffi.verso_mobile.HandoffMatch as RustHandoffMatch
 import uniffi.verso_mobile.LentPixels as RustLentPixels
 import uniffi.verso_mobile.NoHandle
 import uniffi.verso_mobile.ReaderEvent as RustReaderEvent
+import uniffi.verso_mobile.ReaderHandoff as RustReaderHandoff
 import uniffi.verso_mobile.ReaderSession as RustReaderSession
 
 class AndroidReaderSessionTest {
     private class FakeSession : RustReaderSession(NoHandle) {
         var next: () -> List<RustReaderEvent> = { emptyList() }
         override fun background(): ULong = 1u
+        private var handoffs: ULong = 1u
+        override fun requestHandoff(switching: Boolean): ULong = ++handoffs
         var closing: () -> Unit = {}
         override fun closeBook() = closing()
         override fun drain(): List<RustReaderEvent> = next().also { next = { emptyList() } }
@@ -171,6 +175,21 @@ class AndroidReaderSessionTest {
                 assertEquals(OpenReaderResult.Opened(session), next.await())
                 assertEquals(listOf("abandoned left", "closed", "opened"), steps, "cancelled during the opening: $during")
             }
+        }
+    }
+
+    @Test
+    fun aHandoffGetsItsOwnAnswerAndNoneOnceTheBookClosed() = runBlocking {
+        withTimeout(5_000) {
+            val answered = async(start = CoroutineStart.UNDISPATCHED) { session.handoff(switching = true) }
+            val left = async(start = CoroutineStart.UNDISPATCHED) { session.handoff(switching = false) }
+            dispatcher.post {
+                val offer = RustReaderHandoff("audio", RustHandoffMatch.CHAPTER, "Two", 2_500u, "12")
+                rust.next = { listOf(RustReaderEvent.Handoff(2u, offer), RustReaderEvent.Closed(true)) }
+                session.drain()
+            }
+            assertEquals(ReaderHandoff("audio", HandoffMatch.Chapter, "Two", 2_500, "12"), answered.await())
+            assertNull(left.await())
         }
     }
 

@@ -24,6 +24,7 @@ use crate::credentials::{Credentials, SecretCipher, SecretStore};
 use crate::dictionary::{Dictionary, DictionarySlot};
 use crate::error::MobileError;
 use crate::fonts::BookFont;
+use crate::handoff::Places;
 use crate::library::{AudioKind, Library};
 use crate::notes::{Notes, OpenReader};
 use crate::online::Online;
@@ -232,6 +233,8 @@ pub struct App {
     turns: Arc<Turns>,
     /// The audio session last opened. Held locked while a session opens.
     audio: Mutex<Weak<AudioSession>>,
+    /// Where the ebook and the audiobook used last are, for each other.
+    places: Arc<Places>,
     closed: AtomicBool,
 }
 
@@ -502,7 +505,9 @@ impl App {
                 app_dark,
                 self.waker.clone(),
                 self.dictionary.clone(),
+                self.places.clone(),
             )?;
+            self.places.reading(&session);
             *self.reader.lock_unpoisoned() = Arc::downgrade(&session);
             Ok(session)
         })
@@ -537,7 +542,9 @@ impl App {
                 book,
                 kind,
                 self.waker.clone(),
+                self.places.clone(),
             )?;
+            self.places.listening(&session);
             *audio = Arc::downgrade(&session);
             Ok(session)
         })
@@ -575,6 +582,7 @@ impl App {
             open_book: Arc::default(),
             turns: Arc::default(),
             audio: Mutex::new(Weak::new()),
+            places: Arc::default(),
             closed: AtomicBool::new(false),
         }))
     }

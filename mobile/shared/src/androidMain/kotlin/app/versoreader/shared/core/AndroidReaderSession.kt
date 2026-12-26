@@ -34,6 +34,7 @@ import uniffi.verso_mobile.ReaderPageText as RustReaderPageText
 import uniffi.verso_mobile.ReaderPageWords as RustReaderPageWords
 import uniffi.verso_mobile.ReaderScreen as RustReaderScreen
 import uniffi.verso_mobile.ReaderSession as RustReaderSession
+import uniffi.verso_mobile.ReaderHandoff as RustReaderHandoff
 import uniffi.verso_mobile.ReaderSyncOffer as RustReaderSyncOffer
 import uniffi.verso_mobile.ReadingDirection as RustReadingDirection
 import uniffi.verso_mobile.ReturnHistory as RustReturnHistory
@@ -63,7 +64,8 @@ internal class AndroidReaderSession(
     // Events carry no pixels, so a slow collector costs little.
     private val eventChannel = Channel<ReaderEvent>(Channel.UNLIMITED)
     private val unseenFinishFlow = MutableStateFlow<FinishUndo?>(null)
-    private val pendingFlushes = mutableMapOf<ULong, CompletableDeferred<Boolean>>()
+    private val flushes = Pending(false)
+    private val handoffs = Pending<ReaderHandoff?>(null)
     private val ended = CompletableDeferred<Boolean>()
 
     override val noteLimit: Int by lazy { uniffi.verso_mobile.noteLimit().toInt() }
@@ -191,6 +193,11 @@ internal class AndroidReaderSession(
 
     override suspend fun dismissSyncOffer(): Boolean = ask("dismiss_sync_offer", false) { it.dismissSyncOffer() }
 
+    override suspend fun handoff(switching: Boolean): ReaderHandoff? =
+        request("request_handoff", handoffs) { it.requestHandoff(switching) }
+
+    override suspend fun acceptHandoff(): Boolean = ask("accept_handoff", false) { it.acceptHandoff() }
+
     override fun settingsChanged() = run("settings_changed") { it.settingsChanged() }
 
     override suspend fun previewTypography(typography: TypographySettings): Long? =
@@ -202,14 +209,7 @@ internal class AndroidReaderSession(
 
     override fun resize(screen: ReaderScreen) = run("resize") { it.resize(screen.toRust()) }
 
-    override suspend fun background(): Boolean {
-        val saved = CompletableDeferred<Boolean>()
-        val posted = dispatcher.post {
-            val request = handle?.let { attempt("background", null) { it.background() } }
-            if (request == null) saved.complete(false) else pendingFlushes[request] = saved
-        }
-        return posted && saved.await()
-    }
+    override suspend fun background(): Boolean = request("background", flushes) { it.background() }
 
     override suspend fun close(): Boolean {
         // Nothing posted: the app is closing, which saves the book itself.
@@ -348,7 +348,8 @@ internal class AndroidReaderSession(
             is RustReaderEvent.Preview ->
                 emit(ReaderEvent.Preview(event.requestId.toLong(), event.pixels.toModel()))
             is RustReaderEvent.Chrome -> emit(ReaderEvent.Chrome(event.chrome.toModel()))
-            is RustReaderEvent.Flushed -> pendingFlushes.remove(event.requestId)?.complete(event.saved)
+            is RustReaderEvent.Flushed -> flushes.answer(event.requestId, event.saved)
+            is RustReaderEvent.Handoff -> handoffs.answer(event.requestId, event.offer?.toModel())
             is RustReaderEvent.NeighbourReady -> emit(ReaderEvent.NeighbourReady(event.page.toModel()))
             is RustReaderEvent.PageTextReady -> emit(ReaderEvent.PageTextReady(event.text.toModel()))
             is RustReaderEvent.OpenFailed -> {
@@ -398,8 +399,8 @@ internal class AndroidReaderSession(
         attempt("letting go", Unit) { handle.close() }
         // A reset waiting for a flush must see that this session has already ended.
         attempt("ending session", Unit) { onEnded(this) }
-        pendingFlushes.values.forEach { it.complete(false) }
-        pendingFlushes.clear()
+        flushes.lose()
+        handoffs.lose()
         emit(ReaderEvent.Closed(saved))
         eventChannel.close()
         ended.complete(saved)
@@ -412,6 +413,16 @@ internal class AndroidReaderSession(
     /** Runs [block] on the dispatcher, whatever becomes of the caller. */
     private fun run(what: String, block: (RustReaderSession) -> Unit) {
         dispatcher.post { handle?.let { attempt(what, Unit) { block(it) } } }
+    }
+
+    /** Makes [call] on the dispatcher, whatever becomes of the caller, and waits for its event. */
+    private suspend fun <T> request(what: String, pending: Pending<T>, call: (RustReaderSession) -> ULong): T {
+        val answer = CompletableDeferred<T>()
+        val posted = dispatcher.post {
+            val request = handle?.let { attempt(what, null) { call(it) } }
+            if (request == null) answer.complete(pending.lost) else pending.add(request, answer)
+        }
+        return if (posted) answer.await() else pending.lost
     }
 
     /** Asks for pixels, which are closed here when the caller was cancelled before it got them. */
@@ -501,6 +512,14 @@ private fun ReaderJump.toRust() = when (this) {
     ReaderJump.Passage -> RustReaderJump.PASSAGE
     ReaderJump.Sync -> RustReaderJump.SYNC
 }
+
+private fun RustReaderHandoff.toModel() = ReaderHandoff(
+    from = from,
+    matched = matched.toModel(),
+    chapter = chapter,
+    progress = progress.toInt(),
+    label = label,
+)
 
 private fun RustReaderSyncOffer.toModel() = ReaderSyncOffer(
     form = when (form) {

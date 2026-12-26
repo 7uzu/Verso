@@ -15,6 +15,7 @@ import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.LentPixels
 import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderEvent
+import app.versoreader.shared.core.ReaderHandoff
 import app.versoreader.shared.core.ReaderJump
 import app.versoreader.shared.core.ReaderLayout
 import app.versoreader.shared.core.ReaderPage
@@ -762,6 +763,23 @@ class FakeReaderSession(
 
     override suspend fun dismissSyncOffer(): Boolean {
         syncAnswers += "dismiss"
+        return true
+    }
+
+    /** What [handoff] answers, and how it was asked. */
+    var handoffOffer: ReaderHandoff? = null
+    val handoffAsks = mutableListOf<Boolean>()
+    var handoffsAccepted = 0
+
+    override suspend fun handoff(switching: Boolean): ReaderHandoff? {
+        handoffAsks += switching
+        return handoffOffer
+    }
+
+    override suspend fun acceptHandoff(): Boolean {
+        if (handoffOffer == null) return false
+        handoffOffer = null
+        handoffsAccepted++
         return true
     }
 

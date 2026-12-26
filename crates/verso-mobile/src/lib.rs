@@ -12,6 +12,7 @@ mod credentials;
 mod dictionary;
 mod error;
 mod fonts;
+mod handoff;
 mod import;
 mod jobs;
 mod library;
@@ -30,8 +31,8 @@ mod turns;
 
 pub use app::{App, AppConfig, NetworkLink};
 pub use audio::{
-    AudioBookmark, AudioBookmarkChange, AudioChapter, AudioEvent, AudioFailure, AudioOpened, AudioPoint, AudioSession,
-    AudioSource, AudioTrack, ReadaloudMode,
+    AudioBookmark, AudioBookmarkChange, AudioChapter, AudioEvent, AudioFailure, AudioHandoff, AudioOpened, AudioPoint,
+    AudioSession, AudioSource, AudioTrack, ReadaloudMode,
 };
 pub use bridge::Waker;
 pub use credentials::{Credentials, CredentialsEvent, DeepLKeyError, DeepLTier, SecretCipher, Unsealed};
@@ -44,10 +45,12 @@ pub use dictionary::{
 };
 pub use error::{AudioLimit, ImportError, MobileError, SizeLimit};
 pub use fonts::BookFont;
+pub use handoff::HandoffMatch;
 pub use library::{
     AudioKind, BookAction, BookActionError, BookAudio, BookDetails, BookFolder, BookItem, BookLink, BookStatus,
-    CollectionAction, CollectionChange, CollectionError, CollectionSummary, CoverColors, DetailsConsumer, HomeBook,
-    HomeSnapshot, Library, LibraryBrowse, LibraryEvent, LibraryGroup, LibraryGroupCover, LibraryGroupSort,
+    CollectionAction, CollectionChange, CollectionError, CollectionSummary, CompanionBook, CompanionCandidate,
+    CompanionCandidates, CompanionError, CompanionInfo, CompanionPair, CompanionSide, CoverColors, DetailsConsumer,
+    HomeBook, HomeSnapshot, Library, LibraryBrowse, LibraryEvent, LibraryGroup, LibraryGroupCover, LibraryGroupSort,
     LibraryListing, LibraryMediaFilter, LibraryQuery, LibraryQuerySource, LibrarySnapshot, LibrarySort, LibraryWorker,
     LinkedBookCheck, NextBook, NextBookKind,
 };
@@ -64,7 +67,7 @@ pub use online::{
 pub use reader::{
     AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange, FinishUndo,
     FixedArea, FixedAreaPage, FixedViewport, HighlightColor, HighlightStyle, LentPixels, PagePixels, ReaderChrome,
-    ReaderContents, ReaderEvent, ReaderFailure, ReaderFootnote, ReaderImage, ReaderJump, ReaderLayout,
+    ReaderContents, ReaderEvent, ReaderFailure, ReaderFootnote, ReaderHandoff, ReaderImage, ReaderJump, ReaderLayout,
     ReaderOnlineLanguages, ReaderPage, ReaderPageText, ReaderPageWords, ReaderScreen, ReaderSelection, ReaderSession,
     ReaderSyncOffer, ReaderTap, ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot,
     SelectionAdjust, SelectionHandle, SelectionHandleGeometry, SelectionRect, SyncOfferForm, note_limit,

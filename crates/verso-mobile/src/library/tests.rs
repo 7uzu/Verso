@@ -3,6 +3,7 @@
 
 mod actions;
 mod collections;
+mod companions;
 mod details;
 mod home;
 mod import;

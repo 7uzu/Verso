@@ -20,7 +20,8 @@ private fun collectionUnavailable(reason: String): CollectionResult.Failed =
     CollectionResult.Failed(CollectionError.Failed(reason))
 
 /**
- * [Library] over the one UniFFI library object, which also serves [linkedFolders] and [bookActions].
+ * [Library] over the one UniFFI library object, which also serves [linkedFolders],
+ * [bookActions] and [companions].
  * It is given once with [open] and kept until [close]: its threads start again inside it, and a
  * lost one fails only its own requests, but its listings are sent again. It is only touched on the
  * bridge dispatcher, apart from [AndroidLinkedFolders] handing over listings.
@@ -53,6 +54,7 @@ internal class AndroidLibrary(
     private var library: LibraryHandle? = null
     val linkedFolders = AndroidLinkedFolders(dispatcher, { library }, tree)
     val bookActions = AndroidBookActions(dispatcher, { library }) { publish(LibraryEvent.BooksEdited) }
+    val companions = AndroidCompanions(dispatcher) { library }
     private val deletes = Operations<LibraryHandle, DeleteResult>(
         dispatcher,
         { call -> library?.let(call) },
@@ -193,7 +195,7 @@ internal class AndroidLibrary(
                 CollectionEditResult(event.change?.toModel(), event.error?.toModel()),
             )
             is RustLibraryEvent.WorkerGone -> lose(event.worker)
-            else -> if (!linkedFolders.deliver(event)) publish(event.toModel())
+            else -> if (!linkedFolders.deliver(event) && !companions.deliver(event)) publish(event.toModel())
         }
     }
 
@@ -216,6 +218,7 @@ internal class AndroidLibrary(
         LibraryWorker.JOB -> {
             settleLibraryJobs("the library worker stopped")
             pendingListings.sendAgain()
+            companions.lose()
         }
         LibraryWorker.IMPORT -> {
             settleImports()
@@ -246,6 +249,7 @@ internal class AndroidLibrary(
     fun settle() {
         settleLibraryJobs("the library is closed")
         pendingListings.settle()
+        companions.settle()
         settleImports()
         deletes.lose()
     }

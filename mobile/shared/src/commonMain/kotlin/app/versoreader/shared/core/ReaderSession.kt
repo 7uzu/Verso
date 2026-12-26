@@ -192,6 +192,12 @@ interface ReaderSession {
     /** Stays here, so it isn't offered again; also closes the notice of a move. */
     suspend fun dismissSyncOffer(): Boolean
 
+    /** As [AudioSession.handoff]: where the linked audiobook is in this book. Take it with [acceptHandoff]. */
+    suspend fun handoff(switching: Boolean): ReaderHandoff?
+
+    /** Goes to the place [handoff] answered last, keeping the way back; false when there is none. */
+    suspend fun acceptHandoff(): Boolean
+
     /** The saved settings changed: a new [layout] follows when they touch the page. */
     fun settingsChanged()
 

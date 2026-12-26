@@ -14,9 +14,11 @@ import uniffi.verso_mobile.AudioBookmarkChange as RustAudioBookmarkChange
 import uniffi.verso_mobile.AudioChapter as RustAudioChapter
 import uniffi.verso_mobile.AudioEvent as RustAudioEvent
 import uniffi.verso_mobile.AudioFailure as RustAudioFailure
+import uniffi.verso_mobile.AudioHandoff as RustAudioHandoff
 import uniffi.verso_mobile.AudioOpened as RustAudioOpened
 import uniffi.verso_mobile.AudioSession as RustAudioSession
 import uniffi.verso_mobile.AudioSource as RustAudioSource
+import uniffi.verso_mobile.HandoffMatch as RustHandoffMatch
 import uniffi.verso_mobile.ReadaloudMode as RustReadaloudMode
 
 /**
@@ -30,24 +32,6 @@ internal class AndroidAudioSession(
     private val onChanged: () -> Unit,
     private val onEnded: (AndroidAudioSession) -> Unit,
 ) : AudioSession {
-    /** Requests of one kind that wait for their event; [lost] answers those it never comes for. */
-    private class Pending<T>(val lost: T) {
-        private val waiting = mutableMapOf<ULong, CompletableDeferred<T>>()
-
-        fun add(request: ULong, answer: CompletableDeferred<T>) {
-            waiting[request] = answer
-        }
-
-        fun answer(request: ULong, result: T) {
-            waiting.remove(request)?.complete(result)
-        }
-
-        fun lose() {
-            waiting.values.forEach { it.complete(lost) }
-            waiting.clear()
-        }
-    }
-
     private var handle: RustAudioSession? = handle
     private val openedFlow = MutableStateFlow<AudioOpened?>(null)
     private val chaptersFlow = MutableStateFlow<AudioChapters?>(null)
@@ -56,6 +40,7 @@ internal class AndroidAudioSession(
     private val flushes = Pending(false)
     private val lists = Pending<List<AudioBookmark>?>(null)
     private val changes = Pending<AudioBookmarkChange>(AudioBookmarkChange.Failed)
+    private val handoffs = Pending<AudioHandoff?>(null)
     private val closing = CompletableDeferred<Boolean>()
 
     override val opened: StateFlow<AudioOpened?> = openedFlow.asStateFlow()
@@ -90,6 +75,9 @@ internal class AndroidAudioSession(
         }
         return posted && answer.await()
     }
+
+    override suspend fun handoff(switching: Boolean): AudioHandoff? =
+        request("request_handoff", handoffs) { it.requestHandoff(switching) }
 
     override suspend fun bookmarks(): List<AudioBookmark>? = request("bookmarks", lists) { it.bookmarks() }
 
@@ -144,6 +132,7 @@ internal class AndroidAudioSession(
             is RustAudioEvent.Bookmarks ->
                 lists.answer(event.requestId, event.bookmarks?.map { it.toModel() })
             is RustAudioEvent.BookmarkChanged -> changes.answer(event.requestId, event.change.toModel())
+            is RustAudioEvent.Handoff -> handoffs.answer(event.requestId, event.offer?.toModel())
             is RustAudioEvent.Finished -> finishFlow.value = event.undo.toModel()
             is RustAudioEvent.SaveFailed -> emit(AudioEvent.SaveFailed(event.detail))
             RustAudioEvent.SaveRecovered -> emit(AudioEvent.SaveRecovered)
@@ -165,6 +154,7 @@ internal class AndroidAudioSession(
         flushes.lose()
         lists.lose()
         changes.lose()
+        handoffs.lose()
         emit(AudioEvent.Closed(saved))
         eventChannel.close()
         closing.complete(saved)
@@ -229,6 +219,20 @@ private fun RustAudioChapter.toModel() = AudioChapter(
     durationMs = durationMs.toLong(),
     title = title,
 )
+
+private fun RustAudioHandoff.toModel() = AudioHandoff(
+    from = from,
+    matched = matched.toModel(),
+    chapter = chapter,
+    progress = progress.toInt(),
+    at = AudioPoint(at.track.toInt(), at.positionMs.toLong()),
+)
+
+internal fun RustHandoffMatch.toModel() = when (this) {
+    RustHandoffMatch.CHAPTER -> HandoffMatch.Chapter
+    RustHandoffMatch.CHAPTER_START -> HandoffMatch.ChapterStart
+    RustHandoffMatch.PROGRESS -> HandoffMatch.Progress
+}
 
 private fun RustAudioBookmark.toModel() = AudioBookmark(
     id = id,

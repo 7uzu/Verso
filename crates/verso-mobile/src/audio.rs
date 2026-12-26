@@ -27,9 +27,11 @@
 //!   and nothing heard since counts as saved.
 //!
 //! Children: `types` (what crosses the bridge), `open` (the worker and closing),
-//! `playing` (saving while listening) and `bookmarks`.
+//! `playing` (saving while listening), `bookmarks` and `handoff` (the place the
+//! book's ebook is at).
 
 mod bookmarks;
+mod handoff;
 mod open;
 mod playing;
 #[cfg(test)]
@@ -41,7 +43,9 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use verso_core::audio::handoff::Spot;
 use verso_core::library::Book;
+use verso_core::library::audio::BookChapter;
 use verso_core::lock::MutexExt;
 use verso_core::reader::status::ReadStatus;
 use verso_core::stats::tracker::Moment;
@@ -52,14 +56,15 @@ use verso_core::store::position::Writer;
 
 use crate::bridge::{self, Bridge};
 use crate::error::MobileError;
+use crate::handoff::{Ask, Places, Request};
 use crate::jobs::JobWorker;
 use crate::library::{AudioKind, Library};
 use crate::turns::Claim;
 use bookmarks::Work;
 use open::{Job, Note, Removal};
 pub use types::{
-    AudioBookmark, AudioBookmarkChange, AudioChapter, AudioEvent, AudioFailure, AudioOpened, AudioPoint, AudioSource,
-    AudioTrack, ReadaloudMode,
+    AudioBookmark, AudioBookmarkChange, AudioChapter, AudioEvent, AudioFailure, AudioHandoff, AudioOpened, AudioPoint,
+    AudioSource, AudioTrack, ReadaloudMode,
 };
 
 /// How often a place is saved while audio plays on in one track.
@@ -72,6 +77,7 @@ pub struct AudioSession {
     book_id: String,
     bridge: Arc<Bridge<Note>>,
     state: Mutex<Session>,
+    places: Arc<Places>,
     next_request: AtomicU64,
 }
 
@@ -100,6 +106,12 @@ struct Session {
     writer: Option<Writer>,
     /// Empty for a readaloud: its tracks aren't known yet.
     tracks: Vec<AudioTrack>,
+    /// Each track's length, from its file or else the player; 0 when unknown.
+    /// Apart from `tracks`, whose lengths decide what progress is saved.
+    lengths: Vec<u64>,
+    chapters: Vec<BookChapter>,
+    /// `chapters` has every file's.
+    chapters_read: bool,
 
     status: ReadStatus,
     /// Counts this session's own changes of `status`, so a record read before
@@ -122,6 +134,13 @@ struct Session {
     heard: Option<AudioPosition>,
     /// The track and time of the last place heard.
     last_heard: (usize, u64),
+    /// The track and time the book is at: where it opened, then as heard or
+    /// sought.
+    here: (usize, u64),
+    /// When the book was last used before this session (Unix seconds).
+    last_used: u64,
+    handoff: Request,
+    places: Arc<Places>,
     /// When a place was last queued, and its track.
     last_save: Option<(Instant, u32)>,
     /// The book has a place, saved or from this session.
@@ -175,6 +194,7 @@ impl AudioSession {
             }
             s.receive_saves();
             s.end_if_removed(Moment::now());
+            s.step_handoff();
             std::mem::take(&mut s.events)
         })
     }
@@ -258,9 +278,25 @@ impl AudioSession {
         self.request("AudioSession::set_bookmark_note", |s, request| s.bookmark(request, Some(Work::Note { id, note })))
     }
 
+    /// Asks where the book's ebook is, in this audio (`Handoff`). It comes once
+    /// the chapters are read. `switching`: the reader asked to go on here, so
+    /// a place behind this one counts too. A newer request answers this one.
+    pub fn request_handoff(&self, switching: bool) -> Result<u64, MobileError> {
+        // Before this session is locked, as it locks the reader's.
+        let known = self.places.of_reader();
+        self.request("AudioSession::request_handoff", |s, id| s.request_handoff(id, Ask { switching, known }))
+    }
+
     /// Writes everything and lets the book go; `Closed` says how it went.
     pub fn close_book(&self) -> Result<(), MobileError> {
         self.with("AudioSession::close_book", |s| s.end(Moment::now()))
+    }
+}
+
+impl AudioSession {
+    /// Where the audio is, for its ebook.
+    pub(crate) fn spot(&self) -> Option<Spot> {
+        self.with("AudioSession::spot", |s| s.spot()).ok().flatten()
     }
 }
 

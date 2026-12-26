@@ -289,5 +289,8 @@ internal fun RustLibraryEvent.toModel(): LibraryEvent = when (this) {
     is RustLibraryEvent.BookAction, is RustLibraryEvent.Undo -> error("book action replies are handled directly")
     is RustLibraryEvent.Deleted, is RustLibraryEvent.CollectionEdited, is RustLibraryEvent.CollectionUndo,
     -> error("delete and collection edit replies are handled directly")
+    is RustLibraryEvent.Companions, is RustLibraryEvent.CompanionRead, is RustLibraryEvent.CompanionCandidates,
+    is RustLibraryEvent.CompanionEdited,
+    -> error("companions are handled directly")
     is RustLibraryEvent.WorkerGone -> error("a lost thread is handled directly")
 }

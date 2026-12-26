@@ -1,5 +1,6 @@
 //! What of an audio session crosses the bridge.
 
+use crate::handoff::HandoffMatch;
 use crate::library::AudioKind;
 use crate::reader::FinishUndo;
 
@@ -74,6 +75,19 @@ pub struct AudioChapter {
     pub title: String,
 }
 
+/// Where the ebook of this audiobook is, in the audio.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AudioHandoff {
+    /// The ebook.
+    pub from: String,
+    pub matched: HandoffMatch,
+    /// The chapter it is in; empty without one.
+    pub chapter: String,
+    /// Basis points of the playing time.
+    pub progress: u32,
+    pub at: AudioPoint,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct AudioBookmark {
     pub id: String,
@@ -145,6 +159,12 @@ pub enum AudioEvent {
     BookmarkChanged {
         request_id: u64,
         change: AudioBookmarkChange,
+    },
+    /// The answer to `request_handoff`: where to go on, or None when there is
+    /// nothing worth offering.
+    Handoff {
+        request_id: u64,
+        offer: Option<AudioHandoff>,
     },
     /// The book was finished just now.
     Finished {

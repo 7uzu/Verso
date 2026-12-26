@@ -65,6 +65,12 @@ impl Spot {
     pub fn at_progress(progress: u32) -> Self {
         Self { share: f64::from(progress.min(10_000)) / 10_000.0, chapters: Vec::new() }
     }
+
+    /// Its share of the book, to compare with a [`Handoff::progress`] in the
+    /// same outline (0–10000).
+    pub fn progress(&self) -> u32 {
+        basis_points(self.share)
+    }
 }
 
 /// How a place was found.

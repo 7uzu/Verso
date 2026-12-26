@@ -35,6 +35,7 @@ use super::types::{ReaderEvent, ReaderFailure, ReaderScreen, theme_colors};
 use super::{Phase, ReaderSession, Session};
 use crate::bridge::{Bridge, Waker};
 use crate::error::MobileError;
+use crate::handoff::{Ask, Found, Places, Request};
 use crate::jobs::JobWorker;
 use crate::library::Library;
 use crate::settings::SavedSettings;
@@ -234,7 +235,16 @@ pub(super) enum Job {
     /// Reads what the book opens with, once it is this session's turn.
     Load(Option<Ticket>),
     /// Waits for a background annotation flush and notifies sync if needed.
-    FlushAnnotations { rx: mpsc::Receiver<Result<(), String>>, ack: Arc<FlushAck>, changed: bool },
+    FlushAnnotations {
+        rx: mpsc::Receiver<Result<(), String>>,
+        ack: Arc<FlushAck>,
+        changed: bool,
+    },
+    Handoff {
+        request_id: u64,
+        ask: Ask,
+        used: u64,
+    },
     /// Writes everything queued, then lets the next book open.
     Close {
         writer: Option<Writer>,
@@ -257,6 +267,7 @@ pub(super) enum Note {
     Loaded(Box<Loaded>),
     LoadFailed(ReaderFailure, String),
     Flushed { request_id: u64, saved: bool },
+    Handoff { request_id: u64, found: Option<Found> },
     Closed { saved: bool },
     WorkerGone,
 }
@@ -422,6 +433,7 @@ impl ReaderSession {
         app_dark: bool,
         waker: Arc<dyn Waker>,
         dictionary: crate::dictionary::DictionarySlot,
+        places: Arc<Places>,
     ) -> Result<Arc<Self>, MobileError> {
         let bridge = Arc::new(Bridge::new(waker));
         let stop = Arc::new(AtomicBool::new(false));
@@ -446,6 +458,9 @@ impl ReaderSession {
                     }
                 }
                 Job::FlushAnnotations { rx, ack, changed } => flush_annotations(&store, &book.id, rx, ack, changed),
+                Job::Handoff { request_id, ask, used } => {
+                    bridge.post_always(Note::Handoff { request_id, found: ask.look(&store, &book.id, used) });
+                }
                 Job::Close { writer, annotations, annotations_changed, hold } => {
                     bridge.post_always(close(&store, &book.id, writer, annotations, annotations_changed, hold))
                 }
@@ -547,10 +562,14 @@ impl ReaderSession {
             unsettled: false,
             closed: false,
             flushes_at_close: Vec::new(),
+            last_used: 0,
+            handoff: Request::default(),
+            offered: None,
+            places: places.clone(),
             sync: Default::default(),
             book,
         };
-        Ok(Arc::new(Self { book_id, bridge, state: Mutex::new(session), next_request: AtomicU64::new(0) }))
+        Ok(Arc::new(Self { book_id, bridge, state: Mutex::new(session), places, next_request: AtomicU64::new(0) }))
     }
 }
 
@@ -562,6 +581,7 @@ impl Session {
             // Closed before the state was read.
             Note::Loaded(_) | Note::LoadFailed(..) => {}
             Note::Flushed { request_id, saved } => self.events.push(ReaderEvent::Flushed { request_id, saved }),
+            Note::Handoff { request_id, found } => self.handoff_found(request_id, found),
             Note::Closed { saved } => self.closed(saved),
             // It died closing: its `Closed` never comes.
             Note::WorkerGone if self.phase == Phase::Ended => self.closed(false),
@@ -590,6 +610,7 @@ impl Session {
         self.status = ReadStatus::opened(&saved);
         self.was_listened = saved.audio.as_ref().is_some_and(|a| a.last_mode == Some(ReadaloudMode::Listen));
         let (seen, last_read) = (saved.sync_seen.clone(), saved.text_at());
+        self.last_used = saved.last_opened;
         self.speed = ReadingSpeed::start(saved.reading_speed, seed);
         self.global_speed = seed.filter(ReadingSpeed::valid).unwrap_or_default();
         // Read again: a finished book opens at its beginning rather than the

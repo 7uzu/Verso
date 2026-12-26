@@ -239,6 +239,8 @@ internal data class SeedBookSpec(
     val lastOpenedEpochSec: Long,
     /** The place in an audiobook, in place of a page. */
     val audioMs: Long? = null,
+    /** How many chapters of 18 paragraphs the fixture has. */
+    val chapters: Int = 2,
 )
 
 /**
@@ -324,8 +326,9 @@ internal class DebugScenarioSeeder(
             ids += id
             idsByPath[spec.relativePath] = id
             if (spec.lastOpenedEpochSec > 0 || spec.progressBp > 0) {
-                // Continue reading requires a position. Each fixture has two chapters of 18 paragraphs.
-                val paragraph = (spec.progressBp * 36 / 10_000).coerceIn(0, 35)
+                // Continue reading requires a position.
+                val paragraphs = spec.chapters * 18
+                val paragraph = (spec.progressBp * paragraphs / 10_000).coerceIn(0, paragraphs - 1)
                 val position = "/body[1]/DocFragment[${paragraph / 18 + 1}]/body[1]/p[${paragraph % 18 + 1}]/text()[1].0"
                 val place = if (spec.audioMs == null) {
                     """"position":"$position""""
@@ -754,6 +757,7 @@ internal class DebugScenarioSeeder(
             )
             DebugScenario.Listening -> specsFor(DebugScenario.Audio).take(1)
             // The Home books, after an audiobook of 20 minutes and a new one without cover or chapters.
+            // Last the first audiobook's ebook, which Verso links with it.
             DebugScenario.Audio -> listOf(
                 SeedBookSpec(
                     assetName = "the-lighthouse-road.m4b",
@@ -768,7 +772,13 @@ internal class DebugScenarioSeeder(
                     progressBp = 0,
                     lastOpenedEpochSec = 0,
                 ),
-            ) + specsFor(DebugScenario.Home)
+            ) + specsFor(DebugScenario.Home) + SeedBookSpec(
+                assetName = "the-lighthouse-road.epub",
+                relativePath = "Fiction/the-lighthouse-road.epub",
+                progressBp = 6200,
+                lastOpenedEpochSec = 1_797_292_800L,
+                chapters = 4,
+            )
             DebugScenario.Notes, DebugScenario.Home, DebugScenario.Stats -> listOf(
                 SeedBookSpec(
                     assetName = "the-waves.epub",
