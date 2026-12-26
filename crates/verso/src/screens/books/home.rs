@@ -904,11 +904,7 @@ fn goal_texts(summary: &verso_core::stats::store::StatsSummary, goal: Goal, l10n
             l10n.t("home-stats-goal-met-short").into_owned(),
         )
     };
-    let today = verso_core::stats::Totals {
-        secs: summary.today_secs,
-        pages: summary.today_pages.unwrap_or(0),
-        ..Default::default()
-    };
+    let today = summary.today();
     match goal.measure {
         Measure::Time => {
             let done_mins = verso_core::stats::aggregate::mins(summary.today_secs);

@@ -252,7 +252,8 @@ impl Library {
                 }
                 LibraryJob::PlayerCover { request_id, book } => {
                     let making = PlayerCover {
-                        store: store.clone(),
+                        // Nothing joins this thread, so it must not keep the services.
+                        store: store.worker_clone(),
                         bridge: bridge.clone(),
                         covers: covers.clone(),
                         request_id,
