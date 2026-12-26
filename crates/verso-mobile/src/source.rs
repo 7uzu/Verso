@@ -623,12 +623,13 @@ impl Links {
 
     /// Fails when the file at `path`, of an audiobook, isn't as it was listed or
     /// can't be opened. One in another app's hands isn't opened, which could
-    /// download it: its date tells what it can.
-    pub(crate) fn check_audio(&self, path: &Path, stop: &AtomicBool) -> io::Result<()> {
+    /// download it: its date tells what it can. Waits for a slow provider until
+    /// `stop` is set, and without one only as long as background work may.
+    pub(crate) fn check_audio(&self, path: &Path, stop: Option<&AtomicBool>) -> io::Result<()> {
         let route = self.directory().map_err(io::Error::other)?.lock_unpoisoned().document(path);
         let route = route.ok_or_else(|| source::stale("the document was listed again"))?;
         if on_device(&route.authority) {
-            return match source::open_until(path, stop) {
+            return match stop.map_or_else(|| source::open(path), |stop| source::open_until(path, stop)) {
                 // The player reads streams too.
                 Err(error) if error.kind() == io::ErrorKind::NotSeekable => Ok(()),
                 opened => opened.map(drop),
@@ -637,7 +638,7 @@ impl Links {
         let provider = self.book_source().ok_or(io::ErrorKind::NotConnected)?;
         let (grants, id) = (route.grants, route.document.id);
         let ask = move || grants.into_iter().find_map(|uri| provider.modified_ms(uri, id.clone()));
-        let now = source::background(&self.prefix, &|| stop.load(Ordering::Relaxed), ask)?;
+        let now = source::background(&self.prefix, &|| stop.is_some_and(|stop| stop.load(Ordering::Relaxed)), ask)?;
         if self.stale.lock_unpoisoned().contains(path)
             || now.zip(route.document.modified_ms).is_some_and(|(now, listed)| now != listed)
         {

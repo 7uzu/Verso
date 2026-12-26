@@ -16,7 +16,6 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use verso_core::library::format::{BookFormat, TextFiles, is_audio_name, is_track_name};
@@ -27,7 +26,7 @@ use verso_core::library::{Book, Cover, LibraryIndex, PathChange};
 use verso_core::lock::MutexExt;
 use verso_core::store::atomic;
 
-use super::audio::{self, Folders, listed_book, on_device};
+use super::audio::{self, AudioFiles, Folders, listed_book, on_device};
 use super::{Directory, LinkFailure, LinkedDocument, LinkedFolder, LinkedListing, Links, Route, invalid};
 use crate::import::{self, Unread};
 use crate::library::{BookItem, LinkedBookCheck};
@@ -62,6 +61,8 @@ pub(crate) struct Discovery {
     /// Mirror of `read`'s paths so a batch listing doesn't re-queue them before save.
     read_paths: HashSet<PathBuf>,
     gone: Vec<PathBuf>,
+    /// Audio files read that are too short to be books, not yet saved.
+    sounds: Vec<PathBuf>,
     failures: Vec<LinkFailure>,
     saved: Option<Instant>,
     timeouts: usize,
@@ -118,6 +119,7 @@ impl Discovery {
             read: Vec::new(),
             read_paths: HashSet::new(),
             gone: Vec::new(),
+            sounds: Vec::new(),
             failures: Vec::new(),
             saved: None,
             timeouts: 0,
@@ -800,6 +802,12 @@ impl Discovery {
                 Err(Unread::Provider(error)) => {
                     self.failures.push(failure(&key, &route.document, invalid(error)));
                 }
+                // The app skips it without a word.
+                Err(Unread::Refused(ImportError::UnsupportedFormat))
+                    if route.is_audio_file() && route.document.dated() =>
+                {
+                    self.sounds.push(item.path);
+                }
                 Err(Unread::Refused(error)) => {
                     let failure = self.refuse(key, &route.document, error);
                     self.failures.push(failure);
@@ -847,14 +855,15 @@ impl Discovery {
         let (mut read, mut gone) = (std::mem::take(&mut self.read), std::mem::take(&mut self.gone));
         self.read_paths.clear();
         let failures = std::mem::take(&mut self.failures);
-        let nothing = read.is_empty() && gone.is_empty();
+        let sounds = std::mem::take(&mut self.sounds);
+        let nothing = read.is_empty() && gone.is_empty() && sounds.is_empty();
         if nothing && failures.is_empty() && !(self.queue.is_empty() && self.reading) {
             return;
         }
         let mut error = None;
         if !nothing && let Ok(live) = self.links.directory() {
             let folders: Vec<Book> = read.extract_if(.., |book| book.audio.is_some()).collect();
-            let result = if gone.is_empty() && folders.is_empty() {
+            let result = if gone.is_empty() && folders.is_empty() && sounds.is_empty() {
                 // Routes did not change: avoid cloning and comparing the whole directory.
                 {
                     let directory = live.lock_unpoisoned();
@@ -871,6 +880,11 @@ impl Discovery {
                 gone.retain(|path| directory.routes.contains_key(path));
                 for path in &gone {
                     routes_mut(&mut directory).remove(path);
+                }
+                for path in &sounds {
+                    if let Some(route) = routes_mut(&mut directory).get_mut(path) {
+                        route.audio = Some(AudioFiles::sound(route.document.clone()));
+                    }
                 }
                 let mut incoming: Incoming = read.into_iter().map(|book| (None, book)).collect();
                 for book in folders {
@@ -1053,7 +1067,7 @@ fn failure(key: &Key, document: &LinkedDocument, error: ImportError) -> LinkFail
 fn check_open(links: &Links, book: &Book) -> LinkedBookCheck {
     let path = book.path.as_path();
     let opened = match book.format() {
-        Some(BookFormat::Audio) => links.check_audio(&links.first_file(path), &AtomicBool::new(false)),
+        Some(BookFormat::Audio) => links.check_audio(&links.first_file(path), None),
         _ => source::open(path).map(drop),
     };
     match opened {

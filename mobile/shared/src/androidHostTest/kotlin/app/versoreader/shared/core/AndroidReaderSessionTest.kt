@@ -1,5 +1,6 @@
 package app.versoreader.shared.core
 
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -9,11 +10,14 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import uniffi.verso_mobile.LentPixels as RustLentPixels
 import uniffi.verso_mobile.NoHandle
 import uniffi.verso_mobile.ReaderEvent as RustReaderEvent
@@ -23,7 +27,8 @@ class AndroidReaderSessionTest {
     private class FakeSession : RustReaderSession(NoHandle) {
         var next: () -> List<RustReaderEvent> = { emptyList() }
         override fun background(): ULong = 1u
-        override fun closeBook() = Unit
+        var closing: () -> Unit = {}
+        override fun closeBook() = closing()
         override fun drain(): List<RustReaderEvent> = next().also { next = { emptyList() } }
         override fun close() = throw IllegalStateException("letting it go panicked too")
 
@@ -118,6 +123,55 @@ class AndroidReaderSessionTest {
         rust.lend = { error("asked after the session ended") }
         dispatcher.post { session.end(saved = true) }
         for ((what, ask) in ways) assertNull(ask(), what)
+    }
+
+    @Test
+    fun theNextReaderOpensOnceTheOneNobodyTookIsClosed() = runBlocking {
+        withTimeout(10_000) {
+            for (during in listOf(true, false)) {
+                val steps = Collections.synchronizedList(mutableListOf<String>())
+                lateinit var openings: ReaderOpenings
+                val left = FakeSession()
+                val leftSession = AndroidReaderSession("left", left, dispatcher, {}) { openings.ended(it) }
+                openings = ReaderOpenings(dispatcher) { steps += "abandoned ${it.bookId}" }
+                val closeAsked = CompletableDeferred<Unit>()
+                left.closing = { closeAsked.complete(Unit) }
+
+                val asked = CountDownLatch(1)
+                val answer = CountDownLatch(1)
+                val leaving = launch(start = CoroutineStart.UNDISPATCHED) {
+                    openings.open {
+                        asked.countDown()
+                        answer.await()
+                        OpenReaderResult.Opened(leftSession)
+                    }
+                    error("it went on")
+                }
+                while (asked.count > 0) yield()
+                if (!during) {
+                    // The answer is on its way, but this thread hasn't taken it yet.
+                    answer.countDown()
+                    bridgeRan()
+                }
+                leaving.cancel()
+                val next = async(start = CoroutineStart.UNDISPATCHED) {
+                    openings.open {
+                        steps += "opened"
+                        OpenReaderResult.Opened(session)
+                    }
+                }
+                answer.countDown()
+                closeAsked.await()
+                repeat(20) { delay(1) }
+                dispatcher.post {
+                    steps += "closed"
+                    left.next = { listOf(RustReaderEvent.Closed(true)) }
+                    leftSession.drain()
+                }
+                assertEquals(OpenReaderResult.Opened(session), next.await())
+                assertEquals(listOf("abandoned left", "closed", "opened"), steps, "cancelled during the opening: $during")
+            }
+        }
     }
 
     @Test

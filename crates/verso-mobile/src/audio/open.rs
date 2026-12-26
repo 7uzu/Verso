@@ -182,7 +182,7 @@ impl Files {
         };
         let place = saved.audio.as_ref().and_then(|audio| audio.place.as_ref());
         let first = place.and_then(|place| place.find(&named(&self.tracks))).map_or(0, |(track, _)| track);
-        if linked && let Err(e) = self.links.check_audio(&track_path(&self.book, first), &self.stop) {
+        if linked && let Err(e) = self.links.check_audio(&track_path(&self.book, first), Some(&self.stop)) {
             let reason = match e.kind() {
                 // Of a folder's tracks, one was renamed or left; it is still a book.
                 ErrorKind::NotFound if self.book.audio.is_none() => AudioFailure::Missing,

@@ -447,6 +447,46 @@ internal class AndroidReaderSession(
     }
 }
 
+/**
+ * Opens readers for callers that may be cancelled. Rust opens no reader before the last one is
+ * closed, so one that nobody took is closed without waiting for it on the dispatcher, and the next
+ * opening waits instead. [onAbandoned] runs on the dispatcher.
+ */
+internal class ReaderOpenings(
+    private val dispatcher: BridgeDispatcher,
+    private val onAbandoned: (AndroidReaderSession) -> Unit,
+) {
+    @Volatile
+    private var abandoned: AndroidReaderSession? = null
+
+    suspend fun open(openNow: () -> OpenReaderResult): OpenReaderResult {
+        // An opening cancelled a moment ago may still run there: only then is its session known.
+        dispatcher.call {}
+        abandoned?.close()
+        return suspendCancellableCoroutine { continuation ->
+            val posted = dispatcher.post {
+                if (!continuation.isActive) return@post
+                val result = openNow()
+                continuation.resume(result) { _, _, _ ->
+                    ((result as? OpenReaderResult.Opened)?.session as? AndroidReaderSession)?.let(::abandon)
+                }
+            }
+            if (!posted && continuation.isActive) continuation.resume(OpenReaderResult.NotReady)
+        }
+    }
+
+    /** Called when a session is gone. */
+    fun ended(session: AndroidReaderSession) {
+        if (abandoned === session) abandoned = null
+    }
+
+    private fun abandon(session: AndroidReaderSession) {
+        abandoned = session
+        dispatcher.post { onAbandoned(session) }
+        session.requestClose()
+    }
+}
+
 internal fun ReaderScreen.toRust() = RustReaderScreen(
     width = width.coerceAtLeast(0).toUInt(),
     height = height.coerceAtLeast(0).toUInt(),

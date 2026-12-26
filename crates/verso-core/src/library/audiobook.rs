@@ -108,8 +108,9 @@ impl AudioBookMeta {
         meta
     }
 
-    /// Whether the tracks make one book: two or more of them, with no album
-    /// named or more than half of the named ones alike ([`album_key`]).
+    /// Whether the tracks make one book: two or more of them, not all sounds
+    /// ([`is_sound`]), with no album named or more than half of the named ones
+    /// alike ([`album_key`]).
     pub fn is_one_book(&self) -> bool {
         let mut albums: HashMap<String, usize> = HashMap::new();
         let mut named = 0;
@@ -117,7 +118,9 @@ impl AudioBookMeta {
             *albums.entry(album_key(&track.album)).or_default() += 1;
             named += 1;
         }
-        self.tracks.len() >= 2 && (named == 0 || albums.values().any(|&count| count * 2 > named))
+        self.tracks.len() >= 2
+            && !self.tracks.iter().all(|track| is_sound(track.duration_ms))
+            && (named == 0 || albums.values().any(|&count| count * 2 > named))
     }
 
     /// Whether it is about exactly `files`, all unchanged.
@@ -291,6 +294,17 @@ mod tests {
         ] {
             assert_eq!(one_book(albums), expected, "{albums:?}");
         }
+    }
+
+    #[test]
+    fn a_folder_of_nothing_but_alerts_is_no_book() {
+        let one_book = |durations: &[u64]| {
+            let track = |&duration_ms: &u64| AudioTrack { duration_ms, ..Default::default() };
+            AudioBookMeta { tracks: durations.iter().map(track).collect(), ..Default::default() }.is_one_book()
+        };
+        assert!(!one_book(&[1_500, 4_999]));
+        assert!(one_book(&[1_500, 5_000]));
+        assert!(one_book(&[0, 0]), "unknown");
     }
 
     #[test]

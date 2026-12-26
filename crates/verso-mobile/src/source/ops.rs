@@ -259,7 +259,11 @@ impl Provider {
 
     fn invalidate(&self, directory: &Directory, uri: &str, rel: &[String]) {
         for (path, route) in &directory.routes {
-            if route.grants.first().is_some_and(|grant| grant == uri) && route.document.folders.starts_with(rel) {
+            // A folder of audio files goes by its files' own stamps.
+            if route.audio.is_none()
+                && route.grants.first().is_some_and(|grant| grant == uri)
+                && route.document.folders.starts_with(rel)
+            {
                 self.links.mark_changed(path);
             }
         }

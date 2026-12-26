@@ -133,13 +133,21 @@ fn a_complete_listing_shows_folders_of_tracks_as_one_book_each() {
     drop(library);
     drop(app);
     let (_app, library) = reopen(&dir, &files);
-    let ding = files.opens("One/ding.mp3");
-    let before = files.total_opens() - ding;
+    let before = files.total_opens();
     settle(&library, vec![from(PHONE, documents.clone())]);
-    assert_eq!(files.total_opens() - files.opens("One/ding.mp3"), before);
+    assert_eq!(files.total_opens(), before, "not even the sound that is no book");
     assert_eq!(shown(&library), all);
     let index = library.worker().current();
     assert!(index.books.iter().filter(|b| b.available).all(|b| ids.contains(&b.id)));
+
+    // Nor does the sound hide what takes its place.
+    let ding = documents.iter_mut().find(|document| document.name == "ding.mp3").unwrap();
+    *ding = files.at("One/ding.mp3", &mp3_bytes(&[], &[], LONG), 900);
+    settle(&library, vec![from(PHONE, documents.clone())]);
+    assert!(shown(&library).contains(&"One".into()), "{:?}", shown(&library));
+    documents.retain(|document| document.name != "ding.mp3");
+    settle(&library, vec![from(PHONE, documents.clone())]);
+    assert_eq!(shown(&library), all);
 
     // Audio below it makes its tracks books of their own, and back.
     documents.push(files.track("Dune/Extra/1.mp3"));

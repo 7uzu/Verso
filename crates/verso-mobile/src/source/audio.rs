@@ -40,12 +40,13 @@ const MAX_ID: usize = 8 << 10;
 /// only the folder's name and place, and the files' total size and last change.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct AudioFiles {
-    /// The files that may be tracks, by name; at least two. Their `folders`
-    /// are the folder itself.
+    /// The files that may be tracks, by name; at least two, but for a
+    /// [sound](Self::sound). Their `folders` are the folder itself.
     pub files: Vec<LinkedDocument>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover: Option<LinkedDocument>,
-    /// They were read and are books of their own, so this is no book.
+    /// They were read and are books of their own, so this is no book. Also set
+    /// for a [sound](Self::sound).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub split: bool,
     /// The IDs of files of a split folder that aren't books either.
@@ -54,6 +55,12 @@ pub(super) struct AudioFiles {
 }
 
 impl AudioFiles {
+    /// A ringtone or an alert, remembered in place of its single route so that
+    /// no start of the app reads it again. The only kind with one file.
+    pub fn sound(document: LinkedDocument) -> Self {
+        Self { ignored: vec![document.id.clone()], files: vec![document], cover: None, split: true }
+    }
+
     pub fn tracks(&self) -> Vec<TrackFile> {
         self.files.iter().map(track_file).collect()
     }
@@ -234,8 +241,9 @@ fn groups(found: &BTreeMap<Key, Found>, complete: &HashSet<String>, text: &TextF
 /// Pairs each group with its route until now: the one at its place, or else
 /// the one it has most files of.
 fn known_routes(groups: &[Group], directory: &Directory) -> Vec<Option<PathBuf>> {
+    let folders = directory.routes.iter().filter_map(|(path, route)| Some((path, (route, route.audio.as_ref()?))));
     let mut left: BTreeMap<&PathBuf, (&Route, &AudioFiles)> =
-        directory.routes.iter().filter_map(|(path, route)| Some((path, (route, route.audio.as_ref()?)))).collect();
+        folders.filter(|(_, (_, audio))| audio.files.len() > 1).collect();
     let places: HashMap<(&str, &[String]), &PathBuf> = left
         .iter()
         .filter_map(|(path, (route, audio))| Some(((route.grants.first()?.as_str(), audio.place()), *path)))
@@ -289,12 +297,20 @@ pub(super) fn update(
     let matched: HashSet<PathBuf> = known.iter().flatten().cloned().collect();
     let stale: HashSet<PathBuf> =
         links.stale.lock_unpoisoned().iter().filter_map(|path| path.parent().map(Path::to_owned)).collect();
+    let unchanged_sound = |route: &Route, audio: &AudioFiles| {
+        audio.files.len() == 1
+            && found
+                .get(&(route.authority.clone(), audio.files[0].id.clone()))
+                .is_some_and(|found| audio.same_files(std::slice::from_ref(&found.document)))
+    };
     // Before the new ones, whose files may have been in these.
     let lost: Vec<PathBuf> = directory
         .routes
         .iter()
         .filter(|(path, route)| {
-            route.audio.is_some() && !matched.contains(*path) && route.grants.iter().any(|uri| complete.contains(uri))
+            route.audio.as_ref().is_some_and(|audio| !unchanged_sound(route, audio))
+                && !matched.contains(*path)
+                && route.grants.iter().any(|uri| complete.contains(uri))
         })
         .map(|(path, _)| path.clone())
         .collect();

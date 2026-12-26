@@ -69,9 +69,6 @@ class AndroidVersoCore(
     private val leavingReaders = mutableListOf<AndroidReaderSession>()
     private val leavingAudio = mutableListOf<AndroidAudioSession>()
 
-    /** One whose caller was cancelled, until it is closed. */
-    @Volatile
-    private var abandonedReader: AndroidReaderSession? = null
     private var rustStrings: RustStrings? = null
     private var currentLanguageCode: String? = null
     private val retiredStrings = mutableListOf<RustStrings>()
@@ -86,6 +83,12 @@ class AndroidVersoCore(
     }
 
     private val dispatcher = BridgeDispatcher(::drain)
+    private val readerOpenings = ReaderOpenings(dispatcher) { abandoned ->
+        if (activeReader.value === abandoned) {
+            activeReader.value = null
+            leavingReaders += abandoned
+        }
+    }
     private val books =
         AndroidLibrary(dispatcher, bookSource?.let { AndroidLinkedTree(it.resolver) }) { activeReader.value != null }
     override val library: Library get() = books
@@ -180,32 +183,8 @@ class AndroidVersoCore(
         }.orEmpty()
     }
 
-    override suspend fun openReader(bookId: String, screen: ReaderScreen, appDark: Boolean): OpenReaderResult {
-        // Rust opens no reader before that one is closed.
-        abandonedReader?.close()
-        return suspendCancellableCoroutine { continuation ->
-            val posted = dispatcher.post {
-                if (!continuation.isActive) return@post
-                val result = openReaderNow(bookId, screen, appDark)
-                continuation.resume(result) { _, _, _ ->
-                    ((result as? OpenReaderResult.Opened)?.session as? AndroidReaderSession)?.let(::abandon)
-                }
-            }
-            if (!posted && continuation.isActive) continuation.resume(OpenReaderResult.NotReady)
-        }
-    }
-
-    /** Closes a session nobody took, without waiting for it on the dispatcher. */
-    private fun abandon(session: AndroidReaderSession) {
-        abandonedReader = session
-        dispatcher.post {
-            if (activeReader.value === session) {
-                activeReader.value = null
-                leavingReaders += session
-            }
-        }
-        session.requestClose()
-    }
+    override suspend fun openReader(bookId: String, screen: ReaderScreen, appDark: Boolean): OpenReaderResult =
+        readerOpenings.open { openReaderNow(bookId, screen, appDark) }
 
     private fun openReaderNow(bookId: String, screen: ReaderScreen, appDark: Boolean): OpenReaderResult {
         val app = app ?: return OpenReaderResult.NotReady
@@ -216,7 +195,7 @@ class AndroidVersoCore(
                 books.linkedFolders.scanAgain(bookId)
             }) { ended ->
                 leavingReaders.remove(ended)
-                if (abandonedReader === ended) abandonedReader = null
+                readerOpenings.ended(ended)
                 if (activeReader.value === ended) activeReader.value = null
                 if (activeReader.value == null) {
                     // Frees Hunspell and the lookup's memory; the next lookup loads them again.
