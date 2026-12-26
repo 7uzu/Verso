@@ -395,6 +395,24 @@ fn reader_storyteller_sync_pulls_offers_accepts_pushes_401_and_sign_out() {
     let (_layout, first_page) = crate::reader::tests::laid_out(&session);
     assert!(crate::reader::tests::present(&session, &first_page));
 
+    // Backgrounding before turning a page must not push page 0 over the remote position.
+    let _ = session.background().unwrap();
+    let check_id = storyteller.sync_now().unwrap();
+    loop {
+        if storyteller
+            .drain()
+            .unwrap()
+            .into_iter()
+            .any(|e| matches!(e, StorytellerEvent::SyncNowDone { request_id, problem: None } if request_id == check_id))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for initial SyncNowDone");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(state.lock_unpoisoned().posted.is_empty(), "opening without turning must not POST over remote position");
+    session.foreground(true).unwrap();
+
     let offer = loop {
         let events = session.drain().unwrap();
         if let Some(offer) = events.into_iter().find_map(|e| match e {

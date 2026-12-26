@@ -24,6 +24,7 @@ use super::{Phase, Session};
 pub(super) struct StorytellerState {
     source: Option<StorytellerSource>,
     sign_out_epoch: u64,
+    shown: bool,
     read_at_ms: u64,
     moved: bool,
     latest_locator: Option<ReadiumLocator>,
@@ -91,16 +92,14 @@ impl Session {
         let landed = self.jump == 0 && self.target == (page.number, page.part);
         let relaid = relaid || self.anchor_held == Some((page.generation, page.number, page.part));
 
-        if self.storyteller.read_at_ms == 0 {
-            self.storyteller.read_at_ms = at.unix.saturating_mul(1000);
-        }
-
-        if new
+        if !self.storyteller.shown {
+            self.storyteller.shown = true;
+        } else if new
             && landed
             && let Some(timestamp_ms) = self.storyteller.landing.take()
         {
             self.storyteller.moved = false;
-            self.storyteller.read_at_ms = at.unix.saturating_mul(1000);
+            self.storyteller.read_at_ms = at.unix.saturating_mul(1000).max(timestamp_ms);
             self.storyteller_sync.send(CoreSyncJob::Settled {
                 book_id: self.book.id.clone(),
                 timestamp_ms,
@@ -127,7 +126,12 @@ impl Session {
         }
 
         if new || self.storyteller.latest_locator.is_none() {
-            if let Some(pos) = self.current_storyteller_position() {
+            if new {
+                self.storyteller.latest_locator = None;
+            }
+            if self.storyteller.read_at_ms > 0
+                && let Some(pos) = self.current_storyteller_position()
+            {
                 self.storyteller_sync.update_reader_position(&self.book.id, pos);
             }
             if !self.fixed {
@@ -160,8 +164,10 @@ impl Session {
         self.storyteller.locator_request = None;
         if let Some(locator) = locator {
             self.storyteller.latest_locator = Some(locator.clone());
-            let position = StorytellerPosition { locator, timestamp: self.storyteller.read_at_ms };
-            self.storyteller_sync.update_reader_position(&self.book.id, position);
+            if self.storyteller.read_at_ms > 0 {
+                let position = StorytellerPosition { locator, timestamp: self.storyteller.read_at_ms };
+                self.storyteller_sync.update_reader_position(&self.book.id, position);
+            }
         }
     }
 

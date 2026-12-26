@@ -161,29 +161,58 @@ pub struct StorytellerPosition {
 }
 
 /// Extracts the last `#id` identifier from a CSS selector (e.g. `"#s1"`,
-/// `"body > section#ch1 > p#para-2.lead"` → `Some("para-2")`).
+/// `"body > section#ch1 > p#para-2.lead"` → `Some("para-2")`), ignoring `#`
+/// inside quoted strings or `[...]` attribute selectors.
 pub fn extract_css_id(selector: &str) -> Option<&str> {
     let mut found = None;
     let bytes = selector.as_bytes();
     let mut i = 0;
+    let mut bracket_depth: usize = 0;
+    let mut quote: Option<u8> = None;
     while i < bytes.len() {
-        if bytes[i] == b'#' {
-            let start = i + 1;
-            let mut end = start;
-            while end < bytes.len() {
-                let b = bytes[end];
-                if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || !b.is_ascii() {
-                    end += 1;
-                } else {
-                    break;
-                }
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                i = (i + 2).min(bytes.len());
+                continue;
             }
-            if end > start {
-                found = Some(&selector[start..end]);
+            if b == q {
+                quote = None;
             }
-            i = end;
-        } else {
             i += 1;
+            continue;
+        }
+        match b {
+            b'\\' => i = (i + 2).min(bytes.len()),
+            b'"' | b'\'' => {
+                quote = Some(b);
+                i += 1;
+            }
+            b'[' => {
+                bracket_depth += 1;
+                i += 1;
+            }
+            b']' => {
+                bracket_depth = bracket_depth.saturating_sub(1);
+                i += 1;
+            }
+            b'#' if bracket_depth == 0 => {
+                let start = i + 1;
+                let mut end = start;
+                while end < bytes.len() {
+                    let c = bytes[end];
+                    if c.is_ascii_alphanumeric() || c == b'-' || c == b'_' || !c.is_ascii() {
+                        end += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if end > start {
+                    found = Some(&selector[start..end]);
+                }
+                i = end;
+            }
+            _ => i += 1,
         }
     }
     found
@@ -225,11 +254,14 @@ impl SpineMap {
         if clean.is_empty() {
             return None;
         }
-        if let Some(idx) = self.hrefs.iter().position(|h| h == &clean) {
+        if let Some(idx) = self.hrefs.iter().position(|h| h == &clean || percent_decode(h) == clean) {
             return Some(idx);
         }
         let suffix = format!("/{clean}");
-        self.hrefs.iter().position(|h| h.ends_with(&suffix) || clean.ends_with(&format!("/{h}")))
+        self.hrefs.iter().position(|h| {
+            let decoded = percent_decode(h);
+            decoded.ends_with(&suffix) || clean.ends_with(&format!("/{decoded}"))
+        })
     }
 }
 
@@ -837,13 +869,23 @@ impl Worker {
     }
 
     fn publish(&self) {
-        let mut shared = self.shared.lock_unpoisoned();
-        shared.offers = self.state.offers.clone();
-        shared.status = SyncStatus {
+        let status = SyncStatus {
             auth_paused: self.auth_paused,
             pending_count: self.state.pending.len(),
             last_error: self.last_error.clone(),
         };
+        let changed = {
+            let mut shared = self.shared.lock_unpoisoned();
+            let changed = shared.offers != self.state.offers || shared.status != status;
+            if changed {
+                shared.offers = self.state.offers.clone();
+                shared.status = status;
+            }
+            changed
+        };
+        if changed {
+            self.hooks.waker.wake();
+        }
     }
 
     fn emit(&self, event: SyncEvent) {
@@ -1086,8 +1128,10 @@ impl Worker {
                         }
                     }
                 }
-                Err(PositionSyncError::NotFound | PositionSyncError::BadBook) => {
-                    // Book doesn't exist on server: drop only this book.
+                Err(
+                    PositionSyncError::NotFound | PositionSyncError::BadBook | PositionSyncError::Status(400 | 422),
+                ) => {
+                    // Book doesn't exist or server rejected this payload: drop only this book.
                     self.state.pending.remove(&book_id);
                     self.save();
                 }
@@ -1186,7 +1230,8 @@ impl Worker {
             return;
         };
         let pending_ts = self.state.pending.get(book_id).map(|p| p.position.timestamp).unwrap_or(0);
-        let effective_local = local_timestamp_ms.unwrap_or(0).max(pending_ts);
+        let pushed_ts = self.state.pushed.get(book_id).copied().unwrap_or(0);
+        let effective_local = local_timestamp_ms.unwrap_or(0).max(pending_ts).max(pushed_ts);
         let seen_ts = self.state.seen.get(book_id).copied().unwrap_or(0);
         if resolve_conflict(effective_local, offer.position.timestamp) == Resolution::TakeRemote
             && offer.position.timestamp > seen_ts

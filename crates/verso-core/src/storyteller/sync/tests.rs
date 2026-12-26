@@ -66,6 +66,8 @@ fn css_selector_and_locator_helpers() {
     assert_eq!(extract_css_id("#s1"), Some("s1"));
     assert_eq!(extract_css_id("p#s1"), Some("s1"));
     assert_eq!(extract_css_id("body > section#ch1 > p#para-42.active"), Some("para-42"));
+    assert_eq!(extract_css_id(r##"p#para1 > a[href="#note"]"##), Some("para1"));
+    assert_eq!(extract_css_id("a[href='#top']"), None);
     assert_eq!(extract_css_id("body > p:nth-child(2)"), None);
     assert_eq!(extract_css_id("#"), None);
 
@@ -89,6 +91,8 @@ fn css_selector_and_locator_helpers() {
     assert_eq!(spine.spine_for_href("/OEBPS/Text/ch1.xhtml#s1"), Some(0));
     assert_eq!(spine.spine_for_href("Text/ch1.xhtml"), Some(0));
     assert_eq!(spine.spine_for_href("ch1.xhtml"), Some(0));
+    assert_eq!(spine.spine_for_href("OEBPS/Text/ch%202.xhtml"), Some(1));
+    assert_eq!(spine.spine_for_href("OEBPS/Text/ch 2.xhtml"), Some(1));
     assert_eq!(spine.spine_for_href("missing.xhtml"), None);
 
     // Untrusted payload bounds and NaN sanitization.
@@ -280,16 +284,20 @@ fn offline_pending_queue_persists_backs_off_and_flushes_on_reconnect() {
     let login = Login { address: server.base.clone(), token: "tok".into() };
     let creds = SyncCredentials { login: login.clone(), server_id: SERVER_ID.into(), enabled: true };
     let creds_for_first = creds.clone();
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes_first = wakes.clone();
     let service = SyncService::with_hooks(
         state_path.clone(),
         net.clone(),
-        Waker::new(|| {}),
+        Waker::new(move || {
+            wakes_first.fetch_add(1, Ordering::SeqCst);
+        }),
         Box::new(move || Some(creds_for_first.clone())),
         Box::new(Instant::now),
         vec![Duration::from_secs(60)],
     );
 
-    // Two pushes while offline: coalesced to the newer timestamp and persisted.
+    // Two pushes while offline: coalesced to the newer timestamp, persisted, and wakes UI.
     service.send(SyncJob::Push {
         book_id: "book-1".into(),
         source: source(),
@@ -304,25 +312,32 @@ fn offline_pending_queue_persists_backs_off_and_flushes_on_reconnect() {
     assert_eq!(posts.load(Ordering::SeqCst), 0);
     assert_eq!(service.status().pending_count, 1);
     assert!(matches!(service.status().last_error, Some(PositionSyncError::Network(_))));
+    assert!(wakes.load(Ordering::SeqCst) > 0, "status change must wake bridge");
     service.quit();
 
     // Restart worker from disk: pending queue survives restart, then flushes on Reconnected.
     net.set(true);
+    let wakes2 = Arc::new(AtomicUsize::new(0));
+    let wakes_second = wakes2.clone();
     let service2 = SyncService::with_hooks(
         state_path,
         net,
-        Waker::new(|| {}),
+        Waker::new(move || {
+            wakes_second.fetch_add(1, Ordering::SeqCst);
+        }),
         Box::new(move || Some(creds.clone())),
         Box::new(Instant::now),
         vec![Duration::from_secs(60)],
     );
     service2.drain();
+    let before_reconnect = wakes2.load(Ordering::SeqCst);
     assert_eq!(service2.status().pending_count, 1);
     service2.send(SyncJob::Reconnected);
     service2.drain();
     assert_eq!(posts.load(Ordering::SeqCst), 1);
     assert_eq!(service2.status().pending_count, 0);
     assert_eq!(last_body.lock_unpoisoned().as_ref().map(|p| p.timestamp), Some(2000));
+    assert!(wakes2.load(Ordering::SeqCst) > before_reconnect, "flush status clear must wake bridge");
     service2.quit();
 }
 
@@ -398,5 +413,54 @@ fn unauthorized_401_pauses_auto_sync_until_credentials_change() {
     assert!(!service.status().auth_paused);
     assert_eq!(service.status().pending_count, 0);
 
+    service.quit();
+}
+
+#[test]
+fn rejected_book_400_or_422_drops_only_that_book_and_flushes_rest() {
+    let bad_uuid = "11111111-1111-1111-1111-111111111111";
+    let good_posts = Arc::new(AtomicUsize::new(0));
+    let good_srv = good_posts.clone();
+    let server = Server::answering(move |r| match (r.method.as_str(), r.path.as_str()) {
+        ("POST", p) if p == format!("/api/v2/books/{bad_uuid}/positions") => Reply::Status(422),
+        ("POST", p) if p == format!("/api/v2/books/{UUID}/positions") => {
+            good_srv.fetch_add(1, Ordering::SeqCst);
+            Reply::Status(204)
+        }
+        _ => Reply::Status(404),
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let net = ToggleNetwork::new(false);
+    let login = Login { address: server.base.clone(), token: "tok".into() };
+    let creds = SyncCredentials { login, server_id: SERVER_ID.into(), enabled: true };
+    let service = SyncService::with_hooks(
+        SyncState::path(dir.path()),
+        net.clone(),
+        Waker::new(|| {}),
+        Box::new(move || Some(creds.clone())),
+        Box::new(Instant::now),
+        vec![Duration::from_secs(60)],
+    );
+
+    // Queue a book that sorts first and gets 422, followed by a good book.
+    service.send(SyncJob::Push {
+        book_id: "a-bad".into(),
+        source: StorytellerSource { server_id: SERVER_ID.into(), book_uuid: bad_uuid.into(), edition: Edition::Ebook },
+        position: pos("ch1.xhtml", None, Some(0.1), 1000),
+    });
+    service.send(SyncJob::Push {
+        book_id: "b-good".into(),
+        source: source(),
+        position: pos("ch1.xhtml", Some("s1"), Some(0.2), 2000),
+    });
+    service.drain();
+    assert_eq!(service.status().pending_count, 2);
+
+    net.set(true);
+    service.send(SyncJob::Reconnected);
+    service.drain();
+    assert_eq!(good_posts.load(Ordering::SeqCst), 1);
+    assert_eq!(service.status().pending_count, 0);
     service.quit();
 }

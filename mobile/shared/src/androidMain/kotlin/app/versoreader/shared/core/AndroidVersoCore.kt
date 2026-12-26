@@ -363,6 +363,7 @@ class AndroidVersoCore(
         androidCredentials.close()
         lookupsOnline.close()
         progressSync.close()
+        androidStoryteller.close()
         try {
             app?.close()
         } catch (_: Exception) {

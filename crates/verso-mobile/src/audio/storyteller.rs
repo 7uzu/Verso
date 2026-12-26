@@ -243,10 +243,8 @@ impl Session {
         for (idx, track) in self.tracks.iter().enumerate() {
             let len = self.lengths.get(idx).copied().filter(|&l| l > 0).unwrap_or(track.duration_ms);
             if remaining <= len || idx + 1 == self.tracks.len() {
-                return Some((
-                    AudioPoint { track: idx as u32, position_ms: remaining.min(len.max(remaining)) },
-                    progress,
-                ));
+                let clamped = if len > 0 { remaining.min(len) } else { remaining };
+                return Some((AudioPoint { track: idx as u32, position_ms: clamped }, progress));
             }
             remaining = remaining.saturating_sub(len);
         }
@@ -267,6 +265,8 @@ impl Session {
 
     pub(super) fn accept_sync_offer(&mut self) -> Option<AudioPoint> {
         let offer = self.storyteller.offer.take()?;
+        self.storyteller.moved = false;
+        self.storyteller.last_at_ms = self.storyteller.last_at_ms.max(offer.timestamp_ms);
         self.storyteller_sync.send(CoreSyncJob::Settled {
             book_id: self.book.id.clone(),
             timestamp_ms: offer.timestamp_ms,

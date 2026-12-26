@@ -122,12 +122,13 @@ impl Session {
     }
 
     fn sign_out(&self) -> Result<(), StorytellerProblem> {
-        self.downloads.cancel_all();
-        self.sync.sign_out();
         self.secrets.update(|secrets| secrets.storyteller = StorytellerLogin::default()).map_err(|e| {
             log::error!("forgetting the Storyteller login: {e:#}");
             StorytellerProblem::Storage
-        })
+        })?;
+        self.downloads.cancel_all();
+        self.sync.sign_out();
+        Ok(())
     }
 
     fn set_sync_enabled(&self, enabled: bool) -> Result<(), StorytellerProblem> {
