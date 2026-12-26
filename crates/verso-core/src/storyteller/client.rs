@@ -298,6 +298,42 @@ impl Client {
         if answer.body.len() as u64 > limit { Err(FetchError::TooLarge(limit).into()) } else { Ok(answer) }
     }
 
+    /// GETs `path`, following redirects only within the server's origin, and
+    /// returns the raw [`Answer`] (status, headers, bounded body) so callers
+    /// can handle 404/429/`Retry-After` directly.
+    pub(super) fn get_answer(&self, path: &str, limit: u64) -> Result<Answer, Error> {
+        let mut url = format!("{}{path}", self.address);
+        for _ in 0..=MAX_REDIRECTS {
+            let answer = self.http.get_no_redirect(&url, &[("Authorization", &self.authorization)], limit)?;
+            match answer.status {
+                301 | 302 | 303 | 307 | 308 => {
+                    let next = answer.location.as_deref().and_then(|to| resolve(&url, to)).ok_or(Error::Malformed)?;
+                    if Origin::parse(&next).as_ref() != Some(&self.origin) {
+                        return Err(Error::Elsewhere);
+                    }
+                    url = next;
+                }
+                _ => {
+                    if answer.body.len() as u64 > limit {
+                        return Err(FetchError::TooLarge(limit).into());
+                    }
+                    return Ok(answer);
+                }
+            }
+        }
+        Err(FetchError::Other("too many redirects".into()).into())
+    }
+
+    /// POSTs JSON `body` to `path` with no redirects (`max_redirects(0)`).
+    pub(super) fn post_json(&self, path: &str, body: &[u8], limit: u64) -> Result<Answer, Error> {
+        let url = format!("{}{path}", self.address);
+        let answer = self.http.post_json(&url, &[("Authorization", &self.authorization)], body, limit)?;
+        if (300..=399).contains(&answer.status) {
+            return Err(Error::Elsewhere);
+        }
+        Ok(answer)
+    }
+
     /// Asks for `path` on the server, following redirects within its origin.
     fn run(&self, path: &str, send: &mut Send<'_>) -> Result<Answer, Error> {
         let mut url = format!("{}{path}", self.address);

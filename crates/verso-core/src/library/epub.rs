@@ -320,6 +320,29 @@ pub(crate) fn overlay_spine<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<(
     Ok((chapters, overlays))
 }
 
+/// Spine item archive paths in crengine fragment order (0, 1, 2, …), matching
+/// [`overlay_spine`]'s numbering.
+#[cfg(feature = "audio")]
+pub fn spine_hrefs<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<Vec<String>> {
+    let (base, package) = package(zip)?;
+    let mut items = package.find("manifest").context("missing manifest")?.items_by_id();
+    items.retain(|id, item| !id.is_empty() && !item.attr("href").is_empty());
+    let spine = package.find("spine").context("missing spine")?;
+    let mut hrefs = Vec::new();
+    for item in spine.all("itemref").filter_map(|r| items.get(r.attr("idref"))) {
+        hrefs.push(resolve(&base, item.attr("href"))?);
+    }
+    Ok(hrefs)
+}
+
+/// Opens the EPUB at `path` and returns its spine item archive paths in
+/// crengine fragment order.
+#[cfg(feature = "audio")]
+pub fn spine_hrefs_at(path: &Path) -> Result<Vec<String>> {
+    let mut zip = open_reader(source::open(path)?)?;
+    spine_hrefs(&mut zip)
+}
+
 /// Reads package metadata from an EPUB archive without filling an empty title
 /// from the filename. Callers reading a temporary `.part` file fill the title
 /// from the final filename after renaming.

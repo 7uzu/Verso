@@ -52,6 +52,9 @@ pub struct CoreConfig {
     /// books.
     pub catalog_folder: Option<PathBuf>,
     pub progress_sync: SyncConfig,
+    /// When true, KOSync/Readest skips books downloaded from a Storyteller
+    /// server so both sync services don't fight over the same book.
+    pub storyteller_sync: bool,
     pub online: OnlineConfig,
 }
 

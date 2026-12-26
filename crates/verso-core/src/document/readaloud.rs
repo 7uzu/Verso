@@ -28,6 +28,13 @@ impl CreDocument {
         })
     }
 
+    /// The innermost EPUB `(spine, id)` around `position` or the first one
+    /// after it, up to `last_spine`. `id` is empty when the spine item has no
+    /// element id at or after `position`.
+    pub fn nearest_epub_id(&mut self, position: &Position, last_spine: usize) -> Option<(usize, String)> {
+        self.epub().nearest_id(&position.0, last_spine, &|_, _| true)
+    }
+
     /// The first cue of the narrated element around `position`, else of the
     /// next one. Books have many ids without a clip: notes, pages, headings.
     pub(super) fn nearest_cue(&mut self, position: &Position) -> Option<usize> {

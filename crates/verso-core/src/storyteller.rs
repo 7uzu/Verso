@@ -9,6 +9,8 @@
 pub mod client;
 #[cfg(feature = "audio")]
 pub mod downloads;
+#[cfg(feature = "audio")]
+pub mod sync;
 #[cfg(all(test, feature = "audio"))]
 mod tests;
 

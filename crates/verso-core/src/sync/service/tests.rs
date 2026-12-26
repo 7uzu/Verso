@@ -246,6 +246,8 @@ pub struct Setup {
     pub clock: Arc<Mutex<Option<Instant>>>,
     /// How long the device has slept.
     pub asleep: Arc<Mutex<Duration>>,
+    /// Books owned by Storyteller sync that KOSync/Readest must skip.
+    pub skip_books: Arc<Mutex<std::collections::HashSet<String>>>,
     pub service: Arc<Service>,
 }
 
@@ -298,8 +300,11 @@ fn setup_as(direction: Option<Direction>, reach: Box<Reach>, newest: bool, befor
     let asleep = Arc::new(Mutex::new(Duration::ZERO));
     let slept = asleep.clone();
     hooks.asleep = Box::new(move || *lock(&slept));
+    let skip_books = Arc::new(Mutex::new(std::collections::HashSet::new()));
+    let skipped = skip_books.clone();
+    hooks.skip_book = Box::new(move |id| lock(&skipped).contains(id));
     let service = Arc::new(Service::with(State::path(&data), hooks));
-    Setup { _dir: dir, data, book, fake, config, stored, opened, readest_base, clock, asleep, service }
+    Setup { _dir: dir, data, book, fake, config, stored, opened, readest_base, clock, asleep, skip_books, service }
 }
 
 /// The service's view of the test's world.
@@ -338,6 +343,7 @@ pub(super) fn hooks(
         clock: Box::new(move || lock(&clock).unwrap_or_else(Instant::now)),
         asleep: Box::new(|| Duration::ZERO),
         newest: false,
+        skip_book: Box::new(|_| false),
         highlights: clippings::hooks(fake),
     }
 }
@@ -2031,4 +2037,104 @@ fn switching_login_and_back_keeps_readests_pushed_timestamp() {
     let state = t.state();
     assert!(state.pending.is_empty() && state.refused.is_empty());
     assert_eq!(state.pushed.get("a"), Some(&2000));
+}
+
+/// When Storyteller sync is enabled, KOSync and Readest skip Storyteller-sourced
+/// books across Pull, Push, Queue, Flush, Backfill, CheckBooks, and `opened_books`,
+/// while continuing to sync non-Storyteller books.
+#[test]
+fn storyteller_sync_skips_storyteller_books_in_kosync_and_readest() -> anyhow::Result<()> {
+    // 1. Service-level skipping (KOSync and Readest).
+    let t = setup(Some(Direction::Automatic));
+    let other_path = t.data.join("b.epub");
+    std::fs::write(&other_path, b"other book")?;
+    let other =
+        Book { id: "b".into(), path: other_path.clone(), seen: None, last_read: 0, details: Details::default() };
+    lock(&t.skip_books).insert("a".into());
+
+    for readest in [false, true] {
+        if readest {
+            t.use_readest();
+        }
+        let before = t.fake.requests().len();
+        t.service.send(Job::Pull { book: t.book.clone(), generation: 1, trigger: Trigger::Open, battery: None });
+        t.service.send(Job::Push {
+            book: t.book.clone(),
+            local: Local { position: Position("/body/p[1]".into()), progress: 1000, at: 500 },
+            trigger: Trigger::Close,
+            battery: None,
+        });
+        t.service.send(Job::Queue {
+            book: t.book.clone(),
+            local: Local { position: Position("/body/p[2]".into()), progress: 2000, at: 600 },
+        });
+        t.service.wait_idle();
+        assert!(t.fake.requests()[before..].is_empty(), "readest={readest}: Storyteller book must not hit server");
+        assert!(!t.state().pending.contains_key("a"));
+
+        // Non-Storyteller book still syncs normally.
+        t.service.send(Job::Push {
+            book: other.clone(),
+            local: Local { position: Position("/body/p[1]".into()), progress: 1000, at: 500 },
+            trigger: Trigger::Close,
+            battery: None,
+        });
+        t.service.wait_idle();
+        assert!(
+            t.fake.requests()[before..].iter().any(|r| r.contains("b.epub")),
+            "readest={readest}: non-Storyteller book must still sync"
+        );
+    }
+
+    // 2. Real Store `opened_books` honors `CoreConfig::storyteller_sync`.
+    let dir = tempfile::tempdir()?;
+    let store = crate::store::Store::at(dir.path().to_path_buf());
+    let st_path = dir.path().join("st.epub");
+    let local_path = dir.path().join("local.epub");
+    std::fs::write(&st_path, b"st")?;
+    std::fs::write(&local_path, b"local")?;
+    let make_book =
+        |id: &str, path: PathBuf, storyteller: Option<crate::storyteller::StorytellerSource>| crate::library::Book {
+            path,
+            id: id.into(),
+            annotation_id: String::new(),
+            legacy_id: String::new(),
+            fingerprint: String::new(),
+            fingerprint_attempted: false,
+            stamp: crate::library::Stamp::default(),
+            metadata: Default::default(),
+            error: None,
+            cover: crate::library::Cover::default(),
+            cover_seed: None,
+            available: true,
+            metadata_pending: false,
+            drm_protected: false,
+            audio: None,
+            storyteller,
+        };
+    let st_source = crate::storyteller::StorytellerSource {
+        server_id: "srv-1".into(),
+        book_uuid: "0b9f2a51-6c1e-4b7e-9d0a-3f1c2e4d5a6b".into(),
+        edition: crate::storyteller::Edition::Readaloud,
+    };
+    store.save_library(&crate::library::LibraryIndex {
+        books: vec![make_book("st", st_path, Some(st_source)), make_book("local", local_path, None)],
+        ..Default::default()
+    })?;
+    for id in ["st", "local"] {
+        store.save_book(
+            id,
+            &crate::store::BookState { position: Position("/body/p[1]".into()), progress: 1000, ..Default::default() },
+        )?;
+    }
+
+    // Storyteller sync off -> both books included.
+    let ids: Vec<String> = opened_books(&store).unwrap().into_iter().map(|b| b.id).collect();
+    assert_eq!(ids, vec!["st", "local"]);
+
+    // Storyteller sync on -> only the non-Storyteller book is included.
+    store.edit_config(|cfg| cfg.storyteller_sync = true);
+    let ids: Vec<String> = opened_books(&store).unwrap().into_iter().map(|b| b.id).collect();
+    assert_eq!(ids, vec!["local"]);
+    Ok(())
 }

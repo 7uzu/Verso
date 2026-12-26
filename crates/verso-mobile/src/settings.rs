@@ -1775,6 +1775,7 @@ fn core_config(paths: &CorePaths, settings: &SettingsFile, logins: &SyncLogins) 
         stretch_covers: settings.stretch_covers,
         catalog_folder: None,
         progress_sync: SyncConfig { username, key, readest, ..settings.progress_sync.clone() },
+        storyteller_sync: false,
         online: Default::default(),
     }
 }

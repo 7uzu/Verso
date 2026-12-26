@@ -346,6 +346,9 @@ pub(crate) struct Hooks {
     pub asleep: Box<dyn Fn() -> Duration + Send>,
     /// `Host::newest_wins`.
     pub newest: bool,
+    /// True for books owned by another sync service (Storyteller-sourced books
+    /// while Storyteller sync is enabled), so KOSync/Readest skips them.
+    pub skip_book: Box<dyn Fn(&str) -> bool + Send>,
     pub highlights: clippings::Hooks,
 }
 
@@ -429,6 +432,7 @@ impl Service {
         let books = store.clone();
         let library = store.clone();
         let paths = store.clone();
+        let skip_store = store.clone();
         let highlights = clippings::Hooks::new(&store);
         let hooks = Hooks {
             config: Box::new(move || store.config().progress_sync.clone()),
@@ -447,6 +451,10 @@ impl Service {
             clock: Box::new(Instant::now),
             asleep: Box::new(move || if newest { time_asleep() } else { Duration::ZERO }),
             newest,
+            skip_book: Box::new(move |id| {
+                skip_store.config().storyteller_sync
+                    && skip_store.library().books.iter().any(|b| b.id == id && b.storyteller.is_some())
+            }),
             highlights,
         };
         Arc::new(Self::with(path, hooks))
@@ -864,11 +872,17 @@ pub(crate) fn opened_books(store: &crate::store::Store) -> Option<Vec<OpenedBook
     if library.books.is_empty() {
         return None;
     }
+    let skip_storyteller = store.config().storyteller_sync;
     let saved = store.book_state_ids();
     let mut seen_ids = HashSet::new();
     let mut opened = Vec::new();
     for book in library.books {
-        if !book.available || book.audio.is_some() || book.id.is_empty() || !crate::sync::config::syncable(&book.path) {
+        if !book.available
+            || book.audio.is_some()
+            || book.id.is_empty()
+            || (skip_storyteller && book.storyteller.is_some())
+            || !crate::sync::config::syncable(&book.path)
+        {
             continue;
         }
         if !seen_ids.insert(book.id.clone()) {
@@ -1180,7 +1194,7 @@ impl Worker {
                     Trigger::Wake => config.check_on_wake,
                     _ => true,
                 };
-                let checks = config.takes(&book.path) && toggle && self.checks(&config);
+                let checks = self.takes_book(&config, &book.id, &book.path) && toggle && self.checks(&config);
                 // A wake sends what is pending under the same hold, checking
                 // or not: a sleep with Wi-Fi off left it waiting, as does a
                 // retry's. Nothing pending holds no Wi-Fi.
@@ -1484,7 +1498,7 @@ impl Worker {
         };
         let mut queued = 0usize;
         for book in books {
-            if !config.takes(&book.path) {
+            if !self.takes_book(config, &book.id, &book.path) {
                 continue;
             }
             // A position queued under the other matching stays, named again.
@@ -1509,13 +1523,19 @@ impl Worker {
         }
     }
 
+    /// Whether KOSync/Readest should handle `id` at `path`.
+    pub(super) fn takes_book(&self, config: &Config, id: &str, path: &Path) -> bool {
+        config.takes(path) && !(self.hooks.skip_book)(id)
+    }
+
     /// Adds a position to `pending`; false when the server doesn't take the
     /// book or it can't be named.
     fn queue(&mut self, config: &Config, book: &Book, local: Local) -> bool {
-        if !config.takes(&book.path) {
+        if !self.takes_book(config, &book.id, &book.path) {
             let pending = self.state.pending.remove(&book.id).is_some();
             let details = self.state.details.remove(&book.id).is_some();
-            if pending || details {
+            let refused = self.state.refused.remove(&book.id).is_some();
+            if pending || details || refused {
                 self.save();
             }
             return false;
@@ -1540,6 +1560,9 @@ impl Worker {
             .pending
             .keys()
             .filter(|id| {
+                if (self.hooks.skip_book)(id) {
+                    return true;
+                }
                 let name = self.state.details.get(*id).map(|d| Path::new(&d.filename));
                 let taken = match self.state.cached_path(id).or(name.filter(|n| !n.as_os_str().is_empty())) {
                     Some(path) => config.takes(path),
@@ -1850,7 +1873,7 @@ impl Worker {
     /// with no reply, when the server doesn't take the book or it can't be
     /// named.
     fn pull(&mut self, config: &Config, book: &Book, generation: u64) -> Result<bool, SyncError> {
-        if !config.takes(&book.path) {
+        if !self.takes_book(config, &book.id, &book.path) {
             return Ok(false);
         }
         let Some(key) = self.key(config, book) else { return Ok(false) };
@@ -1884,6 +1907,9 @@ impl Worker {
     /// `books/<id>.json` have seen and our last push; otherwise forgets it.
     /// Needs no key and no network.
     fn remembered(&mut self, config: &Config, book: &Book, generation: u64) {
+        if (self.hooks.skip_book)(&book.id) {
+            return;
+        }
         let Some(mut remote) = self.state.refused.get(&book.id).cloned() else { return };
         // Read under a key the book no longer has (a renamed file's name).
         let current = self.state.known_key(&book.id, remote.matching);

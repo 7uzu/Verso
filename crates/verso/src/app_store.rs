@@ -489,6 +489,7 @@ fn core_config(paths: &CorePaths, settings: &Settings) -> CoreConfig {
         stretch_covers: settings.stretch_covers,
         catalog_folder: settings.catalog_folder.clone(),
         progress_sync: settings.progress_sync.clone(),
+        storyteller_sync: false,
         online: online_config(),
     }
 }

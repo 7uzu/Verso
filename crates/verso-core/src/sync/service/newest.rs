@@ -332,7 +332,7 @@ impl Worker {
             self.end_round(old, Ok(()));
         }
         let mut books = (self.hooks.opened_books)().unwrap_or_default();
-        books.retain(|book| book.reading && config.takes(&book.path));
+        books.retain(|book| book.reading && self.takes_book(config, &book.id, &book.path));
         books.sort_by(|a, b| b.local.at.cmp(&a.local.at).then_with(|| a.id.cmp(&b.id)));
         books.truncate(MAX_BOOKS);
         self.last_round = Some((unix_now(), login.clone()));
