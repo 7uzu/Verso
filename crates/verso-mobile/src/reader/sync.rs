@@ -522,7 +522,7 @@ impl Session {
         self.tell_offer();
     }
 
-    fn label_here(&self) -> Option<String> {
+    pub(super) fn label_here(&self) -> Option<String> {
         let page = self.shown.as_ref()?;
         self.page_numbering().point_label(page.number, self.page_offset(page))
     }

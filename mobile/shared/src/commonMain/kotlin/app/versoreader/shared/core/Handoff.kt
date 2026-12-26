@@ -23,6 +23,8 @@ data class ReaderHandoff(
     val progress: Int,
     /** Its page in the phone's page numbering, give or take one; null while pages aren't numbered. */
     val label: String? = null,
+    /** The page shown here; null as for [label]. */
+    val fromLabel: String? = null,
 )
 
 /** Where the ebook of the open audiobook is, in the audio ([AudioSession.handoff]). */

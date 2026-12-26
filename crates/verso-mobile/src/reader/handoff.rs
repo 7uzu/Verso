@@ -42,13 +42,17 @@ impl Session {
         }))
     }
 
-    /// Everything a place is found by is there, and a page to compare it with.
+    /// Everything a place is found by is there, and a page to compare it with:
+    /// the one being gone to, not the one left for it.
     fn can_hand_off(&self) -> bool {
         self.laid_out()
             && self.jump == 0
             && !self.contents_pending
             && (self.fixed || self.text.is_some())
-            && self.shown.as_ref().is_some_and(|page| page.generation == self.cache.generation)
+            && self
+                .shown
+                .as_ref()
+                .is_some_and(|page| page.generation == self.cache.generation && self.target == (page.number, page.part))
     }
 
     pub(super) fn request_handoff(&mut self, request_id: u64, ask: Ask) {
@@ -106,6 +110,7 @@ impl Session {
             chapter: chapter.map(|(_, name)| name).unwrap_or_default(),
             progress,
             label: self.page_numbering().point_label(place.page, place.offset),
+            from_label: self.label_here(),
         })
     }
 

@@ -31,6 +31,9 @@ import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.core.ReaderJump
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.ReaderSelection
+import app.versoreader.shared.core.CompanionPair
+import app.versoreader.shared.core.HandoffMatch
+import app.versoreader.shared.core.ReaderHandoff
 import app.versoreader.shared.core.ReaderSyncOffer
 import app.versoreader.shared.core.ReaderTap
 import app.versoreader.shared.core.ReadingDirection
@@ -2418,6 +2421,138 @@ class ReaderViewModelTest {
         assertEquals(before.page?.page, after.page?.page)
         assertEquals(before.returnHistory, after.returnHistory)
         assertTrue(session.sizes.isEmpty(), "the overlay asked for no new layout")
+        viewModel.viewModelScope.cancel()
+    }
+
+    private val heard = ReaderHandoff("audio", HandoffMatch.Chapter, "Two", 5_000, "3", "1")
+
+    /** Opens a book whose audiobook is at [heard]. */
+    private fun TestScope.openLinked(
+        core: FakeVersoCore,
+        viewModel: ReaderViewModel,
+        startPosition: String? = null,
+    ): FakeReaderSession {
+        core.onReader = { it.handoffOffer = heard }
+        viewModel.open("book", screen, startPosition = startPosition)
+        advanceUntilIdle()
+        return core.reader.value as FakeReaderSession
+    }
+
+    @Test
+    fun theAudiobooksPlaceIsOfferedAndOnlyTakenWhenAsked() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = openLinked(core, viewModel)
+        assertEquals(listOf(false), session.handoffAsks)
+        assertEquals(ReaderHandoffOffer(heard, SyncOfferForm.Card), viewModel.state.value.handoff)
+        assertEquals(0 to 0, viewModel.state.value.page?.page?.page to session.handoffsAccepted, "nothing moved")
+        viewModel.onSystemBack()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.handoff)
+        assertTrue(!session.closed && session.handoffsAccepted == 0, "Back stays here")
+
+        // Coming from the audiobook it is asked for again, over the same session.
+        viewModel.open("book", screen, switching = true)
+        advanceUntilIdle()
+        assertEquals(listOf(false, true), session.handoffAsks)
+        session.backAvailable = true
+        session.returnHistoryState = ReturnHistory(places = 1, page = 0, label = "1", turns = 0)
+        viewModel.goToHandoff()
+        session.emit(ReaderEvent.Back(canGoBack = true))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.handoff)
+        assertEquals(1, session.handoffsAccepted)
+        assertEquals("1", viewModel.state.value.returnHistory.label, "the way back is offered")
+        viewModel.goBack()
+        advanceUntilIdle()
+        assertEquals(1, session.goBackCalls)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun readingOnAnswersTheAudiobooksPlaceAndAChosenPassageAsksForNone() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = openLinked(core, viewModel)
+        assertNotNull(viewModel.state.value.handoff)
+
+        // A new layout only numbers the pages anew.
+        val again = heard.copy(label = "5", fromLabel = "2")
+        session.handoffOffer = again
+        viewModel.onTouched()
+        session.layout.value = session.layout.value!!.copy(generation = 2)
+        session.page.value = session.pageAt(1)
+        advanceUntilIdle()
+        assertEquals(ReaderHandoffOffer(again, SyncOfferForm.Card), viewModel.state.value.handoff)
+
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        viewModel.endSlide()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.handoff)
+        assertEquals(0, session.handoffsAccepted)
+        viewModel.leave()
+        advanceUntilIdle()
+
+        val passage = openLinked(core, viewModel, startPosition = "/p[3]")
+        assertTrue(passage.handoffAsks.isEmpty())
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun anotherDevicesPositionIsAnsweredBeforeTheAudiobooksPlaceIsAskedFor() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = openLinked(core, viewModel)
+        assertNotNull(viewModel.state.value.handoff)
+        fun device(form: SyncOfferForm) = ReaderEvent.SyncOffer(ReaderSyncOffer(form, "Kindle", 0, 5_000, "62", "43"))
+        session.emit(device(SyncOfferForm.Card))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.handoff, "it gives way")
+        assertEquals(1, session.handoffAsks.size)
+
+        viewModel.onTouched()
+        viewModel.goToSyncOffer()
+        session.emit(ReaderEvent.SyncOffer(null))
+        advanceUntilIdle()
+        assertEquals(listOf(false, false), session.handoffAsks, "against the place the reader has now")
+        assertEquals(SyncOfferForm.Card, viewModel.state.value.handoff?.form)
+
+        // Read past instead, it leaves a pill: no card comes over what is being read.
+        session.emit(device(SyncOfferForm.Pill))
+        advanceUntilIdle()
+        viewModel.onTouched()
+        session.emit(ReaderEvent.SyncOffer(null))
+        advanceUntilIdle()
+        assertEquals(SyncOfferForm.Pill, viewModel.state.value.handoff?.form)
+
+        viewModel.dismissHandoff()
+        session.emit(device(SyncOfferForm.Pill))
+        session.emit(ReaderEvent.SyncOffer(null))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.handoff, "answered already")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun theAudiobookToSwitchToFollowsTheLinkAndItsFile() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        open(core, viewModel)
+        assertNull(viewModel.state.value.audiobook)
+        fun link(available: Boolean) {
+            core.companions.books["audio"] = BookItem(
+                id = "audio", title = "", authors = "", series = "", seriesIndex = "", seriesNumber = "",
+                format = "M4B", coverKey = null, available = available,
+            )
+            core.companions.pairs.value = listOf(CompanionPair("book", "audio", auto = available))
+        }
+        link(available = true)
+        advanceUntilIdle()
+        assertEquals("audio", viewModel.state.value.audiobook)
+        link(available = false)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.audiobook, "its file is missing")
         viewModel.viewModelScope.cancel()
     }
 

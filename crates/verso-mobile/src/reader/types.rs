@@ -866,6 +866,8 @@ pub struct ReaderHandoff {
     pub progress: u32,
     /// Its page in the phone's page numbering, give or take one.
     pub label: Option<String>,
+    /// The page shown here.
+    pub from_label: Option<String>,
 }
 
 /// Another device's newer position in the open book.

@@ -25,6 +25,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,6 +47,8 @@ import androidx.compose.ui.unit.dp
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.SHORT_MS
 import app.versoreader.shared.STANDARD_MS
+import app.versoreader.shared.core.HandoffMatch
+import app.versoreader.shared.core.ReaderHandoff
 import app.versoreader.shared.core.ReaderSyncOffer
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.SyncOfferForm
@@ -53,22 +56,96 @@ import app.versoreader.shared.design.AccessibilityAnnouncement
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.motionMillis
-import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.safeDisplayName
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.settings.syncAgo
 
+/** Who offers a place in the open book. */
+internal enum class OfferSource {
+    /** The same book on another device. */
+    Device,
+
+    /** The other half of the book: its audiobook or ebook. */
+    Companion,
+}
+
+/**
+ * A place offered in the open book, in words made by whoever offers it: the overlay knows neither
+ * pages nor times. The same [id] is the same offer, whose words may still change.
+ */
+internal data class PlaceOffer(val source: OfferSource, val id: Any, val copy: OfferCopy)
+
+/** What the overlay says; its kind is the overlay's form. */
+internal sealed interface OfferCopy {
+    /** What screen readers say when it appears. */
+    val announcement: String
+}
+
+/** What the reader offers now. Another device's place goes first. */
+internal fun readerOffer(strings: Strings, state: ReaderUiState): PlaceOffer? =
+    state.syncOffer?.let { syncPlaceOffer(strings, it) } ?: state.handoff?.let { readerHandoffOffer(strings, it) }
+
+private fun syncPlaceOffer(strings: Strings, offer: ReaderSyncOffer) = PlaceOffer(
+    source = OfferSource.Device,
+    // Its progress tells two apart from a server that gives no times.
+    id = listOf(offer.form, offer.device, offer.leftAt, offer.progress, offer.fromLabel),
+    copy = when (offer.form) {
+        SyncOfferForm.Card -> syncCardCopy(strings, offer)
+        SyncOfferForm.Pill -> syncPillCopy(strings, offer)
+        SyncOfferForm.Moved -> syncMovedCopy(strings, offer)
+    },
+)
+
+private fun readerHandoffOffer(strings: Strings, handoff: ReaderHandoffOffer): PlaceOffer {
+    val place = handoff.place
+    return PlaceOffer(
+        source = OfferSource.Companion,
+        id = handoff,
+        copy = handoffCopy(
+            strings,
+            handoff.form,
+            from = strings.t("handoff-audiobook"),
+            place = syncOfferPage(strings, place.label)
+                ?: strings.fmt("reading-progress", mapOf("percent" to (place.progress / 100).toString())),
+            matched = place.matched,
+            chapter = place.chapter,
+            here = syncOfferPage(strings, place.fromLabel)?.let { strings.fmt("handoff-here", mapOf("page" to it)) },
+        ),
+    )
+}
+
+/**
+ * The words for a companion's place: [from] names the companion, and [place] is a page or a time,
+ * as the open book counts. [chapter] comes from a file. [here] is a sentence of its own.
+ */
+internal fun handoffCopy(
+    strings: Strings,
+    form: SyncOfferForm,
+    from: String,
+    place: String,
+    matched: HandoffMatch,
+    chapter: String,
+    here: String? = null,
+): OfferCopy {
+    val spot = if (matched == HandoffMatch.Progress) strings.fmt("handoff-about", mapOf("place" to place)) else place
+    val named = safeDisplayName(chapter.trim()).ifBlank { null }?.let(::isolateBidi)
+    // The chapter last: it is what a narrow card may cut.
+    val title = listOfNotNull(from, spot, named).joinToString(" · ")
+    if (form == SyncOfferForm.Pill) return pillCopy(strings, title)
+    return SyncCardCopy(null, title, here, title, listOfNotNull(title, here).joinToString(". "))
+}
+
 /** Whether the open book shows the offered position, over the page, right now. */
 internal fun syncOfferLayerShown(state: ReaderUiState, annotations: ReaderAnnotationUi): Boolean {
-    if (state.syncOffer == null) return false
+    if (state.offerForm == null) return false
     if (state.finish != null || state.search != null) return false
     return !coversPage(state, annotations)
 }
 
 /** A question card and an automatic move's notice take the Return button's place; a pill sits beside it. */
-internal fun syncOfferHidesReturn(offer: ReaderSyncOffer?): Boolean =
-    offer != null && offer.form != SyncOfferForm.Pill
+internal fun syncOfferHidesReturn(form: SyncOfferForm?): Boolean =
+    form != null && form != SyncOfferForm.Pill
 
 /** The card's reading-paper surface: a ninth of the ink mixed into the paper. */
 internal fun syncCardSurface(paper: Color, ink: Color): Color = lerp(paper, ink, 0.09f)
@@ -96,8 +173,8 @@ internal data class SyncCardCopy(
     val here: String?,
     /** The whole title, also for TalkBack. */
     val title: String,
-    val announcement: String,
-)
+    override val announcement: String,
+) : OfferCopy
 
 /** The card's text with what isn't known left out. */
 internal fun syncCardCopy(strings: Strings, offer: ReaderSyncOffer): SyncCardCopy {
@@ -118,8 +195,8 @@ internal data class SyncPillCopy(
     val action: String,
     /** What the pill shows, with a dot before its action. */
     val text: String,
-    val announcement: String,
-)
+    override val announcement: String,
+) : OfferCopy
 
 /** The late pill's text with what isn't known left out. */
 internal fun syncPillCopy(strings: Strings, offer: ReaderSyncOffer): SyncPillCopy {
@@ -131,6 +208,10 @@ internal fun syncPillCopy(strings: Strings, offer: ReaderSyncOffer): SyncPillCop
         device != null -> strings.fmt("sync-offer-pill-device", mapOf("device" to device))
         else -> strings.t("sync-offer-newer")
     }
+    return pillCopy(strings, prefix)
+}
+
+private fun pillCopy(strings: Strings, prefix: String): SyncPillCopy {
     val action = strings.t("sync-offer-go")
     return SyncPillCopy(prefix, action, "$prefix · $action", "$prefix. $action")
 }
@@ -143,7 +224,9 @@ internal data class SyncMovedCopy(
     val title: String,
     /** A large-text second line, "from Kindle", with the device isolated. */
     val fromLine: String?,
-)
+) : OfferCopy {
+    override val announcement get() = title
+}
 
 /** The automatic move's notice with what isn't known left out. */
 internal fun syncMovedCopy(strings: Strings, offer: ReaderSyncOffer): SyncMovedCopy {
@@ -163,85 +246,57 @@ internal fun syncMovedCopy(strings: Strings, offer: ReaderSyncOffer): SyncMovedC
 }
 
 /**
- * The bottom-edge host for the sync overlay. [returnPage] is the ordinary
- * Return button shown above the pill; card and move notices hide it. Only the
+ * The host for an offered place, in the reader and the player. [returnLabel] is the
+ * ordinary Return button shown above the pill; card and move notices hide it. Only the
  * resident offer is interactive once its entrance is over, so a fast tap or a
  * page turn while it slides in reaches the page and never a button that wasn't
  * there yet.
  */
 @Composable
 internal fun SyncOfferHost(
-    offer: ReaderSyncOffer?,
-    returnPage: String?,
-    onReturn: () -> Unit,
-    onClearReturn: () -> Unit,
+    offer: PlaceOffer?,
     onAccept: () -> Unit,
     onStay: () -> Unit,
-    onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onBack: () -> Unit = {},
+    returnLabel: String? = null,
+    onReturn: () -> Unit = {},
+    onClearReturn: () -> Unit = {},
 ) {
     val reducedMotion = LocalReducedMotion.current
     val enterMs = motionMillis(reducedMotion, STANDARD_MS)
     val exitMs = motionMillis(reducedMotion, SHORT_MS)
-    val visible = remember { MutableTransitionState(false) }
-    visible.targetState = offer != null
-    var held by remember { mutableStateOf<ReaderSyncOffer?>(null) }
+    var held by remember { mutableStateOf<PlaceOffer?>(null) }
     if (offer != null) held = offer
-    val strings = LocalStrings.current
     // Say the offer once when it appears, without stopping at a missing label.
-    // Its progress tells two apart from a server that gives no times.
     var announcement by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(offer?.form, offer?.device, offer?.leftAt, offer?.progress, offer?.fromLabel) {
-        if (offer == null) {
-            announcement = null
-            return@LaunchedEffect
-        }
-        announcement = when (offer.form) {
-            SyncOfferForm.Card -> syncCardCopy(strings, offer).announcement
-            SyncOfferForm.Pill -> syncPillCopy(strings, offer).announcement
-            SyncOfferForm.Moved -> syncMovedCopy(strings, offer).title
-        }
-    }
+    LaunchedEffect(offer?.id) { announcement = offer?.copy?.announcement }
     AccessibilityAnnouncement(announcement)
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Space.s),
     ) {
-        if (returnPage != null) {
-            ReaderReturnPill(
-                label = tr("reader-return-page", mapOf("page" to returnPage)),
-                onReturn = onReturn,
-                onClose = onClearReturn,
-            )
+        if (returnLabel != null) {
+            ReaderReturnPill(label = returnLabel, onReturn = onReturn, onClose = onClearReturn)
         }
-        AnimatedVisibility(
-            visibleState = visible,
-            enter = slideInVertically(tween(enterMs, easing = StandardEasing)) { height -> height / 2 } +
-                fadeIn(tween(enterMs, easing = StandardEasing)),
-            exit = slideOutVertically(tween(exitMs, easing = StandardEasing)) { height -> height / 2 } +
-                fadeOut(tween(exitMs, easing = StandardEasing)),
-        ) {
-            val current = held
-            if (current != null) {
+        // One that takes another's place comes in anew, so a tap meant for the first never answers it.
+        key(held?.source) {
+            val visible = remember { MutableTransitionState(false) }
+            visible.targetState = offer != null
+            AnimatedVisibility(
+                visibleState = visible,
+                enter = slideInVertically(tween(enterMs, easing = StandardEasing)) { height -> height / 2 } +
+                    fadeIn(tween(enterMs, easing = StandardEasing)),
+                exit = slideOutVertically(tween(exitMs, easing = StandardEasing)) { height -> height / 2 } +
+                    fadeOut(tween(exitMs, easing = StandardEasing)),
+            ) {
                 val interactive = visible.currentState && visible.targetState
-                when (current.form) {
-                    SyncOfferForm.Card -> SyncQuestionCard(
-                        offer = current,
-                        interactive = interactive,
-                        onStay = onStay,
-                        onGo = onAccept,
-                    )
-                    SyncOfferForm.Moved -> SyncMovedNotice(
-                        offer = current,
-                        interactive = interactive,
-                        onBack = onBack,
-                    )
-                    SyncOfferForm.Pill -> SyncPill(
-                        offer = current,
-                        interactive = interactive,
-                        onGo = onAccept,
-                    )
+                when (val copy = held?.copy) {
+                    is SyncCardCopy -> SyncQuestionCard(copy, interactive, onStay = onStay, onGo = onAccept)
+                    is SyncMovedCopy -> SyncMovedNotice(copy, interactive, onBack = onBack)
+                    is SyncPillCopy -> SyncPill(copy, interactive, onGo = onAccept)
+                    null -> Unit
                 }
             }
         }
@@ -250,12 +305,11 @@ internal fun SyncOfferHost(
 
 @Composable
 private fun SyncQuestionCard(
-    offer: ReaderSyncOffer,
+    copy: SyncCardCopy,
     interactive: Boolean,
     onStay: () -> Unit,
     onGo: () -> Unit,
 ) {
-    val copy = syncCardCopy(LocalStrings.current, offer)
     SyncCardFrame(interactive = interactive) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val large = LocalDensity.current.fontScale > 1.3f
@@ -292,11 +346,10 @@ private fun SyncQuestionCard(
 
 @Composable
 private fun SyncMovedNotice(
-    offer: ReaderSyncOffer,
+    copy: SyncMovedCopy,
     interactive: Boolean,
     onBack: () -> Unit,
 ) {
-    val copy = syncMovedCopy(LocalStrings.current, offer)
     val back = tr("sync-offer-back")
     SyncCardFrame(interactive = interactive) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -418,7 +471,8 @@ private fun CardTitle(copy: SyncCardCopy, large: Boolean) {
                 Text(
                     text = if (copy.device != null) " · ${copy.details}" else copy.details,
                     style = style,
-                    maxLines = 1,
+                    // Beside a device's name there is room for one; a companion's chapter may need two.
+                    maxLines = if (copy.device != null) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -523,14 +577,13 @@ private fun SyncCardButton(
 
 @Composable
 private fun SyncPill(
-    offer: ReaderSyncOffer,
+    copy: SyncPillCopy,
     interactive: Boolean,
     onGo: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val paper = scheme.background
     val ink = scheme.onBackground
-    val copy = syncPillCopy(LocalStrings.current, offer)
     val large = LocalDensity.current.fontScale > 1.3f
     val shape = Layout.controlShape
     val click = if (interactive) Modifier.clickable(role = Role.Button, onClick = onGo) else Modifier

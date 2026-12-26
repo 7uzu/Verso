@@ -138,6 +138,7 @@ internal fun ReaderSheetsHost(
     onAppSettings: () -> Unit,
     onFixedViewChange: (FixedPageView) -> Unit,
     onFixedViewReset: () -> Unit,
+    onSwitch: () -> Unit,
     onOpenDirection: () -> Unit,
     onReadingDirection: (ReadingDirection) -> Unit,
     onOpenPageText: () -> Unit = {},
@@ -262,6 +263,7 @@ internal fun ReaderSheetsHost(
                         pageText = state.pageText,
                         fallbackRtl = state.layout?.rtl == true,
                     ).status,
+                    onSwitch = onSwitch.takeIf { state.audiobook != null },
                     onSelectText = onOpenSelectText,
                     onDirection = onOpenDirection,
                     onPageText = onOpenPageText,
@@ -1051,6 +1053,8 @@ private fun ViewSheet(
 private fun MoreSheet(
     layout: ReaderLayout?,
     pageTextStatus: PageTextStatus,
+    /** Null without an audiobook to switch to. */
+    onSwitch: (() -> Unit)?,
     onSelectText: () -> Unit,
     onDirection: () -> Unit,
     onPageText: () -> Unit,
@@ -1072,6 +1076,9 @@ private fun MoreSheet(
         verticalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
         SheetHeader(tr("reader-more"), onDismiss)
+        if (onSwitch != null) {
+            VersoRow(title = tr("reader-switch-audiobook"), icon = DesignIcons.Headphones, onClick = onSwitch)
+        }
         if (layout?.fixed != true) {
             VersoRow(
                 title = tr("reader-selection-select-text"),

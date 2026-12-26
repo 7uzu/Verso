@@ -4,12 +4,15 @@ import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.AudioBookmark
 import app.versoreader.shared.core.AudioChapter
 import app.versoreader.shared.core.AudioChapters
+import app.versoreader.shared.core.AudioHandoff
 import app.versoreader.shared.core.AudioKind
 import app.versoreader.shared.core.AudioOpened
 import app.versoreader.shared.core.AudioPoint
 import app.versoreader.shared.core.AudioSource
 import app.versoreader.shared.core.AudioTrack
 import app.versoreader.shared.core.BookItem
+import app.versoreader.shared.core.CompanionPair
+import app.versoreader.shared.core.HandoffMatch
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.OpenAudioResult
 import app.versoreader.shared.core.PlaybackProblem
@@ -17,6 +20,7 @@ import app.versoreader.shared.core.PlaybackStatus
 import app.versoreader.shared.test.FakeAudioBackend
 import app.versoreader.shared.test.FakeAudioSession
 import app.versoreader.shared.test.FakeLanguagePlatform
+import app.versoreader.shared.test.FakeReaderSession
 import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -174,6 +178,77 @@ class AudioPlayerViewModelTest {
         assertNotNull(viewModel.state.value.returnTo)
         player.play("b")
         assertNull(viewModel.state.value.returnTo)
+    }
+
+    /** [chaptered] with its ebook at 40 seconds. */
+    private fun linked() = chaptered().also {
+        it.handoffOffer = AudioHandoff("ebook", HandoffMatch.Chapter, "Two", 6_600, AudioPoint(0, 40_000))
+    }
+
+    @Test
+    fun theEbooksPlaceIsOfferedAndOnlyTakenWhenAskedWithAWayBack() = screen { player, viewModel ->
+        val session = linked()
+        viewModel.open("a")
+        assertEquals(listOf(false), session.handoffAsks)
+        val place = assertNotNull(viewModel.state.value.handoff).place
+        assertEquals(Triple(1, "Two", 10_000L), Triple(place.chapterIndex, place.chapterTitle, place.chapterMs))
+        assertEquals(AudioPoint(0, 0), player.position(), "nothing moved")
+        viewModel.dismissHandoff()
+        assertEquals(AudioPoint(0, 0) to null, player.position() to viewModel.state.value.returnTo)
+
+        viewModel.switchTo("a")
+        assertEquals(listOf(false, true), session.handoffAsks, "it is open already")
+        viewModel.goToHandoff()
+        assertEquals(AudioPoint(0, 40_000), player.position())
+        assertNull(viewModel.state.value.handoff)
+        viewModel.goBack()
+        assertEquals(AudioPoint(0, 0), player.position())
+    }
+
+    @Test
+    fun listeningOnOrGoingSomewhereAnswersTheEbooksPlace() = screen { player, viewModel ->
+        val session = linked()
+        viewModel.switchTo("a")
+        assertEquals(listOf(true), session.handoffAsks)
+        player.play()
+        advanceTimeBy(59_000)
+        assertNotNull(viewModel.state.value.handoff)
+        advanceTimeBy(1_100)
+        assertNull(viewModel.state.value.handoff)
+        assertTrue(session.seeks.isEmpty())
+
+        viewModel.switchTo("a")
+        viewModel.nextChapter()
+        assertNull(viewModel.state.value.handoff)
+    }
+
+    @Test
+    fun readingTheEbookMeanwhileAsksAgainWhenThePlayerIsShown() = screen { _, viewModel ->
+        val session = linked()
+        core.companions.books["ebook"] = BookItem(
+            id = "ebook", title = "", authors = "", series = "", seriesIndex = "", seriesNumber = "",
+            format = "EPUB", coverKey = null, available = true,
+        )
+        core.companions.pairs.value = listOf(CompanionPair("ebook", "a", auto = true))
+        viewModel.open("a")
+        assertEquals("ebook", viewModel.state.value.ebook)
+        viewModel.collapse()
+        viewModel.show()
+        assertEquals(1, session.handoffAsks.size, "nothing was read")
+
+        viewModel.collapse()
+        core.reader.value = FakeReaderSession("ebook")
+        assertNull(viewModel.state.value.handoff, "it is old now")
+        viewModel.show()
+        assertEquals(listOf(false, false), session.handoffAsks)
+        assertNotNull(viewModel.state.value.handoff)
+    }
+
+    @Test
+    fun aPlaceTheListenerChoseAsksForNoOther() = screen { _, viewModel ->
+        val session = linked()
+        viewModel.play("a", AudioPoint(0, 12_000))
+        assertEquals(emptyList(), session.handoffAsks)
     }
 
     @Test

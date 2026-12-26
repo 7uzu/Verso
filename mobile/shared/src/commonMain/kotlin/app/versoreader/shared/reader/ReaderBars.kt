@@ -370,7 +370,7 @@ internal fun ReaderBars(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 val returnPage = state.returnHistory.label?.takeUnless {
-                    syncOfferLayerShown(state, annotations) && syncOfferHidesReturn(state.syncOffer)
+                    syncOfferLayerShown(state, annotations) && syncOfferHidesReturn(state.offerForm)
                 }
                 returnPage?.let { page ->
                     ReaderReturnPill(

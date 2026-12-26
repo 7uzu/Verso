@@ -9,6 +9,8 @@ import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.AudioPoint
 import app.versoreader.shared.core.AudioSession
 import app.versoreader.shared.core.AudioTrack
+import app.versoreader.shared.core.CompanionConsumer
+import app.versoreader.shared.core.HandoffMatch
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.PlaybackState
@@ -26,7 +28,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformLatest
@@ -46,6 +50,9 @@ data class ReturnPlace(
     val chapterTitle: String,
 )
 
+/** Where the linked ebook is, offered in the open audiobook. */
+data class PlayerHandoff(val place: ReturnPlace, val matched: HandoffMatch)
+
 /** A short message over the player, shown once. */
 data class PlayerNotice(
     val id: Long,
@@ -59,6 +66,10 @@ data class AudioPlayerUiState(
     /** Book details were opened from the player, which returns once they close. */
     val showsDetails: Boolean = false,
     val returnTo: ReturnPlace? = null,
+    /** The linked ebook's place, until it is answered. */
+    val handoff: PlayerHandoff? = null,
+    /** The linked ebook's id, while it is there to switch to. */
+    val ebook: String? = null,
     val sheet: PlayerSheet? = null,
     val notice: PlayerNotice? = null,
     /** The open book's, in playing order; null until they are read. */
@@ -87,6 +98,16 @@ class AudioPlayerViewModel(
     private var forgetting: Job? = null
     private var listing: Job? = null
     private var noting: Job? = null
+    private var asking: Job? = null
+
+    /** The book opening for a listener who comes from its ebook. */
+    private var switchedTo: String? = null
+
+    /** The book opening at a place the listener chose, who doesn't look for another. */
+    private var placed: String? = null
+
+    /** The ebook was opened since its place was asked for, so the answer is old: the book stays open here meanwhile. */
+    private var readSince = false
     private var notices = 0L
 
     /** The book to show again after Android ended the app; null when the player isn't open. */
@@ -100,9 +121,41 @@ class AudioPlayerViewModel(
                     if (bookId == null) {
                         AudioPlayerUiState()
                     } else {
-                        it.withoutSheet().copy(returnTo = null, notice = null, bookmarks = null, bookmarksFailed = false)
+                        it.withoutSheet().copy(
+                            returnTo = null, ebook = null, notice = null, bookmarks = null, bookmarksFailed = false,
+                        )
                     }
                 }
+            }
+        }
+        viewModelScope.launch {
+            combine(player.state.map { it?.bookId }, core.audio) { id, session -> session?.takeIf { it.bookId == id } }
+                .distinctUntilChanged()
+                .collect { session ->
+                    asking?.cancel()
+                    dismissHandoff()
+                    if (session == null) return@collect
+                    if (session.bookId != placed) askHandoff(session, switching = session.bookId == switchedTo)
+                    placed = null
+                    switchedTo = null
+                }
+        }
+        viewModelScope.launch {
+            val open = player.state.map { it?.bookId }.distinctUntilChanged()
+            combine(open, core.companions.pairs, core.library.librarySnapshot) { id, _, _ -> id }
+                .collectLatest { bookId ->
+                    if (bookId == null) return@collectLatest
+                    val info = core.companions.companion(bookId, CompanionConsumer.Player) ?: return@collectLatest
+                    val ebook = info.companion?.book?.takeIf { it.available }?.id
+                    _state.update { it.copy(ebook = ebook) }
+                }
+        }
+        viewModelScope.launch {
+            core.reader.filterNotNull().collect { reader ->
+                if (reader.bookId != _state.value.ebook) return@collect
+                readSince = true
+                asking?.cancel()
+                dismissHandoff()
             }
         }
         viewModelScope.launch {
@@ -127,8 +180,21 @@ class AudioPlayerViewModel(
         show()
     }
 
+    /** As [open], for a listener who comes from the book's ebook: its place is offered also when it is behind. */
+    fun switchTo(bookId: String) {
+        val open = session()?.takeIf { it.bookId == bookId }
+        if (open != null) askHandoff(open, switching = true) else switchedTo = bookId
+        open(bookId)
+    }
+
     /** Plays a book from [at], or from where it stands, and shows it. */
     fun play(bookId: String, at: AudioPoint? = null) {
+        if (at != null) {
+            asking?.cancel()
+            dismissHandoff()
+            readSince = false
+            placed = bookId.takeIf { session()?.bookId != bookId }
+        }
         player.play(bookId, at)
         show()
     }
@@ -137,6 +203,7 @@ class AudioPlayerViewModel(
     fun show() {
         if (player.state.value == null) return
         _state.update { it.copy(visible = true, showsDetails = false) }
+        if (readSince) session()?.let { askHandoff(it, switching = false) }
     }
 
     /** After Android ended the app: [bookId] again, unless another book was opened since. */
@@ -190,19 +257,54 @@ class AudioPlayerViewModel(
         val to = player.position() ?: return
         // Several jumps in search of a place still lead back to where the listening was.
         val origin = _state.value.returnTo ?: returnPlace(from)
-        _state.update { it.copy(returnTo = origin.takeUnless { near(origin.at, to, from.tracks) }) }
+        // Whoever goes somewhere has answered the ebook's place too.
+        _state.update { it.copy(returnTo = origin.takeUnless { near(origin.at, to, from.tracks) }, handoff = null) }
         forgetting?.cancel()
         forgetting = viewModelScope.launch {
-            player.state.map { it?.status == PlaybackStatus.Playing }.distinctUntilChanged()
-                .transformLatest { playing ->
-                    if (playing) {
-                        delay(RETURN_MS)
-                        emit(Unit)
-                    }
-                }.first()
+            listenedOn()
             dismissReturn()
         }
     }
+
+    /** Waits until the book played for a minute without a pause. */
+    private suspend fun listenedOn() {
+        player.state.map { it?.status == PlaybackStatus.Playing }.distinctUntilChanged()
+            .transformLatest { playing ->
+                if (playing) {
+                    delay(RETURN_MS)
+                    emit(Unit)
+                }
+            }.first()
+    }
+
+    /** Asks where the linked ebook is, and offers it until the listener answers or listens on. */
+    private fun askHandoff(session: AudioSession, switching: Boolean) {
+        asking?.cancel()
+        dismissHandoff()
+        readSince = false
+        asking = viewModelScope.launch {
+            val offer = session.handoff(switching) ?: return@launch
+            val state = player.state.value?.takeIf { it.bookId == session.bookId } ?: return@launch
+            // The player may not have the chapters yet that the session answered by.
+            val there = state.copy(
+                at = offer.at,
+                tracks = state.tracks.ifEmpty { session.opened.value?.tracks.orEmpty() },
+                chapters = session.chapters.value?.list ?: state.chapters,
+            )
+            _state.update { it.copy(handoff = PlayerHandoff(returnPlace(there), offer.matched)) }
+            listenedOn()
+            dismissHandoff()
+        }
+    }
+
+    /** Goes to the ebook's place, with a way back. */
+    fun goToHandoff() {
+        val offer = _state.value.handoff ?: return
+        jumpTo(offer.place.at)
+    }
+
+    /** Stays at this place. */
+    fun dismissHandoff() = _state.update { it.copy(handoff = null) }
 
     /** Back to where the listening was before the jump. */
     fun goBack() {

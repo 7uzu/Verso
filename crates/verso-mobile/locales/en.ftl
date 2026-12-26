@@ -518,6 +518,8 @@ player-speed-button = Speed, { $speed }×
 player-sleep-timer = Sleep timer
 player-bookmarks = Bookmarks
 player-audio-settings = Audio settings
+# Opens the ebook linked with this audiobook, to read on there.
+player-switch-ebook = Switch to ebook
 player-no-chapters = This book has no chapters.
 player-no-bookmarks = No bookmarks yet. The button at the top of the player adds one.
 player-bookmarks-failed = Verso couldn't read the bookmarks.
@@ -721,6 +723,8 @@ reader-page-text-share = Share page text
 reader-loading = Loading book
 reader-contents = Contents
 reader-more = More
+# Opens the audiobook linked with this ebook, to listen on there.
+reader-switch-audiobook = Switch to audiobook
 reader-saved-passages = Saved passages
 reader-chapter-previous = Previous chapter
 reader-chapter-next = Next chapter
@@ -1675,6 +1679,13 @@ sync-offer-moved-to = Moved to { $page }
 sync-offer-moved-from = Moved from { $device }
 sync-offer-from = from { $device }
 sync-offer-moved = Moved
+# The place of the same book's audiobook, offered in the ebook, and the other way round:
+# "Audiobook · page 62 · Chapter 5", "Ebook · about 12:30 · Chapter 5". The buttons are the ones above.
+handoff-audiobook = Audiobook
+handoff-ebook = Ebook
+# A place found by how far into the book it is: a page or a few minutes off.
+handoff-about = about { $place }
+handoff-here = You're on { $page }.
 sync-heading-sign-in = Sign in
 sync-heading-account = Account
 sync-heading-send = What to send

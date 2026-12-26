@@ -1,5 +1,7 @@
 package app.versoreader.shared.reader
 
+import app.versoreader.shared.core.HandoffMatch
+import app.versoreader.shared.core.ReaderHandoff
 import app.versoreader.shared.core.ReaderSyncOffer
 import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.SyncOfferForm
@@ -20,6 +22,7 @@ class ReaderSyncOverlayTest {
             "sync-offer-stay" -> "Stay here"
             "sync-offer-back" -> "Go back"
             "sync-offer-moved" -> "Moved"
+            "handoff-audiobook" -> "Audiobook"
             else -> id
         }
         override fun fmt(id: String, args: Map<String, String>): String {
@@ -33,6 +36,9 @@ class ReaderSyncOverlayTest {
                 "sync-offer-moved-to" -> "Moved to { \$page }"
                 "sync-offer-moved-from" -> "Moved from { \$device }"
                 "sync-offer-from" -> "from { \$device }"
+                "handoff-about" -> "about { \$place }"
+                "handoff-here" -> "You're on { \$page }."
+                "reading-progress" -> "{ \$percent }%"
                 else -> id
             }
             return args.entries.fold(template) { text, (key, value) -> text.replace("{ \$$key }", value) }
@@ -108,6 +114,30 @@ class ReaderSyncOverlayTest {
     }
 
     @Test
+    fun aCompanionsPlaceIsNamedByPageOrByWhateverElseTheBookCounts() {
+        val place = ReaderHandoff("audio", HandoffMatch.Chapter, " Two ", 5_050, "62", "43")
+        fun card(place: ReaderHandoff): SyncCardCopy {
+            val state = ReaderUiState(handoff = ReaderHandoffOffer(place, SyncOfferForm.Card))
+            return readerOffer(strings, state)?.copy as SyncCardCopy
+        }
+        val two = isolated("Two")
+        val paged = card(place)
+        assertEquals("Audiobook · page 62 · $two", paged.title)
+        assertEquals("Audiobook · page 62 · $two. You're on page 43.", paged.announcement)
+        val bare = card(place.copy(matched = HandoffMatch.Progress, chapter = "", label = null, fromLabel = null))
+        assertEquals("Audiobook · about 50%", bare.title)
+        assertNull(bare.here)
+
+        fun timed(form: SyncOfferForm) = handoffCopy(strings, form, "Ebook", "12:30", HandoffMatch.ChapterStart, "Two")
+        assertEquals("Ebook · 12:30 · $two", timed(SyncOfferForm.Card).announcement, "a time is no page")
+        assertEquals("Ebook · 12:30 · $two. Go there", timed(SyncOfferForm.Pill).announcement)
+
+        val both = ReaderUiState(syncOffer = offer(), handoff = ReaderHandoffOffer(place, SyncOfferForm.Card))
+        assertEquals(OfferSource.Device, readerOffer(strings, both)?.source)
+        assertNull(readerOffer(strings, ReaderUiState()))
+    }
+
+    @Test
     fun theDeviceNameIsPlainTextIsolatedForBidi() {
         assertEquals("\u2068Kindle\u2069", syncDeviceName(" Kindle "))
         assertEquals("\u2068Kindle\u2069", syncDeviceName("Kin\u202Edle"))
@@ -120,9 +150,10 @@ class ReaderSyncOverlayTest {
         val state = ReaderUiState(syncOffer = card)
         val empty = ReaderAnnotationUi()
         assertTrue(syncOfferLayerShown(state, empty))
-        assertTrue(syncOfferHidesReturn(card), "the question takes Return's place")
-        assertTrue(syncOfferHidesReturn(card.copy(form = SyncOfferForm.Moved)), "so does the move notice")
-        assertFalse(syncOfferHidesReturn(card.copy(form = SyncOfferForm.Pill)), "the late pill shares the edge")
+        assertTrue(syncOfferHidesReturn(SyncOfferForm.Card), "the question takes Return's place")
+        assertTrue(syncOfferHidesReturn(SyncOfferForm.Moved), "so does the move notice")
+        assertFalse(syncOfferHidesReturn(SyncOfferForm.Pill), "the late pill shares the edge")
+        assertFalse(syncOfferHidesReturn(null))
 
         assertFalse(syncOfferLayerShown(state.copy(finish = ReaderFinish(notesFollow = false)), empty))
         assertFalse(syncOfferLayerShown(state.copy(search = ReaderSearchUi()), empty))

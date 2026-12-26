@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.AnnotationItem
+import app.versoreader.shared.core.CompanionConsumer
 import app.versoreader.shared.core.ContentsEntry
 import app.versoreader.shared.core.DetailsConsumer
 import app.versoreader.shared.core.ExclusionChange
@@ -26,6 +27,7 @@ import app.versoreader.shared.core.ReaderContents
 import app.versoreader.shared.core.ReaderEvent
 import app.versoreader.shared.core.ReaderFailure
 import app.versoreader.shared.core.ReaderFootnote
+import app.versoreader.shared.core.ReaderHandoff
 import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.core.ReaderJump
 import app.versoreader.shared.core.ReaderLayout
@@ -76,6 +78,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -229,6 +232,9 @@ internal fun finishRead(read: StatsRead): ReaderFinishRead {
     return ReaderFinishRead(number = read.index, figures = figures, days = days)
 }
 
+/** Where the linked audiobook is, as the reader offers it. */
+data class ReaderHandoffOffer(val place: ReaderHandoff, val form: SyncOfferForm)
+
 data class ReaderUiState(
     /** The reader screen should cover the library. */
     val visible: Boolean = false,
@@ -260,6 +266,10 @@ data class ReaderUiState(
     val returnHistory: ReturnHistory = ReturnHistory(),
     /** Another device's newer position: offered on a card or a pill, or already moved to. */
     val syncOffer: ReaderSyncOffer? = null,
+    /** The linked audiobook's place; never beside [syncOffer], which is answered first. */
+    val handoff: ReaderHandoffOffer? = null,
+    /** The linked audiobook's id, while it is there to switch to. */
+    val audiobook: String? = null,
     /** A footnote over the page its marker is on. */
     val footnote: ReaderFootnoteUi? = null,
     /** The dictionary lookup card over the page. */
@@ -286,7 +296,10 @@ data class ReaderUiState(
     val textPreview: ReaderTextPreview? = null,
     val failure: ReaderFailure? = null,
     val notice: ReaderNotice? = null,
-)
+) {
+    /** The form of the place offered over the page, if any. */
+    val offerForm: SyncOfferForm? get() = syncOffer?.form ?: handoff?.form
+}
 
 /**
  * One reader screen's state over the app-scoped [VersoCore.reader] session.
@@ -392,6 +405,8 @@ class ReaderViewModel(
         val start: String? = null,
         /** Read this finished book again from its beginning. */
         val reread: Boolean = false,
+        /** Coming from its audiobook. */
+        val switching: Boolean = false,
     )
 
     private data class PageTap(val zoneX: Float, val zoneY: Float, val pageX: Int, val pageY: Int)
@@ -510,6 +525,14 @@ class ReaderViewModel(
 
     private var returnHistoryToken = 0L
 
+    private var handoffJob: Job? = null
+    /** How to ask for the audiobook's place: being asked, offered, or put off by another device's place. */
+    private var handoffAsk: Boolean? = null
+    /** Nothing was touched since the book opened or another offer was answered, so a card may ask. */
+    private var untouched = true
+    /** The page presented last; going on from it answers the offer. */
+    private var handoffPage: PageKey? = null
+
     init {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             for (request in openRequests) {
@@ -616,14 +639,17 @@ class ReaderViewModel(
          * that page reaches the screen.
          */
         reread: Boolean = false,
+        /** The reader comes from the book's audiobook, whose place is offered also when it is behind. */
+        switching: Boolean = false,
     ) {
         latestScreen = screen
         latestAppDark = appDark
+        untouched = true
         if (_finishNotice.value?.bookId == bookId) _finishNotice.value = null
         // Another book takes the finished one's place, and a re-read leaves the
         // finish page behind; either way the finish page closes with it.
-        if (_state.value.finish != null && (reread || bound?.bookId != bookId)) closeFinish()
-        val request = OpenRequest(bookId, screen, startPosition?.takeIf { it.isNotEmpty() }, reread)
+        if (_state.value.finish != null && (reread || switching || bound?.bookId != bookId)) closeFinish()
+        val request = OpenRequest(bookId, screen, startPosition?.takeIf { it.isNotEmpty() }, reread, switching)
         pendingOpen = request
         if (bound != null && bound?.bookId != bookId) {
             leavePlace()
@@ -681,6 +707,7 @@ class ReaderViewModel(
             // Before binding: no page of this open is presented until then.
             if (request.reread) existing.startReread()
             bindSession(existing)
+            if (request.switching) askHandoff(existing, switching = true)
             return
         }
         if (existing != null) {
@@ -701,6 +728,8 @@ class ReaderViewModel(
                     request.start?.let { result.session.jumpToPosition(it, ReaderJump.Passage) }
                     if (request.reread) result.session.startReread()
                     bindSession(result.session, screen, appDark)
+                    // Who chose a place to open doesn't look for another.
+                    if (request.start == null && !request.reread) askHandoff(result.session, request.switching)
                     return
                 }
                 is OpenReaderResult.AlreadyOpen -> {
@@ -1546,6 +1575,7 @@ class ReaderViewModel(
 
     /** Any touch on the reader, so a position from another device doesn't move or cover what is being done. */
     fun onTouched() {
+        untouched = false
         if (!leaving) bound?.touched()
     }
 
@@ -1554,6 +1584,7 @@ class ReaderViewModel(
         if (_state.value.syncOffer == null) return
         val session = prepareJump() ?: return
         finishJump()
+        untouched = true
         viewModelScope.launch { session.acceptSyncOffer() }
     }
 
@@ -1561,7 +1592,70 @@ class ReaderViewModel(
     fun dismissSyncOffer() {
         val session = bound ?: return
         if (_state.value.syncOffer == null) return
+        untouched = true
         viewModelScope.launch { session.dismissSyncOffer() }
+    }
+
+    /**
+     * Asks where the linked audiobook is, to offer it. Another device's place in this book goes
+     * first: until that is answered, this waits, as the answer may move the reader.
+     */
+    private fun askHandoff(session: ReaderSession, switching: Boolean) {
+        handoffJob?.cancel()
+        handoffAsk = switching
+        _state.update { it.copy(handoff = null) }
+        if (_state.value.syncOffer == null) lookForHandoff(session, switching)
+    }
+
+    /** Offers the audiobook's place, in the form it already has if it is offered. */
+    private fun lookForHandoff(session: ReaderSession, switching: Boolean) {
+        handoffJob?.cancel()
+        handoffJob = viewModelScope.launch {
+            val place = session.handoff(switching)
+            if (bound !== session || leaving) return@launch
+            if (place == null) handoffAsk = null
+            val form = if (untouched) SyncOfferForm.Card else SyncOfferForm.Pill
+            _state.update { it.copy(handoff = place?.let { to -> ReaderHandoffOffer(to, it.handoff?.form ?: form) }) }
+        }
+    }
+
+    private fun onSyncOffer(session: ReaderSession, offer: ReaderSyncOffer?) {
+        val before = _state.value.syncOffer
+        _state.update { it.copy(syncOffer = offer, handoff = it.handoff.takeIf { offer == null }) }
+        if ((before == null) != (offer == null)) handoffAsk?.let { askHandoff(session, it) }
+    }
+
+    /** Goes to the audiobook's place; [goBack] returns. */
+    fun goToHandoff() {
+        val switching = handoffAsk ?: return
+        if (_state.value.handoff == null) return
+        val session = prepareJump() ?: return
+        finishJump()
+        dismissHandoff()
+        viewModelScope.launch {
+            // It can't while the book is being laid out again; the offer comes back after that.
+            if (!session.acceptHandoff() && bound === session && !leaving) askHandoff(session, switching)
+        }
+    }
+
+    /** Stays on this page. */
+    fun dismissHandoff() {
+        if (_state.value.handoff == null) return
+        handoffJob?.cancel()
+        handoffAsk = null
+        _state.update { it.copy(handoff = null) }
+    }
+
+    /** Reading on answers the offer, as it answers another device's. A new layout only numbers its pages anew. */
+    private fun onPagePresented(session: ReaderSession, key: PageKey) {
+        val before = handoffPage ?: key
+        handoffPage = key
+        if (_state.value.handoff == null) return
+        if (before.generation != key.generation) {
+            handoffAsk?.let { lookForHandoff(session, it) }
+        } else if (before.page != key.page && annotationController.ui.value.selection == null) {
+            dismissHandoff()
+        }
     }
 
     /** Clears the return history: the Return button's close. */
@@ -1633,6 +1727,7 @@ class ReaderViewModel(
             // Back on the question card answers it as Stay here does. On a pill
             // or a move's notice Back keeps its ordinary meaning.
             current.syncOffer?.form == SyncOfferForm.Card -> dismissSyncOffer()
+            current.handoff?.form == SyncOfferForm.Card -> dismissHandoff()
             inReturnWindow -> goBack()
             else -> leave()
         }
@@ -1829,6 +1924,7 @@ class ReaderViewModel(
             val presented = session.presentedPlace(shown.area.id, shown.page, shown.panX, shown.panY, settled)
             if (!presented || bound !== session || shownPlacePage == key) return@launch
             shownPlacePage = key
+            onPagePresented(session, key)
             refreshReturnHistory(session)
         }
     }
@@ -2648,6 +2744,13 @@ class ReaderViewModel(
                 if (bound === session) onEvent(session, event)
             }
         }
+        sessionJobs += viewModelScope.launch {
+            combine(core.companions.pairs, core.library.librarySnapshot) { _, _ -> }.collectLatest {
+                val info = core.companions.companion(session.bookId, CompanionConsumer.Reader) ?: return@collectLatest
+                val audiobook = info.companion?.book?.takeIf { it.available }?.id
+                _state.update { it.copy(audiobook = audiobook) }
+            }
+        }
         // Adopt any history kept by a live session across activity recreation.
         refreshReturnHistory(session)
     }
@@ -2712,6 +2815,9 @@ class ReaderViewModel(
         neighbourNext = null
         turnedForward = true
         presented = null
+        handoffJob?.cancel()
+        handoffAsk = null
+        handoffPage = null
         dropFixedPlace()
         _state.update {
             it.copy(
@@ -2739,6 +2845,8 @@ class ReaderViewModel(
                 notice = null,
                 textPreview = null,
                 syncOffer = null,
+                handoff = null,
+                audiobook = null,
             )
         }
     }
@@ -2859,7 +2967,7 @@ class ReaderViewModel(
             is ReaderEvent.Footnote -> onFootnote(event.footnote)
             is ReaderEvent.ExternalLink -> onExternalLink(event.url)
             is ReaderEvent.LinkJump -> onLinkJump()
-            is ReaderEvent.SyncOffer -> _state.update { it.copy(syncOffer = event.offer) }
+            is ReaderEvent.SyncOffer -> onSyncOffer(session, event.offer)
             is ReaderEvent.Back -> {
                 if (!event.canGoBack) {
                     _state.update {
@@ -3343,6 +3451,7 @@ class ReaderViewModel(
         if (presented == stamp) return
         presented = stamp
         session.presented(page)
+        onPagePresented(session, key)
         refreshReturnHistory(session)
     }
 

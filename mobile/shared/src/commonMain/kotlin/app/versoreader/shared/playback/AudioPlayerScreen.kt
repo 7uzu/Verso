@@ -80,6 +80,8 @@ import app.versoreader.shared.core.PlaybackState
 import app.versoreader.shared.core.PlaybackStatus
 import app.versoreader.shared.core.SleepTimer
 import app.versoreader.shared.core.SleepTimerState
+import app.versoreader.shared.core.Strings
+import app.versoreader.shared.core.SyncOfferForm
 import app.versoreader.shared.covers.PlayerCover
 import app.versoreader.shared.covers.coverAspect
 import app.versoreader.shared.design.DropdownMenuItem
@@ -97,7 +99,11 @@ import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.library.clock
 import app.versoreader.shared.library.narratedBy
 import app.versoreader.shared.library.timeLeft
+import app.versoreader.shared.reader.OfferSource
+import app.versoreader.shared.reader.PlaceOffer
 import app.versoreader.shared.reader.ReaderReturnPill
+import app.versoreader.shared.reader.SyncOfferHost
+import app.versoreader.shared.reader.handoffCopy
 import coil3.ImageLoader
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -167,10 +173,26 @@ internal fun speedText(speed: Float): String {
     return if (rest.isEmpty()) "${hundredths / 100}" else "${hundredths / 100}.$rest"
 }
 
+/** The linked ebook's place in the overlay's words: a time, as its page says nothing here. */
+internal fun playerOffer(strings: Strings, handoff: PlayerHandoff) = PlaceOffer(
+    source = OfferSource.Companion,
+    id = handoff,
+    copy = handoffCopy(
+        strings,
+        SyncOfferForm.Card,
+        from = strings.t("handoff-ebook"),
+        place = clock(handoff.place.chapterMs),
+        matched = handoff.matched,
+        chapter = handoff.place.chapterTitle,
+    ),
+)
+
 /** What the player asks of the app. */
 class AudioPlayerActions(
     val onCollapse: () -> Unit,
     val onDetails: () -> Unit,
+    /** Leaves the audiobook for its ebook. */
+    val onSwitch: () -> Unit,
     val onCoverColors: (Boolean) -> Unit,
     val onPlayOrPause: () -> Unit,
     val onJump: (AudioPoint) -> Unit,
@@ -180,6 +202,9 @@ class AudioPlayerActions(
     val onNextChapter: () -> Unit,
     val onReturn: () -> Unit,
     val onDismissReturn: () -> Unit,
+    /** Goes to the linked ebook's place, or stays at this one. */
+    val onHandoffGo: () -> Unit,
+    val onHandoffStay: () -> Unit,
     val onBookmark: () -> Unit,
     val onUndoBookmark: (String) -> Unit,
     val onNoticeShown: (Long) -> Unit,
@@ -259,6 +284,7 @@ private fun PlayerPage(
                 // The heading under the cover says it in a book without chapters.
                 title = title.takeIf { view.chapter != null }.orEmpty(),
                 canBookmark = view.ready && view.problem == null,
+                hasEbook = state.ebook != null,
                 coverColors = options.coverColors,
                 hasCoverColors = book?.audio?.colors != null,
                 gutter = gutter,
@@ -269,7 +295,10 @@ private fun PlayerPage(
                     Modifier.weight(1f).fillMaxWidth().padding(horizontal = gutter),
                     horizontalArrangement = Arrangement.spacedBy(Space.xl),
                 ) {
-                    Box(Modifier.weight(0.75f).fillMaxHeight()) { cover() }
+                    Box(Modifier.weight(0.75f).fillMaxHeight()) {
+                        cover()
+                        PlayerOverlay(state, actions, Modifier.align(Alignment.TopCenter))
+                    }
                     Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                             Box(Modifier.verticalScroll(rememberScrollState())) { place() }
@@ -278,10 +307,28 @@ private fun PlayerPage(
                     }
                 }
             } else {
-                CoverOverPlace(cover, place, Modifier.weight(1f).fillMaxWidth().padding(horizontal = gutter))
+                Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = gutter)) {
+                    CoverOverPlace(cover, place, Modifier.fillMaxSize())
+                    PlayerOverlay(state, actions, Modifier.align(Alignment.TopCenter))
+                }
                 Box(Modifier.align(Alignment.CenterHorizontally).padding(horizontal = gutter)) { controls() }
             }
         }
+    }
+}
+
+/** The ebook's place and the notices, at the top of the cover: a card may be higher than a small cover. */
+@Composable
+private fun PlayerOverlay(state: AudioPlayerUiState, actions: AudioPlayerActions, modifier: Modifier) {
+    val strings = LocalStrings.current
+    Column(modifier.padding(vertical = Space.s), horizontalAlignment = Alignment.CenterHorizontally) {
+        SyncOfferHost(
+            offer = state.handoff?.let { playerOffer(strings, it) },
+            onAccept = actions.onHandoffGo,
+            onStay = actions.onHandoffStay,
+        )
+        // An open sheet shows it instead.
+        PlayerNotices(state.notice.takeIf { state.sheet == null }, actions, Modifier)
     }
 }
 
@@ -315,6 +362,7 @@ private fun CoverOverPlace(cover: @Composable () -> Unit, place: @Composable () 
 private fun PlayerTopBar(
     title: String,
     canBookmark: Boolean,
+    hasEbook: Boolean,
     coverColors: Boolean,
     hasCoverColors: Boolean,
     gutter: Dp,
@@ -352,6 +400,15 @@ private fun PlayerTopBar(
                         actions.onDetails()
                     },
                 )
+                if (hasEbook) {
+                    DropdownMenuItem(
+                        text = { Text(tr("player-switch-ebook")) },
+                        onClick = {
+                            menu = false
+                            actions.onSwitch()
+                        },
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text(tr("player-cover-colors")) },
                     onClick = {
@@ -378,7 +435,7 @@ private fun PlayerTopBar(
     }
 }
 
-/** The cover, with the way back from a jump and the notices over it, where they hide no control. */
+/** The cover, with the way back from a jump over it, where it hides no control. */
 @Composable
 private fun CoverPane(
     view: PlayerView,
@@ -411,8 +468,6 @@ private fun CoverPane(
                     closeLabel = tr("player-return-close"),
                 )
             }
-            // An open sheet shows it instead.
-            PlayerNotices(state.notice.takeIf { state.sheet == null }, actions, Modifier.align(Alignment.TopCenter))
         }
     }
 }

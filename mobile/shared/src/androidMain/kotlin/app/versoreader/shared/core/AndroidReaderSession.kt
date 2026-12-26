@@ -519,6 +519,7 @@ private fun RustReaderHandoff.toModel() = ReaderHandoff(
     chapter = chapter,
     progress = progress.toInt(),
     label = label,
+    fromLabel = fromLabel,
 )
 
 private fun RustReaderSyncOffer.toModel() = ReaderSyncOffer(

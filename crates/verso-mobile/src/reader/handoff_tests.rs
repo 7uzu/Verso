@@ -39,7 +39,10 @@ fn link(shelf: &Shelf) {
 }
 
 fn asked(session: &ReaderSession, switching: bool) -> Option<ReaderHandoff> {
-    let request = session.request_handoff(switching).unwrap();
+    answer(session, session.request_handoff(switching).unwrap())
+}
+
+fn answer(session: &ReaderSession, request: u64) -> Option<ReaderHandoff> {
     let mut answer = None;
     wait(session, |event| match event {
         ReaderEvent::Handoff { request_id, offer } if *request_id == request => {
@@ -119,6 +122,7 @@ fn the_reader_is_offered_the_chapter_and_place_listened_to_and_goes_there_when_a
     // Halfway into the second of two chapters of one length.
     assert!((7_300..7_700).contains(&offer.progress), "{}", offer.progress);
     let label: u32 = offer.label.unwrap().parse().unwrap();
+    assert_eq!(offer.from_label, Some((first.page + 1).to_string()));
 
     // Nothing moved until now.
     assert_eq!(session.state.lock_unpoisoned().target.0, first.page as usize);
@@ -131,9 +135,16 @@ fn the_reader_is_offered_the_chapter_and_place_listened_to_and_goes_there_when_a
     // Both are at the same place now.
     assert_eq!(asked(&session, true), None);
 
+    // On the way to another page, that one counts.
+    assert!(session.go_to_progress(0).unwrap());
+    let request = session.request_handoff(false).unwrap();
+    let start = moved(&session, page.page);
+    assert!(present(&session, &start));
+    assert!(answer(&session, request).is_some());
+
     // From further on, only a switch goes back to it.
     assert!(session.go_to_progress(10_000).unwrap());
-    assert!(present(&session, &moved(&session, page.page)));
+    assert!(present(&session, &moved(&session, start.page)));
     assert_eq!(asked(&session, false), None);
     assert!(asked(&session, true).is_some());
     shelf.app.store.unlink_book(&shelf.id(EBOOK)).unwrap();

@@ -78,6 +78,9 @@ class FakeVersoCore : VersoCore {
     /** When set, [openReader] answers this instead of opening a session. */
     var openReaderResult: OpenReaderResult? = null
 
+    /** Sets up each session [openReader] makes, before it is there to be seen. */
+    var onReader: (FakeReaderSession) -> Unit = {}
+
     override suspend fun openReader(bookId: String, screen: ReaderScreen, appDark: Boolean): OpenReaderResult {
         openGate?.await()
         openReaderResult?.let { return it }
@@ -89,7 +92,7 @@ class FakeVersoCore : VersoCore {
             if (reader.value === opened) reader.value = null
         }.apply {
             openedAppDark = appDark
-        }
+        }.also(onReader)
         (audio.value as? FakeAudioSession)?.takeIf { it.bookId == bookId }?.close()
         opened = session
         reader.value = session

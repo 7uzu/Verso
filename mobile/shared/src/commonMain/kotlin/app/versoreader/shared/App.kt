@@ -455,12 +455,20 @@ private fun AppContent(
     val availableFonts by settingsViewModel.fonts.collectAsState()
     val textLimits by settingsViewModel.limits.collectAsState()
     val readerLimits by readerViewModel.limits.collectAsState()
+    val switchToAudiobook: (String) -> Unit = remember(readerViewModel, playerViewModel) {
+        { audiobook ->
+            // Closed rather than left under the player: opened again, the ebook offers what was heard.
+            readerViewModel.leave()
+            playerViewModel.switchTo(audiobook)
+        }
+    }
     val readerActions = rememberReaderActions(
         readerViewModel = readerViewModel,
         dictionariesViewModel = dictionariesViewModel,
         settingsViewModel = settingsViewModel,
         notesViewModel = notesViewModel,
         rotates = rotates,
+        onListen = switchToAudiobook,
     )
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     val playBookmark: (String, AudioPoint) -> Unit = remember(playerViewModel) {
@@ -873,6 +881,11 @@ private fun AppContent(
                             dark = dark,
                             onHome = { leaveTo(Tab.Home) },
                             onOpenLibrary = { leaveTo(Tab.Library) },
+                            onRead = { id ->
+                                // A book's Notes may lie over a reader.
+                                notesViewModel.readerRaised()
+                                readerViewModel.open(id, viewport.screen, dark, switching = true)
+                            },
                             onNext = { id ->
                                 playerViewModel.dismissFinish()
                                 // A book's pages would open under the player.
@@ -1191,8 +1204,9 @@ internal fun rememberReaderActions(
     settingsViewModel: SettingsViewModel,
     notesViewModel: NotesViewModel,
     rotates: Boolean,
+    onListen: (audiobook: String) -> Unit,
 ): ReaderActions = remember(
-    readerViewModel, dictionariesViewModel, settingsViewModel, notesViewModel, rotates,
+    readerViewModel, dictionariesViewModel, settingsViewModel, notesViewModel, rotates, onListen,
 ) {
     // A held header or footer field opens Page layout with its row marked.
     val openFieldLayout: (String) -> Unit = { row ->
@@ -1221,6 +1235,9 @@ internal fun rememberReaderActions(
         onClearReturn = readerViewModel::clearReturnHistory,
         onSyncGo = readerViewModel::goToSyncOffer,
         onSyncStay = readerViewModel::dismissSyncOffer,
+        onHandoffGo = readerViewModel::goToHandoff,
+        onHandoffStay = readerViewModel::dismissHandoff,
+        onSwitch = { readerViewModel.state.value.audiobook?.let(onListen) },
         onProgress = readerViewModel::goToProgress,
         onNoticeShown = readerViewModel::noticeShown,
         onContents = readerViewModel::openContents,
@@ -1939,9 +1956,11 @@ private fun PlayerDestination(
     dark: Boolean,
     onHome: () -> Unit,
     onOpenLibrary: () -> Unit,
+    onRead: (String) -> Unit,
     onNext: (String) -> Unit,
 ) {
     val state by playerViewModel.state.collectAsState()
+    val read by rememberUpdatedState(onRead)
     val actions = remember(
         core, audioPlayer, playerViewModel, settingsViewModel, notesViewModel, libraryViewModel, readerViewModel,
     ) {
@@ -1964,6 +1983,14 @@ private fun PlayerDestination(
                     }
                 }
             },
+            onSwitch = {
+                playerViewModel.state.value.ebook?.let { ebook ->
+                    // The reader has no control to stop it with.
+                    audioPlayer.pause()
+                    playerViewModel.collapse()
+                    read(ebook)
+                }
+            },
             onCoverColors = settingsViewModel::setPlayerCoverColor,
             onPlayOrPause = playerViewModel::playOrPause,
             onJump = playerViewModel::jumpTo,
@@ -1973,6 +2000,8 @@ private fun PlayerDestination(
             onNextChapter = playerViewModel::nextChapter,
             onReturn = playerViewModel::goBack,
             onDismissReturn = playerViewModel::dismissReturn,
+            onHandoffGo = playerViewModel::goToHandoff,
+            onHandoffStay = playerViewModel::dismissHandoff,
             onBookmark = playerViewModel::addBookmark,
             onUndoBookmark = playerViewModel::undoBookmark,
             onNoticeShown = playerViewModel::noticeShown,

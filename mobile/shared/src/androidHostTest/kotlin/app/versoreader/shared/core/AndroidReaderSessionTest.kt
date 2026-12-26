@@ -184,11 +184,11 @@ class AndroidReaderSessionTest {
             val answered = async(start = CoroutineStart.UNDISPATCHED) { session.handoff(switching = true) }
             val left = async(start = CoroutineStart.UNDISPATCHED) { session.handoff(switching = false) }
             dispatcher.post {
-                val offer = RustReaderHandoff("audio", RustHandoffMatch.CHAPTER, "Two", 2_500u, "12")
+                val offer = RustReaderHandoff("audio", RustHandoffMatch.CHAPTER, "Two", 2_500u, "12", "9")
                 rust.next = { listOf(RustReaderEvent.Handoff(2u, offer), RustReaderEvent.Closed(true)) }
                 session.drain()
             }
-            assertEquals(ReaderHandoff("audio", HandoffMatch.Chapter, "Two", 2_500, "12"), answered.await())
+            assertEquals(ReaderHandoff("audio", HandoffMatch.Chapter, "Two", 2_500, "12", "9"), answered.await())
             assertNull(left.await())
         }
     }

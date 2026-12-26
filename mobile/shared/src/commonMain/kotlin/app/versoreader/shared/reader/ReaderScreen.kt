@@ -138,6 +138,11 @@ data class ReaderActions(
     /** Goes to another device's newer position, or stays on this page. */
     val onSyncGo: () -> Unit,
     val onSyncStay: () -> Unit,
+    /** The same for the linked audiobook's place. */
+    val onHandoffGo: () -> Unit = {},
+    val onHandoffStay: () -> Unit = {},
+    /** Leaves the book for its audiobook. */
+    val onSwitch: () -> Unit = {},
     val onProgress: (Int) -> Unit,
     val onNoticeShown: (Long) -> Unit,
     val onContents: () -> Unit,
@@ -1149,8 +1154,7 @@ private fun ReaderScreenBody(
             )
         }
         val syncShown = syncOfferLayerShown(state, annotations)
-        val syncOffer = state.syncOffer?.takeIf { syncShown }
-        val returnHidden = syncShown && syncOfferHidesReturn(syncOffer)
+        val returnHidden = syncShown && syncOfferHidesReturn(state.offerForm)
         val returnPage = state.returnHistory.label
         val showReturnOnPage = !controlsVisible &&
             !returnHidden &&
@@ -1166,12 +1170,13 @@ private fun ReaderScreenBody(
             bottomInset + footerRoom.dp + 8.dp
         }
         SyncOfferHost(
-            offer = syncOffer,
-            returnPage = if (showReturnOnPage) returnPage else null,
+            offer = if (syncShown) readerOffer(strings, state) else null,
+            returnLabel = returnPage?.takeIf { showReturnOnPage }
+                ?.let { tr("reader-return-page", mapOf("page" to it)) },
             onReturn = actions.onGoBack,
             onClearReturn = actions.onClearReturn,
-            onAccept = actions.onSyncGo,
-            onStay = actions.onSyncStay,
+            onAccept = if (state.syncOffer != null) actions.onSyncGo else actions.onHandoffGo,
+            onStay = if (state.syncOffer != null) actions.onSyncStay else actions.onHandoffStay,
             onBack = actions.onGoBack,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1227,6 +1232,7 @@ private fun ReaderScreenBody(
                 onAppSettings = actions.onAppSettings,
                 onFixedViewChange = actions.onFixedViewChange,
                 onFixedViewReset = actions.onFixedViewReset,
+                onSwitch = actions.onSwitch,
                 onOpenDirection = actions.onDirection,
                 onReadingDirection = actions.onReadingDirection,
                 onOpenPageText = actions.onPageText,
