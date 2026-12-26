@@ -74,12 +74,27 @@ internal data class PlayerCoverKey(val bookId: String, val key: String)
 
 private fun playerCacheKey(cover: PlayerCoverKey): String = "verso-player-cover:${cover.bookId}:${cover.key}"
 
+/** A Storyteller catalog thumbnail keyed by server, book UUID, shape and requested pixel size. */
+internal data class StorytellerCoverKey(
+    val bookUuid: String,
+    val audiobook: Boolean,
+    val size: Int,
+    val serverId: String?,
+)
+
+private fun storytellerCacheKey(cover: StorytellerCoverKey): String =
+    "verso-storyteller-cover:${cover.serverId.orEmpty()}:${cover.bookUuid}:${cover.audiobook}:${cover.size}"
+
 private class PlayerCoverKeyer : Keyer<PlayerCoverKey> {
     override fun key(data: PlayerCoverKey, options: Options): String = playerCacheKey(data)
 }
 
 private class CoverKeyer : Keyer<CoverKey> {
     override fun key(data: CoverKey, options: Options): String = coverCacheKey(data.key, data.small)
+}
+
+private class StorytellerCoverKeyer : Keyer<StorytellerCoverKey> {
+    override fun key(data: StorytellerCoverKey, options: Options): String = storytellerCacheKey(data)
 }
 
 private class CoverFetcherFactory(private val loader: CoverLoader) : Fetcher.Factory<CoverKey> {
@@ -92,14 +107,25 @@ private class PlayerCoverFetcherFactory(private val loader: CoverLoader) : Fetch
         CoverFetcher(options) { loader.loadPlayer(data.bookId) }
 }
 
-private class CoverFetcher(private val options: Options, private val load: suspend () -> ByteArray?) : Fetcher {
+private class StorytellerCoverFetcherFactory(private val loader: CoverLoader) : Fetcher.Factory<StorytellerCoverKey> {
+    override fun create(data: StorytellerCoverKey, options: Options, imageLoader: ImageLoader): Fetcher =
+        CoverFetcher(options, mimeType = null, dataSource = DataSource.NETWORK) {
+            loader.loadStoryteller(data.bookUuid, data.audiobook, data.size)
+        }
+}
+
+private class CoverFetcher(
+    private val options: Options,
+    private val mimeType: String? = "image/png",
+    private val dataSource: DataSource = DataSource.DISK,
+    private val load: suspend () -> ByteArray?,
+) : Fetcher {
     override suspend fun fetch(): FetchResult? {
-        val png = load() ?: return null
+        val bytes = load() ?: return null
         return SourceFetchResult(
-            source = ImageSource(Buffer().apply { write(png) }, options.fileSystem),
-            mimeType = "image/png",
-            // Coming from the core's cache, not Coil's memory cache, so cold loads fade in.
-            dataSource = DataSource.DISK,
+            source = ImageSource(Buffer().apply { write(bytes) }, options.fileSystem),
+            mimeType = mimeType,
+            dataSource = dataSource,
         )
     }
 }
@@ -116,6 +142,8 @@ fun versoImageLoader(context: PlatformContext, loader: CoverLoader): ImageLoader
             add(CoverFetcherFactory(loader))
             add(PlayerCoverKeyer())
             add(PlayerCoverFetcherFactory(loader))
+            add(StorytellerCoverKeyer())
+            add(StorytellerCoverFetcherFactory(loader))
         }
         .memoryCache {
             MemoryCache.Builder().maxSizePercent(context, COVER_MEMORY_FRACTION).build()
@@ -296,6 +324,50 @@ internal fun PlayerCover(
             )
         }
     }
+}
+
+/**
+ * A Storyteller catalog thumbnail fetched through the core's Storyteller client
+ * and cached in Coil's memory cache, falling back to [TitleCoverPainter] on error.
+ */
+@Composable
+internal fun StorytellerBookCover(
+    bookUuid: String,
+    audiobook: Boolean,
+    serverId: String?,
+    title: String,
+    imageLoader: ImageLoader,
+    modifier: Modifier = Modifier,
+    elevation: Dp = 2.dp,
+    sizePx: Int = 320,
+) {
+    val clipped = if (elevation > 0.dp) {
+        modifier.shadow(elevation, CoverShape, clip = true)
+    } else {
+        modifier.clip(CoverShape)
+    }
+    val context = LocalPlatformContext.current
+    val fadeMs = if (LocalReducedMotion.current) 0 else COVER_FADE_MS
+    val request = remember(context, bookUuid, audiobook, serverId, sizePx, fadeMs) {
+        val cover = StorytellerCoverKey(bookUuid, audiobook, sizePx, serverId)
+        ImageRequest.Builder(context)
+            .data(cover)
+            .memoryCacheKey(storytellerCacheKey(cover))
+            .size(SizeResolver.ORIGINAL)
+            .crossfade(fadeMs)
+            .build()
+    }
+    val error = rememberTitleCoverPainter(title)
+    AsyncImage(
+        model = request,
+        contentDescription = tr("book-cover", mapOf("title" to title)),
+        imageLoader = imageLoader,
+        modifier = clipped.background(MaterialTheme.colorScheme.surfaceVariant),
+        placeholder = null,
+        error = error,
+        contentScale = ContentScale.Crop,
+        clipToBounds = false,
+    )
 }
 
 /** The title cover of a book that has no art. */

@@ -153,6 +153,8 @@ data class LibraryUiState(
     val selectedGroupKeys: Set<String> = emptySet(),
     /** Title of a book whose delete failed, shown in a snackbar until cleared. */
     val deleteFailedTitle: String? = null,
+    /** Whether a Storyteller server is currently signed in (controls the Library shortcut). */
+    val storytellerConfigured: Boolean = false,
 ) {
     /** The layout the current listing uses: a view with groups uses the group layout. */
     val viewMode: LibraryViewMode
@@ -321,6 +323,14 @@ class LibraryViewModel(
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             core.library.libraryEvents.collect { event -> onLibraryEvent(event) }
+        }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            core.storyteller.setup.collect { setup ->
+                val configured = setup?.signedIn == true
+                if (_state.value.storytellerConfigured != configured) {
+                    _state.update { it.copy(storytellerConfigured = configured) }
+                }
+            }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             core.library.librarySnapshot.collect { snapshot ->

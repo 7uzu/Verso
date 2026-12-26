@@ -65,7 +65,7 @@ internal enum class Tab(val label: String) {
 // into one destination so covered screens can't keep focus or intercept Back.
 enum class Destination(val depth: Int) {
     Home(0), Library(0), Notes(0), NotesBook(1), Group(1), Search(2), HomeSearch(2),
-    Stats(3), Details(3), BookStats(4), Reader(4), Player(4), Dictionaries(6), DictionaryGroup(7), Settings(5);
+    Stats(3), StorytellerBrowser(3), Details(3), BookStats(4), Reader(4), Player(4), Dictionaries(6), DictionaryGroup(7), Settings(5);
 
     internal val tab: Tab? get() = when (this) {
         Home, HomeSearch -> Tab.Home
@@ -152,6 +152,8 @@ internal fun destination(
     player: Boolean = false,
     /** Book details opened from the player, which returns after them. */
     playerDetails: Boolean = false,
+    /** The Storyteller server catalog browser is open over Library. */
+    storytellerBrowser: Boolean = false,
 ): Destination = when {
     dictionariesGroup != null -> Destination.DictionaryGroup
     dictionaries -> Destination.Dictionaries
@@ -167,6 +169,7 @@ internal fun destination(
     notesBook -> Destination.NotesBook
     details -> Destination.Details
     stats -> Destination.Stats
+    storytellerBrowser -> Destination.StorytellerBrowser
     homeSearch -> Destination.HomeSearch
     tab == Tab.Home -> Destination.Home
     tab == Tab.Notes -> Destination.Notes

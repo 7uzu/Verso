@@ -1,5 +1,6 @@
 package app.versoreader.shared.covers
 
+import app.versoreader.shared.core.StorytellerCoverResult
 import app.versoreader.shared.core.VersoCore
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
@@ -12,6 +13,15 @@ class CoverLoader(private val core: VersoCore) {
 
     /** Loads the player's large cover of [bookId], or null when unavailable. */
     suspend fun loadPlayer(bookId: String): ByteArray? = bounded { core.library.requestPlayerCover(bookId) }
+
+    /** Loads a Storyteller catalog cover thumbnail for [bookUuid], or null when unavailable. */
+    suspend fun loadStoryteller(bookUuid: String, audiobook: Boolean, size: Int): ByteArray? =
+        bounded {
+            when (val result = core.storyteller.fetchCover(bookUuid, audiobook, size)) {
+                is StorytellerCoverResult.Image -> result.bytes
+                is StorytellerCoverResult.Failed -> null
+            }
+        }
 
     private suspend fun bounded(request: suspend () -> ByteArray?): ByteArray? =
         try {

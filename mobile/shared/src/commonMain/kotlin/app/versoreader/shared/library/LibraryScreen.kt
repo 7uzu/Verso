@@ -172,6 +172,7 @@ fun LibraryScreen(
     onSelectAll: () -> Unit = {},
     onSelectionActions: () -> Unit = {},
     onImport: () -> Unit,
+    onBrowseStoryteller: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     /** Opens the page that lists the books that couldn't be read. */
     onOpenUnreadable: () -> Unit = {},
@@ -231,6 +232,7 @@ fun LibraryScreen(
                             onGroupSortChange = onGroupSortChange,
                             onStartSelection = onStartSelection,
                             onImport = onImport,
+                            onBrowseStoryteller = onBrowseStoryteller,
                             onNewCollection = onNewCollection,
                             onNewFolder = onNewFolder,
                         )
@@ -312,8 +314,28 @@ fun LibraryScreen(
                         }
                     }
                 }
-                if (state.media != LibraryMediaFilter.All) {
-                    MediaFilterChip(state.media, gutter) { onMediaChange(LibraryMediaFilter.All) }
+                val showStorytellerShortcut = state.storytellerConfigured && !state.searchActive && state.path.isEmpty()
+                if (state.media != LibraryMediaFilter.All || showStorytellerShortcut) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = gutter),
+                        horizontalArrangement = Arrangement.spacedBy(Space.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (state.media != LibraryMediaFilter.All) {
+                            MediaFilterChip(state.media) { onMediaChange(LibraryMediaFilter.All) }
+                        }
+                        if (showStorytellerShortcut) {
+                            VersoActionChip(
+                                label = tr("storyteller-title"),
+                                icon = DesignIcons.Cloud,
+                                description = tr("storyteller-browser-shortcut-desc"),
+                                onClick = onBrowseStoryteller,
+                            )
+                        }
+                    }
                 }
                 ImportStatusLine(
                     status = importStatus,
@@ -396,11 +418,10 @@ fun LibraryScreen(
 
 /** Says that a media filter is on, above the list it narrows; tapping it shows all. */
 @Composable
-private fun MediaFilterChip(media: LibraryMediaFilter, gutter: Dp, onClear: () -> Unit) {
+private fun MediaFilterChip(media: LibraryMediaFilter, onClear: () -> Unit) {
     VersoActionChip(
         label = tr(mediaLabelId(media)),
         icon = UiIcons.Close,
-        modifier = Modifier.padding(horizontal = gutter),
         // Tonal, as a filled one under the tabs looks like a second chosen tab.
         trailingIcon = true,
         description = tr(

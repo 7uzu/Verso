@@ -69,6 +69,7 @@ internal fun LibraryTitleBar(
     onGroupSortChange: (LibraryGroupSort) -> Unit,
     onStartSelection: () -> Unit,
     onImport: () -> Unit,
+    onBrowseStoryteller: () -> Unit = {},
     onNewCollection: () -> Unit,
     onNewFolder: () -> Unit,
 ) {
@@ -140,6 +141,10 @@ internal fun LibraryTitleBar(
         ) {
             Column {
                 VersoRow(tr("import-books"), icon = DesignIcons.File, showArrow = false) { close(); onImport() }
+                VersoRow(tr("storyteller-browse"), icon = DesignIcons.Cloud, showArrow = false) {
+                    close()
+                    onBrowseStoryteller()
+                }
                 VersoRow(tr("library-new-collection"), icon = DesignIcons.Library, showArrow = false) {
                     close()
                     onNewCollection()

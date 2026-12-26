@@ -192,6 +192,9 @@ import app.versoreader.shared.stats.StatsScreen
 import app.versoreader.shared.stats.StatsSheets
 import app.versoreader.shared.stats.StatsUiState
 import app.versoreader.shared.stats.StatsViewModel
+import app.versoreader.shared.storyteller.StorytellerBrowserActions
+import app.versoreader.shared.storyteller.StorytellerBrowserScreen
+import app.versoreader.shared.storyteller.StorytellerBrowserViewModel
 import coil3.ImageLoader
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -427,6 +430,10 @@ private fun AppContent(
         key = "storyteller:$coreKey",
         factory = viewModelFactory { initializer { StorytellerSettingsViewModel(core) } },
     )
+    val storytellerBrowserViewModel: StorytellerBrowserViewModel = viewModel(
+        key = "storyteller-browser:$coreKey",
+        factory = viewModelFactory { initializer { StorytellerBrowserViewModel(core) } },
+    )
     val notesViewModel: NotesViewModel = viewModel(
         key = "notes:$coreKey",
         factory = viewModelFactory { initializer { NotesViewModel(core, sharing, fileSaver) } },
@@ -468,6 +475,7 @@ private fun AppContent(
     val settingsState by settingsViewModel.state.collectAsState()
     val syncState by syncViewModel.state.collectAsState()
     val storytellerState by storytellerViewModel.state.collectAsState()
+    val storytellerBrowserState by storytellerBrowserViewModel.state.collectAsState()
     val phoneSettings by settingsViewModel.settings.collectAsState()
     val availableFonts by settingsViewModel.fonts.collectAsState()
     val textLimits by settingsViewModel.limits.collectAsState()
@@ -576,6 +584,7 @@ private fun AppContent(
             bookStats = statsState.bookPage != null,
             player = playerState.visible,
             playerDetails = playerState.visible && playerState.showsDetails && detailsBook != null,
+            storytellerBrowser = storytellerBrowserState.visible,
         ),
         settingsState.page,
         settingsState.depth,
@@ -689,6 +698,7 @@ private fun AppContent(
         if (importState.externalEntry) {
             dictionariesViewModel.close()
             statsViewModel.close()
+            storytellerBrowserViewModel.close()
             settingsViewModel.close()
             libraryViewModel.closeDetails()
             // One book's Notes would lie over the reader.
@@ -755,6 +765,7 @@ private fun AppContent(
                     }
                     Destination.Stats -> statsViewModel.back()
                     Destination.BookStats -> statsViewModel.back()
+                    Destination.StorytellerBrowser -> storytellerBrowserViewModel.close()
                     Destination.NotesBook -> notesViewModel.closeScoped()
                     Destination.Search -> {
                         if (libraryState.selectionActive) libraryViewModel.cancelSelection()
@@ -840,6 +851,26 @@ private fun AppContent(
                     }
                     Destination.BookStats -> {
                         DisplayStrings { BookStatisticsScreen(state = statsState, actions = statsActions) }
+                    }
+                    Destination.StorytellerBrowser -> {
+                        val browserActions = remember(storytellerBrowserViewModel, settingsViewModel, openBook) {
+                            StorytellerBrowserActions(
+                                onBack = storytellerBrowserViewModel::close,
+                                onRefresh = storytellerBrowserViewModel::refresh,
+                                onOpenSettings = settingsViewModel::openStoryteller,
+                                onQueryChange = storytellerBrowserViewModel::setQuery,
+                                onFilterChange = storytellerBrowserViewModel::setFilter,
+                                onDownload = storytellerBrowserViewModel::download,
+                                onCancelDownload = storytellerBrowserViewModel::cancelDownload,
+                                onOpenBook = openBook,
+                                onNoticeShown = storytellerBrowserViewModel::noticeShown,
+                            )
+                        }
+                        StorytellerBrowserScreen(
+                            state = storytellerBrowserState,
+                            imageLoader = imageLoader,
+                            actions = browserActions,
+                        )
                     }
                     Destination.Details -> {
                         requireNotNull(detailsBook)
@@ -1138,6 +1169,13 @@ private fun AppContent(
                                                 openBook = openBook,
                                                 onRefreshReading = homeViewModel::refreshReading,
                                                 onImport = importViewModel::importFromPicker,
+                                                onBrowseStoryteller = {
+                                                    if (storytellerState.setup?.signedIn == true) {
+                                                        storytellerBrowserViewModel.open()
+                                                    } else {
+                                                        settingsViewModel.openStoryteller()
+                                                    }
+                                                },
                                                 onChooseFolder = discoveryViewModel::addFolder,
                                                 onOpenLibrary = { selectTab(Tab.Library) },
                                                 onSetShowReadingStats = settingsViewModel::setShowReadingStats,
@@ -2226,6 +2264,7 @@ private fun TabContent(
     openBook: (BookItem) -> Unit,
     onRefreshReading: () -> Unit,
     onImport: () -> Unit,
+    onBrowseStoryteller: () -> Unit,
     onChooseFolder: () -> Unit,
     onOpenLibrary: () -> Unit,
     onSetShowReadingStats: (Boolean) -> Unit,
@@ -2326,6 +2365,7 @@ private fun TabContent(
                     )
                 },
                 onImport = onImport,
+                onBrowseStoryteller = onBrowseStoryteller,
                 onOpenSettings = onOpenSettings,
                 onShown = library::onLibraryVisited,
                 onOpenUnreadable = onOpenDiscovery,
