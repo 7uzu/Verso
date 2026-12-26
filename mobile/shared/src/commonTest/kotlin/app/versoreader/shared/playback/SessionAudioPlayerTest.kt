@@ -299,14 +299,15 @@ class SessionAudioPlayerTest {
     }
 
     @Test
-    fun onlyTheSameBookInTheReaderOrItsDeletionStopsIt() = runTest {
+    fun readingKeepsPlaybackAliveUntilDeletion() = runTest {
         val player = player()
         player.play("a")
         core.openReader("other", ReaderScreen(1080, 1920, 420), false)
         assertTrue(backend.sounding)
         core.reader.value = null
-        // A deletion ends the session the same way.
         core.openReader("a", ReaderScreen(1080, 1920, 420), false)
+        assertTrue(backend.sounding)
+        session.close()
         runCurrent()
         assertFalse(backend.sounding)
         assertNull(backend.tracks)
@@ -408,7 +409,7 @@ class SessionAudioPlayerTest {
         assertNull(backend.tracks)
         assertEquals(false, player.state.value?.canSetOwnSpeed, "nor once it failed")
 
-        // A readaloud has no tracks to play yet.
+        // No playable tracks.
         linkedBook().let { it.opened.value = it.opened.value?.copy(kind = AudioKind.Readaloud, tracks = emptyList()) }
         player.play("linked")
         assertEquals(PlaybackProblem.Unsupported, player.state.value?.problem)
@@ -497,6 +498,15 @@ class SessionAudioPlayerTest {
         assertEquals("last", player.state.value?.bookId)
         assertEquals("de", core.appliedLanguages.last())
         assertTrue(backend.sounding)
+
+        // One listened to since it was read has time left to play.
+        player.close()
+        val narrated = item("narrated", AudioKind.Readaloud).copy(audio = BookAudio(AudioKind.Readaloud, timeLeftMs = 1))
+        core.library.onLibraryListing = { _, _ ->
+            LibraryListing(listOf(narrated, item("last", AudioKind.Audiobook)), emptyList())
+        }
+        assertTrue(player.playLast())
+        assertEquals("narrated", player.state.value?.bookId)
 
         player.close()
         core.library.onLibraryListing = { _, _ -> LibraryListing(emptyList(), emptyList()) }

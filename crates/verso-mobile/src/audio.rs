@@ -1,21 +1,17 @@
-//! The audio session: one audiobook, or one readaloud without its pages, open
+//! The audio session: one audiobook, or one readaloud, open
 //! for listening. Kotlin plays the tracks and says what it played; the session
 //! saves the place, the reading status and the listening time by the rules of
 //! `verso_core`. Kotlin's calls and `drain` all come from its one bridge
 //! dispatcher; nothing here waits for the disk.
 //!
-//! - **One writer.** The book's `position::Writer` lives only while the session
-//!   holds the book's turn (`crate::turns`), so a `ReaderSession` of the same
-//!   book and this never write together. Whichever opens second makes `App` end
-//!   the first, waits on its own worker until that one's writer has flushed and
-//!   ended, and reads the record then. Other books can be read meanwhile: they
-//!   have their own writer. There is one audio session at a time.
+//! - **One writer.** A readaloud shares the book's position writer with its
+//!   reader until both sessions close (see `crate::turns`).
 //! - **Opening.** `Opened` brings the tracks and the saved place; calls before it
 //!   save nothing. Chapters follow as their files are read (`Chapters`), those
 //!   of the track to play first. A linked book's file is checked against its
 //!   listing first (`AudioFailure`), and only files in the phone's own storage
 //!   are read for chapters: another app may download one whole. Closing stops
-//!   a read, so a slow provider never holds up the reader that waits.
+//!   a read, so a slow provider never holds up the next player.
 //! - **Places.** Only `playing`, `paused`, `seeked` and `ended` give a place to
 //!   the writer: what was heard, never a seek still loading. `playing` comes
 //!   every few seconds; it queues a place at most every [`SAVE_EVERY`].
@@ -43,6 +39,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use crate::turns::Writer;
 use verso_core::library::Book;
 use verso_core::library::audio::BookChapter;
 use verso_core::lock::MutexExt;
@@ -51,7 +48,6 @@ use verso_core::stats::tracker::Moment;
 use verso_core::stats::tracker::listening::ListeningTracker;
 use verso_core::store::Store;
 use verso_core::store::audio::AudioPosition;
-use verso_core::store::position::Writer;
 
 use crate::bridge::{self, Bridge};
 use crate::error::MobileError;
@@ -112,13 +108,14 @@ struct Session {
     chapters_read: bool,
 
     status: ReadStatus,
-    /// Counts this session's own changes of `status`, so a record read before
-    /// the latest one doesn't replace it.
+    /// Counts the changes of `status` made here or in the book's reader, so a
+    /// record read before the latest one doesn't replace it.
     status_changes: u64,
     /// `Store::book_saves` when the record's status was last asked for.
     book_saves: u64,
     removal: Removal,
-    /// One for as long as the writer, which keys sittings by it.
+    /// One for as long as the session: the writer tells sittings apart by
+    /// session and key.
     stats: ListeningTracker,
     playing: bool,
     /// A `playing` came since audio started or jumped, so the next one means
@@ -157,7 +154,11 @@ impl AudioSession {
     /// calls do nothing.
     fn with<T>(&self, what: &str, f: impl FnOnce(&mut Session) -> T) -> Result<T, MobileError> {
         let mut state = self.state.lock_unpoisoned();
-        let result = bridge::call(what, || Ok(f(&mut state)));
+        let result = bridge::call(what, || {
+            // First what the book's reader did before this call.
+            state.receive_notices();
+            Ok(f(&mut state))
+        });
         if result.is_err() {
             let _ = bridge::call("ending the audio session", || {
                 state.lost();
@@ -190,7 +191,6 @@ impl AudioSession {
             for note in self.bridge.drain() {
                 s.note(note);
             }
-            s.receive_saves();
             s.end_if_removed(Moment::now());
             s.step_handoff();
             std::mem::take(&mut s.events)

@@ -69,9 +69,10 @@ impl Work {
         };
         match done {
             Ok(Some(done)) => done,
-            // Deleted: no reader can hold the book while this session has its turn.
+            // Deleted, or a reader has the book open and with it the
+            // annotations: the app closes it before it shows the player.
             Ok(None) => {
-                log::warn!("no bookmark change: {} or the bookmark is gone", book.id);
+                log::warn!("no bookmark change: {} is being read, or it or the bookmark is gone", book.id);
                 failed
             }
             Err(e) => {

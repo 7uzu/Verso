@@ -5,6 +5,7 @@
 //! files wait until the queue is idle, after the barrier's acknowledgement.
 use super::audio::{AudioPosition, ReadaloudMode};
 use super::{BookState, BookWrite, FinishUndo, FixedOffset, HiddenSection, ReadingMark, Store};
+use crate::lock::MutexExt;
 use crate::stats::{Sitting, Title, store::Finish, store::Recorder};
 use crate::{device::Waker, reader::speed::ReadingSpeed};
 use crate::{
@@ -13,7 +14,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use std::mem::discriminant;
-use std::sync::mpsc;
+use std::sync::{Mutex, mpsc};
 use std::thread::JoinHandle;
 
 #[derive(Clone)]
@@ -84,6 +85,8 @@ enum Command {
     Stats(Vec<Sitting>),
     /// The book's name for the statistics.
     Title(Title),
+    /// Another session of the book opened and shares this writer.
+    OpenedAgain,
     /// A PDF's view, crop and contrast, in order with positions.
     PdfView(PdfView),
     /// This book's reading direction override, in order with positions.
@@ -138,6 +141,7 @@ trait Backend: Send + 'static {
         Ok(())
     }
     fn title(&mut self, _title: Title) {}
+    fn opened_again(&mut self) {}
     /// Nothing is queued: deferred, derived writes may run.
     fn idle(&mut self) {}
     fn pdf_view(&mut self, _view: &PdfView) -> Result<()> {
@@ -364,6 +368,9 @@ impl Backend for StoreBackend {
     fn title(&mut self, title: Title) {
         self.stats.set_title(title);
     }
+    fn opened_again(&mut self) {
+        self.fresh_open = true;
+    }
     fn idle(&mut self) {
         if let Err(e) = self.stats.write_derived() {
             log::warn!("saving the statistics summary: {e:#}");
@@ -444,7 +451,7 @@ fn coalesce(mut c: Command, rx: &mpsc::Receiver<Command>, pending: &mut Option<C
 }
 pub struct Writer {
     tx: mpsc::Sender<Command>,
-    results: mpsc::Receiver<Result<()>>,
+    results: Mutex<mpsc::Receiver<Result<()>>>,
     join: Option<JoinHandle<()>>,
 }
 impl Writer {
@@ -547,6 +554,7 @@ impl Writer {
                         Command::SyncSeen(seen) => best_effort("the server position seen", backend.sync_seen(&seen)),
                         Command::Stats(sittings) => write_stats(&mut backend, &mut failed_stats, sittings),
                         Command::Title(title) => backend.title(title),
+                        Command::OpenedAgain => backend.opened_again(),
                         // Best effort: without it the book opens in its last saved view.
                         Command::PdfView(view) => best_effort("the PDF view", backend.pdf_view(&view)),
                         // Best effort: without it the book opens in its previous direction.
@@ -596,7 +604,7 @@ impl Writer {
                 backend.idle();
             })
             .expect("start position thread");
-        Self { tx, results: rx, join: Some(join) }
+        Self { tx, results: Mutex::new(rx), join: Some(join) }
     }
     pub fn save(&self, position: Presented) -> Result<()> {
         self.tx.send(Command::Save(position)).context("position worker stopped")
@@ -635,6 +643,12 @@ impl Writer {
     /// Queues sittings for the reading statistics; nothing waits for them.
     pub fn stats(&self, sittings: Vec<Sitting>) {
         let _ = self.tx.send(Command::Stats(sittings));
+    }
+    /// The next place saved is the first of another session, which shares this
+    /// writer: it brings a book hidden from *Continue reading* back, as a new
+    /// writer's first one does.
+    pub fn opened_again(&self) {
+        let _ = self.tx.send(Command::OpenedAgain);
     }
     /// Names the book in the reading statistics.
     pub fn stats_title(&self, title: Title) {
@@ -681,7 +695,7 @@ impl Writer {
         let _ = self.tx.send(Command::ReadingMark(mark));
     }
     pub fn drain(&self) -> impl Iterator<Item = Result<()>> + '_ {
-        self.results.try_iter()
+        std::iter::from_fn(|| self.results.lock_unpoisoned().try_recv().ok())
     }
     pub fn flush(&self) -> Result<()> {
         let (done, result) = mpsc::channel();

@@ -4,7 +4,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * One audiobook, or one readaloud without its pages, open for listening, over Rust's session. The
+ * One audiobook, or one readaloud, open for listening, over Rust's session. The
  * player says what it played; Rust saves the place, the reading status and the time listened. Calls
  * run on the bridge dispatcher in the order they are made, and save nothing before [opened] is
  * there. Each call that returns an answer is made even if its caller is cancelled. Once [close] has

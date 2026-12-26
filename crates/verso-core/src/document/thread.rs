@@ -134,6 +134,14 @@ struct Resolution {
     reuse: bool,
 }
 pub enum Command {
+    /// Locate a clip, or find the clip at a page or selection XPointer.
+    #[cfg(feature = "audio")]
+    Narration {
+        generation: u64,
+        request_id: u64,
+        cue: Option<usize>,
+        position: Position,
+    },
     /// Checks saved annotations against the current layout. A bookmark on a
     /// page without text holds only while the book's content `fingerprint`
     /// matches the one it was saved with.
@@ -311,6 +319,13 @@ pub enum Command {
     Shutdown,
 }
 pub enum Reply {
+    #[cfg(feature = "audio")]
+    Narration {
+        generation: u64,
+        request_id: u64,
+        cue: Option<usize>,
+        page: Option<usize>,
+    },
     Resolved {
         generation: u64,
         revision: u64,
@@ -1086,6 +1101,16 @@ impl EngineLoop {
                         Book::Pdf(d) => d.page_opening(request.page, OPENING_CHARS).map_err(|e| format!("{e:#}")),
                     };
                     self.out.send(Reply::Opening { request, result });
+                }
+            }
+            #[cfg(feature = "audio")]
+            Command::Narration { generation, request_id, cue, position } => {
+                if generation == self.generation
+                    && let Some(Book::Cre(doc)) = &mut self.doc
+                {
+                    let cue = cue.or_else(|| doc.nearest_cue(&position));
+                    let page = cue.and_then(|index| doc.cue_page(index));
+                    self.out.send(Reply::Narration { generation, request_id, cue, page });
                 }
             }
             Command::PageText(request) => {
@@ -1916,6 +1941,8 @@ fn needs_full_layout(c: &Command, generation: u64) -> bool {
         | Command::Position { generation, .. }
         | Command::Offset { generation, .. } => *generation,
         Command::Opening(r) => r.generation,
+        #[cfg(feature = "audio")]
+        Command::Narration { generation, .. } => *generation,
         Command::PageText(r) => r.generation,
         Command::PageWords(r) => r.generation,
         Command::Select { request, .. } => request.generation,

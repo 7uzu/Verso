@@ -93,7 +93,6 @@ class FakeVersoCore : VersoCore {
         }.apply {
             openedAppDark = appDark
         }.also(onReader)
-        (audio.value as? FakeAudioSession)?.takeIf { it.bookId == bookId }?.close()
         opened = session
         reader.value = session
         return OpenReaderResult.Opened(session)
@@ -109,7 +108,6 @@ class FakeVersoCore : VersoCore {
     override suspend fun openAudio(bookId: String): OpenAudioResult {
         openAudioResult?.let { return it }
         audio.value?.close()
-        reader.value?.takeIf { it.bookId == bookId }?.close()
         var opened: FakeAudioSession? = null
         val session = FakeAudioSession(bookId) {
             if (audio.value === opened) audio.value = null

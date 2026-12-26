@@ -188,6 +188,8 @@ pub enum ExclusionChange {
 /// A drawn page, without its pixels.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ReaderPage {
+    pub cue_rects: Vec<CueGeometry>,
+
     pub generation: u64,
     /// Grows whenever this page's pixels are drawn again (a new contrast or
     /// annotation paint), so the same page can be told apart.
@@ -411,6 +413,28 @@ pub enum BookmarkToggle {
     ConfirmNote,
     /// Annotations or the layout aren't ready, or a save is still running.
     NotReady,
+}
+
+/// Clip times within a track. The index in the timeline identifies a cue.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReaderCue {
+    pub track: u32,
+    pub begin_ms: u64,
+    pub end_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct CueGeometry {
+    pub cues: Vec<u32>,
+    pub rects: Vec<SelectionRect>,
+    pub lines: Vec<Option<CueLine>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct CueLine {
+    pub baseline: i32,
+    pub x_height: i32,
+    pub underline: i32,
 }
 
 /// A rectangle in page pixels (0, 0 at the page's top-left).
@@ -723,6 +747,19 @@ pub enum ReaderEvent {
     /// A page beside the target is drawn (`neighbour`).
     NeighbourReady {
         page: ReaderPage,
+    },
+    /// Once per book, before its first layout. `place` is what was heard last;
+    /// `listened`: more recently than a page was read, so the reader goes there.
+    Narration {
+        cues: Vec<ReaderCue>,
+        place: Option<crate::AudioPoint>,
+        listened: bool,
+    },
+    CueLocated {
+        generation: u64,
+        request_id: u64,
+        cue: Option<u32>,
+        page: Option<u32>,
     },
     /// Accessible text for the displayed page, fresh for `(generation, page, part)`.
     PageTextReady {

@@ -67,6 +67,7 @@ class MiniPlayerTest {
         assertEquals("b" to PlaybackStatus.Playing, player.state.value?.let { it.bookId to it.status })
 
         assertTrue(canListen(AudioKind.Audiobook))
+        assertTrue(canListen(AudioKind.Readaloud))
         assertFalse(canListen(null))
     }
 

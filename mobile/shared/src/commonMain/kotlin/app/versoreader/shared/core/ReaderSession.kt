@@ -19,6 +19,9 @@ interface ReaderSession {
     /** The latest layout; null until the book is laid out. */
     val layout: StateFlow<ReaderLayout?>
 
+    /** A loaded Media Overlay, retained across activity recreation. */
+    val narration: StateFlow<ReaderNarration?>
+
     /** The latest table of contents. */
     val contents: StateFlow<ReaderContents?>
 
@@ -146,6 +149,10 @@ interface ReaderSession {
     suspend fun pixels(page: ReaderPage): LentPixels?
 
     fun goToPage(page: Int)
+
+    /** Replaceable lookup for a clip, or the nearest clip to a selection or the page start. */
+    fun locateCue(generation: Long, requestId: Long, cue: Int?, position: String?)
+    fun followCue(generation: Long, page: Int)
 
     /** Jumps to [page] (1-based) in the selected page numbering (screen or book pages). */
     fun goToNumberedPage(page: Int)
@@ -503,6 +510,12 @@ enum class ExclusionChange {
     Unavailable,
 }
 
+/** [place] is what was heard last; [listened] when that was after the last page read, so the reader goes there. */
+data class ReaderNarration(val cues: List<ReaderCue>, val place: AudioPoint?, val listened: Boolean = false)
+data class ReaderCue(val track: Int, val beginMs: Long, val endMs: Long?)
+data class CueLine(val baseline: Int, val xHeight: Int, val underline: Int)
+data class CueGeometry(val cues: List<Int>, val rects: List<SelectionRect>, val lines: List<CueLine?>)
+
 /** A drawn page, without its pixels. */
 data class ReaderPage(
     val generation: Long,
@@ -522,6 +535,7 @@ data class ReaderPage(
     val excluded: Boolean = false,
     /** The last page that counts, or the book's last: a forward turn brings [ReaderEvent.EndReached], not a page. */
     val atEnd: Boolean = false,
+    val cueRects: List<CueGeometry> = emptyList(),
 )
 
 /** One finish made while reading, enough to take back just that one. */
@@ -875,6 +889,8 @@ sealed interface ReaderEvent {
 
     /** A page beside the shown one is drawn. */
     data class NeighbourReady(val page: ReaderPage) : ReaderEvent
+
+    data class CueLocated(val generation: Long, val requestId: Long, val cue: Int?, val page: Int?) : ReaderEvent
 
     /** Accessible text for the displayed page, fresh for `(generation, page, part)`. */
     data class PageTextReady(val text: ReaderPageText) : ReaderEvent

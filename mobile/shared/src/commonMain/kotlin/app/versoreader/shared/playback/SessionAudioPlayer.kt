@@ -12,7 +12,6 @@ import app.versoreader.shared.core.AudioSource
 import app.versoreader.shared.core.AudioTrack
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.LanguagePlatform
-import app.versoreader.shared.core.LibraryMediaFilter
 import app.versoreader.shared.core.LibraryQuery
 import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySort
@@ -54,7 +53,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - The session hears only of places that really played or that a jump reached. It is told when sound
  *   starts, every [REPORT_MS] while it goes on, at each new track and at every stop. Its calls are
  *   made in the order things happened ([save] starts each before returning).
- * - A book ends here when its session does: opened in the reader, deleted, or replaced.
+ * - A book ends here when its session does: deleted or replaced.
  * - [stoppedAt][Book.stoppedAt] tells how long a pause was. A jump clears it, as the listener chose
  *   that place exactly; a book opened at its saved place counts as paused for long.
  * - A failed book stays, with its message and place, until Play or a jump opens it anew ([reopen]).
@@ -77,6 +76,7 @@ class SessionAudioPlayer(
         var authors = ""
         var cover: ByteArray? = null
         var tracks = emptyList<AudioTrack>()
+        var narrated = false
         var chapters = emptyList<AudioChapter>()
         var ownSpeed: Float? = null
 
@@ -265,7 +265,7 @@ class SessionAudioPlayer(
             // The app's screens do this, but a headset starts the app without them.
             val settings = core.settings.current.value ?: core.settings.load()
             resolveAppLanguage(core, languages, settings?.language)
-            val query = LibraryQuery(sort = LibrarySort.RecentlyRead, media = LibraryMediaFilter.Audiobooks)
+            val query = LibraryQuery(sort = LibrarySort.RecentlyRead)
             val listing = withTimeoutOrNull(LIBRARY_WAIT_MS) {
                 var found = core.library.libraryListing(query, LibraryQuerySource.Player)
                 while (found == null) {
@@ -275,7 +275,9 @@ class SessionAudioPlayer(
                 found
             }
             val last = listing?.books?.firstOrNull {
-                it.available && it.status == BookStatus.Reading && it.audio?.kind == AudioKind.Audiobook
+                // A readaloud has time left to play only when it was listened to after it was read.
+                it.available && it.status == BookStatus.Reading &&
+                    (it.audio?.kind == AudioKind.Audiobook || it.audio?.timeLeftMs != null)
             }
             // Another one may have been opened meanwhile.
             if (book == null) play((last ?: return false).id)
@@ -332,13 +334,16 @@ class SessionAudioPlayer(
         }
         publish(book)
         val opened = session.opened.filterNotNull().first()
-        // A readaloud's narration can't be listed yet.
         if (opened.tracks.isEmpty()) return failed(book, PlaybackProblem.Unsupported)
         book.tracks = opened.tracks
+        book.narrated = opened.kind == AudioKind.Readaloud
         book.ownSpeed = opened.speed
         val asked = book.asked
         val start = within(book, asked ?: opened.place ?: AudioPoint(0, 0))
-        val back = if (asked == null) rewindMs(Long.MAX_VALUE, core.settings.current.value?.autoRewindSecs ?: 0) else 0
+        // A narrated sentence should still match the reader after a restart.
+        val back = if (asked == null && !book.narrated) {
+            rewindMs(Long.MAX_VALUE, core.settings.current.value?.autoRewindSecs ?: 0)
+        } else 0
         backend.load(book.tracks.map { it.source }, start.earlier(back), sound(book))
         backend.setVolume(volume)
         book.loaded = true
@@ -400,6 +405,7 @@ class SessionAudioPlayer(
     private fun rewind(book: Book) {
         val stopped = book.stoppedAt ?: return
         book.stoppedAt = null
+        if (book.narrated) return
         val back = rewindMs(clock() - stopped, core.settings.current.value?.autoRewindSecs ?: 0)
         if (back > 0) backend.seekTo(backend.at.earlier(back))
     }

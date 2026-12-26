@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-use verso_core::device;
+use crate::turns::Writer;
 use verso_core::library::Book;
 use verso_core::library::audio::{
     BookChapter, Chapter, MAX_CHAPTERS, TrackInfo, book_chapters, bookmark_chapter, read_track, read_track_from_reader,
@@ -17,7 +17,6 @@ use verso_core::reader::status::ReadStatus;
 use verso_core::stats::Title;
 use verso_core::stats::tracker::Moment;
 use verso_core::store::audio::{self as saved_audio, AudioPosition, playing_time_ms};
-use verso_core::store::position::Writer;
 use verso_core::store::{BookState, Store};
 
 use super::bookmarks::{Reply, Work};
@@ -352,7 +351,7 @@ impl Closing {
         });
         let wrote = writer.is_some();
         drop(writer);
-        // Bookmark requests are done before a reader can take the annotations.
+        // Finish accepted bookmark requests before announcing Closed.
         drop(jobs);
         drop(claim);
         if wrote && let Some(library) = library.upgrade() {
@@ -501,8 +500,7 @@ impl Session {
 
     fn open(&mut self, saved: &BookState, epub: Option<AudioSource>) {
         self.phase = Phase::Open;
-        let bridge = self.bridge.clone();
-        let writer = Writer::new(self.store.clone(), self.book.id.clone(), device::Waker::new(move || bridge.wake()));
+        let writer = self.claim.as_ref().unwrap().writer(&self.store, saved, self.bridge.dispatcher());
         writer.stats_title(Title::of(&self.book));
         self.writer = Some(writer);
         // After making the writer, which only respects a later deletion itself.
@@ -549,9 +547,11 @@ impl Session {
             }
             Ok(())
         });
-        if self.phase == Phase::Loading {
+        if self.phase == Phase::Loading
+            && let Some(claim) = &self.claim
+        {
             // Nothing was written, and the worker may still wait for its turn.
-            self.claim = None;
+            claim.cancel();
         }
         self.phase = Phase::Ended;
         self.stop.store(true, Ordering::Relaxed);

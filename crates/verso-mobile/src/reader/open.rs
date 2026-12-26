@@ -5,6 +5,7 @@ use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
+use crate::turns::Writer;
 use verso_core::annotations::worker::Worker as AnnotationWorker;
 use verso_core::device;
 use verso_core::document::background::{BackgroundLayout, Event, Job as LayoutJob};
@@ -23,8 +24,7 @@ use verso_core::reader::language::BookLanguage;
 use verso_core::reader::speed::{ReadingSpeed, Turn};
 use verso_core::reader::status::ReadStatus;
 use verso_core::stats::Title;
-use verso_core::store::audio::ReadaloudMode;
-use verso_core::store::position::Writer;
+use verso_core::store::audio::{ReadaloudMode, Track};
 use verso_core::store::{BookState, Store};
 use verso_core::sync::service::{Job as SyncJob, Trigger};
 
@@ -197,9 +197,8 @@ pub(crate) struct OpenBook {
     pub(super) library: Arc<Library>,
     /// A linked book's descriptor.
     source: Option<Held>,
-    /// The book's turn (`turns`): `Job::Close` drops it after the writer. None
-    /// once a session that never got to writing has ended.
-    pub(super) claim: Option<Claim>,
+    /// The book's turn (`turns`). `Job::Close` drops it after the writer.
+    pub(super) claim: Claim,
 }
 
 impl OpenBook {
@@ -215,7 +214,7 @@ impl OpenBook {
         }
         *slot = Some(id.to_owned());
         library.worker().pause(true);
-        Ok(Self { open: open.clone(), library, source: None, claim: Some(turns.claim(id)) })
+        Ok(Self { open: open.clone(), library, source: None, claim: turns.reader(id) })
     }
 }
 
@@ -233,7 +232,7 @@ impl Drop for OpenBook {
 /// Work for the session's own thread.
 pub(super) enum Job {
     /// Reads what the book opens with, once it is this session's turn.
-    Load(Option<Ticket>),
+    Load(Ticket),
     /// Waits for a background annotation flush and notifies sync if needed.
     FlushAnnotations {
         rx: mpsc::Receiver<Result<(), String>>,
@@ -454,7 +453,7 @@ impl ReaderSession {
             JobWorker::spawn("verso-mobile-reader", bridge.clone(), Note::WorkerGone, move |job| match job {
                 Job::Load(turn) => {
                     // The session ended before its turn came.
-                    if !turn.is_some_and(|turn| turn.wait()) {
+                    if !turn.wait() {
                         return;
                     }
                     let note = load(&store, &library, &book, &stop);
@@ -481,7 +480,7 @@ impl ReaderSession {
             })
             .map_err(|e| MobileError::Io { message: format!("starting the reader's thread: {e}") })?
         };
-        jobs.send(Job::Load(hold.claim.as_ref().map(Claim::ticket)))?;
+        jobs.send(Job::Load(hold.claim.ticket()))?;
         let book_id = book.id.clone();
         let fixed = matches!(BookFormat::from_path(&book.path), Some(BookFormat::Pdf | BookFormat::Comic));
         let language = BookLanguage::new(book.metadata.language.clone(), book.metadata.title.clone());
@@ -566,12 +565,12 @@ impl ReaderSession {
             page_text_sent: None,
             save_pending: false,
             status: ReadStatus::default(),
-            was_listened: false,
             speed: ReadingSpeed::default(),
             global_speed: ReadingSpeed::default(),
             unsaved_seed: false,
             sampler: Default::default(),
             stats: Default::default(),
+            narrating: false,
             stats_turn: Turn::Jump,
             covered: false,
             background: false,
@@ -618,14 +617,28 @@ impl Session {
         }
         // Continue reading takes the book with its first saved place.
         self.store.select_home_book(&self.book);
-        let writer = Writer::new(self.store.clone(), self.book.id.clone(), bridge_waker(&self.bridge));
+        let writer =
+            self.hold.as_ref().expect("opening book").claim.writer(&self.store, &saved, self.bridge.dispatcher());
         writer.stats_title(Title::of(&self.book));
         self.writer = Some(writer);
         // The phone has no KOReader sidecars, so open without the KOReader check.
         self.annotations.service =
             Some(AnnotationWorker::new(self.store.clone(), self.book.clone(), bridge_waker(&self.bridge), None));
         self.status = ReadStatus::opened(&saved);
-        self.was_listened = saved.audio.as_ref().is_some_and(|a| a.last_mode == Some(ReadaloudMode::Listen));
+        if let Some(timeline) = &self.readaloud {
+            let audio = saved.audio.as_ref();
+            let listened = audio.is_some_and(|a| a.last_mode == Some(ReadaloudMode::Listen));
+            let tracks = timeline.tracks.iter().map(|t| Track { name: &t.path, duration_ms: t.duration_ms });
+            let place = audio
+                .and_then(|a| a.place.as_ref()?.find(&tracks.collect::<Vec<_>>()))
+                .map(|(track, position_ms)| crate::AudioPoint { track: track as u32, position_ms });
+            let cues = timeline
+                .cues
+                .iter()
+                .map(|c| super::types::ReaderCue { track: c.track as u32, begin_ms: c.begin_ms, end_ms: c.end_ms })
+                .collect();
+            self.events.push(ReaderEvent::Narration { cues, place, listened });
+        }
         let (seen, last_read) = (saved.sync_seen.clone(), saved.text_at());
         self.last_used = saved.last_opened;
         self.speed = ReadingSpeed::start(saved.reading_speed, seed);

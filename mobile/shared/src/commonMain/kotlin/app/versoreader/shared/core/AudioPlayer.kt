@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
  * bridge or the output, and commands without an open book do nothing.
  */
 interface AudioPlayer {
-    /** The book that is open for listening; null when none is, also after it was opened in the reader. */
+    /** The book that is open for listening; null when none is. */
     val state: StateFlow<PlaybackState?>
 
     /**
@@ -71,7 +71,7 @@ interface AudioPlayer {
     fun position(): AudioPoint?
 
     /**
-     * Opens the audiobook last listened to and plays it, for a play button pressed while nothing is
+     * Opens the audiobook or readaloud last listened to and plays it, for a play button pressed while nothing is
      * open. False when there is none in progress or it can't be opened.
      */
     suspend fun playLast(): Boolean

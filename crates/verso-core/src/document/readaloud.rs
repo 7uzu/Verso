@@ -32,6 +32,18 @@ impl CreDocument {
         self.epub().nearest_id(&position.0)
     }
 
+    pub(super) fn nearest_cue(&mut self, position: &Position) -> Option<usize> {
+        let (spine, id) = self.nearest_id(position)?;
+        let timeline = self.readaloud.as_ref()?;
+        timeline.indices(spine, &id).first().or_else(|| timeline.indices(spine, "").first()).copied()
+    }
+
+    pub(super) fn cue_page(&mut self, index: usize) -> Option<usize> {
+        let timeline = self.readaloud.clone()?;
+        let cue = timeline.cues.get(index)?;
+        Some(self.resolve_id(cue.spine, &cue.id)?.first_page)
+    }
+
     pub fn id_geometry(&mut self, page: usize, spine: usize, id: &str) -> Option<(Vec<Rect>, Vec<Option<TextLine>>)> {
         if self.epub().id_geometry(page, spine, id)? == 0 {
             return None;

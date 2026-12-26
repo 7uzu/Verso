@@ -77,7 +77,7 @@ fn readaloud(books: &Path) {
     let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     to.start_file("one.smil", stored).unwrap();
     to.write_all(
-        br#"<smil><body><par><text src="one.xhtml"/><audio src="one.mp3" clipEnd="60s"/></par></body></smil>"#,
+        br#"<smil><body><par><text src="one.xhtml#p0"/><audio src="one.mp3" clipEnd="60s"/></par></body></smil>"#,
     )
     .unwrap();
     to.start_file("one.mp3", stored).unwrap();
@@ -465,6 +465,12 @@ fn a_readaloud_goes_between_the_reader_and_the_player_with_one_writer() {
     let id = shelf.id("aloud.epub");
     let session = shelf.open("aloud.epub");
     let (_, page) = reader::laid_out(&session);
+    assert!(page.cue_rects.iter().any(|shape| shape.cues == [0] && !shape.rects.is_empty()));
+    assert!(session.locate_cue(page.generation, 10, None, None).unwrap());
+    let answer = reader::wait(&session, |event| matches!(event, crate::ReaderEvent::CueLocated { .. }));
+    assert!(
+        answer.iter().any(|event| matches!(event, crate::ReaderEvent::CueLocated { request_id: 10, cue: Some(0), .. }))
+    );
     assert!(session.go_to_progress(5_000).unwrap());
     let events =
         reader::wait(&session, |event| matches!(event, crate::ReaderEvent::Page { page: p } if p.page > page.page));
@@ -472,13 +478,21 @@ fn a_readaloud_goes_between_the_reader_and_the_player_with_one_writer() {
         crate::ReaderEvent::Page { page } => Some(page.clone()),
         _ => None,
     });
-    assert!(reader::present(&session, &page.unwrap()));
+    let page = page.unwrap();
+    let page_generation = page.generation;
+    assert!(reader::present(&session, &page));
+    assert!(!session.locate_cue(page_generation + 1, 1, None, None).unwrap());
 
-    // Not flushed by hand: the player's open ends the reader and waits for it.
+    // The player joins the reader's FIFO and sees what it already presented.
     let (audio, book) = play(app, &id);
     assert_eq!((book.kind, book.place, book.last_mode), (AudioKind::Readaloud, None, None));
     let read = saved(app, &id);
     assert!(!read.position.0.is_empty() && read.progress > 0);
+    assert!(session.locate_cue(page_generation, 1, Some(0), None).unwrap());
+    reader::wait(&session, |event| {
+        matches!(event, crate::ReaderEvent::CueLocated { request_id: 1, page: Some(_), .. })
+    });
+    session.close_book().unwrap();
     assert_eq!(reader::closed(&session).last(), Some(&crate::ReaderEvent::Closed { saved: true }));
     drop(session);
     let Some(AudioSource::File { path }) = &book.epub else { panic!() };
@@ -491,24 +505,28 @@ fn a_readaloud_goes_between_the_reader_and_the_player_with_one_writer() {
     audio.playing(0, 100, 0).unwrap();
     audio.playing(0, 45_000, 0).unwrap();
 
-    // And back, with a place that was heard but not queued yet.
+    // A player keeps going while its reader reopens.
+    assert!(flushed(&audio, audio.flush()));
     let session = shelf.open("aloud.epub");
     let (_, page) = reader::laid_out(&session);
     let heard = saved(app, &id);
     assert_eq!(place(app, &id), Some((0, 45_000)));
     assert_eq!((heard.progress, &heard.position), (7_500, &read.position));
     assert_eq!(heard.audio.unwrap().last_mode, Some(SavedMode::Listen));
-    assert_eq!(closed(&audio).last(), Some(&AudioEvent::Closed { saved: true }));
     assert!(reader::present(&session, &page));
+    assert!(flushed(&audio, audio.paused(0, 45_200, 0)));
+    assert_eq!(saved(app, &id).audio.unwrap().last_mode, Some(SavedMode::Listen));
+    close(&audio);
     // Closed while the player opens, over and over: each waits for the last.
     for ms in [1_000, 2_000, 3_000] {
         let (audio, book) = play(app, &id);
-        assert_eq!(book.last_mode, Some(if ms == 1_000 { ReadaloudMode::Read } else { ReadaloudMode::Listen }));
+        assert_eq!(book.last_mode, Some(ReadaloudMode::Listen));
         audio.playing(0, 100, 0).unwrap();
         audio.playing(0, ms, 0).unwrap();
         drop(app.open_audio(id.clone()).unwrap());
         drop(audio);
     }
+    session.close_book().unwrap();
     reader::closed(&session);
     drop(session);
     let session = shelf.open("aloud.epub");
@@ -519,6 +537,54 @@ fn a_readaloud_goes_between_the_reader_and_the_player_with_one_writer() {
     reader::closed(&session);
     let read_again = saved(app, &id);
     assert_eq!((read_again.progress, read_again.audio.unwrap().last_mode), (read.progress, Some(SavedMode::Read)));
+}
+
+#[test]
+fn a_readaloud_read_and_heard_at_once_counts_its_time_and_its_finish_once() {
+    let shelf = reader::Shelf::with_books(1, readaloud);
+    let app = &shelf.app;
+    let id = shelf.id("aloud.epub");
+    let start = Moment::now();
+    let at = |secs: u64| Moment { mono: start.mono + Duration::from_secs(secs), unix: start.unix + secs };
+    // The player keeps the book's writer while readers come and go.
+    let (audio, _) = play(app, &id);
+    let session = shelf.open("aloud.epub");
+    let (_, page) = reader::laid_out(&session);
+    reader::present_at(&session, &page, at(0));
+    reader::leave_at(&session, at(30));
+    session.close_book().unwrap();
+    reader::closed(&session);
+    drop(session);
+    let hidden = BookState { hidden_from_continue: true, ..saved(app, &id) };
+    app.store.save_book(&id, &hidden).unwrap();
+
+    let session = shelf.open("aloud.epub");
+    let (layout, page) = reader::laid_out(&session);
+    reader::present_at(&session, &page, at(100));
+    audio.with("playing", |s| s.playing(0, 100, 0, at(120))).unwrap();
+    // The reader hears of both only with its next call, when it is long over.
+    audio.with("paused", |s| s.paused(u64::MAX, 0, 25_000, 0, at(145))).unwrap();
+    reader::leave_at(&session, at(160));
+    let state = saved(app, &id);
+    assert!(!state.hidden_from_continue, "opened again");
+    let stats = state.stats.unwrap();
+    assert_eq!((stats.totals().secs, stats.listening_secs), (30 + 20 + 15, 25));
+
+    // The narration finishes the book; turning to its end isn't another finish.
+    audio.playing(0, 59_000, 0).unwrap();
+    audio.playing(0, 59_500, 0).unwrap();
+    assert!(flushed(&audio, audio.ended(60_000)));
+    assert!(saved(app, &id).finished);
+    assert!(session.go_to_page(layout.pages - 2).unwrap());
+    assert!(reader::present(&session, &reader::page_shown(&session, layout.pages - 2)));
+    assert!(session.turn(true).unwrap());
+    assert!(reader::present(&session, &reader::page_shown(&session, layout.pages - 1)));
+    assert_eq!(reader::endings(&session.drain().unwrap()).0, []);
+    assert!(session.undo_finish().unwrap());
+    close(&audio);
+    session.close_book().unwrap();
+    reader::closed(&session);
+    assert!(!saved(app, &id).finished);
 }
 
 #[test]

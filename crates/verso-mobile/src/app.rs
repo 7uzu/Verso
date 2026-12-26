@@ -477,8 +477,7 @@ impl App {
     /// highlights have one writer each, and the engine holds one book.
     /// After `close_book`, the next book can open once `Closed` arrived.
     ///
-    /// An audio session of this book ends; its place is saved before the pages
-    /// come. One of another book plays on.
+    /// A player of the same book keeps playing and shares its position writer.
     pub fn open_reader(
         &self,
         book_id: String,
@@ -488,12 +487,7 @@ impl App {
         self.guarded("App::open_reader", || {
             screen.check()?;
             let (library, book) = self.available_book(book_id)?;
-            let audio = self.audio.lock_unpoisoned();
             let hold = OpenBook::take(&self.open_book, library, &self.turns, &book.id)?;
-            if let Some(playing) = audio.upgrade().filter(|audio| audio.book_id() == book.id) {
-                // A panic in there has ended it too.
-                let _ = playing.close_book();
-            }
             let thread = self.book_thread(screen);
             let session = ReaderSession::open(
                 self.store.clone(),
@@ -513,13 +507,11 @@ impl App {
         })
     }
 
-    /// Opens an audiobook, or a readaloud without its pages, for listening;
+    /// Opens an audiobook or a readaloud for listening;
     /// `Opened` follows as the session's event. `InvalidInput` for a book
     /// without audio.
     ///
-    /// The audio session before it ends, whatever its book, and so does a
-    /// reader of this book, as after its `close_book`: keep draining each until
-    /// its `Closed`. What they save is read before this one opens.
+    /// Replaces the previous audio session. A reader of this book stays open.
     pub fn open_audio(&self, book_id: String) -> Result<Arc<AudioSession>, MobileError> {
         self.guarded("App::open_audio", || {
             let (library, book) = self.available_book(book_id)?;
@@ -528,10 +520,6 @@ impl App {
             let mut audio = self.audio.lock_unpoisoned();
             if let Some(playing) = audio.upgrade() {
                 let _ = playing.close_book();
-            }
-            let reader = self.reader.lock_unpoisoned().upgrade();
-            if let Some(reader) = reader.filter(|reader| reader.book_id() == book.id) {
-                let _ = reader.close_book();
             }
             let claim = self.turns.claim(&book.id);
             let session = AudioSession::open(

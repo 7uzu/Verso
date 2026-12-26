@@ -98,6 +98,11 @@ impl<E> Bridge<E> {
         }
     }
 
+    /// Shared services wake the dispatcher without retaining this session's inbox.
+    pub(crate) fn dispatcher(&self) -> verso_core::device::Waker {
+        core_waker(self.waker.clone())
+    }
+
     /// Starts a new request on `lane`, superseding earlier ones and dropping
     /// any of their replies still waiting.
     #[allow(dead_code)] // used by generation-tested bridge rules and future response lanes

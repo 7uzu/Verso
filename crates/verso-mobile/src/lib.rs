@@ -65,12 +65,13 @@ pub use online::{
     wikipedia_editions,
 };
 pub use reader::{
-    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange, FinishUndo,
-    FixedArea, FixedAreaPage, FixedViewport, HighlightColor, HighlightStyle, LentPixels, PagePixels, ReaderChrome,
-    ReaderContents, ReaderEvent, ReaderFailure, ReaderFootnote, ReaderHandoff, ReaderImage, ReaderJump, ReaderLayout,
-    ReaderOnlineLanguages, ReaderPage, ReaderPageText, ReaderPageWords, ReaderScreen, ReaderSelection, ReaderSession,
-    ReaderSyncOffer, ReaderTap, ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot,
-    SelectionAdjust, SelectionHandle, SelectionHandleGeometry, SelectionRect, SyncOfferForm, note_limit,
+    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, CueGeometry, CueLine,
+    ExclusionChange, FinishUndo, FixedArea, FixedAreaPage, FixedViewport, HighlightColor, HighlightStyle, LentPixels,
+    PagePixels, ReaderChrome, ReaderContents, ReaderCue, ReaderEvent, ReaderFailure, ReaderFootnote, ReaderHandoff,
+    ReaderImage, ReaderJump, ReaderLayout, ReaderOnlineLanguages, ReaderPage, ReaderPageText, ReaderPageWords,
+    ReaderScreen, ReaderSelection, ReaderSession, ReaderSyncOffer, ReaderTap, ReadingDirection, ReturnHistory,
+    SearchHitMark, SearchMatch, SearchSnapshot, SelectionAdjust, SelectionHandle, SelectionHandleGeometry,
+    SelectionRect, SyncOfferForm, note_limit,
 };
 pub use settings::{
     Animations, AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, FirstLaunchStep,

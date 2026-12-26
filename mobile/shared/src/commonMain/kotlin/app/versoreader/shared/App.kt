@@ -381,7 +381,7 @@ private fun AppContent(
         factory = viewModelFactory {
             initializer {
                 ReaderViewModel(
-                    core, pageDecoder, sharing, linkOpener,
+                    core, pageDecoder, sharing, linkOpener, audioPlayer = audioPlayer,
                     settingsStore = settingsViewModel.store,
                 )
             }
@@ -397,7 +397,9 @@ private fun AppContent(
     }
     // An unsaved text preview must not outlive the app being in
     // front: the reader would come back still previewing.
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { readerViewModel.readaloud.foreground(true) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        readerViewModel.readaloud.foreground(false)
         settingsViewModel.endTextPreview()
         // Before the app's own flush, which saves what was shown until then.
         readerViewModel.leavePlace()
@@ -648,6 +650,15 @@ private fun AppContent(
     }
     LaunchedEffect(readerState.visible, viewport.screen) {
         if (readerState.visible) readerViewModel.resize(viewport.screen)
+    }
+    // A readaloud can be open in both, but its reader holds the annotations,
+    // so a bookmark made in the player over it would fail.
+    val playerOnTop = target.destination == Destination.Player
+    LaunchedEffect(playerOnTop, audioPlayer) {
+        if (!playerOnTop) return@LaunchedEffect
+        audioPlayer.state.map { it?.bookId }.distinctUntilChanged().collect { id ->
+            if (id != null && id == readerViewModel.openBookId) readerViewModel.leave()
+        }
     }
     // The reader's saved entries changed: a save, a removal or a
     // resolution finishing, so the pages it can name changed too.

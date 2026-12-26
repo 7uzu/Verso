@@ -11,7 +11,7 @@ use verso_core::reader::offer::page_by_progress;
 use verso_core::reader::{Turning, book_percent, main_progress};
 
 use super::lent::{LentPixels, Owner};
-use super::types::{ReaderEvent, ReaderPage};
+use super::types::{CueGeometry, CueLine, ReaderEvent, ReaderPage, SelectionRect};
 use super::{Phase, Session};
 
 impl Session {
@@ -400,6 +400,29 @@ impl Session {
             numbering.position_label(page.number, offset, self.pages).unwrap_or_default()
         };
         ReaderPage {
+            cue_rects: page
+                .cue_rects
+                .iter()
+                .map(|shape| CueGeometry {
+                    cues: shape.cues.iter().map(|&i| i as u32).collect(),
+                    rects: shape
+                        .rects
+                        .iter()
+                        .map(|r| SelectionRect { x: r.x, y: r.y, width: r.w, height: r.h })
+                        .collect(),
+                    lines: shape
+                        .lines
+                        .iter()
+                        .map(|line| {
+                            line.as_ref().map(|l| CueLine {
+                                baseline: l.baseline,
+                                x_height: l.x_height,
+                                underline: l.underline,
+                            })
+                        })
+                        .collect(),
+                })
+                .collect(),
             revision: self.revisions.get(&(page.generation, page.number, page.part)).copied().unwrap_or(0),
             generation: page.generation,
             page: page.number as u32,

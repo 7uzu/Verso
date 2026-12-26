@@ -172,7 +172,7 @@ pub(crate) fn laid_out(session: &ReaderSession) -> (ReaderLayout, ReaderPage) {
 }
 
 /// The page events bring for page number `number`.
-pub(super) fn page_shown(session: &ReaderSession, number: u32) -> ReaderPage {
+pub(crate) fn page_shown(session: &ReaderSession, number: u32) -> ReaderPage {
     let events = wait(session, |event| matches!(event, ReaderEvent::Page { page } if page.page == number));
     let page = events.into_iter().rev().find_map(|event| match event {
         ReaderEvent::Page { page } if page.page == number => Some(page),
@@ -183,6 +183,16 @@ pub(super) fn page_shown(session: &ReaderSession, number: u32) -> ReaderPage {
 
 pub(crate) fn present(session: &ReaderSession, page: &ReaderPage) -> bool {
     session.presented(page.generation, page.page, page.part).unwrap()
+}
+
+/// `present` and the app leaving, at chosen times.
+pub(crate) fn present_at(session: &ReaderSession, page: &ReaderPage, at: Moment) {
+    let shown = session.with("presented", |s| s.presented(page.generation, page.page as usize, page.part as usize, at));
+    assert!(shown.unwrap());
+}
+pub(crate) fn leave_at(session: &ReaderSession, at: Moment) {
+    session.with("background", |s| s.leave(u64::MAX, at)).unwrap();
+    wait(session, |event| matches!(event, ReaderEvent::Flushed { request_id: u64::MAX, saved: true }));
 }
 
 /// Sends the session to the background and takes the answer.
@@ -199,7 +209,7 @@ pub(crate) fn closed(session: &ReaderSession) -> Vec<ReaderEvent> {
 
 /// What `events` say of the end of the book: the finishes marked, and for each
 /// advance past the end whether notes follow.
-pub(super) fn endings(events: &[ReaderEvent]) -> (Vec<FinishUndo>, Vec<bool>) {
+pub(crate) fn endings(events: &[ReaderEvent]) -> (Vec<FinishUndo>, Vec<bool>) {
     let (mut finishes, mut advances) = (Vec::new(), Vec::new());
     for event in events {
         match event {

@@ -14,6 +14,7 @@ import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.LentPixels
 import app.versoreader.shared.core.ReaderContents
+import app.versoreader.shared.core.ReaderNarration
 import app.versoreader.shared.core.ReaderEvent
 import app.versoreader.shared.core.ReaderHandoff
 import app.versoreader.shared.core.ReaderJump
@@ -64,6 +65,7 @@ class FakeReaderSession(
             backgroundColor = 0xFFFFFFFF,
         ),
     )
+    override val narration = MutableStateFlow<ReaderNarration?>(null)
     override val contents = MutableStateFlow<ReaderContents?>(null)
     override val page = MutableStateFlow<ReaderPage?>(pageAt(0))
     private val eventChannel = Channel<ReaderEvent>(Channel.UNLIMITED)
@@ -689,6 +691,16 @@ class FakeReaderSession(
         } else {
             null
         }
+    }
+
+    var cueLookup: ReaderEvent.CueLocated? = null
+    var cuePosition: String? = null
+    override fun locateCue(generation: Long, requestId: Long, cue: Int?, position: String?) {
+        cueLookup = ReaderEvent.CueLocated(generation, requestId, cue, null)
+        cuePosition = position
+    }
+    override fun followCue(generation: Long, page: Int) {
+        if (layout.value?.generation == generation) goToPage(page)
     }
 
     override fun goToPage(page: Int) {

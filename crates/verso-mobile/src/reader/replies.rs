@@ -13,8 +13,7 @@ use super::types::{ReaderEvent, ReaderFailure, ReaderPageText};
 use super::{Phase, Session};
 
 impl Session {
-    /// Takes what the book thread, the position writer and the language
-    /// detection have ready.
+    /// Takes what the book thread and the language detection have ready.
     pub(super) fn receive(&mut self) {
         for reply in self.thread.drain(self.lease) {
             // The engine's own failure (generation 0) can come while loading.
@@ -26,7 +25,6 @@ impl Session {
         if self.phase == Phase::Open {
             self.receive_annotations();
             self.receive_language();
-            self.receive_saves();
             self.receive_sync();
         }
         if self.thread.is_gone() {
@@ -117,6 +115,14 @@ impl Session {
             }
             Reply::Opening { request, result } => {
                 self.receive_opening(request, result);
+            }
+            Reply::Narration { generation, request_id, cue, page } if generation == current => {
+                self.events.push(ReaderEvent::CueLocated {
+                    generation,
+                    request_id,
+                    cue: cue.map(|i| i as u32),
+                    page: page.map(|i| i as u32),
+                });
             }
             Reply::PageText { request, result } => {
                 self.receive_page_text(request, result);

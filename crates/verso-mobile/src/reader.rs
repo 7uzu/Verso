@@ -83,6 +83,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::turns::Writer;
 use verso_core::audio::handoff::Spot;
 use verso_core::document::thread::{Command, Page};
 use verso_core::document::{Metadata, PageMap, Position, TocEntry, pdf::PdfView};
@@ -95,7 +96,6 @@ use verso_core::reader::speed::{ReadingSpeed, Sampler, Turn};
 use verso_core::reader::status::ReadStatus;
 use verso_core::reader::{PageCache, TextMap};
 use verso_core::stats::tracker::{Moment, ReadingTracker};
-use verso_core::store::position::Writer;
 use verso_core::store::{HiddenSection, Store};
 
 use crate::bridge::{self, Bridge};
@@ -112,12 +112,12 @@ pub(crate) use open::{BookThread, OpenBook};
 use open::{Job, Note};
 pub(crate) use sync::active_login;
 pub use types::{
-    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, ExclusionChange, FinishUndo,
-    FixedArea, FixedAreaPage, FixedViewport, HighlightColor, HighlightStyle, PagePixels, ReaderChrome, ReaderContents,
-    ReaderEvent, ReaderFailure, ReaderFootnote, ReaderHandoff, ReaderImage, ReaderJump, ReaderLayout, ReaderPage,
-    ReaderPageText, ReaderPageWords, ReaderScreen, ReaderSelection, ReaderSyncOffer, ReaderTap, ReadingDirection,
-    ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot, SelectionAdjust, SelectionHandle,
-    SelectionHandleGeometry, SelectionRect, SyncOfferForm,
+    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, CueGeometry, CueLine,
+    ExclusionChange, FinishUndo, FixedArea, FixedAreaPage, FixedViewport, HighlightColor, HighlightStyle, PagePixels,
+    ReaderChrome, ReaderContents, ReaderCue, ReaderEvent, ReaderFailure, ReaderFootnote, ReaderHandoff, ReaderImage,
+    ReaderJump, ReaderLayout, ReaderPage, ReaderPageText, ReaderPageWords, ReaderScreen, ReaderSelection,
+    ReaderSyncOffer, ReaderTap, ReadingDirection, ReturnHistory, SearchHitMark, SearchMatch, SearchSnapshot,
+    SelectionAdjust, SelectionHandle, SelectionHandleGeometry, SelectionRect, SyncOfferForm,
 };
 
 /// An open book. Dropping it without `close_book` still saves, but waits for it.
@@ -279,14 +279,13 @@ struct Session {
     page_text_sent: Option<(u64, usize, usize)>,
     save_pending: bool,
     status: ReadStatus,
-    /// The readaloud was last used in the player, so its progress is the
-    /// audio's until a page is saved.
-    was_listened: bool,
     speed: ReadingSpeed,
     global_speed: ReadingSpeed,
     unsaved_seed: bool,
     sampler: Sampler,
     stats: ReadingTracker,
+    /// The book's player is sounding: that time is listening, not reading.
+    narrating: bool,
     /// How the page shown last came, for the statistics.
     stats_turn: Turn,
     /// Something covers the page, or the app is in the background.
@@ -334,7 +333,11 @@ impl ReaderSession {
     /// nothing.
     fn with<T>(&self, what: &str, f: impl FnOnce(&mut Session) -> T) -> Result<T, MobileError> {
         let mut state = self.state.lock_unpoisoned();
-        let result = bridge::call(what, || Ok(f(&mut state)));
+        let result = bridge::call(what, || {
+            // First what the book's player did before this call.
+            state.receive_notices();
+            Ok(f(&mut state))
+        });
         if result.is_err() {
             let _ = bridge::call("ending the reader session", || {
                 state.lost();
@@ -407,6 +410,37 @@ impl ReaderSession {
     /// `None` when the page isn't kept any more.
     pub fn pixels(&self, generation: u64, page: u32, part: u32) -> Result<Option<Arc<LentPixels>>, MobileError> {
         self.with("ReaderSession::pixels", |s| s.pixels(generation, page as usize, part as usize))
+    }
+
+    /// A replaceable query. With no cue, look up the selection or visible page.
+    pub fn locate_cue(
+        &self,
+        generation: u64,
+        request_id: u64,
+        cue: Option<u32>,
+        position: Option<String>,
+    ) -> Result<bool, MobileError> {
+        self.with("ReaderSession::locate_cue", |s| {
+            if !s.laid_out() || s.previewing() || generation != s.cache.generation || s.readaloud.is_none() {
+                return false;
+            }
+            let position = position
+                .map(Position)
+                .unwrap_or_else(|| s.target_page().map_or_else(|| s.anchor.clone(), |p| p.position.clone()));
+            s.send(Command::Narration { generation, request_id, cue: cue.map(|c| c as usize), position });
+            true
+        })
+    }
+
+    /// Following narration leaves the reader's manual return history alone.
+    pub fn follow_cue(&self, generation: u64, page: u32) -> Result<bool, MobileError> {
+        self.with("ReaderSession::follow_cue", |s| {
+            s.readaloud.is_some()
+                && !s.previewing()
+                && generation == s.cache.generation
+                && s.laid_out()
+                && s.go_to(page as usize, 0, false)
+        })
     }
 
     /// Jumps to a page of the current layout, as a manual seek in the return

@@ -2,6 +2,17 @@ package app.versoreader.shared.reader
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.AudioKind
+import app.versoreader.shared.core.AudioPoint
+import app.versoreader.shared.core.CueGeometry
+import app.versoreader.shared.core.OpenAudioResult
+import app.versoreader.shared.core.ReaderCue
+import app.versoreader.shared.playback.SessionAudioPlayer
+import app.versoreader.shared.test.FakeAudioBackend
+import app.versoreader.shared.test.FakeAudioSession
+import app.versoreader.shared.test.FakeLanguagePlatform
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.AnnotationItem
@@ -24,6 +35,7 @@ import app.versoreader.shared.core.OpenReaderResult
 import app.versoreader.shared.core.PagePixels
 import app.versoreader.shared.core.ReaderChrome
 import app.versoreader.shared.core.ReaderContents
+import app.versoreader.shared.core.ReaderNarration
 import app.versoreader.shared.core.ReaderEvent
 import app.versoreader.shared.core.ReaderFailure
 import app.versoreader.shared.core.ReaderFootnote
@@ -105,6 +117,128 @@ class ReaderViewModelTest {
         viewModel.open(bookId, screen)
         advanceUntilIdle()
         return core.reader.value as FakeReaderSession
+    }
+
+    @Test
+    fun narrationFollowsLiveClipsAcrossLayoutsAndBackgroundChapters() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val backend = FakeAudioBackend()
+        val player = SessionAudioPlayer(core, backend, FakeLanguagePlatform(), backgroundScope) { currentTime }
+        val audio = FakeAudioSession("book")
+        val opened = audio.opened.value!!
+        val saved = AudioPoint(0, 22_500)
+        audio.opened.value = opened.copy(kind = AudioKind.Readaloud, tracks = List(3) { opened.tracks.single() }, place = saved)
+        core.openAudioResult = OpenAudioResult.Opened(audio)
+        val vm = ReaderViewModel(core, FakePageDecoder(), FakeSharing(), audioPlayer = player)
+        val first = open(core, vm)
+        val narration = ReaderNarration(
+            listOf(
+                ReaderCue(0, 22_000, 23_000), ReaderCue(0, 23_000, 39_000), ReaderCue(0, 39_000, null),
+                ReaderCue(1, 0, null), ReaderCue(2, 0, 12_000), ReaderCue(2, 12_000, null),
+            ),
+            saved,
+            listened = true,
+        )
+        val shape = CueGeometry(listOf(0), listOf(SelectionRect(2, 4, 40, 20)), listOf(null))
+        first.page.value = first.page.value!!.copy(revision = 1, cueRects = listOf(shape))
+        first.narration.value = narration
+        player.play("book")
+        runCurrent()
+        assertEquals(saved, backend.at)
+        assertEquals(shape, vm.readaloud.state.value?.geometry)
+        assertNull(first.cueLookup, "visible cues need no engine request")
+        backend.playTo(23_000)
+        advanceTimeBy(101)
+        val ask = assertNotNull(first.cueLookup)
+        assertEquals(1, ask.cue)
+        first.emit(ask.copy(page = 2))
+        runCurrent()
+        assertEquals(listOf(2), first.pageJumps)
+
+        vm.previewTypography(core.settings.phoneSettings.typography)
+        backend.playTo(41_000)
+        advanceTimeBy(101)
+        assertEquals(ask, first.cueLookup)
+        vm.endPreview()
+        runCurrent()
+        val beforeRotation = assertNotNull(first.cueLookup)
+        assertEquals(2, beforeRotation.cue)
+        first.layout.value = first.layout.value!!.copy(generation = 2)
+        first.page.value = first.pageAt(1)
+        runCurrent()
+        val relocated = assertNotNull(first.cueLookup)
+        assertEquals(2L, relocated.generation)
+        first.emit(beforeRotation.copy(page = 9))
+        first.emit(relocated.copy(page = 3))
+        runCurrent()
+        assertEquals(listOf(2, 3), first.pageJumps)
+        assertEquals(AudioPoint(0, 41_000), backend.at)
+        assertTrue(backend.seeks.isEmpty())
+
+        vm.turn(true)
+        runCurrent()
+        assertTrue(vm.readaloud.state.value!!.freeRoam)
+        vm.readaloud.syncToAudio()
+        first.emit(first.cueLookup!!.copy(page = 3))
+        runCurrent()
+        assertFalse(vm.readaloud.state.value!!.freeRoam)
+        player.pause()
+        vm.readaloud.playFromHere("/text")
+        assertEquals("/text", first.cuePosition)
+        first.emit(first.cueLookup!!.copy(cue = 1))
+        runCurrent()
+        assertEquals(AudioPoint(0, 23_000), backend.at)
+
+        vm.readaloud.foreground(false)
+        val pending = first.cueLookup
+        backend.nextTrack()
+        advanceTimeBy(501)
+        assertEquals(pending, first.cueLookup)
+        vm.leave()
+        runCurrent()
+        assertTrue(backend.sounding)
+        backend.nextTrack()
+        backend.playTo(12_345)
+        vm.readaloud.foreground(true)
+        vm.open("book", screen)
+        runCurrent()
+        val reopened = core.reader.value as FakeReaderSession
+        reopened.narration.value = narration
+        runCurrent()
+        assertEquals(5, reopened.cueLookup?.cue, "the live sentence wins over the saved place")
+        assertEquals(AudioPoint(2, 12_345), backend.at)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aReopenedPageKeepsTheSentenceHeardLast() = runTest(dispatcher) {
+        // Read, not listened to, since: the place counts only while its sentence is on the page.
+        for ((onPage, kept) in listOf(0 to true, 1 to false)) {
+            val core = FakeVersoCore()
+            val backend = FakeAudioBackend()
+            val player = SessionAudioPlayer(core, backend, FakeLanguagePlatform(), backgroundScope) { currentTime }
+            core.openAudioResult = OpenAudioResult.Opened(FakeAudioSession("book"))
+            val vm = ReaderViewModel(core, FakePageDecoder(), FakeSharing(), audioPlayer = player)
+            val session = open(core, vm)
+            val shape = CueGeometry(listOf(onPage), listOf(SelectionRect(2, 4, 40, 20)), listOf(null))
+            session.page.value = session.page.value!!.copy(revision = 1, cueRects = listOf(shape))
+            val heard = AudioPoint(0, 22_500)
+            session.narration.value =
+                ReaderNarration(listOf(ReaderCue(0, 22_000, 23_000), ReaderCue(0, 23_000, null)), heard)
+            runCurrent()
+            assertEquals(if (kept) 0 else null, vm.readaloud.state.value?.cue)
+            assertNull(session.cueLookup, "nothing to follow yet")
+            vm.readaloud.play()
+            runCurrent()
+            if (kept) {
+                assertEquals(heard, backend.at)
+            } else {
+                session.emit(assertNotNull(session.cueLookup).copy(cue = 1))
+                runCurrent()
+                assertEquals(AudioPoint(0, 23_000), backend.at)
+            }
+            vm.viewModelScope.cancel()
+        }
     }
 
     @Test

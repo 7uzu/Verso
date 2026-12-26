@@ -14,6 +14,7 @@ use super::open::{Note, named};
 use super::{AudioEvent, Phase, SAVE_EVERY, Session};
 use crate::library::AudioKind;
 use crate::reader::FinishUndo;
+use crate::turns::Notice;
 
 /// How far from a track's end still counts as its end, in milliseconds.
 const END_SLACK: u64 = 2_000;
@@ -70,6 +71,9 @@ impl Session {
         }
         if !self.playing {
             self.status.audio_started();
+            if let Some(writer) = &self.writer {
+                writer.narrating(true, now);
+            }
         }
         self.stats.play(now);
         self.playing = true;
@@ -160,7 +164,11 @@ impl Session {
     }
 
     fn stopped(&mut self, now: Moment) {
-        self.playing = false;
+        if std::mem::take(&mut self.playing)
+            && let Some(writer) = &self.writer
+        {
+            writer.narrating(false, now);
+        }
         self.went_on = false;
         self.stats.pause(now);
         self.save(now);
@@ -174,10 +182,9 @@ impl Session {
         if first {
             // Again, as other books may have opened since this one did.
             self.store.select_home_book(&self.book);
-            // Right before the place, which then moves the book's progress.
-            if self.kind == AudioKind::Readaloud {
-                writer.save_readaloud_mode(ReadaloudMode::Listen);
-            }
+        }
+        if self.kind == AudioKind::Readaloud {
+            writer.mode(ReadaloudMode::Listen);
         }
         self.started = true;
         self.last_save = Some((now.mono, heard.place.track_index));
@@ -243,14 +250,21 @@ impl Session {
         }
     }
 
-    /// Failed and recovered saves since the last drain.
-    pub(super) fn receive_saves(&mut self) {
+    /// Failed and recovered saves, and the reader's status changes, since the
+    /// last call.
+    pub(super) fn receive_notices(&mut self) {
         let Some(writer) = &self.writer else { return };
-        for result in writer.drain() {
-            self.events.push(match result {
-                Ok(()) => AudioEvent::SaveRecovered,
-                Err(e) => AudioEvent::SaveFailed { detail: format!("{e:#}") },
-            });
+        for notice in writer.drain() {
+            match notice {
+                Notice::Save(Ok(())) => self.events.push(AudioEvent::SaveRecovered),
+                Notice::Save(Err(detail)) => self.events.push(AudioEvent::SaveFailed { detail }),
+                Notice::Status(status) => {
+                    self.status.follow(status);
+                    self.status_changes += 1;
+                }
+                // Only a player says that.
+                Notice::Narrating(..) => {}
+            }
         }
     }
 

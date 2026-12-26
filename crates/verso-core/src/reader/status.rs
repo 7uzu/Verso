@@ -80,6 +80,19 @@ impl ReadStatus {
             *self = Self { turned_forward: self.turned_forward, taken_over: true, ..now };
         }
     }
+    /// Takes a change the book's other open session made and saves (on the
+    /// phone a readaloud can be read and listened to at once), as if made here.
+    pub fn follow(&mut self, change: Status) {
+        match change {
+            Status::Finished(at) => self.finish_at(at),
+            Status::Unfinished(at) => {
+                self.undo(at);
+            }
+            Status::Undone(finish, at) => self.go_back(finish, at),
+            Status::Rereading => self.rereading = true,
+            Status::Resumed(_) => self.did_not_finish = false,
+        }
+    }
     /// The audio starts after a stop. When the status was changed elsewhere
     /// since the last start, playing on may change it again.
     pub fn audio_started(&mut self) {
@@ -168,6 +181,10 @@ impl ReadStatus {
         if self.finished && !self.rereading || guide::is(id) {
             return None;
         }
+        self.finish_at(now);
+        Some(Status::Finished(now))
+    }
+    fn finish_at(&mut self, now: u64) {
         self.finish = Some(FinishUndo { finished_at: now, reread_since: self.rereading.then_some(self.since) });
         self.since = now;
         self.finished = true;
@@ -175,7 +192,13 @@ impl ReadStatus {
         self.did_not_finish = false;
         // Paging back and on again after a jump to the end isn't a re-read.
         self.turned_forward = true;
-        Some(Status::Finished(now))
+    }
+    /// To before `finish`.
+    fn go_back(&mut self, finish: FinishUndo, now: u64) {
+        self.finish = None;
+        self.finished = finish.reread_since.is_some();
+        self.rereading = self.finished;
+        self.since = finish.reread_since.unwrap_or(now);
     }
     /// *Undo* on the end sheet: the book is unfinished.
     pub fn undo(&mut self, now: u64) -> Status {
@@ -194,10 +217,8 @@ impl ReadStatus {
         if !self.finished || self.rereading {
             return None;
         }
-        let Some(finish) = self.finish.take() else { return Some(self.undo(now)) };
-        self.finished = finish.reread_since.is_some();
-        self.rereading = self.finished;
-        self.since = finish.reread_since.unwrap_or(now);
+        let Some(finish) = self.finish else { return Some(self.undo(now)) };
+        self.go_back(finish, now);
         Some(Status::Undone(finish, now))
     }
     /// Sleep drops the end sheet, so its change goes too; a forward turn's
@@ -285,6 +306,21 @@ mod tests {
         let mut earlier = ReadStatus::opened(&saved);
         assert_eq!(earlier.take_back(400), Some(Status::Unfinished(400)));
         assert!(!earlier.finished());
+    }
+
+    #[test]
+    fn a_change_by_the_books_other_session_counts_as_made_here() {
+        let saved = BookState { finished: true, status_at: 100, ..Default::default() };
+        let (mut reader, mut player) = (ReadStatus::opened(&saved), ReadStatus::opened(&saved));
+        player.follow(reader.turned_forward_onto(1, true, 4, "book", 200).unwrap());
+        assert_eq!(player.played(Played::On, "book", 201), None, "already a re-read");
+        reader.follow(player.played(Played::Out, "book", 300).unwrap());
+        assert_eq!(reader.turned_forward_onto(4, true, 4, "book", 301), None, "already finished");
+        assert_eq!(reader.finish(), player.finish());
+        // Either can take it back, to the same re-read.
+        player.follow(reader.take_back(400).unwrap());
+        assert!(player.finished() && player.rereading() && player.finish().is_none());
+        assert!(matches!(player.played(Played::Out, "book", 500), Some(Status::Finished(500))));
     }
 
     #[test]

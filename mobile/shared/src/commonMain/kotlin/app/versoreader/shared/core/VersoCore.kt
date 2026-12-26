@@ -75,8 +75,7 @@ interface VersoCore {
 
     /**
      * Opens a book for reading. One book is open at a time; the next can open
-     * once [ReaderSession.close] has answered or the session ended. An audio session of this book
-     * ends first; one of another book plays on.
+     * once [ReaderSession.close] has answered or the session ended. Audio keeps playing.
      */
     suspend fun openReader(bookId: String, screen: ReaderScreen, appDark: Boolean = false): OpenReaderResult
 
@@ -84,8 +83,7 @@ interface VersoCore {
     val audio: StateFlow<AudioSession?>
 
     /**
-     * Opens an audiobook, or a readaloud without its pages, for listening. The audio session before
-     * it ends, and so does a reader of this book; both are saved before this one reads its place.
+     * Opens an audiobook or a readaloud, replacing the previous audio session. A reader stays open.
      */
     suspend fun openAudio(bookId: String): OpenAudioResult
 }

@@ -317,9 +317,11 @@ new shows: `update/whats_new.rs`.
    uses the same FIFO but is best effort: sent with `Flush`, or on a turn or
    pause 10 minutes after the last, and a failure never blocks close. Consecutive
    `Presented` or `Audio` saves coalesce to the newest without crossing each
-   other, barriers or status changes. A book has one `Writer` at a time; on the
-   phone a session makes one only while it holds the book's `Claim`
-   (`verso-mobile/src/turns.rs`), as the reader and the player can want the same book.
+   other, barriers or status changes. On the phone a readaloud's reader and
+   player share one `Writer` until both close. Their claims queue separately
+   in `verso-mobile/src/turns.rs` so replacement sessions wait for prior saves,
+   and its `Notice`s tell each of the other's status changes and sound: time
+   heard is listening, never reading too.
 3. **Authoritative vs derived:** `books/<id>.json` is authoritative; `home.json`
    and `opened.json` are derived caches serialized under `SUMMARY_WRITE` and
    updated only on fresh open, status change and `Flush`. Adds reselect Home

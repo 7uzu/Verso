@@ -24,6 +24,7 @@ import app.versoreader.shared.core.OpenReaderResult
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReaderChrome
 import app.versoreader.shared.core.ReaderContents
+import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.ReaderEvent
 import app.versoreader.shared.core.ReaderFailure
 import app.versoreader.shared.core.ReaderFootnote
@@ -314,7 +315,9 @@ class ReaderViewModel(
     private val sharing: Sharing,
     private val linkOpener: LinkOpener = LinkOpener { false },
     private val settingsStore: SettingsStore = SettingsStore(core),
+    audioPlayer: AudioPlayer? = null,
 ) : ViewModel() {
+    val readaloud = ReadaloudController(viewModelScope, audioPlayer)
     private val _state = MutableStateFlow(ReaderUiState())
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()
 
@@ -707,7 +710,7 @@ class ReaderViewModel(
             request.start?.let { existing.jumpToPosition(it, ReaderJump.Passage) }
             // Before binding: no page of this open is presented until then.
             if (request.reread) existing.startReread()
-            bindSession(existing)
+            bindSession(existing, browsing = request.start != null || request.reread)
             if (request.switching) askHandoff(existing, switching = true)
             return
         }
@@ -728,7 +731,7 @@ class ReaderViewModel(
                     // re-read is armed before any page of it can be presented.
                     request.start?.let { result.session.jumpToPosition(it, ReaderJump.Passage) }
                     if (request.reread) result.session.startReread()
-                    bindSession(result.session, screen, appDark)
+                    bindSession(result.session, screen, appDark, browsing = request.start != null || request.reread)
                     // Who chose a place to open doesn't look for another.
                     if (request.start == null && !request.reread) askHandoff(result.session, request.switching)
                     return
@@ -2299,7 +2302,11 @@ class ReaderViewModel(
         val session = bound ?: return null
         if (_state.value.layout?.fixed == true) return null
         val ends = previewEnds
-        val id = session.previewTypography(typography) ?: return null
+        readaloud.preview(true)
+        val id = session.previewTypography(typography) ?: run {
+            if (bound === session) readaloud.preview(false)
+            return null
+        }
         if (bound !== session) return id
         newestPreview = maxOf(newestPreview, id)
         // Ended while Rust answered.
@@ -2327,6 +2334,7 @@ class ReaderViewModel(
         // Saved settings first: their layout ends the preview by itself.
         session.settingsChanged()
         session.endPreview()
+        readaloud.preview(false)
     }
 
     private fun dropTextPreview() {
@@ -2350,6 +2358,7 @@ class ReaderViewModel(
     fun turn(forward: Boolean, initialProgress: Float = 0f) {
         val session = bound ?: return
         if (leaving || session.layout.value == null) return
+        readaloud.browse()
         // A turn ends the search trip: the slim bar closes with it.
         if (_state.value.search?.view == ReaderSearchView.Bar) closeSearch()
         annotationController.onTurnStarted()
@@ -2596,6 +2605,7 @@ class ReaderViewModel(
     private fun prepareJump(): ReaderSession? {
         val session = bound ?: return null
         if (leaving) return null
+        readaloud.browse()
         closeFinish()
         cancelTurnWork()
         chapterStep = null
@@ -2685,8 +2695,10 @@ class ReaderViewModel(
         session: ReaderSession,
         openedScreen: ReaderScreen? = null,
         openedAppDark: Boolean? = null,
+        browsing: Boolean = false,
     ) {
         if (bound === session) {
+            if (browsing) readaloud.browse()
             if (!_state.value.visible) _state.update { it.copy(visible = true) }
             resizeBoundToLatest(session)
             applyPendingOrLatestAppDark(session)
@@ -2694,6 +2706,7 @@ class ReaderViewModel(
         }
         teardownSession()
         bound = session
+        if (browsing) readaloud.browse()
         annotationController.bind(session)
         leaving = false
         sessionOpenedScreen = openedScreen
@@ -2711,6 +2724,11 @@ class ReaderViewModel(
         if (_state.value.settings == null) viewModelScope.launch { settingsStore.load() }
         resizeBoundToLatest(session)
         applyPendingOrLatestAppDark(session)
+        sessionJobs += viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            session.narration.collect { narration ->
+                if (narration != null && bound === session) readaloud.open(session, narration)
+            }
+        }
         sessionJobs += viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             session.layout.collect { layout ->
                 if (layout != null && bound === session) onLayout(session, layout)
@@ -2781,6 +2799,7 @@ class ReaderViewModel(
 
     private fun teardownSession() {
         endFinish()
+        readaloud.close()
         bound = null
         activeSearchId = null
         highestSearchId = 0
@@ -2871,6 +2890,7 @@ class ReaderViewModel(
                 val target = slide?.to?.page ?: current?.page ?: return
                 if (event.page.generation == target.generation) requestNeighbours(session, target)
             }
+            is ReaderEvent.CueLocated -> readaloud.located(event)
             is ReaderEvent.PageTextReady -> _state.update {
                 if (event.text.matches(it.page?.page)) {
                     it.copy(pageText = event.text)
@@ -3120,6 +3140,7 @@ class ReaderViewModel(
     private fun onLayout(session: ReaderSession, layout: ReaderLayout) {
         val previous = _state.value.layout
         if (previous?.generation != layout.generation) {
+            readaloud.layout(layout.generation)
             annotationController.onLayoutChanged(layout.generation)
             // A relayout clears the search in Rust; show nothing from the old pages.
             activeSearchId = null
@@ -3399,6 +3420,7 @@ class ReaderViewModel(
     }
 
     private fun publishState() {
+        current?.page?.let(readaloud::page)
         val held = heldPreviewGeneration
         if (held != null && current?.page?.generation?.let { it != held } == true) dropTextPreview()
         _state.update {

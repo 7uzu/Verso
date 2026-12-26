@@ -19,6 +19,7 @@ use super::open::{Job, Note, bridge_waker};
 use super::types::ReaderEvent;
 use super::{Phase, Session};
 use crate::bridge::{self, Bridge};
+use crate::turns::Notice;
 use verso_core::document::thread::{Command, Page, PageTextRequest};
 use verso_core::lock::MutexExt;
 use verso_core::store::audio::ReadaloudMode;
@@ -123,7 +124,8 @@ impl Session {
                 self.status.turned(forward && !self.fixed && page.number <= last);
             }
             moved_on = self.shown.as_ref().is_some_and(|from| from.number < page.number);
-            if let Some(sample) = self.sampler.shown(at.mono, page.offset, turn) {
+            // Narration sets its own pace.
+            if let Some(sample) = self.sampler.shown(at.mono, page.offset, turn).filter(|_| !self.narrating) {
                 self.speed.add(sample);
                 self.global_speed.add(sample);
                 self.unsaved_seed = true;
@@ -247,8 +249,8 @@ impl Session {
         let saved_offset = self.is_fixed_continuous().then(|| self.continuous.presented_offset()).flatten();
         place.fixed_offset = saved_offset;
         // Right before the page, whose save then takes the progress back.
-        if std::mem::take(&mut self.was_listened) {
-            writer.save_readaloud_mode(ReadaloudMode::Read);
+        if self.readaloud.is_some() {
+            writer.mode(ReadaloudMode::Read);
         }
         match writer.save(place) {
             Ok(()) => {
@@ -261,10 +263,19 @@ impl Session {
     }
 
     /// Times the page for the statistics: the bare page reads on, anything
-    /// over it pauses. Writes a checkpoint when one is due.
+    /// over it pauses, as does narration. Writes a checkpoint when one is due.
     fn track(&mut self, at: Moment) {
+        self.time_page(at);
+        if self.stats.checkpoint_due(at.mono)
+            && let Some(writer) = &self.writer
+        {
+            writer.stats(self.stats.take(at.mono));
+        }
+    }
+
+    fn time_page(&mut self, at: Moment) {
         match &self.shown {
-            Some(page) if !self.covered && !self.background => {
+            Some(page) if !self.covered && !self.background && !self.narrating => {
                 let mark = PageMark {
                     generation: page.generation,
                     number: page.number,
@@ -274,11 +285,6 @@ impl Session {
                 self.stats.show(at, mark, self.stats_turn);
             }
             _ => self.stats.pause(at),
-        }
-        if self.stats.checkpoint_due(at.mono)
-            && let Some(writer) = &self.writer
-        {
-            writer.stats(self.stats.take(at.mono));
         }
     }
 
@@ -359,14 +365,21 @@ impl Session {
         }
     }
 
-    /// Failed and recovered saves since the last drain.
-    pub(super) fn receive_saves(&mut self) {
+    /// Failed and recovered saves, and what the book's player did, since the
+    /// last call.
+    pub(super) fn receive_notices(&mut self) {
         let Some(writer) = &self.writer else { return };
-        for result in writer.drain() {
-            self.events.push(match result {
-                Ok(()) => ReaderEvent::SaveRecovered,
-                Err(e) => ReaderEvent::SaveFailed { detail: format!("{e:#}") },
-            });
+        for notice in writer.drain() {
+            match notice {
+                Notice::Save(Ok(())) => self.events.push(ReaderEvent::SaveRecovered),
+                Notice::Save(Err(detail)) => self.events.push(ReaderEvent::SaveFailed { detail }),
+                Notice::Status(status) => self.status.follow(status),
+                Notice::Narrating(on, at) => {
+                    self.narrating = on;
+                    self.sampler.reset();
+                    self.time_page(at);
+                }
+            }
         }
     }
 
@@ -397,9 +410,9 @@ impl Session {
         self.unsettled = settled.is_err();
         if self.phase == Phase::Open {
             self.send(Command::Close);
-        } else if let Some(hold) = &mut self.hold {
+        } else if let Some(hold) = &self.hold {
             // Nothing was written, and `Job::Load` may still wait for its turn.
-            hold.claim = None;
+            hold.claim.cancel();
         }
         self.phase = Phase::Ended;
         self.preview.clear();

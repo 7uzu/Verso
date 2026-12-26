@@ -22,12 +22,8 @@ import app.versoreader.shared.i18n.tr
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-/** The player answers `Unsupported` for readalouds until it can play them (plan Phase 14). */
-internal const val READALOUD_LISTENING = false
-
-/** Whether the player can play a book of this [kind], so that it gets a play button. */
-internal fun canListen(kind: AudioKind?): Boolean =
-    kind == AudioKind.Audiobook || (kind == AudioKind.Readaloud && READALOUD_LISTENING)
+/** Whether a book has playable audio. */
+internal fun canListen(kind: AudioKind?): Boolean = kind != null
 
 /** What the button that starts listening says, as "Start reading" and "Resume" do for reading. */
 internal fun listenLabelId(status: BookStatus, progress: Int): String = when {

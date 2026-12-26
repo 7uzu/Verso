@@ -60,6 +60,7 @@ internal class AndroidReaderSession(
     val rustSession: RustReaderSession? get() = handle
     private val layoutFlow = MutableStateFlow<ReaderLayout?>(null)
     private val contentsFlow = MutableStateFlow<ReaderContents?>(null)
+    private val narrationFlow = MutableStateFlow<ReaderNarration?>(null)
     private val pageFlow = MutableStateFlow<ReaderPage?>(null)
     // Events carry no pixels, so a slow collector costs little.
     private val eventChannel = Channel<ReaderEvent>(Channel.UNLIMITED)
@@ -71,6 +72,7 @@ internal class AndroidReaderSession(
     override val noteLimit: Int by lazy { uniffi.verso_mobile.noteLimit().toInt() }
     override val layout: StateFlow<ReaderLayout?> = layoutFlow.asStateFlow()
     override val contents: StateFlow<ReaderContents?> = contentsFlow.asStateFlow()
+    override val narration = narrationFlow.asStateFlow()
     override val page: StateFlow<ReaderPage?> = pageFlow.asStateFlow()
     override val events: Flow<ReaderEvent> = eventChannel.receiveAsFlow()
     override val unseenFinish: StateFlow<FinishUndo?> = unseenFinishFlow.asStateFlow()
@@ -160,6 +162,12 @@ internal class AndroidReaderSession(
             it.pixels(page.generation.toULong(), page.page.toUInt(), page.part.toUInt())
         }
     }
+
+    override fun locateCue(generation: Long, requestId: Long, cue: Int?, position: String?) =
+        run("locate_cue") { it.locateCue(generation.toULong(), requestId.toULong(), cue?.toUInt(), position) }
+
+    override fun followCue(generation: Long, page: Int) =
+        run("follow_cue") { it.followCue(generation.toULong(), page.toUInt()) }
 
     override fun goToPage(page: Int) = run("go_to_page") { it.goToPage(page.coerceAtLeast(0).toUInt()) }
 
@@ -351,6 +359,14 @@ internal class AndroidReaderSession(
             is RustReaderEvent.Flushed -> flushes.answer(event.requestId, event.saved)
             is RustReaderEvent.Handoff -> handoffs.answer(event.requestId, event.offer?.toModel())
             is RustReaderEvent.NeighbourReady -> emit(ReaderEvent.NeighbourReady(event.page.toModel()))
+            is RustReaderEvent.Narration -> narrationFlow.value = ReaderNarration(
+                event.cues.map { ReaderCue(it.track.toInt(), it.beginMs.toLong(), it.endMs?.toLong()) },
+                event.place?.let { AudioPoint(it.track.toInt(), it.positionMs.toLong()) },
+                event.listened,
+            )
+            is RustReaderEvent.CueLocated -> emit(
+                ReaderEvent.CueLocated(event.generation.toLong(), event.requestId.toLong(), event.cue?.toInt(), event.page?.toInt()),
+            )
             is RustReaderEvent.PageTextReady -> emit(ReaderEvent.PageTextReady(event.text.toModel()))
             is RustReaderEvent.OpenFailed -> {
                 if (event.reason == RustReaderFailure.LINKED_CHANGED) onChanged()
@@ -709,6 +725,13 @@ private fun RustReaderPage.toModel() = ReaderPage(
     label = label,
     excluded = excluded,
     atEnd = atEnd,
+    cueRects = cueRects.map { shape ->
+        CueGeometry(
+            shape.cues.map { it.toInt() },
+            shape.rects.map { SelectionRect(it.x, it.y, it.width, it.height) },
+            shape.lines.map { line -> line?.let { CueLine(it.baseline, it.xHeight, it.underline) } },
+        )
+    },
 )
 
 internal fun RustFinishUndo.toModel() = FinishUndo(
