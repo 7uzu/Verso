@@ -219,7 +219,6 @@ private fun ReaderPlaceLine(
 }
 
 /** The controls over the page: the book's bar at the top and the reading tools at the bottom. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ReaderBars(
     visible: Boolean,
@@ -237,12 +236,125 @@ internal fun ReaderBars(
     val insets = WindowInsets(viewport.left, viewport.top, viewport.right, viewport.bottom)
         .union(WindowInsets.statusBars)
         .union(WindowInsets.tappableElement)
-    val gutter = with(density) { viewport.screen.width.toDp() } * 0.05f
     val headOffset = with(density) { 70.dp.roundToPx() }
     val toolsOffset = with(density) { 60.dp.roundToPx() }
     val reducedMotion = LocalReducedMotion.current
     val enterMs = if (reducedMotion) 0 else STANDARD_MS
     val exitMs = if (reducedMotion) 0 else SHORT_MS
+    // What the bars show is worked out inside them, so a page turned without them looks nothing up.
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = slideInVertically(
+                animationSpec = tween(enterMs, easing = StandardEasing),
+                initialOffsetY = { -headOffset },
+            ) + fadeIn(tween(enterMs)),
+            exit = slideOutVertically(
+                animationSpec = tween(exitMs, easing = StandardEasing),
+                targetOffsetY = { -headOffset },
+            ) + fadeOut(tween(exitMs)),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            ReaderTopBar(state, annotations, viewport, insets, actions)
+        }
+        AnimatedVisibility(
+            visible = visible,
+            enter = slideInVertically(
+                animationSpec = tween(enterMs, easing = StandardEasing),
+                initialOffsetY = { toolsOffset },
+            ) + fadeIn(tween(enterMs)),
+            exit = slideOutVertically(
+                animationSpec = tween(exitMs, easing = StandardEasing),
+                targetOffsetY = { toolsOffset },
+            ) + fadeOut(tween(exitMs)),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            ReaderTools(visible, state, annotations, viewport, insets, actions, readaloud, onToolsHeight)
+        }
+    }
+}
+
+/** The way back, the book's title, search and the bookmark. */
+@Composable
+private fun ReaderTopBar(
+    state: ReaderUiState,
+    annotations: ReaderAnnotationUi,
+    viewport: ReaderViewport,
+    insets: WindowInsets,
+    actions: ReaderActions,
+) {
+    val page = state.page?.page
+    val snapshot = annotations.annotations
+    val bookmarked = snapshot != null && page != null &&
+        snapshot.generation == page.generation &&
+        snapshot.bookmarkedPages.contains(page.page)
+    val canBookmark = snapshot != null && snapshot.ready && !snapshot.resolving && page != null &&
+        snapshot.generation == page.generation
+    ReaderBarSurface(ReaderBarEdge.Top, Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(insets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal).asPaddingValues())
+                .height(TOP_BAR_HEIGHT)
+                .padding(horizontal = Space.m),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
+        ) {
+            IconButton(onClick = actions.onBack, modifier = Modifier.size(Layout.touchTarget)) {
+                Icon(VersoIcons.Back, contentDescription = tr("reader-back"))
+            }
+            Text(
+                text = state.layout?.title.orEmpty(),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            actions.onRotate?.let { onRotate ->
+                val next = viewport.otherRotation()
+                IconButton(onClick = { onRotate(next) }, modifier = Modifier.size(Layout.touchTarget)) {
+                    Icon(
+                        VersoIcons.Rotate,
+                        contentDescription = tr(
+                            if (next == Rotation.Portrait) "reader-rotate-portrait" else "reader-rotate-landscape",
+                        ),
+                    )
+                }
+            }
+            IconButton(onClick = actions.onSearch, modifier = Modifier.size(Layout.touchTarget)) {
+                Icon(VersoIcons.Search, contentDescription = tr("reader-search"))
+            }
+            IconButton(
+                onClick = actions.onBookmark,
+                enabled = canBookmark,
+                modifier = Modifier.size(Layout.touchTarget),
+            ) {
+                Icon(
+                    if (bookmarked) VersoIcons.BookmarkFilled else VersoIcons.Bookmark,
+                    contentDescription = tr(
+                        if (bookmarked) "reader-bookmark-remove" else "reader-bookmark-add",
+                    ),
+                )
+            }
+        }
+    }
+}
+
+/** The place in the book with its slider, and the reading tools; the Return button floats above them. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReaderTools(
+    /** False while they slide away. */
+    visible: Boolean,
+    state: ReaderUiState,
+    annotations: ReaderAnnotationUi,
+    viewport: ReaderViewport,
+    insets: WindowInsets,
+    actions: ReaderActions,
+    readaloud: (() -> ReadaloudState?)?,
+    onToolsHeight: (Int) -> Unit,
+) {
+    val gutter = with(LocalDensity.current) { viewport.screen.width.toDp() } * 0.05f
     val progressLabel = tr("reader-progress")
     val page = state.page?.page
     val layout = state.layout
@@ -256,14 +368,8 @@ internal fun ReaderBars(
         ?: tr("reader-contents")
     val hasPreviousChapter = page != null && chapterTarget(entries, page.page, forward = false) != null
     val hasNextChapter = page != null && chapterTarget(entries, page.page, forward = true) != null
-    val snapshot = annotations.annotations
-    val bookmarked = snapshot != null && page != null &&
-        snapshot.generation == page.generation &&
-        snapshot.bookmarkedPages.contains(page.page)
-    val canBookmark = snapshot != null && snapshot.ready && !snapshot.resolving && page != null &&
-        snapshot.generation == page.generation
     val pageProgress = page?.progress ?: 0
-    var sliderValue by remember { mutableFloatStateOf(0f) }
+    var sliderValue by remember { mutableFloatStateOf(pageProgress.toFloat()) }
     var sliderDragging by remember { mutableStateOf(false) }
     LaunchedEffect(visible) {
         if (!visible) {
@@ -293,278 +399,202 @@ internal fun ReaderBars(
     } else {
         ""
     }
-    Box(modifier = Modifier.fillMaxSize()) {
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInVertically(
-                animationSpec = tween(enterMs, easing = StandardEasing),
-                initialOffsetY = { -headOffset },
-            ) + fadeIn(tween(enterMs)),
-            exit = slideOutVertically(
-                animationSpec = tween(exitMs, easing = StandardEasing),
-                targetOffsetY = { -headOffset },
-            ) + fadeOut(tween(exitMs)),
-            modifier = Modifier.align(Alignment.TopCenter),
-        ) {
-            ReaderBarSurface(ReaderBarEdge.Top, Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(insets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal).asPaddingValues())
-                        .height(TOP_BAR_HEIGHT)
-                        .padding(horizontal = Space.m),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Space.s),
-                ) {
-                    IconButton(onClick = actions.onBack, modifier = Modifier.size(Layout.touchTarget)) {
-                        Icon(VersoIcons.Back, contentDescription = tr("reader-back"))
-                    }
-                    Text(
-                        text = layout?.title.orEmpty(),
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    actions.onRotate?.let { onRotate ->
-                        val next = viewport.otherRotation()
-                        IconButton(onClick = { onRotate(next) }, modifier = Modifier.size(Layout.touchTarget)) {
-                            Icon(
-                                VersoIcons.Rotate,
-                                contentDescription = tr(
-                                    if (next == Rotation.Portrait) "reader-rotate-portrait" else "reader-rotate-landscape",
-                                ),
-                            )
-                        }
-                    }
-                    IconButton(onClick = actions.onSearch, modifier = Modifier.size(Layout.touchTarget)) {
-                        Icon(VersoIcons.Search, contentDescription = tr("reader-search"))
-                    }
-                    IconButton(
-                        onClick = actions.onBookmark,
-                        enabled = canBookmark,
-                        modifier = Modifier.size(Layout.touchTarget),
-                    ) {
-                        Icon(
-                            if (bookmarked) VersoIcons.BookmarkFilled else VersoIcons.Bookmark,
-                            contentDescription = tr(
-                                if (bookmarked) "reader-bookmark-remove" else "reader-bookmark-add",
-                            ),
-                        )
-                    }
-                }
-            }
+    Column(
+        modifier = Modifier.fillMaxWidth().onSizeChanged { onToolsHeight(it.height) },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        val returnPage = state.returnHistory.label?.takeUnless {
+            syncOfferLayerShown(state, annotations) && syncOfferHidesReturn(state.offerForm)
         }
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInVertically(
-                animationSpec = tween(enterMs, easing = StandardEasing),
-                initialOffsetY = { toolsOffset },
-            ) + fadeIn(tween(enterMs)),
-            exit = slideOutVertically(
-                animationSpec = tween(exitMs, easing = StandardEasing),
-                targetOffsetY = { toolsOffset },
-            ) + fadeOut(tween(exitMs)),
-            modifier = Modifier.align(Alignment.BottomCenter),
-        ) {
+        returnPage?.let { page ->
+            ReaderReturnPill(
+                label = tr("reader-return-page", mapOf("page" to page)),
+                onReturn = actions.onGoBack,
+                onClose = actions.onClearReturn,
+                modifier = Modifier.padding(bottom = Space.s),
+            )
+        }
+        ReaderBarSurface(ReaderBarEdge.Bottom, Modifier.fillMaxWidth()) {
             Column(
-                modifier = Modifier.fillMaxWidth().onSizeChanged { onToolsHeight(it.height) },
-                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(insets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal).asPaddingValues())
+                    .padding(start = gutter, end = gutter, top = 2.dp, bottom = Space.m),
             ) {
-                val returnPage = state.returnHistory.label?.takeUnless {
-                    syncOfferLayerShown(state, annotations) && syncOfferHidesReturn(state.offerForm)
-                }
-                returnPage?.let { page ->
-                    ReaderReturnPill(
-                        label = tr("reader-return-page", mapOf("page" to page)),
-                        onReturn = actions.onGoBack,
-                        onClose = actions.onClearReturn,
-                        modifier = Modifier.padding(bottom = Space.s),
+                if (readaloud != null) {
+                    NarrationControls(
+                        readaloud,
+                        skipBackSecs = state.settings?.skipBackSecs ?: 10,
+                        skipForwardSecs = state.settings?.skipForwardSecs ?: 10,
+                        actions = actions.readaloud,
                     )
                 }
-                ReaderBarSurface(ReaderBarEdge.Bottom, Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(insets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal).asPaddingValues())
-                            .padding(start = gutter, end = gutter, top = 2.dp, bottom = Space.m),
+                ReaderPlaceLine(
+                    page = if (page != null && layout != null) {
+                        val label = sliderPreview?.pageLabel
+                            ?: page.label.ifBlank { "${page.page + 1} / ${layout.pages}" }
+                        tr("reader-position-page", mapOf("label" to label))
+                    } else {
+                        ""
+                    },
+                    chapter = shownChapterTitle,
+                    // A drag has no time left to show, so the percentage takes its place.
+                    end = sliderPreview?.let { tr("reading-progress", mapOf("percent" to it.percent.toString())) }
+                        ?: shownTimeLeft,
+                    onGoTo = actions.onGoTo,
+                    onContents = actions.onContents,
+                )
+                CompositionLocalProvider(LocalLayoutDirection provides bookDirection) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (readaloud != null) {
-                            NarrationControls(
-                                readaloud,
-                                skipBackSecs = state.settings?.skipBackSecs ?: 10,
-                                skipForwardSecs = state.settings?.skipForwardSecs ?: 10,
-                                actions = actions.readaloud,
+                        IconButton(
+                            onClick = actions.onPreviousChapter,
+                            enabled = hasPreviousChapter,
+                            modifier = Modifier.size(Layout.touchTarget),
+                        ) {
+                            Icon(
+                                VersoIcons.ChevronLeft,
+                                contentDescription = tr("reader-chapter-previous"),
+                                modifier = Modifier.graphicsLayer { scaleX = if (rtl) -1f else 1f },
                             )
                         }
-                        ReaderPlaceLine(
-                            page = if (page != null && layout != null) {
-                                val label = sliderPreview?.pageLabel
-                                    ?: page.label.ifBlank { "${page.page + 1} / ${layout.pages}" }
-                                tr("reader-position-page", mapOf("label" to label))
-                            } else {
-                                ""
+                        val accent = MaterialTheme.colorScheme.primary
+                        val inactiveTrack = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                        Slider(
+                            value = sliderValue.coerceIn(0f, 10_000f),
+                            onValueChange = {
+                                sliderDragging = true
+                                sliderValue = it
                             },
-                            chapter = shownChapterTitle,
-                            // A drag has no time left to show, so the percentage takes its place.
-                            end = sliderPreview?.let { tr("reading-progress", mapOf("percent" to it.percent.toString())) }
-                                ?: shownTimeLeft,
-                            onGoTo = actions.onGoTo,
-                            onContents = actions.onContents,
-                        )
-                        CompositionLocalProvider(LocalLayoutDirection provides bookDirection) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                IconButton(
-                                    onClick = actions.onPreviousChapter,
-                                    enabled = hasPreviousChapter,
-                                    modifier = Modifier.size(Layout.touchTarget),
-                                ) {
-                                    Icon(
-                                        VersoIcons.ChevronLeft,
-                                        contentDescription = tr("reader-chapter-previous"),
-                                        modifier = Modifier.graphicsLayer { scaleX = if (rtl) -1f else 1f },
-                                    )
-                                }
-                                val accent = MaterialTheme.colorScheme.primary
-                                val inactiveTrack = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                                Slider(
-                                    value = sliderValue.coerceIn(0f, 10_000f),
-                                    onValueChange = {
-                                        sliderDragging = true
-                                        sliderValue = it
-                                    },
-                                    onValueChangeFinished = {
-                                        sliderDragging = false
-                                        actions.onProgress(sliderValue.roundToInt().coerceIn(0, 10_000))
-                                    },
-                                    enabled = layout != null && layout.pages > 1,
-                                    valueRange = 0f..10_000f,
-                                    thumb = {
-                                        Box(
-                                            Modifier
-                                                .size(16.dp)
-                                                .background(accent, CircleShape),
-                                        )
-                                    },
-                                    track = { sliderState ->
-                                        val fraction = (sliderState.value / 10_000f).coerceIn(0f, 1f)
-                                        Canvas(Modifier.fillMaxWidth().height(6.dp)) {
-                                            val radius = size.height / 2f
-                                            val corners = CornerRadius(radius, radius)
-                                            drawRoundRect(color = inactiveTrack, size = size, cornerRadius = corners)
-                                            val activeWidth = size.width * fraction
-                                            if (activeWidth > 0f) {
-                                                val left = if (layoutDirection == LayoutDirection.Rtl) {
-                                                    size.width - activeWidth
-                                                } else {
-                                                    0f
-                                                }
-                                                drawRoundRect(
-                                                    color = accent,
-                                                    topLeft = Offset(left, 0f),
-                                                    size = Size(activeWidth, size.height),
-                                                    cornerRadius = corners,
-                                                )
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(Layout.touchTarget)
-                                        .semantics { contentDescription = progressLabel },
+                            onValueChangeFinished = {
+                                sliderDragging = false
+                                actions.onProgress(sliderValue.roundToInt().coerceIn(0, 10_000))
+                            },
+                            enabled = layout != null && layout.pages > 1,
+                            valueRange = 0f..10_000f,
+                            thumb = {
+                                Box(
+                                    Modifier
+                                        .size(16.dp)
+                                        .background(accent, CircleShape),
                                 )
-                                IconButton(
-                                    onClick = actions.onNextChapter,
-                                    enabled = hasNextChapter,
-                                    modifier = Modifier.size(Layout.touchTarget),
-                                ) {
-                                    Icon(
-                                        VersoIcons.ChevronRight,
-                                        contentDescription = tr("reader-chapter-next"),
-                                        modifier = Modifier.graphicsLayer { scaleX = if (rtl) -1f else 1f },
-                                    )
+                            },
+                            track = { sliderState ->
+                                val fraction = (sliderState.value / 10_000f).coerceIn(0f, 1f)
+                                Canvas(Modifier.fillMaxWidth().height(6.dp)) {
+                                    val radius = size.height / 2f
+                                    val corners = CornerRadius(radius, radius)
+                                    drawRoundRect(color = inactiveTrack, size = size, cornerRadius = corners)
+                                    val activeWidth = size.width * fraction
+                                    if (activeWidth > 0f) {
+                                        val left = if (layoutDirection == LayoutDirection.Rtl) {
+                                            size.width - activeWidth
+                                        } else {
+                                            0f
+                                        }
+                                        drawRoundRect(
+                                            color = accent,
+                                            topLeft = Offset(left, 0f),
+                                            size = Size(activeWidth, size.height),
+                                            cornerRadius = corners,
+                                        )
+                                    }
                                 }
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(Layout.touchTarget)
+                                .semantics { contentDescription = progressLabel },
+                        )
+                        IconButton(
+                            onClick = actions.onNextChapter,
+                            enabled = hasNextChapter,
+                            modifier = Modifier.size(Layout.touchTarget),
                         ) {
-                            IconButton(onClick = actions.onContents, modifier = Modifier.size(Layout.touchTarget)) {
-                                Icon(VersoIcons.List, contentDescription = tr("reader-contents"))
-                            }
-                            if (layout?.fixed == true) {
-                                PressSurface(
-                                    onClick = actions.onView,
-                                    modifier = Modifier.heightIn(min = Layout.controlHeight),
-                                    shape = Layout.controlShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.primary,
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .padding(horizontal = Space.l)
-                                            .heightIn(min = Layout.controlHeight),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(Space.s),
-                                    ) {
-                                        Icon(
-                                            VersoIcons.Maximize,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Text(
-                                            text = tr("settings-fixed-view"),
-                                            style = MaterialTheme.typography.labelMedium.copy(
-                                                fontWeight = FontWeight(650),
-                                            ),
-                                        )
-                                    }
-                                }
-                            } else {
-                                PressSurface(
-                                    onClick = actions.onSettings,
-                                    modifier = Modifier.heightIn(min = Layout.controlHeight),
-                                    shape = Layout.controlShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.primary,
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .padding(horizontal = Space.l)
-                                            .heightIn(min = Layout.controlHeight),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(Space.s),
-                                    ) {
-                                        Text(
-                                            text = "Aa",
-                                            style = MaterialTheme.typography.headlineSmall.copy(
-                                                fontFamily = FontFamily.Serif,
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 20.sp,
-                                                lineHeight = 24.sp,
-                                            ),
-                                        )
-                                        Text(
-                                            text = tr("settings-text"),
-                                            style = MaterialTheme.typography.labelMedium.copy(
-                                                fontWeight = FontWeight(650),
-                                            ),
-                                        )
-                                    }
-                                }
-                            }
-                            IconButton(onClick = actions.onSavedPassages, modifier = Modifier.size(Layout.touchTarget)) {
-                                Icon(VersoIcons.Notes, contentDescription = tr("reader-saved-passages"))
-                            }
-                            IconButton(onClick = actions.onMore, modifier = Modifier.size(Layout.touchTarget)) {
-                                Icon(VersoIcons.More, contentDescription = tr("reader-more"))
+                            Icon(
+                                VersoIcons.ChevronRight,
+                                contentDescription = tr("reader-chapter-next"),
+                                modifier = Modifier.graphicsLayer { scaleX = if (rtl) -1f else 1f },
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = actions.onContents, modifier = Modifier.size(Layout.touchTarget)) {
+                        Icon(VersoIcons.List, contentDescription = tr("reader-contents"))
+                    }
+                    if (layout?.fixed == true) {
+                        PressSurface(
+                            onClick = actions.onView,
+                            modifier = Modifier.heightIn(min = Layout.controlHeight),
+                            shape = Layout.controlShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .padding(horizontal = Space.l)
+                                    .heightIn(min = Layout.controlHeight),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(Space.s),
+                            ) {
+                                Icon(
+                                    VersoIcons.Maximize,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = tr("settings-fixed-view"),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight(650),
+                                    ),
+                                )
                             }
                         }
+                    } else {
+                        PressSurface(
+                            onClick = actions.onSettings,
+                            modifier = Modifier.heightIn(min = Layout.controlHeight),
+                            shape = Layout.controlShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .padding(horizontal = Space.l)
+                                    .heightIn(min = Layout.controlHeight),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(Space.s),
+                            ) {
+                                Text(
+                                    text = "Aa",
+                                    style = MaterialTheme.typography.headlineSmall.copy(
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 20.sp,
+                                        lineHeight = 24.sp,
+                                    ),
+                                )
+                                Text(
+                                    text = tr("settings-text"),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight(650),
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    IconButton(onClick = actions.onSavedPassages, modifier = Modifier.size(Layout.touchTarget)) {
+                        Icon(VersoIcons.Notes, contentDescription = tr("reader-saved-passages"))
+                    }
+                    IconButton(onClick = actions.onMore, modifier = Modifier.size(Layout.touchTarget)) {
+                        Icon(VersoIcons.More, contentDescription = tr("reader-more"))
                     }
                 }
             }

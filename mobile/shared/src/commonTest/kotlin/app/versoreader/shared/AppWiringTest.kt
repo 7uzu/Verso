@@ -12,6 +12,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.lifecycle.viewModelScope
 import app.versoreader.shared.settings.SettingsStore
+import app.versoreader.shared.core.ReaderCue
+import app.versoreader.shared.core.ReaderNarration
+import app.versoreader.shared.core.Rotation
+import app.versoreader.shared.core.Theme
+import app.versoreader.shared.firstlaunch.FirstLaunchViewModel
+import app.versoreader.shared.home.HomeViewModel
+import app.versoreader.shared.imports.ImportViewModel
+import app.versoreader.shared.playback.AudioPlayerViewModel
+import app.versoreader.shared.playback.SessionAudioPlayer
+import app.versoreader.shared.reader.ReaderDisplay
+import app.versoreader.shared.reader.ReaderPageImage
+import app.versoreader.shared.reader.ReaderTextPreview
+import app.versoreader.shared.reader.ReaderUiState
+import app.versoreader.shared.reader.ReaderViewport
+import app.versoreader.shared.storyteller.StorytellerBrowserViewModel
+import app.versoreader.shared.test.FakeAudioBackend
+import app.versoreader.shared.test.FakeImageBitmap
+import app.versoreader.shared.test.FakeImporter
 import app.versoreader.shared.core.BatteryReading
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.BookStatus
@@ -45,6 +63,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -52,6 +71,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -156,18 +176,13 @@ class AppWiringTest {
                         core = core,
                         currentStrings = strings,
                         actionSnackbar = snackbar,
-                        bookActionsState = bookActionsVm.state.value,
                         bookActionsViewModel = bookActionsVm,
-                        libraryState = libraryVm.state.value,
                         libraryViewModel = libraryVm,
                         settingsViewModel = settingsVm,
                         syncViewModel = syncVm,
                         storytellerViewModel = storytellerVm,
-                        notesState = notesVm.state.value,
                         notesViewModel = notesVm,
-                        statsState = statsVm.state.value,
                         statsViewModel = statsVm,
-                        dictionariesState = dictionariesVm.state.value,
                         dictionariesViewModel = dictionariesVm,
                         readerVisible = readerVisible,
                         readerViewModel = readerVm,
@@ -218,6 +233,179 @@ class AppWiringTest {
             statsVm.viewModelScope.cancel()
             dictionariesVm.viewModelScope.cancel()
             readerVm.viewModelScope.cancel()
+        }
+    }
+
+    /** What the screens asked of the window last. */
+    private class RecordingDisplay : ReaderDisplay {
+        var lightBackground: Boolean? = null
+        var immersive: Boolean? = null
+        var active: Boolean? = null
+        var rotation: Rotation? = null
+        var volumeButtons: Boolean? = null
+        var turn: (Boolean) -> Unit = {}
+
+        @Composable
+        override fun viewport() = ReaderViewport(ReaderScreen(400, 600, 160))
+
+        @Composable
+        override fun immersive(active: Boolean) {
+            immersive = active
+        }
+
+        @Composable
+        override fun systemBarAppearance(lightBackground: Boolean) {
+            this.lightBackground = lightBackground
+        }
+
+        @Composable
+        override fun readingEffects(
+            active: Boolean,
+            rotation: Rotation,
+            keepScreenOn: Boolean,
+            volumeButtons: Boolean,
+            onTurn: (forward: Boolean) -> Unit,
+        ) {
+            this.active = active
+            this.rotation = rotation
+            this.volumeButtons = volumeButtons
+            turn = onTurn
+        }
+    }
+
+    @Test
+    fun aPageTurnLeavesTheAppAloneAndTheWindowFollowsTheReader() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        core.settings.phoneSettings = core.settings.phoneSettings
+            .copy(firstLaunchDone = true, volumeButtons = true, theme = Theme.Light)
+        val player = SessionAudioPlayer(core, FakeAudioBackend(), FakeLanguagePlatform(), backgroundScope) { currentTime }
+        val settingsVm = SettingsViewModel(core, FakeLanguagePlatform())
+        val store = settingsVm.store
+        val homeVm = HomeViewModel(core)
+        val libraryVm = LibraryViewModel(core, store)
+        val statsVm = StatsViewModel(core)
+        val notesVm = NotesViewModel(core, FakeSharing(), FakeFileSaver())
+        val dictionariesVm = DictionariesViewModel(core) { BatteryReading(percent = 80, charging = false) }
+        val bookActionsVm = BookActionsViewModel(core)
+        val importVm = ImportViewModel(core, FakeImporter())
+        val firstLaunchVm = FirstLaunchViewModel(core, FakeImporter(), store)
+        val readerVm = ReaderViewModel(
+            core, FakePageDecoder(), FakeSharing(), settingsStore = store, audioPlayer = player,
+        )
+        val playerVm = AudioPlayerViewModel(core, player, store)
+        val browserVm = StorytellerBrowserViewModel(core)
+        val display = RecordingDisplay()
+        var compositions = 0
+        var route: AppRoute? = null
+
+        try {
+            runHeadless(
+                content = {
+                    // As in AppContent, which reads nothing else that a turn could change.
+                    compositions++
+                    val now = rememberAppRoute(
+                        tab = Tab.Home,
+                        homeViewModel = homeVm,
+                        libraryViewModel = libraryVm,
+                        statsViewModel = statsVm,
+                        notesViewModel = notesVm,
+                        dictionariesViewModel = dictionariesVm,
+                        bookActionsViewModel = bookActionsVm,
+                        importViewModel = importVm,
+                        firstLaunchViewModel = firstLaunchVm,
+                        readerViewModel = readerVm,
+                        playerViewModel = playerVm,
+                        settingsViewModel = settingsVm,
+                        storytellerBrowserViewModel = browserVm,
+                    )
+                    route = now
+                    // A dark app, so that the light paper is told from it.
+                    ReaderWindowEffects(display, now, dark = true, readerVm, settingsVm)
+                },
+            ) {
+                // The flows write the states, and only then can what reads them compose again.
+                suspend fun settle() = repeat(3) {
+                    advanceUntilIdle()
+                    Snapshot.sendApplyNotifications()
+                    advanceUntilIdle()
+                }
+                assertEquals(Destination.Home, route?.target?.destination)
+                assertEquals(listOf(false, false, false), listOf(display.lightBackground, display.immersive, display.active))
+
+                readerVm.open("book", ReaderScreen(400, 600, 160))
+                settle()
+                val session = core.reader.value as FakeReaderSession
+                assertEquals(Destination.Reader, route?.target?.destination)
+                assertEquals(listOf(true, true, true), listOf(display.lightBackground, display.immersive, display.active))
+                assertEquals(true, display.volumeButtons)
+
+                val before = compositions
+                display.turn(true)
+                settle()
+                readerVm.onSlideFinished(assertNotNull(readerVm.state.value.slide).id)
+                settle()
+                assertEquals(1, readerVm.state.value.page?.page?.page)
+                readerVm.showControls()
+                settle()
+                assertEquals(false, display.immersive, "the system bars show with the controls")
+                readerVm.toggleBars()
+                settle()
+                assertEquals(true, display.immersive)
+                readerVm.openSearch()
+                settle()
+                assertEquals(false, display.volumeButtons, "the search results lie over the page")
+                readerVm.closeSearch()
+                settle()
+                assertEquals(true, display.volumeButtons)
+                readerVm.openContents()
+                settle()
+                assertEquals(false, display.volumeButtons, "a sheet covers the page")
+                readerVm.dismissSheet()
+                settingsVm.setTheme(Theme.Dark)
+                settingsVm.setRotation(Rotation.Landscape)
+                settle()
+                assertEquals(false, display.lightBackground)
+                assertEquals(Rotation.Landscape, display.rotation)
+                session.narration.value = ReaderNarration(listOf(ReaderCue(0, 0, null)), place = null)
+                settle()
+                assertEquals(false, display.volumeButtons, "a readaloud leaves them to the phone")
+                assertEquals(before, compositions, "nothing in the open book recomposes the app")
+
+                settingsVm.openRoot()
+                settle()
+                assertEquals(Destination.Settings, route?.target?.destination)
+                assertEquals(listOf(false, false), listOf(display.immersive, display.active))
+            }
+        } finally {
+            listOf(
+                settingsVm, homeVm, libraryVm, statsVm, notesVm, dictionariesVm, bookActionsVm, importVm,
+                firstLaunchVm, readerVm, playerVm, browserVm,
+            ).forEach { it.viewModelScope.cancel() }
+        }
+    }
+
+    @Test
+    fun settingsPreviewsShowTheOpenBooksPageInItsLatestLayout() {
+        val session = FakeReaderSession("book")
+        val layout = assertNotNull(session.layout.value)
+        val drawn = FakeImageBitmap()
+        val unsaved = FakeImageBitmap()
+        val open = ReaderUiState(visible = true, layout = layout, page = ReaderPageImage(assertNotNull(session.page.value), drawn))
+        assertSame(drawn, open.layoutPreview()?.bitmap)
+        assertEquals("Book", open.layoutPreview()?.title)
+        assertSame(drawn, open.textPagePreview()?.bitmap)
+
+        val relaid = open.copy(layout = layout.copy(generation = layout.generation + 1))
+        assertNull(assertNotNull(relaid.layoutPreview()).bitmap, "its page isn't drawn yet")
+        assertNull(assertNotNull(relaid.textPagePreview()).bitmap)
+        assertSame(unsaved, relaid.copy(textPreview = ReaderTextPreview(1, unsaved)).textPagePreview()?.bitmap)
+
+        val fixed = open.copy(layout = layout.copy(fixed = true))
+        assertNotNull(fixed.layoutPreview())
+        assertNull(fixed.textPagePreview(), "a comic has no text to set")
+        for (closed in listOf(ReaderUiState(), open.copy(visible = false))) {
+            assertNull(closed.layoutPreview())
+            assertNull(closed.textPagePreview())
         }
     }
 

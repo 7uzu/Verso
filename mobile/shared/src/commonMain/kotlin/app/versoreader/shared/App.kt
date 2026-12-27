@@ -2,16 +2,10 @@ package app.versoreader.shared
 
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.LocalRippleConfiguration
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -22,7 +16,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +40,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import app.versoreader.shared.core.Animations
 import app.versoreader.shared.core.AppLanguageState
 import app.versoreader.shared.core.AppearanceMode
 import app.versoreader.shared.core.AppearancePalette
@@ -54,27 +48,18 @@ import app.versoreader.shared.core.AudioKind
 import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.AudioPoint
 import app.versoreader.shared.core.BatteryMonitor
-import app.versoreader.shared.core.BookAction
-import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.BookItem
-import app.versoreader.shared.core.CollectionPreviews
-import app.versoreader.shared.core.TranslationProvider
 import app.versoreader.shared.core.EnglishLanguagePlatform
 import app.versoreader.shared.core.FileSaver
 import app.versoreader.shared.core.LanguagePlatform
-import app.versoreader.shared.core.LibraryBrowse
-import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.NoteEntry
 import app.versoreader.shared.core.NotesBook
 import app.versoreader.shared.core.NotesJump
 import app.versoreader.shared.core.NotesScope
-import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.notesJump
-import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.SleepTimer
 import app.versoreader.shared.core.Strings
-import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.design.AlertDialog
 import app.versoreader.shared.design.InterfaceMode
@@ -90,26 +75,13 @@ import app.versoreader.shared.design.toPalette
 import app.versoreader.shared.design.VersoNoticeHost
 import app.versoreader.shared.design.VersoTheme
 import app.versoreader.shared.design.showUndo
-import app.versoreader.shared.dictionaries.DefinitionOptions
-import app.versoreader.shared.dictionaries.DictionariesActions
-import app.versoreader.shared.dictionaries.DictionariesScreen
-import app.versoreader.shared.dictionaries.DictionariesUiState
 import app.versoreader.shared.dictionaries.DictionariesViewModel
-import app.versoreader.shared.dictionaries.DictionaryGroupScreen
-import app.versoreader.shared.dictionaries.TranslationOptions
 import app.versoreader.shared.dictionaries.manageErrorSpec
 import app.versoreader.shared.discovery.DiscoveryNotice
-import app.versoreader.shared.discovery.DiscoveryUiState
 import app.versoreader.shared.discovery.DiscoveryViewModel
 import app.versoreader.shared.design.VersoConfirmation
 import app.versoreader.shared.core.FirstLaunchStep
-import app.versoreader.shared.firstlaunch.FirstLaunchChoices
-import app.versoreader.shared.firstlaunch.FirstLaunchPage
-import app.versoreader.shared.firstlaunch.FirstLaunchScreen
 import app.versoreader.shared.firstlaunch.FirstLaunchViewModel
-import app.versoreader.shared.home.HomeScreen
-import app.versoreader.shared.home.HomeSearchScreen
-import app.versoreader.shared.home.HomeUiState
 import app.versoreader.shared.home.HomeViewModel
 import app.versoreader.shared.i18n.DisplayStrings
 import app.versoreader.shared.i18n.LocalStrings
@@ -118,36 +90,22 @@ import app.versoreader.shared.i18n.safeDisplayName
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.imports.FolderPick
 import app.versoreader.shared.imports.ImportDialogs
-import app.versoreader.shared.imports.ImportStatus
-import app.versoreader.shared.imports.ImportUiState
 import app.versoreader.shared.imports.ImportViewModel
 import app.versoreader.shared.imports.Importer
 import app.versoreader.shared.library.BookActionsSheets
-import app.versoreader.shared.library.BookActionsUiState
 import app.versoreader.shared.library.BookActionsViewModel
-import app.versoreader.shared.library.BookDetailsScreen
-import app.versoreader.shared.library.CompanionActions
 import app.versoreader.shared.library.CompanionViewModel
-import app.versoreader.shared.library.LibraryScreen
-import app.versoreader.shared.library.LibrarySegment
-import app.versoreader.shared.library.LibraryTileActions
-import app.versoreader.shared.library.LibraryUiState
 import app.versoreader.shared.library.LibraryViewModel
 import app.versoreader.shared.library.LocalBookPresses
 import app.versoreader.shared.library.LocalNewerPlaces
 import app.versoreader.shared.library.UndoKind
-import app.versoreader.shared.library.isLinkedFolderPath
 import app.versoreader.shared.library.newerPlaces
 import app.versoreader.shared.notes.NotesActions
-import app.versoreader.shared.notes.NotesScreen
-import app.versoreader.shared.notes.NotesUiState
 import app.versoreader.shared.notes.NotesViewModel
-import app.versoreader.shared.notes.ScopedNotesScreen
 import app.versoreader.shared.notes.plainText
 import app.versoreader.shared.playback.AudioPlayerActions
 import app.versoreader.shared.playback.AudioPlayerScreen
 import app.versoreader.shared.playback.AudioPlayerViewModel
-import app.versoreader.shared.playback.MiniPlayer
 import app.versoreader.shared.playback.PlayerOptions
 import app.versoreader.shared.playback.PlayerSheetActions
 import app.versoreader.shared.playback.listedBook
@@ -162,39 +120,24 @@ import app.versoreader.shared.reader.ReaderActions
 import app.versoreader.shared.reader.ReaderDisplay
 import app.versoreader.shared.reader.ReaderFinishActions
 import app.versoreader.shared.reader.ReaderFinishHost
-import app.versoreader.shared.reader.ReaderScreen
-import app.versoreader.shared.reader.ReaderUiState
 import app.versoreader.shared.reader.ReaderViewModel
 import app.versoreader.shared.reader.ReaderViewport
-import app.versoreader.shared.reader.isLight
-import app.versoreader.shared.reader.paper
 import app.versoreader.shared.reader.readerFailureSpec
-import app.versoreader.shared.reader.volumeButtonsTurn
 import app.versoreader.shared.settings.SettingIds
 import app.versoreader.shared.settings.SettingsActions
 import app.versoreader.shared.settings.SettingsPage
 import app.versoreader.shared.settings.SettingsScreen
 import app.versoreader.shared.settings.SettingsSearchScreen
 import app.versoreader.shared.settings.SettingsTarget
-import app.versoreader.shared.settings.SettingsUiState
 import app.versoreader.shared.settings.SettingsViewModel
-import app.versoreader.shared.settings.StorytellerPageData
 import app.versoreader.shared.settings.StorytellerSettingsViewModel
-import app.versoreader.shared.settings.SyncPageData
 import app.versoreader.shared.settings.SyncSettingsViewModel
-import app.versoreader.shared.settings.TextPreviewData
 import app.versoreader.shared.settings.TypefacePage
 import app.versoreader.shared.settings.readingDirectionFromSettingValue
 import app.versoreader.shared.settings.resolve
-import app.versoreader.shared.settings.PageLayoutPreviewData
-import app.versoreader.shared.stats.BookStatisticsScreen
 import app.versoreader.shared.stats.StatsActions
-import app.versoreader.shared.stats.StatsScreen
 import app.versoreader.shared.stats.StatsSheets
-import app.versoreader.shared.stats.StatsUiState
 import app.versoreader.shared.stats.StatsViewModel
-import app.versoreader.shared.storyteller.StorytellerBrowserActions
-import app.versoreader.shared.storyteller.StorytellerBrowserScreen
 import app.versoreader.shared.storyteller.StorytellerBrowserViewModel
 import coil3.ImageLoader
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -204,6 +147,9 @@ import kotlinx.coroutines.flow.map
 
 /** Whether movement is off: by the Animations setting, the phone or the debug mode. */
 val LocalReducedMotion = staticCompositionLocalOf { false }
+
+/** What the saved settings decide for the whole app, whichever screen shows. */
+private data class AppLook(val palette: AppearancePalette, val mode: AppearanceMode, val animations: Animations)
 
 /** The app's root screen: strings, error state and the navigation shell. */
 @Composable
@@ -242,10 +188,10 @@ fun App(
             }
         },
     )
-    val phoneSettings by settingsViewModel.settings.collectAsState()
+    val look by settingsViewModel.settings.collectPart { it?.run { AppLook(appPalette, appMode, animations) } }
+    val autoMove by settingsViewModel.settings.collectPart { it?.syncAuto == true }
     val language by settingsViewModel.language.collectAsState()
     val syncOffers by core.sync.offers.collectAsState()
-    val autoMove = phoneSettings?.syncAuto == true
     val newerPlaces = remember(syncOffers, autoMove) { newerPlaces(syncOffers, autoMove) }
     val currentStrings = strings
     // Draw nothing until settings and language are ready, so the first frame already
@@ -253,10 +199,10 @@ fun App(
     // Settings that can't be read still leave a usable app with the default look.
     if (currentStrings == null || (openError == null && !language.ready)) return
     SideEffect(onReady)
-    val stillness = reducedMotion(phoneSettings?.animations, phone = reducedMotion)
+    val stillness = reducedMotion(look?.animations, phone = reducedMotion)
     SideEffect { onReducedMotion(stillness) }
-    val palette = (phoneSettings?.appPalette ?: AppearancePalette.Modern).toPalette()
-    val resolvedMode = mode ?: when (phoneSettings?.appMode ?: AppearanceMode.System) {
+    val palette = (look?.palette ?: AppearancePalette.Modern).toPalette()
+    val resolvedMode = mode ?: when (look?.mode ?: AppearanceMode.System) {
         AppearanceMode.System -> InterfaceMode.System
         AppearanceMode.Light -> InterfaceMode.Light
         AppearanceMode.Dark -> InterfaceMode.Dark
@@ -339,7 +285,8 @@ private fun AppContent(
     dark: Boolean,
     appVersion: String,
 ) {
-    // To the end of this composable, which reads the view models' states.
+    // To the end of this composable. It reads only [AppRoute] and other rare changes of the view
+    // models' states, each of which is collected whole by the host that shows it.
     beginTrace("verso.app")
     val homeViewModel: HomeViewModel = viewModel(
         key = "home:$coreKey",
@@ -439,13 +386,10 @@ private fun AppContent(
         key = "notes:$coreKey",
         factory = viewModelFactory { initializer { NotesViewModel(core, sharing, fileSaver) } },
     )
-    val homeState by homeViewModel.state.collectAsState()
-    val statsState by statsViewModel.state.collectAsState()
     val playerViewModel: AudioPlayerViewModel = viewModel(
         key = "player:$coreKey",
         factory = viewModelFactory { initializer { AudioPlayerViewModel(core, audioPlayer, settingsViewModel.store) } },
     )
-    val playerState by playerViewModel.state.collectAsState()
     // For places that know a book only by its id: an audiobook has no pages to open.
     val openBookId: (String, Boolean) -> Unit = remember(readerViewModel, playerViewModel, viewport, dark) {
         { id, again ->
@@ -460,31 +404,11 @@ private fun AppContent(
     }
     // The statistics sheets and notices are hosted at the App, so the goal
     // editor opens from Settings as well as from the stats screen itself.
-    val statsActions = rememberStatsActions(statsViewModel) { id -> openBookId(id, true) }
-    val notesState by notesViewModel.state.collectAsState()
-    val dictionariesState by dictionariesViewModel.state.collectAsState()
-    val libraryState by libraryViewModel.state.collectAsState()
-    val bookActionsState by bookActionsViewModel.state.collectAsState()
+    val statsActions = rememberStatsActions(
+        statsViewModel,
+        openAgain = remember(openBookId) { { id -> openBookId(id, true) } },
+    )
     val actionSnackbar = remember { SnackbarHostState() }
-    val importState by importViewModel.state.collectAsState()
-    val discoveryState by discoveryViewModel.state.collectAsState()
-    val firstLaunchState by firstLaunchViewModel.state.collectAsState()
-    val readerState by readerViewModel.state.collectAsState()
-    val annotationState by readerViewModel.annotations.collectAsState()
-    val wikipediaState by readerViewModel.wikipedia.collectAsState()
-    val translationState by readerViewModel.translation.collectAsState()
-    val settingsState by settingsViewModel.state.collectAsState()
-    val syncState by syncViewModel.state.collectAsState()
-    val storytellerState by storytellerViewModel.state.collectAsState()
-    val storytellerSignInToken by storytellerViewModel.signInSuccessToken.collectAsState()
-    val storytellerBrowserState by storytellerBrowserViewModel.state.collectAsState()
-    val phoneSettings by settingsViewModel.settings.collectAsState()
-    val availableFonts by settingsViewModel.fonts.collectAsState()
-    val textLimits by settingsViewModel.limits.collectAsState()
-    val readerLimits by readerViewModel.limits.collectAsState()
-    val readaloudState = readerViewModel.readaloud.state.collectAsState()
-    val readaloud = remember(readaloudState) { { readaloudState.value } }
-    val narrated by remember(readaloudState) { derivedStateOf { readaloudState.value != null } }
     val switchToAudiobook: (String) -> Unit = remember(readerViewModel, playerViewModel) {
         { audiobook ->
             // Closed rather than left under the player: opened again, the ebook offers what was heard.
@@ -506,43 +430,58 @@ private fun AppContent(
     val playBookmark: (String, AudioPoint) -> Unit = remember(playerViewModel) {
         { bookId, at -> playerViewModel.play(bookId, at) }
     }
-    val openBook: (BookItem) -> Unit = { book ->
-        if (book.audio?.kind == AudioKind.Audiobook) {
-            playerViewModel.open(book.id)
-        } else {
-            // Another app may hand over an ebook while the player shows.
-            playerViewModel.collapse()
-            readerViewModel.open(book.id, viewport.screen, dark)
+    val openBook: (BookItem) -> Unit = remember(readerViewModel, playerViewModel, viewport, dark) {
+        { book ->
+            if (book.audio?.kind == AudioKind.Audiobook) {
+                playerViewModel.open(book.id)
+            } else {
+                // Another app may hand over an ebook while the player shows.
+                playerViewModel.collapse()
+                readerViewModel.open(book.id, viewport.screen, dark)
+            }
         }
     }
     var miniPlayerHeight by remember { mutableStateOf(0.dp) }
     val pages = rememberSaveableStateHolder()
-    val selectTab: (Tab) -> Unit = { next ->
-        if (next != tab) {
-            if (next != Tab.Library) libraryViewModel.dismissDrill()
-            if (next != Tab.Home) homeViewModel.closeSearch()
+    val selectTab: (Tab) -> Unit = remember(libraryViewModel, homeViewModel) {
+        { next ->
+            if (next != tab) {
+                if (next != Tab.Library) libraryViewModel.dismissDrill()
+                if (next != Tab.Home) homeViewModel.closeSearch()
+            }
+            tab = next
         }
-        tab = next
     }
+    val route = rememberAppRoute(
+        tab = tab,
+        homeViewModel = homeViewModel,
+        libraryViewModel = libraryViewModel,
+        statsViewModel = statsViewModel,
+        notesViewModel = notesViewModel,
+        dictionariesViewModel = dictionariesViewModel,
+        bookActionsViewModel = bookActionsViewModel,
+        importViewModel = importViewModel,
+        firstLaunchViewModel = firstLaunchViewModel,
+        readerViewModel = readerViewModel,
+        playerViewModel = playerViewModel,
+        settingsViewModel = settingsViewModel,
+        storytellerBrowserViewModel = storytellerBrowserViewModel,
+    )
+    val target = route.target
     AppNoticeEffects(
         core = core,
         currentStrings = currentStrings,
         actionSnackbar = actionSnackbar,
-        bookActionsState = bookActionsState,
         bookActionsViewModel = bookActionsViewModel,
-        libraryState = libraryState,
         libraryViewModel = libraryViewModel,
         settingsViewModel = settingsViewModel,
         syncViewModel = syncViewModel,
         storytellerViewModel = storytellerViewModel,
-        notesState = notesState,
         notesViewModel = notesViewModel,
-        statsState = statsState,
         statsViewModel = statsViewModel,
-        dictionariesState = dictionariesState,
         dictionariesViewModel = dictionariesViewModel,
-        readerVisible = readerState.visible,
-                playerVisible = playerState.visible,
+        readerVisible = route.readerVisible,
+        playerVisible = route.playerVisible,
         readerViewModel = readerViewModel,
         tab = tab,
     )
@@ -554,14 +493,15 @@ private fun AppContent(
             companionViewModel.failureShown()
         }
     }
-    LaunchedEffect(settingsState.page) {
-        if (settingsState.page != SettingsPage.Storyteller) {
+    val settingsPage = route.settingsPath.lastOrNull()
+    LaunchedEffect(settingsPage) {
+        if (settingsPage != SettingsPage.Storyteller) {
             storytellerViewModel.clearReauth()
         }
     }
-    LaunchedEffect(storytellerSignInToken) {
-        if (storytellerSignInToken > 0L) {
-            storytellerBrowserViewModel.onReauthenticated()
+    LaunchedEffect(storytellerViewModel, storytellerBrowserViewModel) {
+        storytellerViewModel.signInSuccessToken.collect { token ->
+            if (token > 0L) storytellerBrowserViewModel.onReauthenticated()
         }
     }
     LaunchedEffect(importer) {
@@ -581,59 +521,17 @@ private fun AppContent(
             }
         }
     }
-    LaunchedEffect(homeState.search.active) {
-        if (!homeState.search.active) pages.removeState(Destination.HomeSearch.name)
+    LaunchedEffect(route.homeSearchActive) {
+        if (!route.homeSearchActive) pages.removeState(Destination.HomeSearch.name)
     }
-    val detailsBook = libraryState.detailsBook
-    val target = navTarget(
-        destination(
-            tab, libraryState.path.isNotEmpty(), libraryState.searchActive,
-            statsState.visible, detailsBook != null, readerState.visible, dictionariesState.visible,
-            settingsState.page,
-            homeSearch = tab == Tab.Home && homeState.search.active,
-            notesBook = notesState.scoped != null,
-            notesBookOnTop = notesState.scoped?.onTop == true,
-            dictionariesGroup = dictionariesState.editingGroupId,
-            bookStats = statsState.bookPage != null,
-            player = playerState.visible,
-            playerDetails = playerState.visible && playerState.showsDetails && detailsBook != null,
-            storytellerBrowser = storytellerBrowserState.visible,
-        ),
-        settingsState.page,
-        settingsState.depth,
-        libraryState.path.size,
-        dictionariesState.editingGroupId,
-    )
-    val importing = importState.progress != null || importState.summary != null ||
-        importState.notice != null || importState.reconnect != null
-    val modal = importing || readerState.failure != null || bookActionsState.sheet != null
-    val firstLaunchShow = firstLaunchState.show
-    val covered = modal || firstLaunchShow != false || target.destination == Destination.Dictionaries ||
-        target.destination == Destination.DictionaryGroup ||
-        target.destination.isSettings ||
-        (target.destination == Destination.NotesBook && readerState.visible) ||
-        playerState.visible
-    SideEffect { readerViewModel.setAppScreenCovered(covered) }
+    SideEffect { readerViewModel.setAppScreenCovered(route.covered) }
     SideEffect { readerViewModel.setAppDark(dark) }
-    readerDisplay.systemBarAppearance(
-        when {
-            firstLaunchShow == true && !importing &&
-                firstLaunchState.step == FirstLaunchStep.Welcome -> true
-            target.destination == Destination.Reader ->
-                if (readerState.finish != null) !dark else readerState.paper.isLight
-            else -> !dark
-        },
-    )
-    readerDisplay.immersive(
-        target.destination == Destination.Reader && !covered && !readerState.barsVisible,
-    )
-    readerDisplay.readingEffects(
-        active = target.destination == Destination.Reader && !covered,
-        rotation = phoneSettings?.rotation ?: Rotation.FollowPhone,
-        keepScreenOn = phoneSettings?.keepScreenOn ?: true,
-        volumeButtons = phoneSettings?.volumeButtons == true &&
-            volumeButtonsTurn(readerState, annotationState, narrated),
-        onTurn = { forward -> readerViewModel.turn(forward) },
+    ReaderWindowEffects(
+        display = readerDisplay,
+        route = route,
+        dark = dark,
+        readerViewModel = readerViewModel,
+        settingsViewModel = settingsViewModel,
     )
     val notesActions = rememberNotesActions(
         notesViewModel = notesViewModel,
@@ -650,8 +548,8 @@ private fun AppContent(
     val settingsScrollKeys = rememberSaveable(
         saver = listSaver<MutableSet<String>, String>({ it.toList() }, { it.toMutableSet() }),
     ) { mutableSetOf() }
-    LaunchedEffect(settingsState.path) {
-        val keys = settingsState.path.mapIndexed { index, page ->
+    LaunchedEffect(route.settingsPath) {
+        val keys = route.settingsPath.mapIndexed { index, page ->
             settingsScrollKey(page, index + 1)
         }.toSet()
         (settingsScrollKeys - keys).forEach(pages::removeState)
@@ -660,31 +558,33 @@ private fun AppContent(
     }
 
     // These pages list the unreadable books, so opening them any way counts as opening the line.
-    LaunchedEffect(settingsState.page, discoveryState.importStatus) {
-        if (settingsState.page == SettingsPage.FilesAndDiscovery ||
-            settingsState.page == SettingsPage.SkippedFiles
-        ) {
-            discoveryViewModel.dismissUnreadable()
+    LaunchedEffect(settingsPage, discoveryViewModel) {
+        if (settingsPage == SettingsPage.FilesAndDiscovery || settingsPage == SettingsPage.SkippedFiles) {
+            discoveryViewModel.state.map { it.importStatus }.distinctUntilChanged().collect {
+                discoveryViewModel.dismissUnreadable()
+            }
         }
     }
 
+    val (importedBook, externalEntry, broughtBook) = importViewModel.state
+        .collectPart { Triple(it.openBook, it.externalEntry, it.broughtBook) }.value
     // Read the live request at save time, including a Back before recomposition.
     val restore = rememberSaveable(saver = Saver<ReaderRestore, String>(
         save = { readerViewModel.requestedBookId },
         restore = { ReaderRestore(it) },
     )) { ReaderRestore(null) }
     LaunchedEffect(Unit) {
-        if (importState.openBook == null) readerViewModel.restore(restore.bookId, viewport.screen, dark)
+        if (importedBook == null) readerViewModel.restore(restore.bookId, viewport.screen, dark)
     }
     val restorePlayer = rememberSaveable(saver = Saver<PlayerRestore, String>(
         save = { playerViewModel.shownBookId },
         restore = { PlayerRestore(it) },
     )) { PlayerRestore(null) }
     LaunchedEffect(Unit) {
-        if (importState.openBook == null) playerViewModel.restore(restorePlayer.bookId)
+        if (importedBook == null) playerViewModel.restore(restorePlayer.bookId)
     }
-    LaunchedEffect(readerState.visible, viewport.screen) {
-        if (readerState.visible) readerViewModel.resize(viewport.screen)
+    LaunchedEffect(route.readerVisible, viewport.screen) {
+        if (route.readerVisible) readerViewModel.resize(viewport.screen)
     }
     // A readaloud can be open in both, but its reader holds the annotations,
     // so a bookmark made in the player over it would fail.
@@ -697,18 +597,20 @@ private fun AppContent(
     }
     // The reader's saved entries changed: a save, a removal or a
     // resolution finishing, so the pages it can name changed too.
-    LaunchedEffect(annotationState.annotations) {
-        notesViewModel.onReaderAnnotations()
+    LaunchedEffect(readerViewModel, notesViewModel) {
+        readerViewModel.annotations.map { it.annotations }.distinctUntilChanged().collect {
+            notesViewModel.onReaderAnnotations()
+        }
     }
-    LaunchedEffect(firstLaunchShow, importState.broughtBook) {
-        if (firstLaunchShow == true && importState.broughtBook) firstLaunchViewModel.bookImported()
+    LaunchedEffect(route.firstLaunch, broughtBook) {
+        if (route.firstLaunch == true && broughtBook) firstLaunchViewModel.bookImported()
     }
-    LaunchedEffect(importState.openBook?.id) {
-        val book = importState.openBook ?: return@LaunchedEffect
+    LaunchedEffect(importedBook?.id) {
+        val book = importedBook ?: return@LaunchedEffect
         // A quick import can be over before first launch knows it shows.
         firstLaunchViewModel.bookImported()
-        tab = tab.returnTab(importState.externalEntry)
-        if (importState.externalEntry) {
+        tab = tab.returnTab(externalEntry)
+        if (externalEntry) {
             dictionariesViewModel.close()
             statsViewModel.close()
             storytellerBrowserViewModel.close()
@@ -720,59 +622,34 @@ private fun AppContent(
         openBook(book)
         importViewModel.openBookHandled()
     }
+    val onMiniPlayerHeight: (Dp) -> Unit = remember { { miniPlayerHeight = it } }
     when {
-        firstLaunchShow == true && !importing &&
-            firstLaunchState.step != FirstLaunchStep.Welcome -> {
-            val books by core.library.librarySnapshot.collectAsState()
-            LaunchedEffect(Unit) { settingsViewModel.store.refreshFonts() }
-            FirstLaunchPage(
-                step = firstLaunchState.step,
-                settings = phoneSettings,
-                appDark = dark,
-                fonts = availableFonts,
-                limits = textLimits,
-                booksFound = books?.books?.size,
-                choices = FirstLaunchChoices(
-                    onMode = settingsViewModel::setAppMode,
-                    onTheme = { theme ->
-                        if (dark) settingsViewModel.setThemeDark(theme)
-                        else settingsViewModel.setTheme(theme)
-                    },
-                    onFont = settingsViewModel::setFont,
-                    onFontSizeStep = settingsViewModel::stepFontSize,
-                    onVolumeButtons = settingsViewModel::setVolumeButtons,
-                    onAnimations = settingsViewModel::setAnimations,
-                ),
-                onBack = firstLaunchViewModel::back,
-                onNext = firstLaunchViewModel::next,
-                onSkip = firstLaunchViewModel::skip,
-            )
-        }
-        firstLaunchShow == true && !importing -> {
-            FirstLaunchScreen(
-                palette = palette,
-                temporaryFolder = firstLaunchState.temporaryFolder,
-                onChooseFolder = {
-                    firstLaunchViewModel.chooseFolder(onLinked = { tab = Tab.Library })
-                },
-                onOpenBook = {
-                    importViewModel.importFromPicker(
-                        onPicked = { firstLaunchViewModel.booksPicked() },
-                    )
-                },
-                onSkip = firstLaunchViewModel::skip,
-                onDismissTemporary = firstLaunchViewModel::dismissTemporary,
-            )
-        }
-        firstLaunchShow != null -> {
-            NavigationSurface(target, modal, onBack = {
+        route.showsFirstLaunch && route.firstLaunchStep != FirstLaunchStep.Welcome -> FirstLaunchPageHost(
+            step = route.firstLaunchStep,
+            dark = dark,
+            library = core.library,
+            settingsViewModel = settingsViewModel,
+            firstLaunchViewModel = firstLaunchViewModel,
+        )
+        route.showsFirstLaunch -> FirstLaunchWelcomeHost(
+            palette = palette,
+            firstLaunchViewModel = firstLaunchViewModel,
+            importViewModel = importViewModel,
+            onLinked = { tab = Tab.Library },
+        )
+        route.firstLaunch != null -> {
+            NavigationSurface(target, route.modal, onBack = {
                 when (target.destination) {
                     Destination.Dictionaries -> dictionariesViewModel.close()
                     Destination.DictionaryGroup -> dictionariesViewModel.closeGroupEditor()
                     Destination.Settings -> settingsViewModel.back()
                     Destination.Reader -> readerViewModel.onSystemBack()
                     Destination.Player ->
-                        if (playerState.finish != null) playerViewModel.dismissFinish() else playerViewModel.collapse()
+                        if (playerViewModel.state.value.finish != null) {
+                            playerViewModel.dismissFinish()
+                        } else {
+                            playerViewModel.collapse()
+                        }
                     Destination.Details -> {
                         if (libraryViewModel.closeDetails()) tab = Tab.Home
                     }
@@ -781,190 +658,69 @@ private fun AppContent(
                     Destination.StorytellerBrowser -> storytellerBrowserViewModel.close()
                     Destination.NotesBook -> notesViewModel.closeScoped()
                     Destination.Search -> {
-                        if (libraryState.selectionActive) libraryViewModel.cancelSelection()
+                        if (libraryViewModel.state.value.selectionActive) libraryViewModel.cancelSelection()
                         else libraryViewModel.closeSearch()
                     }
                     Destination.HomeSearch -> homeViewModel.closeSearch()
                     Destination.Group -> {
-                        if (libraryState.selectionActive) libraryViewModel.cancelSelection()
+                        if (libraryViewModel.state.value.selectionActive) libraryViewModel.cancelSelection()
                         else libraryViewModel.closeGroup()
                     }
                     Destination.Library -> {
-                        if (libraryState.selectionActive) libraryViewModel.cancelSelection()
+                        if (libraryViewModel.state.value.selectionActive) libraryViewModel.cancelSelection()
                         else if (!libraryViewModel.leaveLibrary()) selectTab(Tab.Home)
                     }
                     else -> selectTab(Tab.Home)
                 }
             }) { pageMotion ->
-                val dictionariesActions = remember(dictionariesViewModel, settingsViewModel) {
-                    DictionariesActions(
-                        onBack = dictionariesViewModel::close,
-                        onRefresh = dictionariesViewModel::refresh,
-                        onInstall = dictionariesViewModel::install,
-                        onCancel = dictionariesViewModel::cancel,
-                        onAskRemove = dictionariesViewModel::askRemove,
-                        onConfirmRemove = dictionariesViewModel::confirmRemove,
-                        onDismissRemove = dictionariesViewModel::dismissRemove,
-                        onUndoRemove = dictionariesViewModel::undoRemove,
-                        onUndoDismissed = dictionariesViewModel::undoDismissed,
-                        onSetEnabled = dictionariesViewModel::setEnabled,
-                        onMove = dictionariesViewModel::moveDictionary,
-                        onSearchDownloads = dictionariesViewModel::searchDownloads,
-                        onClearDownloadLanguage = dictionariesViewModel::clearDownloadLanguage,
-                        onChooseBookSet = dictionariesViewModel::chooseBookSet,
-                        onOpenGroup = dictionariesViewModel::openGroupEditor,
-                        onCloseGroup = dictionariesViewModel::closeGroupEditor,
-                        onCreateGroup = dictionariesViewModel::createGroup,
-                        onRenameGroup = dictionariesViewModel::renameGroup,
-                        onDeleteGroup = dictionariesViewModel::deleteGroup,
-                        onSetGroupEnabled = dictionariesViewModel::setGroupEnabled,
-                        onSetGroupLanguage = dictionariesViewModel::setGroupLanguage,
-                        onMoveGroup = dictionariesViewModel::moveGroupDictionary,
-                        onResetGroupOrder = dictionariesViewModel::resetGroupOrder,
-                        onLargeDefinitions = settingsViewModel::setLargeDefinitions,
-                        onTranslateLanguage = settingsViewModel::setTranslateLanguage,
-                        onTranslateProvider = settingsViewModel::setTranslateProvider,
-                        onAddKey = dictionariesViewModel::addKey,
-                        onSaveKey = dictionariesViewModel::saveKey,
-                        onCloseKeySheet = dictionariesViewModel::closeKeySheet,
-                        onAskRemoveKey = dictionariesViewModel::askRemoveKey,
-                        onConfirmRemoveKey = dictionariesViewModel::confirmRemoveKey,
-                        onDismissRemoveKey = dictionariesViewModel::dismissRemoveKey,
-                        onKeyRemoveFailedShown = dictionariesViewModel::keyRemoveFailedShown,
-                    )
-                }
                 when (target.destination) {
-                    Destination.NotesBook -> {
-                        val scoped = notesState.scoped
-                        if (scoped != null) {
-                            ScopedNotesScreen(
-                                scoped = scoped,
-                                export = notesState.export,
+                    Destination.NotesBook -> ScopedNotesHost(
+                        notesViewModel = notesViewModel,
+                        imageLoader = imageLoader,
+                        actions = notesActions,
+                        // No tab bar here, so the player keeps clear of the navigation bar itself.
+                        bottomBar = {
+                            MiniPlayerHost(
+                                audioPlayer = audioPlayer,
+                                library = core.library,
+                                settingsViewModel = settingsViewModel,
                                 imageLoader = imageLoader,
-                                actions = notesActions,
-                                savedPosition = notesViewModel::savedPosition,
-                                onPositionChange = notesViewModel::rememberPosition,
-                                // No tab bar here, so the player keeps clear of the navigation bar itself.
-                                bottomBar = {
-                                    MiniPlayer(
-                                        player = audioPlayer,
-                                        library = core.library,
-                                        skipBackSecs = phoneSettings?.skipBackSecs ?: 10,
-                                        imageLoader = imageLoader,
-                                        onOpen = playerViewModel::show,
-                                        onHeight = { miniPlayerHeight = it },
-                                        modifier = Modifier.navigationBarsPadding(),
-                                    )
-                                },
+                                onOpen = playerViewModel::show,
+                                onHeight = onMiniPlayerHeight,
+                                modifier = Modifier.navigationBarsPadding(),
                             )
-                        }
-                    }
-                    Destination.Stats -> {
-                        DisplayStrings { StatsScreen(state = statsState, actions = statsActions) }
-                    }
-                    Destination.BookStats -> {
-                        DisplayStrings { BookStatisticsScreen(state = statsState, actions = statsActions) }
-                    }
-                    Destination.StorytellerBrowser -> {
-                        val browserActions = remember(
-                            storytellerBrowserViewModel,
-                            storytellerViewModel,
-                            settingsViewModel,
-                            openBook,
-                        ) {
-                            StorytellerBrowserActions(
-                                onBack = storytellerBrowserViewModel::close,
-                                onRefresh = storytellerBrowserViewModel::refresh,
-                                onOpenSettings = {
-                                    storytellerViewModel.clearReauth()
-                                    settingsViewModel.openStoryteller()
-                                },
-                                onReauth = {
-                                    storytellerViewModel.requestReauth()
-                                    settingsViewModel.openStoryteller()
-                                },
-                                onQueryChange = storytellerBrowserViewModel::setQuery,
-                                onFilterChange = storytellerBrowserViewModel::setFilter,
-                                onDownload = storytellerBrowserViewModel::download,
-                                onCancelDownload = storytellerBrowserViewModel::cancelDownload,
-                                onOpenBook = openBook,
-                                onNoticeShown = storytellerBrowserViewModel::noticeShown,
-                            )
-                        }
-                        StorytellerBrowserScreen(
-                            state = storytellerBrowserState,
-                            imageLoader = imageLoader,
-                            actions = browserActions,
-                        )
-                    }
-                    Destination.Details -> {
-                        requireNotNull(detailsBook)
-                        LaunchedEffect(detailsBook.id) { companionViewModel.show(detailsBook.id) }
-                        val companionState by companionViewModel.state.collectAsState()
-                        BookDetailsScreen(
-                            book = detailsBook,
-                            companion = companionState,
-                            companionActions = remember(companionViewModel, openBook) {
-                                CompanionActions(
-                                    onOpen = openBook,
-                                    onLink = companionViewModel::link,
-                                    onUnlink = companionViewModel::unlink,
-                                    onDismiss = companionViewModel::dismiss,
-                                    onChoose = companionViewModel::openPicker,
-                                    onQuery = companionViewModel::setQuery,
-                                    onClosePicker = companionViewModel::closePicker,
-                                )
-                            },
-                            details = libraryState.details,
-                            loading = libraryState.detailsLoading,
-                            imageLoader = imageLoader,
-                            audioPlayer = audioPlayer,
-                            onBack = {
-                                if (libraryViewModel.closeDetails()) tab = Tab.Home
-                            },
-                            onRead = { readerViewModel.open(detailsBook.id, viewport.screen, dark) },
-                            onListen = { playerViewModel.play(detailsBook.id) },
-                            onDelete = { libraryViewModel.deleteBook(detailsBook.id, detailsBook.title) },
-                            onMarkFinished = { finished ->
-                                bookActionsViewModel.applyBookAction(
-                                    action = if (finished) BookAction.MarkFinished else BookAction.MarkUnfinished,
-                                    bookIds = listOf(detailsBook.id),
-                                )
-                            },
-                            onOpenGroup = { browse, path ->
-                                tab = Tab.Library
-                                playerViewModel.collapse()
-                                storytellerBrowserViewModel.close()
-                                // Details opened from the player may have a reader under them.
-                                if (readerViewModel.state.value.visible) readerViewModel.leave()
-                                libraryViewModel.openFromDetails(browse, path)
-                            },
-                            onMoreActions = {
-                                bookActionsViewModel.openBookMenu(
-                                    book = libraryState.details?.book ?: detailsBook,
-                                    fromDetails = true,
-                                    collectionId = libraryState.currentCollectionId,
-                                )
-                            },
-                            onNotes = {
-                                val noted = libraryState.details?.book ?: detailsBook
-                                notesViewModel.openScoped(
-                                    NotesScope.LibraryBook(noted.id),
-                                    NotesBook(
-                                        key = noted.id,
-                                        bookId = noted.id,
-                                        available = noted.available,
-                                        title = noted.title,
-                                        authors = noted.authors,
-                                    ),
-                                )
-                            },
-                            onStatistics = {
-                                val noted = libraryState.details?.book ?: detailsBook
-                                statsViewModel.showBookById(noted.id, noted.title, noted.authors)
-                            },
-                        )
-                    }
+                        },
+                    )
+                    Destination.Stats -> StatsHost(statsViewModel, statsActions)
+                    Destination.BookStats -> BookStatsHost(statsViewModel, statsActions)
+                    Destination.StorytellerBrowser -> StorytellerBrowserHost(
+                        browserViewModel = storytellerBrowserViewModel,
+                        storytellerViewModel = storytellerViewModel,
+                        settingsViewModel = settingsViewModel,
+                        imageLoader = imageLoader,
+                        openBook = openBook,
+                    )
+                    Destination.Details -> DetailsHost(
+                        libraryViewModel = libraryViewModel,
+                        companionViewModel = companionViewModel,
+                        bookActionsViewModel = bookActionsViewModel,
+                        playerViewModel = playerViewModel,
+                        notesViewModel = notesViewModel,
+                        statsViewModel = statsViewModel,
+                        audioPlayer = audioPlayer,
+                        imageLoader = imageLoader,
+                        openBook = openBook,
+                        onBack = { if (libraryViewModel.closeDetails()) tab = Tab.Home },
+                        onRead = { id -> readerViewModel.open(id, viewport.screen, dark) },
+                        onOpenGroup = { browse, path ->
+                            tab = Tab.Library
+                            playerViewModel.collapse()
+                            storytellerBrowserViewModel.close()
+                            // Details opened from the player may have a reader under them.
+                            if (readerViewModel.state.value.visible) readerViewModel.leave()
+                            libraryViewModel.openFromDetails(browse, path)
+                        },
+                    )
                     Destination.Player -> {
                         // Leaves everything under the finish page too, for the page it names.
                         val leaveTo: (Tab) -> Unit = { next ->
@@ -986,7 +742,6 @@ private fun AppContent(
                             notesViewModel = notesViewModel,
                             libraryViewModel = libraryViewModel,
                             readerViewModel = readerViewModel,
-                            phoneSettings = phoneSettings,
                             imageLoader = imageLoader,
                             appearance = palette.toAppearancePalette(),
                             dark = dark,
@@ -1011,221 +766,97 @@ private fun AppContent(
                             },
                         )
                     }
-                    Destination.Reader -> {
-                        Box(Modifier.fillMaxSize()) {
-                            // Screen readers would otherwise reach the book under the finish page.
-                            Box(if (readerState.finish != null) Modifier.clearAndSetSemantics {} else Modifier) {
-                                ReaderScreen(
-                                    state = readerState,
-                                    annotations = annotationState,
-                                    viewport = viewport,
-                                    fixedPlace = readerViewModel.fixedPlace,
-                                    actions = readerActions,
-                                    display = readerDisplay,
-                                    limits = readerLimits,
-                                    wikipedia = wikipediaState,
-                                    translation = translationState,
-                                    readaloud = readaloud,
-                                )
-                            }
-                            val finishActions = remember(readerViewModel, statsViewModel, selectTab, openBookId) {
-                                ReaderFinishActions(
-                                    onBack = readerViewModel::closeFinish,
-                                    onUndo = readerViewModel::undoFinish,
-                                    onContinueToNotes = readerViewModel::continueToNotes,
-                                    onNext = { id -> openBookId(id, false) },
-                                    onHome = {
-                                        readerViewModel.leave()
-                                        storytellerBrowserViewModel.close()
-                                        selectTab(Tab.Home)
-                                    },
-                                    onOpenLibrary = {
-                                        readerViewModel.leave()
-                                        storytellerBrowserViewModel.close()
-                                        selectTab(Tab.Library)
-                                    },
-                                    onStatistics = {
-                                        val id = readerViewModel.openBookId
-                                        if (id != null) {
-                                            val layout = readerViewModel.state.value.layout
-                                            statsViewModel.showBookById(
-                                                id,
-                                                layout?.title.orEmpty(),
-                                                layout?.authors.orEmpty(),
-                                            )
-                                        }
-                                    },
-                                )
-                            }
-                            DisplayStrings {
-                                ReaderFinishHost(
-                                    finish = readerState.finish,
-                                    title = readerState.layout?.title.orEmpty(),
-                                    authors = readerState.layout?.authors.orEmpty(),
-                                    appearance = palette.toAppearancePalette(),
-                                    dark = dark,
-                                    imageLoader = imageLoader,
-                                    actions = finishActions,
-                                )
-                            }
-                        }
-                    }
-                    Destination.Dictionaries ->
-                        DictionariesScreen(
-                            state = dictionariesState,
-                            definitions = DefinitionOptions(
-                                phoneSettings?.largeDefinitions == true,
-                            ),
-                            translation = TranslationOptions(
-                                language = phoneSettings?.translateLanguage,
-                                provider = phoneSettings?.translateProvider
-                                    ?: TranslationProvider.Google,
-                                appLanguage = language.effective,
-                            ),
-                            actions = dictionariesActions,
-                        )
-                    Destination.DictionaryGroup ->
-                        DictionaryGroupScreen(state = dictionariesState, actions = dictionariesActions)
-                    Destination.Settings -> {
-                        AppSettingsDestination(
-                            page = requireNotNull(target.page),
-                            depth = requireNotNull(target.settings).depth,
-                            pages = pages,
-                            settingsViewModel = settingsViewModel,
-                            settingsState = settingsState,
-                            phoneSettings = phoneSettings,
-                            availableFonts = availableFonts,
-                            textLimits = textLimits,
-                            language = language,
-                            appVersion = appVersion,
-                            discoveryState = discoveryState,
-                            discoveryViewModel = discoveryViewModel,
-                            dictionariesViewModel = dictionariesViewModel,
-                            readerState = readerState,
-                            readerViewModel = readerViewModel,
-                            readerDisplay = readerDisplay,
-                            rotates = rotates,
-                            dark = dark,
-                            statsState = statsState,
-                            statsViewModel = statsViewModel,
-                            syncState = syncState,
-                            syncViewModel = syncViewModel,
-                            storytellerState = storytellerState,
-                            storytellerViewModel = storytellerViewModel,
-                            linkOpener = linkOpener,
-                            onLinkFailed = { linkFailed = true },
-                        )
-                    }
-                    else -> {
-                        val pagerState = rememberPagerState(initialPage = tab.ordinal) { Tab.entries.size }
-                        Scaffold(
-                            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                            bottomBar = {
-                                Column {
-                                    MiniPlayer(
-                                        player = audioPlayer,
-                                        library = core.library,
-                                        skipBackSecs = phoneSettings?.skipBackSecs ?: 10,
-                                        imageLoader = imageLoader,
-                                        onOpen = playerViewModel::show,
-                                        onHeight = { miniPlayerHeight = it },
-                                    )
-                                    TabBar(
-                                        tab = tab,
-                                        position = if (target.destination == Destination.HomeSearch) {
-                                            null
-                                        } else {
-                                            {
-                                                pagerTabPosition(
-                                                    pagerState.currentPage,
-                                                    pagerState.currentPageOffsetFraction,
-                                                    Tab.entries.size,
-                                                )
-                                            }
-                                        },
-                                        select = selectTab,
-                                    )
-                                }
-                            },
-                        ) { padding ->
-                            // Consumed, so a page's imePadding doesn't add the tab bar's height again.
-                            Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).then(pageMotion)) {
-                                if (target.destination == Destination.HomeSearch) {
-                                    pages.SaveableStateProvider(Destination.HomeSearch.name) {
-                                        HomeSearchScreen(
-                                            search = homeState.search,
-                                            imageLoader = imageLoader,
-                                            showFormatBadges = phoneSettings?.formatBadges ?: true,
-                                            onBack = homeViewModel::closeSearch,
-                                            onQueryChange = homeViewModel::setSearchQuery,
-                                            onOpenBook = openBook,
-                                            onShowDetails = { book ->
-                                                bookActionsViewModel.openBookMenu(
-                                                    book = book,
-                                                    fromHome = true,
-                                                )
-                                            },
-                                        )
-                                    }
-                                } else {
-                                    TabPager(
-                                        state = pagerState,
-                                        tab = tab,
-                                        userScrollEnabled = canSwipeTabs(
-                                            tab = tab,
-                                            homeSearchActive = homeState.search.active,
-                                            libraryPathNotEmpty = libraryState.path.isNotEmpty(),
-                                            librarySearchActive = libraryState.searchActive,
-                                            librarySelectionActive = libraryState.selectionActive,
-                                            modal = modal,
-                                        ),
-                                        onTabSettled = selectTab,
-                                    ) { page ->
-                                        pages.SaveableStateProvider(page.name) {
-                                            TabContent(
-                                                page, homeState, libraryState, discoveryState.importStatus, imageLoader,
-                                                palette = palette,
-                                                showReadingStats = phoneSettings?.showReadingStats ?: true,
-                                                collectionPreviews = phoneSettings?.collectionPreviews ?: CollectionPreviews.Mosaics,
-                                                showSeriesBadges = phoneSettings?.seriesBadges ?: true,
-                                                showFormatBadges = phoneSettings?.formatBadges ?: true,
-                                                library = libraryViewModel,
-                                                bookActions = bookActionsViewModel,
-                                                notesState = notesState,
-                                                notes = notesViewModel,
-                                                notesActions = notesActions,
-                                                canSwipeLibrary = !modal,
-                                                openBook = openBook,
-                                                onRefreshReading = homeViewModel::refreshReading,
-                                                onImport = importViewModel::importFromPicker,
-                                                onBrowseStoryteller = {
-                                                    if (storytellerState.setup?.signedIn == true) {
-                                                        storytellerBrowserViewModel.open()
-                                                    } else {
-                                                        settingsViewModel.openStoryteller()
-                                                    }
-                                                },
-                                                onChooseFolder = discoveryViewModel::addFolder,
-                                                onOpenLibrary = { selectTab(Tab.Library) },
-                                                onSetShowReadingStats = settingsViewModel::setShowReadingStats,
-                                                onOpenHomeAndLibrary = settingsViewModel::openHomeAndLibrary,
-                                                onOpenStats = statsViewModel::open,
-                                                onOpenDictionaries = dictionariesViewModel::open,
-                                                onOpenSettings = settingsViewModel::openRoot,
-                                                onOpenDiscovery = {
-                                                    homeViewModel.onDiscoveryOpened()
-                                                    settingsViewModel.openFilesAndDiscovery()
-                                                },
-                                                onDismissUnreadable = discoveryViewModel::dismissUnreadable,
-                                                onOpenHomeSearch = homeViewModel::openSearch,
-                                                syncRejected = syncState.status.loginRejected ||
-                                                    (storytellerState.setup?.signedIn == true && storytellerState.status.authPaused),
-                                                audioPlayer = audioPlayer,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                    Destination.Reader -> ReaderHost(
+                        readerViewModel = readerViewModel,
+                        statsViewModel = statsViewModel,
+                        storytellerBrowserViewModel = storytellerBrowserViewModel,
+                        viewport = viewport,
+                        display = readerDisplay,
+                        actions = readerActions,
+                        appearance = palette.toAppearancePalette(),
+                        dark = dark,
+                        imageLoader = imageLoader,
+                        openBookId = openBookId,
+                        selectTab = selectTab,
+                    )
+                    Destination.Dictionaries -> DictionariesHost(
+                        dictionariesViewModel = dictionariesViewModel,
+                        settingsViewModel = settingsViewModel,
+                        appLanguage = language.effective,
+                    )
+                    Destination.DictionaryGroup -> DictionaryGroupHost(dictionariesViewModel, settingsViewModel)
+                    Destination.Settings -> AppSettingsDestination(
+                        page = requireNotNull(target.page),
+                        depth = requireNotNull(target.settings).depth,
+                        pages = pages,
+                        settingsViewModel = settingsViewModel,
+                        language = language,
+                        appVersion = appVersion,
+                        discoveryViewModel = discoveryViewModel,
+                        dictionariesViewModel = dictionariesViewModel,
+                        readerViewModel = readerViewModel,
+                        readerDisplay = readerDisplay,
+                        rotates = rotates,
+                        dark = dark,
+                        statsViewModel = statsViewModel,
+                        syncViewModel = syncViewModel,
+                        storytellerViewModel = storytellerViewModel,
+                        linkOpener = linkOpener,
+                        onLinkFailed = { linkFailed = true },
+                    )
+                    else -> TabsHost(
+                        tab = tab,
+                        homeSearch = target.destination == Destination.HomeSearch,
+                        modal = route.modal,
+                        pages = pages,
+                        pageMotion = pageMotion,
+                        selectTab = selectTab,
+                        libraryViewModel = libraryViewModel,
+                        miniPlayer = {
+                            MiniPlayerHost(
+                                audioPlayer = audioPlayer,
+                                library = core.library,
+                                settingsViewModel = settingsViewModel,
+                                imageLoader = imageLoader,
+                                onOpen = playerViewModel::show,
+                                onHeight = onMiniPlayerHeight,
+                            )
+                        },
+                        homeSearchPage = {
+                            HomeSearchHost(homeViewModel, settingsViewModel, bookActionsViewModel, imageLoader, openBook)
+                        },
+                    ) { page ->
+                        when (page) {
+                            Tab.Home -> HomeTabHost(
+                                homeViewModel = homeViewModel,
+                                settingsViewModel = settingsViewModel,
+                                discoveryViewModel = discoveryViewModel,
+                                syncViewModel = syncViewModel,
+                                storytellerViewModel = storytellerViewModel,
+                                bookActionsViewModel = bookActionsViewModel,
+                                palette = palette,
+                                imageLoader = imageLoader,
+                                audioPlayer = audioPlayer,
+                                openBook = openBook,
+                                onImport = importViewModel::importFromPicker,
+                                onOpenLibrary = { selectTab(Tab.Library) },
+                                onOpenStats = statsViewModel::open,
+                                onOpenDictionaries = dictionariesViewModel::open,
+                            )
+                            Tab.Library -> LibraryTabHost(
+                                libraryViewModel = libraryViewModel,
+                                homeViewModel = homeViewModel,
+                                settingsViewModel = settingsViewModel,
+                                discoveryViewModel = discoveryViewModel,
+                                storytellerViewModel = storytellerViewModel,
+                                storytellerBrowserViewModel = storytellerBrowserViewModel,
+                                bookActionsViewModel = bookActionsViewModel,
+                                imageLoader = imageLoader,
+                                canSwipe = !route.modal,
+                                openBook = openBook,
+                                onImport = importViewModel::importFromPicker,
+                            )
+                            Tab.Notes -> NotesTabHost(notesViewModel, imageLoader, notesActions)
                         }
                     }
                 }
@@ -1234,19 +865,15 @@ private fun AppContent(
         else -> Box(Modifier.fillMaxSize())
     }
     AppOverlays(
-        importing = importing,
-        importState = importState,
+        importing = route.importing,
         importViewModel = importViewModel,
         linkFailed = linkFailed,
         onDismissLinkFailed = { linkFailed = false },
-        discoveryState = discoveryState,
         discoveryViewModel = discoveryViewModel,
-        readerState = readerState,
         readerViewModel = readerViewModel,
-        statsState = statsState,
+        statsViewModel = statsViewModel,
         statsActions = statsActions,
         showStatsDays = target.destination.showsStatsDays,
-        bookActionsState = bookActionsState,
         bookActionsViewModel = bookActionsViewModel,
         libraryViewModel = libraryViewModel,
         imageLoader = imageLoader,
@@ -1636,24 +1263,24 @@ internal fun AppNoticeEffects(
     core: VersoCore,
     currentStrings: Strings,
     actionSnackbar: SnackbarHostState,
-    bookActionsState: BookActionsUiState,
     bookActionsViewModel: BookActionsViewModel,
-    libraryState: LibraryUiState,
     libraryViewModel: LibraryViewModel,
     settingsViewModel: SettingsViewModel,
     syncViewModel: SyncSettingsViewModel,
     storytellerViewModel: StorytellerSettingsViewModel,
-    notesState: NotesUiState,
     notesViewModel: NotesViewModel,
-    statsState: StatsUiState,
     statsViewModel: StatsViewModel,
-    dictionariesState: DictionariesUiState,
     dictionariesViewModel: DictionariesViewModel,
     readerVisible: Boolean,
     readerViewModel: ReaderViewModel,
     playerVisible: Boolean,
     tab: Tab,
 ) {
+    val actionNotice by bookActionsViewModel.state.collectPart { it.notice }
+    val deleteFailedTitle by libraryViewModel.state.collectPart { it.deleteFailedTitle }
+    val notesNotice by notesViewModel.state.collectPart { it.notice }
+    val statsNotice by statsViewModel.state.collectPart { it.notice }
+    val dictionariesNotice by dictionariesViewModel.state.collectPart { it.notice }
     val settingsNotice by settingsViewModel.notice.collectAsState()
     val syncNotice by syncViewModel.notice.collectAsState()
     val storytellerNotice by storytellerViewModel.notice.collectAsState()
@@ -1661,8 +1288,8 @@ internal fun AppNoticeEffects(
     val currentReaderVisible by rememberUpdatedState(readerVisible)
     val currentPlayerVisible by rememberUpdatedState(playerVisible)
     val currentTab by rememberUpdatedState(tab)
-    LaunchedEffect(bookActionsState.notice?.id) {
-        val notice = bookActionsState.notice ?: return@LaunchedEffect
+    LaunchedEffect(actionNotice?.id) {
+        val notice = actionNotice ?: return@LaunchedEffect
         val message = when {
             notice.count != null -> currentStrings.count(notice.messageId, notice.count)
             notice.args.isEmpty() -> currentStrings.t(notice.messageId)
@@ -1679,8 +1306,8 @@ internal fun AppNoticeEffects(
         }
         bookActionsViewModel.noticeShown(notice.id)
     }
-    LaunchedEffect(libraryState.deleteFailedTitle) {
-        val failedTitle = libraryState.deleteFailedTitle ?: return@LaunchedEffect
+    LaunchedEffect(deleteFailedTitle) {
+        val failedTitle = deleteFailedTitle ?: return@LaunchedEffect
         val message = currentStrings.fmt(
             "library-delete-failed",
             mapOf("title" to isolateBidi(failedTitle)),
@@ -1715,8 +1342,8 @@ internal fun AppNoticeEffects(
         actionSnackbar.showSnackbar(notice.message.resolve(currentStrings), duration = SnackbarDuration.Short)
         storytellerViewModel.noticeShown(notice.id)
     }
-    LaunchedEffect(notesState.notice?.id) {
-        val notice = notesState.notice ?: return@LaunchedEffect
+    LaunchedEffect(notesNotice?.id) {
+        val notice = notesNotice ?: return@LaunchedEffect
         val message = if (notice.args.isEmpty()) {
             currentStrings.t(notice.messageId)
         } else {
@@ -1733,14 +1360,14 @@ internal fun AppNoticeEffects(
         }
         notesViewModel.noticeShown(notice.id)
     }
-    LaunchedEffect(statsState.notice?.id) {
-        val notice = statsState.notice ?: return@LaunchedEffect
+    LaunchedEffect(statsNotice?.id) {
+        val notice = statsNotice ?: return@LaunchedEffect
         actionSnackbar.currentSnackbarData?.dismiss()
         actionSnackbar.showSnackbar(currentStrings.t(notice.messageId), duration = SnackbarDuration.Short)
         statsViewModel.noticeShown(notice.id)
     }
-    LaunchedEffect(dictionariesState.notice?.id) {
-        val notice = dictionariesState.notice ?: return@LaunchedEffect
+    LaunchedEffect(dictionariesNotice?.id) {
+        val notice = dictionariesNotice ?: return@LaunchedEffect
         val spec = manageErrorSpec(notice.error)
         actionSnackbar.currentSnackbarData?.dismiss()
         actionSnackbar.showSnackbar(currentStrings.fmt(spec.id, spec.args), duration = SnackbarDuration.Short)
@@ -1770,29 +1397,30 @@ private fun AppSettingsDestination(
     depth: Int,
     pages: SaveableStateHolder,
     settingsViewModel: SettingsViewModel,
-    settingsState: SettingsUiState,
-    phoneSettings: PhoneSettings?,
-    availableFonts: List<BookFont>,
-    textLimits: TextSettingsLimits?,
     language: AppLanguageState,
     appVersion: String,
-    discoveryState: DiscoveryUiState,
     discoveryViewModel: DiscoveryViewModel,
     dictionariesViewModel: DictionariesViewModel,
-    readerState: ReaderUiState,
     readerViewModel: ReaderViewModel,
     readerDisplay: ReaderDisplay,
     rotates: Boolean,
     dark: Boolean,
-    statsState: StatsUiState,
     statsViewModel: StatsViewModel,
-    syncState: SyncPageData,
     syncViewModel: SyncSettingsViewModel,
-    storytellerState: StorytellerPageData,
     storytellerViewModel: StorytellerSettingsViewModel,
     linkOpener: LinkOpener,
     onLinkFailed: () -> Unit,
 ) {
+    val settingsState by settingsViewModel.state.collectAsState()
+    val phoneSettings by settingsViewModel.settings.collectAsState()
+    val availableFonts by settingsViewModel.fonts.collectAsState()
+    val textLimits by settingsViewModel.limits.collectAsState()
+    val discovery by discoveryViewModel.state.collectPart { it.settings }
+    val goal by statsViewModel.state.collectPart { it.goal }
+    val syncState by syncViewModel.state.collectAsState()
+    val storytellerState by storytellerViewModel.state.collectAsState()
+    // Whole, for the previews of the book under this page.
+    val readerState by readerViewModel.state.collectAsState()
     val textDraft by settingsViewModel.textDraft.collectAsState()
     val marginDraft by settingsViewModel.marginDraft.collectAsState()
     val syncFocus by syncViewModel.focus.collectAsState()
@@ -1875,9 +1503,9 @@ private fun AppSettingsDestination(
                 actions = settingsActions,
                 language = language,
                 version = appVersion,
-                discovery = discoveryState.settings,
+                discovery = discovery,
                 limits = textLimits,
-                goal = statsState.goal,
+                goal = goal,
                 sync = syncState,
                 storyteller = storytellerState,
             )
@@ -1899,56 +1527,21 @@ private fun AppSettingsDestination(
                 mark = settingsState.mark?.takeIf {
                     it.page == page && it.depth == depth
                 },
-                discovery = discoveryState.settings,
-                preview = if (
-                    settingsOrigin.fromReader && readerState.visible
-                ) {
-                    readerState.layout?.let { layout ->
-                        PageLayoutPreviewData(
-                            bitmap = readerState.page
-                                ?.takeIf { it.page.generation == layout.generation }
-                                ?.bitmap,
-                            chrome = readerState.chrome
-                                ?.takeIf { it.generation == layout.generation },
-                            paper = readerState.paper,
-                            title = layout.title,
-                            authors = layout.authors,
-                            rtl = layout.rtl,
-                            linesRtl = layout.autoRtl,
-                            fixed = layout.fixed,
-                        )
-                    }
-                } else {
-                    null
-                },
+                discovery = discovery,
+                preview = if (settingsOrigin.fromReader) readerState.layoutPreview() else null,
                 display = readerDisplay,
                 appDark = dark,
                 limits = textLimits,
                 textDraft = textDraft,
                 marginDraft = marginDraft,
-                goal = statsState.goal,
+                goal = goal,
                 sync = syncState,
                 focus = syncFocus,
                 onFocusShown = syncViewModel::focusShown,
                 storyteller = storytellerState,
                 storytellerFocus = storytellerFocus,
                 onStorytellerFocusShown = storytellerViewModel::focusShown,
-                textPreview = readerState.layout?.let { layout ->
-                    if (
-                        settingsOrigin.fromReader &&
-                        readerState.visible &&
-                        !layout.fixed
-                    ) {
-                        TextPreviewData(
-                            bitmap = readerState.textPreview?.bitmap
-                                ?: readerState.page
-                                    ?.takeIf { it.page.generation == layout.generation }
-                                    ?.bitmap,
-                        )
-                    } else {
-                        null
-                    }
-                },
+                textPreview = if (settingsOrigin.fromReader) readerState.textPagePreview() else null,
             )
         }
     }
@@ -1957,18 +1550,14 @@ private fun AppSettingsDestination(
 @Composable
 private fun AppOverlays(
     importing: Boolean,
-    importState: ImportUiState,
     importViewModel: ImportViewModel,
     linkFailed: Boolean,
     onDismissLinkFailed: () -> Unit,
-    discoveryState: DiscoveryUiState,
     discoveryViewModel: DiscoveryViewModel,
-    readerState: ReaderUiState,
     readerViewModel: ReaderViewModel,
-    statsState: StatsUiState,
+    statsViewModel: StatsViewModel,
     statsActions: StatsActions,
     showStatsDays: Boolean,
-    bookActionsState: BookActionsUiState,
     bookActionsViewModel: BookActionsViewModel,
     libraryViewModel: LibraryViewModel,
     imageLoader: ImageLoader,
@@ -1980,6 +1569,7 @@ private fun AppOverlays(
     playerViewModel: AudioPlayerViewModel,
 ) {
     if (importing) {
+        val importState by importViewModel.state.collectAsState()
         ImportDialogs(
             state = importState,
             onDismissSummary = importViewModel::dismissSummary,
@@ -1998,7 +1588,8 @@ private fun AppOverlays(
             },
         )
     }
-    discoveryState.pendingUnlink?.let { folder ->
+    val pendingUnlink by discoveryViewModel.state.collectPart { it.pendingUnlink }
+    pendingUnlink?.let { folder ->
         val label = safeDisplayName(folder.label).ifBlank { tr("discovery-folder-unnamed") }
         VersoConfirmation(
             title = tr("discovery-unlink-title"),
@@ -2009,7 +1600,8 @@ private fun AppOverlays(
             onConfirm = discoveryViewModel::confirmUnlink,
         )
     }
-    discoveryState.notice?.let { notice ->
+    val discoveryNotice by discoveryViewModel.state.collectPart { it.notice }
+    discoveryNotice?.let { notice ->
         val (title, body) = when (notice) {
             is DiscoveryNotice.TemporaryFolder -> tr("first-launch-temporary-title") to tr(
                 "first-launch-temporary-body",
@@ -2026,7 +1618,7 @@ private fun AppOverlays(
             },
         )
     }
-    val failure = readerState.failure
+    val failure = readerViewModel.state.collectPart { it.failure }.value
     if (!importing && failure != null) {
         val spec = readerFailureSpec(failure)
         val message = if (spec.args.isEmpty()) tr(spec.id) else tr(spec.id, spec.args)
@@ -2040,15 +1632,49 @@ private fun AppOverlays(
             },
         )
     }
-    DisplayStrings {
-        StatsSheets(statsState, statsActions, showDays = showStatsDays)
+    StatsSheetsHost(statsViewModel, statsActions, showDays = showStatsDays)
+    BookActionsHost(
+        bookActionsViewModel = bookActionsViewModel,
+        libraryViewModel = libraryViewModel,
+        discoveryViewModel = discoveryViewModel,
+        playerViewModel = playerViewModel,
+        audioPlayer = audioPlayer,
+        imageLoader = imageLoader,
+        openBook = openBook,
+    )
+    Box(Modifier.fillMaxSize()) {
+        VersoNoticeHost(
+            state = actionSnackbar,
+            modifier = Modifier.align(Alignment.BottomCenter)
+                .padding(horizontal = Space.l).padding(bottom = 88.dp + miniPlayerHeight),
+        )
     }
+}
+
+@Composable
+private fun StatsSheetsHost(statsViewModel: StatsViewModel, actions: StatsActions, showDays: Boolean) {
+    val state by statsViewModel.state.collectAsState()
+    DisplayStrings {
+        StatsSheets(state, actions, showDays = showDays)
+    }
+}
+
+@Composable
+private fun BookActionsHost(
+    bookActionsViewModel: BookActionsViewModel,
+    libraryViewModel: LibraryViewModel,
+    discoveryViewModel: DiscoveryViewModel,
+    playerViewModel: AudioPlayerViewModel,
+    audioPlayer: AudioPlayer,
+    imageLoader: ImageLoader,
+    openBook: (BookItem) -> Unit,
+) {
+    val state by bookActionsViewModel.state.collectAsState()
+    val linkedRoots by discoveryViewModel.state.collectPart { it.roots }
     // The player's state changes twice a second, this only with what plays.
-    val playingBookId by remember(audioPlayer) {
-        audioPlayer.state.map { state -> state?.takeIf { it.active }?.bookId }.distinctUntilChanged()
-    }.collectAsState(audioPlayer.state.value?.takeIf { it.active }?.bookId)
+    val playingBookId by audioPlayer.state.collectPart { playing -> playing?.takeIf { it.active }?.bookId }
     BookActionsSheets(
-        state = bookActionsState,
+        state = state,
         imageLoader = imageLoader,
         onDismiss = bookActionsViewModel::dismissSheet,
         onOpenBook = openBook,
@@ -2088,16 +1714,9 @@ private fun AppOverlays(
         onUpdateRenameFolderName = bookActionsViewModel::updateRenameFolderName,
         onSubmitRenameFolder = bookActionsViewModel::submitRenameFolder,
         onConfirmLinkedDelete = bookActionsViewModel::confirmDeleteLinked,
-        linkedRoots = discoveryState.roots,
+        linkedRoots = linkedRoots,
         onUnlinkFolder = discoveryViewModel::askUnlink,
     )
-    Box(Modifier.fillMaxSize()) {
-        VersoNoticeHost(
-            state = actionSnackbar,
-            modifier = Modifier.align(Alignment.BottomCenter)
-                .padding(horizontal = Space.l).padding(bottom = 88.dp + miniPlayerHeight),
-        )
-    }
 }
 
 /** Languages written right to left, so interface layout follows the app language. */
@@ -2119,7 +1738,6 @@ private fun PlayerDestination(
     notesViewModel: NotesViewModel,
     libraryViewModel: LibraryViewModel,
     readerViewModel: ReaderViewModel,
-    phoneSettings: PhoneSettings?,
     imageLoader: ImageLoader,
     appearance: AppearancePalette,
     dark: Boolean,
@@ -2130,6 +1748,7 @@ private fun PlayerDestination(
     onNext: (String) -> Unit,
 ) {
     val state by playerViewModel.state.collectAsState()
+    val phoneSettings by settingsViewModel.settings.collectAsState()
     val read by rememberUpdatedState(onRead)
     val readAlong by rememberUpdatedState(onReadAlong)
     val actions = remember(
@@ -2211,8 +1830,8 @@ private fun PlayerDestination(
             ),
         )
     }
-    val title = remember(audioPlayer) { audioPlayer.state.map { it?.title.orEmpty() to it?.authors.orEmpty() } }
-        .collectAsState(audioPlayer.state.value.let { it?.title.orEmpty() to it?.authors.orEmpty() }).value
+    // The player's state changes twice a second, this only with what plays.
+    val title by audioPlayer.state.collectPart { it?.title.orEmpty() to it?.authors.orEmpty() }
     DisplayStrings {
         Box(Modifier.fillMaxSize()) {
             // Screen readers would otherwise reach the player under the finish page.
@@ -2235,32 +1854,36 @@ private fun PlayerDestination(
                     actions = actions,
                 )
             }
-            val finishActions = ReaderFinishActions(
-                onBack = playerViewModel::dismissFinish,
-                onUndo = playerViewModel::undoFinish,
-                onContinueToNotes = {},
-                onNext = onNext,
-                onHome = onHome,
-                onOpenLibrary = onOpenLibrary,
-                onStatistics = {},
-                onNotes = {
-                    val book = audioPlayer.state.value?.let { core.library.listedBook(it.bookId) }
-                    if (book != null) {
-                        playerViewModel.dismissFinish()
-                        playerViewModel.collapse()
-                        notesViewModel.openScoped(
-                            NotesScope.LibraryBook(book.id),
-                            NotesBook(
-                                key = book.id,
-                                bookId = book.id,
-                                available = book.available,
-                                title = book.title,
-                                authors = book.authors,
-                            ),
-                        )
-                    }
-                },
-            )
+            val finishActions = remember(
+                core, audioPlayer, playerViewModel, notesViewModel, onNext, onHome, onOpenLibrary,
+            ) {
+                ReaderFinishActions(
+                    onBack = playerViewModel::dismissFinish,
+                    onUndo = playerViewModel::undoFinish,
+                    onContinueToNotes = {},
+                    onNext = onNext,
+                    onHome = onHome,
+                    onOpenLibrary = onOpenLibrary,
+                    onStatistics = {},
+                    onNotes = {
+                        val book = audioPlayer.state.value?.let { core.library.listedBook(it.bookId) }
+                        if (book != null) {
+                            playerViewModel.dismissFinish()
+                            playerViewModel.collapse()
+                            notesViewModel.openScoped(
+                                NotesScope.LibraryBook(book.id),
+                                NotesBook(
+                                    key = book.id,
+                                    bookId = book.id,
+                                    available = book.available,
+                                    title = book.title,
+                                    authors = book.authors,
+                                ),
+                            )
+                        }
+                    },
+                )
+            }
             ReaderFinishHost(
                 finish = state.finish,
                 title = title.first,
@@ -2271,153 +1894,5 @@ private fun PlayerDestination(
                 actions = finishActions,
             )
         }
-    }
-}
-
-@Composable
-private fun TabContent(
-    tab: Tab,
-    homeState: HomeUiState,
-    libraryState: LibraryUiState,
-    importStatus: ImportStatus?,
-    imageLoader: ImageLoader,
-    palette: Palette,
-    showReadingStats: Boolean,
-    collectionPreviews: CollectionPreviews,
-    showSeriesBadges: Boolean,
-    showFormatBadges: Boolean,
-    library: LibraryViewModel,
-    bookActions: BookActionsViewModel,
-    notesState: NotesUiState,
-    notes: NotesViewModel,
-    notesActions: NotesActions,
-    canSwipeLibrary: Boolean,
-    openBook: (BookItem) -> Unit,
-    onRefreshReading: () -> Unit,
-    onImport: () -> Unit,
-    onBrowseStoryteller: () -> Unit,
-    onChooseFolder: () -> Unit,
-    onOpenLibrary: () -> Unit,
-    onSetShowReadingStats: (Boolean) -> Unit,
-    onOpenHomeAndLibrary: () -> Unit,
-    onOpenStats: () -> Unit,
-    onOpenDictionaries: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenDiscovery: () -> Unit,
-    onDismissUnreadable: () -> Unit,
-    onOpenHomeSearch: () -> Unit,
-    syncRejected: Boolean,
-    audioPlayer: AudioPlayer,
-) {
-    when (tab) {
-        Tab.Home -> HomeScreen(
-            state = homeState,
-            importStatus = importStatus,
-            showReadingStats = showReadingStats,
-            palette = palette,
-            imageLoader = imageLoader,
-            audioPlayer = audioPlayer,
-            onRefreshReading = onRefreshReading,
-            onOpenBook = openBook,
-            onShowDetails = { book ->
-                bookActions.openBookMenu(book = book, fromHome = true)
-            },
-            onOpenSearch = onOpenHomeSearch,
-            onOpenStats = onOpenStats,
-            onOpenDictionaries = onOpenDictionaries,
-            onOpenSettings = onOpenSettings,
-            onOpenHomeAndLibrary = onOpenHomeAndLibrary,
-            onOpenLibrary = onOpenLibrary,
-            onSetShowReadingStats = onSetShowReadingStats,
-            onOpenBookFile = onImport,
-            onChooseFolder = onChooseFolder,
-            onOpenDiscovery = onOpenDiscovery,
-            onDismissUnreadable = onDismissUnreadable,
-            syncRejected = syncRejected,
-        )
-        Tab.Library -> {
-            val tiles = remember(library, bookActions) { LibraryTileActions(library, bookActions) }
-            LibraryScreen(
-                state = libraryState,
-                importStatus = importStatus,
-                imageLoader = imageLoader,
-                onViewModeChange = library::setViewMode,
-                onSortChange = library::setSort,
-                onMediaChange = library::setMedia,
-                onBrowseChange = library::setBrowse,
-                onOpenGroup = library::openGroup,
-                onCloseGroup = library::closeGroup,
-                onOpenSearch = library::openSearch,
-                onCloseSearch = library::closeSearch,
-                onQueryChange = library::setQuery,
-                onSearchAllChange = library::setSearchAll,
-                onOpenBook = openBook,
-                onBookActions = tiles::book,
-                onGroupActions = tiles::group,
-                onOpenCurrentGroupActions = {
-                    // At the top of Folders with one root, the open folder is that root.
-                    val segment = libraryState.path.lastOrNull()
-                        ?: libraryState.currentFolder?.let { LibrarySegment(key = it, name = "") }
-                    if (segment != null) {
-                        bookActions.openGroupMenu(
-                            group = LibraryGroup(
-                                key = segment.key,
-                                name = segment.name,
-                                bookCount = libraryState.books?.size ?: 0,
-                            ),
-                            browse = libraryState.browse,
-                            path = libraryState.path,
-                            media = libraryState.media,
-                            isCurrentOpen = true,
-                        )
-                    }
-                },
-                onNewCollection = { bookActions.openCreateCollection() },
-                onNewFolder = {
-                    val parent = libraryState.currentFolder
-                    if (parent != null && isLinkedFolderPath(parent)) {
-                        bookActions.openNewFolder(parent, libraryState.path.lastOrNull()?.name)
-                    }
-                },
-                onStartSelection = library::startSelection,
-                onCancelSelection = library::cancelSelection,
-                onToggleSelectBook = library::toggleSelectBook,
-                onToggleSelectGroup = library::toggleSelectGroup,
-                onSelectAll = library::selectAll,
-                onSelectionActions = {
-                    bookActions.openSelectionActions(
-                        browse = libraryState.browse,
-                        path = libraryState.path,
-                        selectedBooks = library.selectedBooks(),
-                        selectedGroups = library.selectedGroups(),
-                        media = libraryState.media,
-                        collectionId = libraryState.currentCollectionId,
-                        folderKey = libraryState.actionFolder,
-                    )
-                },
-                onImport = onImport,
-                onBrowseStoryteller = onBrowseStoryteller,
-                onOpenSettings = onOpenSettings,
-                onShown = library::onLibraryVisited,
-                onOpenUnreadable = onOpenDiscovery,
-                onDismissUnreadable = onDismissUnreadable,
-                collectionPreviews = collectionPreviews,
-                showSeriesBadges = showSeriesBadges,
-                showFormatBadges = showFormatBadges,
-                onGroupSortChange = library::setGroupSort,
-                onGoToPath = library::goToPath,
-                savedPosition = { viewKey -> library.savedPosition(viewKey) },
-                onPositionChange = { viewKey, position -> library.rememberPosition(viewKey, position) },
-                canSwipe = canSwipeLibrary,
-                onBrowseSwipe = library::swipeBrowse,
-            )
-        }
-        Tab.Notes -> NotesScreen(
-            state = notesState,
-            imageLoader = imageLoader,
-            actions = notesActions,
-            savedPosition = notes::savedPosition,
-            onPositionChange = notes::rememberPosition,
-        )
     }
 }
