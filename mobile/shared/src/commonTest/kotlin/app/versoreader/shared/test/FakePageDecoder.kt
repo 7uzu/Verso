@@ -8,6 +8,7 @@ import app.versoreader.shared.reader.AreaBitmap
 import app.versoreader.shared.reader.PageBitmap
 import app.versoreader.shared.reader.PageDecoder
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /** A page decoder with no graphics backend that records debug log lines. */
 class FakePageDecoder : PageDecoder {
@@ -44,6 +45,7 @@ class FakePageDecoder : PageDecoder {
     /** How many of the next copies fail, as when memory runs out. */
     var areaFailures = 0
     override val memoryLow = MutableSharedFlow<Unit>()
+    override val hidden = MutableStateFlow(false)
 
     override suspend fun loadArea(pixels: LentPixels, reuse: AreaBitmap?): AreaBitmap? {
         if (reuse != null) areaReuses += 1

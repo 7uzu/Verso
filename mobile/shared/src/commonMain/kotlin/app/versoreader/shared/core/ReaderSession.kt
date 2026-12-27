@@ -125,6 +125,12 @@ interface ReaderSession {
     fun trimMemory() {}
 
     /**
+     * Whether the pages beside the shown one are drawn ahead. While off, [neighbour] finds none; on
+     * again, each is told of as [ReaderEvent.NeighbourReady] once it is drawn.
+     */
+    fun keepNeighbours(keep: Boolean) {}
+
+    /**
      * Sets this book's leave-notes-out-of-progress switch, saving it with the
      * book. Refused when it would leave no page counting toward progress; fixed
      * pages and books with no marked notes are unavailable.

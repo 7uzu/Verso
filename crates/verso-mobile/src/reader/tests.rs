@@ -254,6 +254,54 @@ fn a_theme_colours_the_page_and_only_its_layout_saves_a_place() {
 }
 
 #[test]
+fn out_of_sight_only_the_shown_page_is_kept_and_drawn() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    laid_out(&session);
+    let cached = || {
+        let s = session.state.lock_unpoisoned();
+        (0..s.pages).filter(|page| s.cache.get(*page, 0).is_some()).collect::<Vec<_>>()
+    };
+    let neighbour = |number| move |event: &ReaderEvent| matches!(event, ReaderEvent::NeighbourReady { page } if page.page == number);
+    assert!(session.go_to_page(2).unwrap());
+    let page = page_shown(&session, 2);
+    assert!(present(&session, &page));
+    wait(&session, neighbour(3));
+    assert_eq!(cached(), [1, 2, 3]);
+
+    // Short of memory in front: nothing on the screen or beside it goes.
+    session.trim_memory().unwrap();
+    assert_eq!(cached(), [1, 2, 3]);
+
+    let lent = session.pixels(page.generation, 1, 0).unwrap().expect("a drawn neighbour");
+    let before = lent.rgba().to_vec();
+    session.keep_neighbours(false).unwrap();
+    assert_eq!(cached(), [2]);
+    assert!(session.pixels(page.generation, 2, 0).unwrap().is_some());
+    // A page beside the one left, whose neighbours were on their way, and a new layout.
+    assert!(session.go_to_page(3).unwrap());
+    let page = page_shown(&session, 3);
+    assert!(present(&session, &page));
+    assert_eq!(cached(), [3]);
+    let mut settings = shelf.app.settings().unwrap();
+    settings.theme = Theme::Sepia;
+    shelf.app.update_settings(settings).unwrap();
+    assert!(session.settings_changed().unwrap());
+    let (_, page) = laid_out(&session);
+    // Answered after every page asked for by then.
+    let here = session.state.lock_unpoisoned().anchor.0.clone();
+    session.go_to_position(here).unwrap();
+    let events = wait(&session, |event| matches!(event, ReaderEvent::Page { .. }));
+    assert!(!events.iter().any(|event| matches!(event, ReaderEvent::NeighbourReady { .. })), "{events:?}");
+    assert_eq!(cached(), [page.page as usize]);
+    assert!(lent.rgba() == before, "a page lent before isn't drawn over");
+
+    session.keep_neighbours(true).unwrap();
+    wait(&session, neighbour(page.page - 1));
+    assert_eq!(cached().len(), 3);
+}
+
+#[test]
 fn contrast_redraws_the_page_in_the_same_layout() {
     let shelf = Shelf::new(&["reader.epub"]);
     let session = shelf.open("reader.epub");

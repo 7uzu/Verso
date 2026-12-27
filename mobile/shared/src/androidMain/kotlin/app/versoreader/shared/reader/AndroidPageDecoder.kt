@@ -18,6 +18,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -75,7 +78,7 @@ class AndroidPageDecoder(
             copy.prepareToDraw()
             return copy
         }
-        synchronized(keptLock) { if (drops == keptDrops) kept = copy }
+        synchronized(keptLock) { if (drops == keptDrops && !_hidden.value) kept = copy }
         return page
     }
 
@@ -99,6 +102,14 @@ class AndroidPageDecoder(
     fun onMemoryLow() {
         dropKept()
         _memoryLow.tryEmit(Unit)
+    }
+
+    private val _hidden = MutableStateFlow(false)
+    override val hidden: StateFlow<Boolean> = _hidden.asStateFlow()
+
+    fun onHidden(hidden: Boolean) {
+        _hidden.value = hidden
+        if (hidden) dropKept()
     }
 
     override suspend fun loadArea(pixels: LentPixels, reuse: AreaBitmap?): AreaBitmap? =

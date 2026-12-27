@@ -261,6 +261,11 @@ data class ReaderUiState(
     /** Drawn neighbours for swiping and next-turn prefetch. */
     val previous: ReaderPageImage? = null,
     val next: ReaderPageImage? = null,
+    /**
+     * They were dropped when the app went out of sight, and wait for the page to be drawn again. Part
+     * of the state so that coming back always draws, also where it changes nothing else.
+     */
+    val neighboursDropped: Boolean = false,
     val barsVisible: Boolean = false,
     val sheet: ReaderSheet? = null,
     /** The in-book search over the page: results or the slim bar; null when closed. */
@@ -581,6 +586,9 @@ class ReaderViewModel(
                 fixedAreas.trim()
                 bound?.trimMemory()
             }
+        }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            platform.hidden.collect { hidden -> if (hidden) dropNeighbours() }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             settingsStore.settings.collect { loaded ->
@@ -2766,6 +2774,13 @@ class ReaderViewModel(
     fun onPageRested(page: ReaderPageImage) {
         // An older page's report, or the still frame between a slide cut short and the turn that cut it.
         if (page != current) return
+        if (_state.value.neighboursDropped) {
+            if (!platform.hidden.value) {
+                _state.update { it.copy(neighboursDropped = false) }
+                bound?.keepNeighbours(true)
+            }
+            return
+        }
         copyNeighbour(if (turnedForward) listOf(neighbourNext, neighbourPrev) else listOf(neighbourPrev, neighbourNext))
     }
 
@@ -2836,6 +2851,8 @@ class ReaderViewModel(
         }
         teardownSession()
         bound = session
+        // Also on: the session may have been left off by a screen that is gone.
+        session.keepNeighbours(!_state.value.neighboursDropped)
         if (browsing) readaloud.browse()
         annotationController.bind(session)
         leaving = false
@@ -3493,6 +3510,22 @@ class ReaderViewModel(
     private fun cachedFrame(page: ReaderPage): CachedFrame? =
         cache[keyOf(page)]?.takeIf { it.revision == page.revision && it.frame.page.generation == page.generation }
 
+    /**
+     * The app went out of sight: only what the screen shows stays, with both pages of a slide. The
+     * neighbours come back once the page was drawn again ([onPageRested]).
+     */
+    private fun dropNeighbours() {
+        prefetchJob?.cancel()
+        prefetchToken++
+        neighbourPrev = null
+        neighbourNext = null
+        evictExcept(listOfNotNull(current, slide?.to).map { keyOf(it.page) }.toSet())
+        _state.update { it.copy(previous = null, next = null, neighboursDropped = true) }
+        fixedAreas.trim()
+        bound?.trimMemory()
+        bound?.keepNeighbours(false)
+    }
+
     /** Has the neighbours drawn; [onPageRested] copies them, so that no upload lands inside a slide. */
     private fun requestNeighbours(session: ReaderSession, target: ReaderPage) {
         if (bound !== session) return
@@ -3504,6 +3537,7 @@ class ReaderViewModel(
         publishNeighbours()
         prefetchJob?.cancel()
         val token = ++prefetchToken
+        if (_state.value.neighboursDropped) return
         prefetchJob = viewModelScope.launch {
             val prev = neighbourOf(session, false)
             val next = neighbourOf(session, true)

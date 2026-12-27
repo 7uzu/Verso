@@ -290,8 +290,11 @@ pub enum Command {
         max_bytes: usize,
         dark: bool,
     },
-    /// Memory is short: frees the area buffer not in use.
-    TrimAreas,
+    /// Memory is short: frees the area and page buffers not in use.
+    Trim,
+    /// Whether page buffers are kept for the next page drawn. `false` also
+    /// frees the ones kept now, and lasts until `true`, also for other books.
+    KeepSpares(bool),
     /// Draws the following pages at this `Typography::contrast`, in the
     /// same layout and generation.
     Contrast(i32),
@@ -597,6 +600,7 @@ impl Worker {
                     page_budget,
                     doc: None,
                     pool: None,
+                    spares: true,
                     area_pool: None,
                     open_book: None,
                     fallback_language: String::new(),
@@ -762,6 +766,8 @@ struct EngineLoop {
     page_budget: usize,
     doc: Option<Book>,
     pool: Option<Arc<PixelPool>>,
+    /// `Command::KeepSpares`.
+    spares: bool,
     /// Buffers of `pdf::area_bytes` for Continuous pages, made on first use.
     area_pool: Option<(usize, Arc<PixelPool>)>,
     /// The open book's file, page size and the language it was opened with
@@ -1390,10 +1396,14 @@ impl EngineLoop {
                     }
                 }
             }
-            Command::TrimAreas => {
-                if self.close_area_pool() {
+            Command::Trim => {
+                if self.close_area_pool() | self.renew_page_pool() {
                     release_freed_memory();
                 }
+            }
+            Command::KeepSpares(keep) => {
+                self.spares = keep;
+                self.renew_page_pool();
             }
             Command::Position { generation: g, position, jump } => {
                 if g == self.generation
@@ -1576,9 +1586,26 @@ impl EngineLoop {
             log::warn!("{e}");
             lost = true;
         }
-        self.pool = Some(PixelPool::new(pixel_bytes(self.dimensions, self.color), self.page_budget));
+        self.pool = Some(self.page_pool());
         self.doc = Some(book);
         Ok(lost)
+    }
+    /// Frees the page buffers not lent out; those that are go when they are
+    /// dropped. False when no book is open.
+    fn renew_page_pool(&mut self) -> bool {
+        let Some(old) = self.pool.take() else { return false };
+        self.pool = Some(self.page_pool());
+        old.close();
+        true
+    }
+    /// An empty pool for the open book's pages.
+    fn page_pool(&self) -> Arc<PixelPool> {
+        let pool = PixelPool::new(pixel_bytes(self.dimensions, self.color), self.page_budget);
+        if !self.spares {
+            // It still lends buffers, but takes none back.
+            pool.close();
+        }
+        pool
     }
     /// Lays the open book out again; false for a preview in partial layout,
     /// which replies with `Reply::Preview` alone.

@@ -178,6 +178,10 @@ impl Session {
                     }
                     return;
                 }
+                if !self.neighbours && !shows(&page, self.target.0, self.target.1) {
+                    // Asked for before the app went out of sight.
+                    return self.cache.dropped(page.number, page.part);
+                }
                 self.cache_page(&page);
                 if shows(&page, self.target.0, self.target.1) {
                     self.announce(&page);

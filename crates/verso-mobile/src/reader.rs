@@ -182,6 +182,8 @@ struct Session {
     laying_out: bool,
     /// That layout opens the book again (a new screen size).
     reopening: bool,
+    /// Pages are drawn ahead (`keep_neighbours`).
+    neighbours: bool,
     metadata: Metadata,
     toc: Arc<[TocEntry]>,
     /// The last `toc` that wasn't pending, or one of the same titles, by which
@@ -539,9 +541,18 @@ impl ReaderSession {
         self.with("ReaderSession::area_pixels", |s| s.area_pixels(area))
     }
 
-    /// Android asks for memory back: frees what no page needs right now.
+    /// Android asks for memory back: frees what no page needs right now. The
+    /// pages beside the shown one stay: with the app on the screen they would
+    /// be drawn again at once.
     pub fn trim_memory(&self) -> Result<(), MobileError> {
-        self.with("ReaderSession::trim_memory", |s| s.send(Command::TrimAreas))
+        self.with("ReaderSession::trim_memory", |s| s.send(Command::Trim))
+    }
+
+    /// Whether the pages beside the shown one are drawn ahead and kept. Off
+    /// while the app is out of sight: they are dropped, and no page's buffer is
+    /// kept for the next. On draws them again.
+    pub fn keep_neighbours(&self, keep: bool) -> Result<(), MobileError> {
+        self.with("ReaderSession::keep_neighbours", |s| s.keep_neighbours(keep))
     }
 
     /// Bars, a sheet or a dialog cover the page: reading time stops.

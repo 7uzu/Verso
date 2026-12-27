@@ -135,6 +135,9 @@ class BridgeTest {
             decoder.onMemoryLow()
             page(Color.RED)
             assertNotSame("dropped when memory is low", kept[kept.size - 2], kept.last())
+            decoder.onHidden(true)
+            repeat(2) { page(Color.RED) }
+            assertEquals("none kept out of sight", 3, kept.takeLast(3).distinctBy(System::identityHashCode).size)
         }
     }
 

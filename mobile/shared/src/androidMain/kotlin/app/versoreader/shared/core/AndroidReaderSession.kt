@@ -146,6 +146,8 @@ internal class AndroidReaderSession(
 
     override fun trimMemory() = run("trim_memory") { it.trimMemory() }
 
+    override fun keepNeighbours(keep: Boolean) = run("keep_neighbours") { it.keepNeighbours(keep) }
+
     override suspend fun setHideNotes(on: Boolean): ExclusionChange =
         ask("set_hide_notes", ExclusionChange.Unavailable) { it.setHideNotes(on).toModel() }
 

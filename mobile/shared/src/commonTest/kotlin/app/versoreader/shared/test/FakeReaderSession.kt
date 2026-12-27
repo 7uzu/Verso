@@ -681,7 +681,19 @@ class FakeReaderSession(
 
     override suspend fun neighbour(forward: Boolean): ReaderPage? {
         neighbourCalls += forward
-        return page.value?.let { pageAt(it.page + if (forward) 1 else -1) }
+        if (!keepsNeighbours) return null
+        return beside(forward)
+    }
+
+    private fun beside(forward: Boolean) = page.value?.let { pageAt(it.page + if (forward) 1 else -1) }
+
+    var keepsNeighbours = true
+        private set
+
+    override fun keepNeighbours(keep: Boolean) {
+        val again = keep && !keepsNeighbours
+        keepsNeighbours = keep
+        if (again) listOf(true, false).mapNotNull(::beside).forEach { emit(ReaderEvent.NeighbourReady(it)) }
     }
 
     override suspend fun pixels(page: ReaderPage): LentPixels? {

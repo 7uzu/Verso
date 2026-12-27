@@ -511,6 +511,7 @@ impl ReaderSession {
             opened: 0,
             laying_out: false,
             reopening: false,
+            neighbours: true,
             metadata: Metadata::default(),
             toc: Arc::default(),
             chapters: Chapters::new(Arc::default()),

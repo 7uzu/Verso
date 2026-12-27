@@ -346,9 +346,10 @@ private fun ReaderScreenBody(
         markSnapshot.bookmarkedPages.contains(shownPageForMark.page)
     val showBookmarkMark = !state.barsVisible && bookmarked
     val spoken by remember(readaloud, state.page?.page, state.settings?.readaloudHighlight) {
+        // Not from `state` in there: that would keep this frame's neighbours, 9 MB each, until the next page.
+        val page = state.page?.page
         derivedStateOf {
             val now = readaloud()
-            val page = state.page?.page
             now?.marked?.takeIf { page != null && now.generation == page.generation && now.page == page.page }
         }
     }

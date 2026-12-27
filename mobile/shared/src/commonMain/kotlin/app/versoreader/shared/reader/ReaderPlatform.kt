@@ -9,6 +9,7 @@ import app.versoreader.shared.core.ReaderImage
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.Rotation
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 
 /** A decoded page or picture; the bitmap is null only in tests without a graphics backend. */
@@ -22,9 +23,12 @@ class AreaBitmap(val strips: List<ImageBitmap>, val rows: Int)
 
 /** Turns RGBA pixels into bitmaps off the main thread and frees pictures on close. */
 interface PageDecoder {
-    /** Emits when the system is short of memory. */
+    /** Emits when the system is short of memory, also with the app on the screen. */
     val memoryLow: Flow<Unit>
         get() = emptyFlow()
+
+    /** The app is out of sight, where only the page it comes back to is worth its memory. */
+    val hidden: StateFlow<Boolean>
 
     /**
      * Copies a drawn page into a bitmap of its own and uploads it as a texture; the caller closes

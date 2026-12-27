@@ -752,6 +752,93 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun outOfSightOnlyTheShownPageStaysUntilItWasDrawnAgain() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val decoder = FakePageDecoder()
+        decoder.pageCopy = { PageBitmap(FakeImageBitmap()) }
+        val viewModel = ReaderViewModel(core, decoder, FakeSharing())
+        val session = open(core, viewModel)
+        fun neighbours() = viewModel.state.value.run { listOf(previous, next) }
+        fun copied() = neighbours().map { it?.bitmap != null }
+        viewModel.goToProgress(5_000)
+        advanceUntilIdle()
+        restUntilCopied(viewModel)
+        assertEquals(listOf(true, true), copied())
+
+        val shown = viewModel.state.value.page!!
+        decoder.hidden.value = true
+        advanceUntilIdle()
+        assertEquals(shown, viewModel.state.value.page)
+        assertEquals(listOf(null, null), neighbours())
+        assertFalse(session.keepsNeighbours)
+
+        // Sync or a changed setting replaces the page, and a frame drawn before is only reported now.
+        session.neighbourCalls.clear()
+        session.page.value = session.pageAt(3)
+        advanceUntilIdle()
+        session.layout.value = session.layout.value!!.copy(generation = session.layout.value!!.generation + 1)
+        session.page.value = session.pageAt(2)
+        advanceUntilIdle()
+        viewModel.rest()
+        advanceUntilIdle()
+        assertNotNull(viewModel.state.value.page?.bitmap)
+        assertEquals(2, viewModel.state.value.page?.page?.page)
+        assertEquals(listOf(null, null), neighbours())
+        assertEquals(emptyList(), session.neighbourCalls)
+
+        // Back: first the page, then its neighbours, one copied for each frame.
+        decoder.pageCopies = 0
+        decoder.hidden.value = false
+        advanceUntilIdle()
+        assertFalse(session.keepsNeighbours, "the page isn't drawn yet")
+        viewModel.rest()
+        advanceUntilIdle()
+        assertEquals(listOf<Int?>(1, 3), neighbours().map { it?.page?.page })
+        assertEquals(0, decoder.pageCopies)
+        restUntilCopied(viewModel)
+        assertEquals(listOf(true, true), copied())
+
+        // A book opened by a screen that was hidden before it was there.
+        viewModel.leave()
+        advanceUntilIdle()
+        decoder.hidden.value = true
+        advanceUntilIdle()
+        assertFalse(open(core, viewModel).keepsNeighbours)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aSlideOutlivesLowMemoryAndTheAppLeavingTheScreen() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val decoder = FakePageDecoder()
+        decoder.pageCopy = { PageBitmap(FakeImageBitmap()) }
+        val viewModel = ReaderViewModel(core, decoder, FakeSharing())
+        open(core, viewModel)
+        restUntilCopied(viewModel)
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        val slide = assertNotNull(viewModel.state.value.slide)
+        val next = assertNotNull(viewModel.state.value.next)
+
+        // In front, a neighbour that went would be fetched again at once: it stays.
+        decoder.memoryLow.emit(Unit)
+        advanceUntilIdle()
+        assertEquals(slide, viewModel.state.value.slide)
+        assertEquals(next, viewModel.state.value.next)
+
+        decoder.hidden.value = true
+        advanceUntilIdle()
+        assertEquals(slide, viewModel.state.value.slide)
+        decoder.hidden.value = false
+        viewModel.endSlide()
+        assertEquals(slide.to, viewModel.state.value.page)
+        repeat(2) { restUntilCopied(viewModel) }
+        assertNotNull(viewModel.state.value.previous?.bitmap)
+        assertNotNull(viewModel.state.value.next?.bitmap)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun withPageAnimationOffANeighbourIsCopiedAfterTheTurnedPageWasDrawn() = runTest(dispatcher) {
         val core = FakeVersoCore()
         core.settings.phoneSettings = core.settings.phoneSettings.copy(pageAnimation = false)

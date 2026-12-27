@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -331,7 +332,8 @@ class ReaderSlideTest {
 
     /** The reader over two plain pages, red now and blue next. */
     private inner class Reader(
-        val rtl: Boolean, val activity: ComponentActivity, val view: View, val width: Int, val height: Int,
+        val rtl: Boolean, val scenario: ActivityScenario<GalleryActivity>, val activity: ComponentActivity, val view: View,
+        val width: Int, val height: Int,
     ) {
         /** The screen the reader's surface shows; the reader is drawn whatever it is. */
         val target = mutableStateOf(navTarget(Destination.Reader))
@@ -502,11 +504,29 @@ class ReaderSlideTest {
                         }
                     }
                 }
-                reader = Reader(rtl, activity, content, width, height)
+                reader = Reader(rtl, scenario, activity, content, width, height)
             }
             instrumentation.waitForIdleSync()
             SystemClock.sleep(500)
             reader.test()
+        }
+    }
+
+    @Test
+    fun comingBackReportsThePageThoughNothingElseChanged() {
+        reader(rtl = false) {
+            // Its neighbours weren't known yet, so dropping them changes nothing on the screen.
+            onMain { state.value = state.value.copy(next = null) }
+            settle()
+            scenario.moveToState(Lifecycle.State.CREATED)
+            onMain {
+                rested.clear()
+                state.value = state.value.copy(neighboursDropped = true)
+            }
+            settle()
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            settle()
+            onMain { assertEquals(setOf(from), rested.map { it.page }.toSet()) }
         }
     }
 

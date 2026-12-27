@@ -8,7 +8,7 @@ use verso_core::document::{Position, pdf};
 use verso_core::gfx::Canvas;
 use verso_core::reader::hidden::PageNumber;
 use verso_core::reader::offer::page_by_progress;
-use verso_core::reader::{Turning, book_percent, main_progress};
+use verso_core::reader::{Turning, book_percent, main_progress, shows};
 
 use super::lent::{LentPixels, Owner};
 use super::types::{CueGeometry, CueLine, ReaderEvent, ReaderPage, SelectionRect};
@@ -325,6 +325,10 @@ impl Session {
         if self.previewing() || self.is_fixed_continuous() {
             return;
         }
+        if !self.neighbours {
+            // The page left by a jump may be beside the new one.
+            return self.drop_neighbours();
+        }
         let turning = Turning {
             hidden: &self.hidden,
             pages: self.pages,
@@ -335,6 +339,28 @@ impl Session {
         for (number, part) in ahead {
             self.ask(number, part, true);
         }
+    }
+
+    /// See `ReaderSession::keep_neighbours`.
+    pub(super) fn keep_neighbours(&mut self, keep: bool) {
+        self.neighbours = keep;
+        if keep {
+            self.send(Command::KeepSpares(true));
+            self.prefetch_settled();
+        } else {
+            // First, as their buffers may go to the pool that is emptied then.
+            self.drop_neighbours();
+            self.send(Command::KeepSpares(false));
+        }
+    }
+
+    /// Keeps only the target and the page Kotlin was told of, whose pixels it
+    /// may not have asked for yet.
+    fn drop_neighbours(&mut self) {
+        let (target, announced) = (self.target, self.announced);
+        self.cache.evict(|page| {
+            !shows(page, target.0, target.1) && announced != Some((page.generation, page.number, page.part))
+        });
     }
 
     /// Prefetches again once the target is drawn with nothing under way.

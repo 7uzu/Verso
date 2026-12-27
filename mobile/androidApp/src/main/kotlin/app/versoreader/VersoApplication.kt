@@ -120,6 +120,7 @@ class VersoApplication : Application(), AudioPlaybackHost {
             private var startedOnce = false
 
             override fun onStart(owner: LifecycleOwner) {
+                pageDecoder.onHidden(false)
                 val core = androidCore
                 // Returning to the app may find files changed or a folder's grant gone.
                 if (startedOnce && core != null && !core.linked.linkedScan.value.running) {
@@ -134,7 +135,10 @@ class VersoApplication : Application(), AudioPlaybackHost {
                 startedOnce = true
             }
 
+            // Not in onTrimMemory: Android doesn't call that while the audio plays on, as its service
+            // keeps the process important. This comes 700 ms late, so a rotation doesn't get here.
             override fun onStop(owner: LifecycleOwner) {
+                pageDecoder.onHidden(true)
                 if (androidCore == null) return
                 appScope.launch(Dispatchers.Main.immediate) { audioPlayer.flush() }
                 val session = androidCore?.reader?.value ?: return
@@ -143,7 +147,7 @@ class VersoApplication : Application(), AudioPlaybackHost {
         })
     }
 
-    /** Also when the app goes out of sight, where what it keeps is worth less than staying alive. */
+    /** Below Android 14 also with the app on the screen; out of sight, onStop above has freed most. */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         @Suppress("DEPRECATION")
