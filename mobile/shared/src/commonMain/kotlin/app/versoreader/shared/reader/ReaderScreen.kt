@@ -868,10 +868,14 @@ private fun ReaderScreenBody(
                                         // No page comes in past the end, but going on opens Finish.
                                         val pastEnd = !isFixed && forward &&
                                             latestState.value.page?.page?.atEnd == true
+                                        // After a jump or a return to the app the neighbour may not be known
+                                        // yet; the turn waits for it, as a tap's does.
+                                        val canTurn = neighbour != null || forward ||
+                                            (latestState.value.page?.page?.page ?: 0) > 0
                                         val commit = if (isFixed) {
                                             fixedWideSwipe
                                         } else {
-                                            (neighbour != null || pastEnd) &&
+                                            canTurn &&
                                                 (fraction > 0.25f || abs(velocity) > pageWidth * 0.8f)
                                         }
                                         if (commit) {

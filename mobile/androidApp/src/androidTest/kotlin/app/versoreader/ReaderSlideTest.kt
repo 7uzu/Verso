@@ -269,6 +269,24 @@ class ReaderSlideTest {
     }
 
     @Test
+    fun aSwipeTurnsToAPageNotKnownYetButNotBeforeTheFirst() = reader(rtl = false) {
+        onMain { state.value = state.value.copy(next = null) }
+        settle()
+        // Back from the first page.
+        down(width * 0.3f)
+        move(width * 0.7f)
+        up(width * 0.7f)
+        settle()
+        onMain { assertEquals("still the first page", from, state.value.page) }
+
+        down(width * 0.7f)
+        move(width * 0.3f)
+        up(width * 0.3f)
+        settle()
+        onMain { assertEquals("the page after it", next, state.value.page) }
+    }
+
+    @Test
     fun aPageIsReportedOnlyOnceTheScreensOwnMotionEnds() = reader(rtl = false) {
         fun neighbour(page: ReaderPageImage?) = onMain { state.value = state.value.copy(previous = page) }
         // Opening a book, also when another change of screen cuts the motion short.
