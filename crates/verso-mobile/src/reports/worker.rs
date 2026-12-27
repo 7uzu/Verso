@@ -210,7 +210,9 @@ impl Worker {
         };
         let mut report = self.envelope(kind);
         report.files = files;
-        report.attach_logs(&self.inputs.data)?;
+        if kind != ReportKind::Oom {
+            report.attach_logs(&self.inputs.data)?;
+        }
         self.queue.push(&report.encode(&redactor)?, now())
     }
 

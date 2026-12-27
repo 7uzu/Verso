@@ -111,8 +111,8 @@ fn diagnostic(report: &ReportEnvelope) -> bool {
             .is_some_and(|raw| super::tombstone::valid_filtered(&raw)),
         (ReportKind::Crash, ["crash.txt"] | ["exit.json"])
         | (ReportKind::Panic, ["panic.txt"])
-        | (ReportKind::Anr, ["exit.json"] | ["exit.json", "anr.txt"])
-        | (ReportKind::Oom, ["exit.json"]) => true,
+        | (ReportKind::Anr, ["exit.json"] | ["exit.json", "anr.txt"]) => true,
+        (ReportKind::Oom, ["exit.json"]) => report.files.len() == 1,
         _ => false,
     }
 }

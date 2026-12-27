@@ -111,7 +111,6 @@ struct Shared {
 pub struct Reports {
     bridge: Arc<Bridge<ReportsEvent>>,
     jobs: JobWorker<Job>,
-    next: AtomicU64,
     shared: Arc<Shared>,
 }
 
@@ -124,7 +123,7 @@ impl Reports {
             JobWorker::spawn("verso-reports", bridge.clone(), ReportsEvent::WorkerGone, move |job| worker.handle(job))
                 .map_err(|e| MobileError::Io { message: e.to_string() })?;
         jobs.detach();
-        Ok(Arc::new(Self { bridge, jobs, next: AtomicU64::new(0), shared }))
+        Ok(Arc::new(Self { bridge, jobs, shared }))
     }
 
     pub(crate) fn is_closed(&self) -> bool {
@@ -144,7 +143,10 @@ impl Reports {
 
     fn request(&self, job: impl FnOnce(u64) -> Job) -> Result<u64, MobileError> {
         self.guarded(|| {
-            let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+            // A draft can outlive its worker. Never let its preview ID
+            // select a different log snapshot after reopening Reports.
+            static NEXT: AtomicU64 = AtomicU64::new(1);
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
             self.jobs.send(job(id))?;
             Ok(id)
         })

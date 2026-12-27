@@ -12,7 +12,7 @@ use std::{
 };
 use verso_core::{
     net::test_server::{Gate, Reply, Server},
-    report::ReportEnvelope,
+    report::{Attachment, Redactor, ReportEnvelope},
 };
 
 fn open(app: &App, url: String) -> Arc<Reports> {
@@ -178,10 +178,16 @@ fn queue_bounds_corruption_prompt_identity_and_durable_receipts() {
     reports.ingest_exit(ExitReport::Jvm { stack: "trace".into() }).unwrap();
     assert!(matches!(events(&reports, 1).as_slice(), [ReportsEvent::Ingested { saved: false, .. }]));
     fs::remove_file(&queue.0).unwrap();
+    fs::write(app.paths.data.join("verso.log"), "private log").unwrap();
     reports.ingest_exit(ExitReport::Oom { exit_json: "oom".into() }).unwrap();
-    events(&reports, 1);
+    assert!(matches!(events(&reports, 1).as_slice(), [ReportsEvent::Ingested { saved: true, .. }]));
     barrier(&reports);
     assert!(reports.pending_prompt().unwrap().is_none());
+    let mut oom = queue.list(queue::now()).unwrap().pop().unwrap().report;
+    assert_eq!(oom.files.len(), 1);
+    assert_eq!(oom.files[0].name, "exit.json");
+    oom.files.push(Attachment::text("verso.log", "private log".into()));
+    assert!(queue.push(&oom.encode(&Redactor::default()).unwrap(), queue::now()).is_err());
     for n in 0..6 {
         reports.ingest_exit(ExitReport::Panic { stack: n.to_string() }).unwrap();
     }
@@ -246,12 +252,17 @@ fn worker_loss_preserves_prior_outcomes_and_close_detaches_http() {
     let gate = Gate::new();
     let server = Server::start(vec![("/report", Reply::Gated(vec![1, 2], 1, gate.clone()))]);
     let reports = open(&app, server.url("/report"));
-    reports.preview_feedback().unwrap();
+    let stale = reports.preview_feedback().unwrap();
     reports.jobs.send(Job::Die).unwrap();
     assert!(matches!(events(&reports, 2).as_slice(), [ReportsEvent::Preview { .. }, ReportsEvent::WorkerGone]));
     assert!(matches!(reports.preview_feedback(), Err(MobileError::Closed)));
     let reopened = open(&app, server.url("/report"));
     app.set_network_link(NetworkLink::Connected).unwrap();
+    fs::write(app.paths.data.join("verso.log"), "new log").unwrap();
+    barrier(&reopened);
+    reopened.send_feedback("hi".into(), None, true, Some(stale)).unwrap();
+    assert!(matches!(events(&reopened, 1).as_slice(), [ReportsEvent::Sent { success: false, .. }]));
+    assert!(server.paths().is_empty());
     reopened.send_feedback("hi".into(), None, false, None).unwrap();
     until(|| !server.paths().is_empty());
     let start = Instant::now();

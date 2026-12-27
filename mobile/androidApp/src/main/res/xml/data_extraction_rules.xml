@@ -11,6 +11,7 @@
         <exclude domain="file" path="verso/engine.version" />
         <exclude domain="file" path="verso/verso.log" />
         <exclude domain="file" path="verso/verso.log.old" />
+        <exclude domain="file" path="verso/reports/" />
         <exclude domain="file" path="verso/covers/" />
         <exclude domain="file" path="verso/home-covers/" />
         <exclude domain="file" path="verso/exports/" />
@@ -25,6 +26,7 @@
         <exclude domain="file" path="verso/engine.version" />
         <exclude domain="file" path="verso/verso.log" />
         <exclude domain="file" path="verso/verso.log.old" />
+        <exclude domain="file" path="verso/reports/" />
         <exclude domain="file" path="verso/covers/" />
         <exclude domain="file" path="verso/home-covers/" />
         <exclude domain="file" path="verso/exports/" />
