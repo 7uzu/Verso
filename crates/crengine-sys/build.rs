@@ -33,7 +33,9 @@ fn main() {
     let tp = manifest.join("../../third_party").canonicalize().expect("third_party/ missing");
     let config = manifest.join("config");
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
-    let arm = env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "arm";
+    let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
+    let arm = target_arch == "arm";
+    let arm64 = target_arch == "aarch64";
 
     println!("cargo:rerun-if-env-changed=VERSO_NATIVE_CACHE");
     println!("cargo:rerun-if-changed=config");
@@ -70,7 +72,7 @@ fn main() {
     fs::create_dir_all(&gen_inc).unwrap();
     fs::copy(tp.join("libpng/scripts/pnglibconf.h.prebuilt"), gen_inc.join("pnglibconf.h")).unwrap();
 
-    let ctx = Ctx { tp: tp.clone(), config: config.clone(), lunasvg: manifest.join("lunasvg"), gen_inc, arm };
+    let ctx = Ctx { tp: tp.clone(), config: config.clone(), lunasvg: manifest.join("lunasvg"), gen_inc, arm, arm64 };
     let cre = (!shim_hit || !crengine_hit).then(|| ctx.patched_crengine());
 
     // Order matters for linking: a library must come before the ones it uses.
@@ -323,6 +325,7 @@ struct Ctx {
     lunasvg: PathBuf,
     gen_inc: PathBuf,
     arm: bool,
+    arm64: bool,
 }
 
 impl Ctx {
@@ -391,13 +394,17 @@ impl Ctx {
             "pngwtran.c",
             "pngwutil.c",
         ];
-        self.c()
-            .files(self.files("libpng", &names))
-            .include(self.p("libpng"))
-            .include(&self.gen_inc)
-            .include(self.p("zlib"))
-            .define("PNG_ARM_NEON_OPT", "0") // plain C; images are decoded rarely
-            .compile("verso_png");
+        let mut b = self.c();
+        b.files(self.files("libpng", &names)).include(self.p("libpng")).include(&self.gen_inc).include(self.p("zlib"));
+        if self.arm64 {
+            // Comic pages: NEON row filters and palette expansion, from the
+            // intrinsics (arm/filter_neon.S is 32-bit).
+            let neon = ["arm_init.c", "filter_neon_intrinsics.c", "palette_neon_intrinsics.c"];
+            b.files(self.files("libpng/arm", &neon)).define("PNG_ARM_NEON_OPT", "2");
+        } else {
+            b.define("PNG_ARM_NEON_OPT", "0"); // plain C
+        }
+        b.compile("verso_png");
         link.push("verso_png");
     }
 
@@ -407,8 +414,33 @@ impl Ctx {
         for f in JPEG_SOURCES {
             b.file(src.join(f));
         }
-        b.include(self.config.join("jpeg")).include(&src).compile("verso_jpeg");
+        b.include(self.config.join("jpeg")).include(&src);
+        if self.arm64 {
+            self.jpeg_neon(&mut b);
+        }
+        b.compile("verso_jpeg");
         link.push("verso_jpeg");
+    }
+
+    /// libjpeg-turbo's Arm SIMD (C intrinsics), as its simd/CMakeLists.txt
+    /// builds it on arm64.
+    fn jpeg_neon(&self, b: &mut cc::Build) {
+        // neon-compat.h as CMake would configure it for the NDK's clang, which
+        // has every optional intrinsic.
+        let template = fs::read_to_string(self.p("libjpeg-turbo/simd/arm/neon-compat.h.in")).unwrap();
+        let header = template
+            .replace("#cmakedefine HAVE_", "#define HAVE_")
+            .replace("#cmakedefine WITH_SIMDE", "/* #undef WITH_SIMDE */");
+        let dir = self.gen_inc.join("jpeg-neon");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("neon-compat.h"), header).unwrap();
+
+        let simd = self.p("libjpeg-turbo/simd");
+        b.file(simd.join("jsimd.c"));
+        for f in JPEG_NEON_SOURCES {
+            b.file(simd.join("arm").join(f));
+        }
+        b.include(dir).define("VERSO_JPEG_NEON", None); // see config/jpeg
     }
 
     fn freetype(&self, link: &mut Vec<&'static str>) {
@@ -1713,6 +1745,26 @@ const CRENGINE_SOURCES: &[&str] = &[
     "textlang.cpp",
     "txtselector.cpp",
     "wordfmt.cpp",
+];
+
+/// libjpeg-turbo's arm64 SIMD_SOURCES (its simd/CMakeLists.txt), under
+/// simd/arm/; simd/jsimd.c dispatches to them.
+const JPEG_NEON_SOURCES: &[&str] = &[
+    "aarch64/jchuff-neon.c",
+    "aarch64/jsimdcpu.c",
+    "jccolor-neon.c",
+    "jcgray-neon.c",
+    "jcphuff-neon.c",
+    "jcsample-neon.c",
+    "jdcolor-neon.c",
+    "jdmerge-neon.c",
+    "jdsample-neon.c",
+    "jfdctfst-neon.c",
+    "jfdctint-neon.c",
+    "jidctfst-neon.c",
+    "jidctint-neon.c",
+    "jidctred-neon.c",
+    "jquanti-neon.c",
 ];
 
 /// libjpeg-turbo's JPEG_SOURCES (its CMakeLists.txt), plus arithmetic decoding.

@@ -51,7 +51,9 @@ void vm_doc_drop(vm_ctx *ctx, vm_doc *doc);
 
 int vm_page_count(vm_ctx *ctx, vm_doc *doc, int *count);
 /* The page's size in points, after its rotation and crop box: the page spans
- * (0, 0)-(width, height) in the coordinates the other calls use. */
+ * (0, 0)-(width, height) in the coordinates the other calls use. The page
+ * stays loaded for a vm_render of it, until that, another page's size or
+ * drawing, or vm_doc_drop. */
 int vm_page_size(vm_ctx *ctx, vm_doc *doc, int page, float *width, float *height);
 
 /* Renders page "page" scaled by "scale" (pixels per point) into samples: the

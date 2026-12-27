@@ -32,6 +32,11 @@ struct vm_doc {
     fz_display_list *list;
     fz_rect bounds;
     int has_images;
+    /* The page vm_page_size loaded last, for the load_list that usually
+     * follows: loading a comic page reads its whole image from the archive.
+     * NULL when none; page_number is then meaningless. */
+    fz_page *page;
+    int page_number;
 };
 
 /* ---- Contexts ---- */
@@ -241,9 +246,16 @@ static int open_document(vm_ctx *c, const char *path, int fd, vm_doc **out) {
     return VM_OK;
 }
 
+/* Drops the page vm_page_size kept, if any. */
+static void drop_kept_page(fz_context *ctx, vm_doc *d) {
+    fz_drop_page(ctx, d->page);
+    d->page = NULL;
+}
+
 void vm_doc_drop(vm_ctx *c, vm_doc *d) {
     if (!d)
         return;
+    drop_kept_page(c->fz, d);
     fz_drop_display_list(c->fz, d->list);
     fz_drop_document(c->fz, d->doc);
     free(d);
@@ -262,20 +274,25 @@ int vm_page_count(vm_ctx *c, vm_doc *d, int *count) {
 
 int vm_page_size(vm_ctx *c, vm_doc *d, int page, float *width, float *height) {
     fz_context *ctx = c->fz;
-    fz_page *p = NULL;
     fz_rect b = fz_empty_rect;
     if (d->list && d->list_page == page) {
         b = d->bounds;
     } else {
-        fz_var(p);
         fz_try(ctx) {
-            p = fz_load_page(ctx, d->doc, page);
-            b = fz_bound_page(ctx, p);
+            if (!d->page || d->page_number != page) {
+                drop_kept_page(ctx, d);
+                d->page = fz_load_page(ctx, d->doc, page);
+                d->page_number = page;
+            }
+            b = fz_bound_page(ctx, d->page);
         }
-        fz_always(ctx)
-            fz_drop_page(ctx, p);
-        fz_catch(ctx)
+        fz_catch(ctx) {
+            drop_kept_page(ctx, d);
             return fail(c);
+        }
+        /* A comic page whose image didn't load: let load_list try again. */
+        if (fz_is_empty_rect(b))
+            drop_kept_page(ctx, d);
     }
     *width = b.x1 - b.x0;
     *height = b.y1 - b.y0;
@@ -310,7 +327,8 @@ static void found_shade(fz_context *ctx, fz_device *dev, fz_shade *shade, fz_mat
     found(dev);
 }
 
-/* Makes d->list the display list of page. Throws. */
+/* Makes d->list the display list of page, using up the page vm_page_size
+ * kept: the list holds what drawing needs. Throws. */
 static void load_list(fz_context *ctx, vm_doc *d, int page) {
     fz_page *p = NULL;
     fz_display_list *list = NULL;
@@ -324,13 +342,20 @@ static void load_list(fz_context *ctx, vm_doc *d, int page) {
     fz_drop_display_list(ctx, d->list);
     d->list = NULL;
     d->list_page = -1;
+    if (d->page && d->page_number == page) {
+        p = d->page; /* ours to drop now */
+        d->page = NULL;
+    } else {
+        drop_kept_page(ctx, d);
+    }
 
     fz_var(p);
     fz_var(list);
     fz_var(dev);
     fz_var(finder);
     fz_try(ctx) {
-        p = fz_load_page(ctx, d->doc, page);
+        if (!p)
+            p = fz_load_page(ctx, d->doc, page);
         bounds = fz_bound_page(ctx, p);
         list = fz_new_display_list(ctx, bounds);
         dev = fz_new_list_device(ctx, list);
