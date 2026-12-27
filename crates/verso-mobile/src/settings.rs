@@ -143,16 +143,30 @@ pub enum ReadaloudHighlight {
     Dim,
 }
 
-/// How fast that mark slides to the next sentence.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
-#[serde(rename_all = "snake_case")]
-pub enum ReadaloudMotion {
-    /// It shows there at once.
-    Off,
-    Fast,
-    #[default]
-    Normal,
-    Slow,
+/// How long that mark slides to the next sentence, in milliseconds; 0 shows it
+/// there at once.
+const MOTION_MS: std::ops::RangeInclusive<u32> = 0..=1000;
+const DEFAULT_MOTION_MS: u32 = 200;
+
+/// [`SettingsFile::readaloud_motion`] as saved: a number, or the preset names
+/// older versions wrote.
+fn saved_motion_ms<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Millis(u32),
+        Name(String),
+    }
+    match Saved::deserialize(deserializer)? {
+        Saved::Millis(ms) => Ok(ms),
+        Saved::Name(name) => match name.as_str() {
+            "off" => Ok(0),
+            "fast" => Ok(120),
+            "normal" => Ok(DEFAULT_MOTION_MS),
+            "slow" => Ok(550),
+            _ => Err(serde::de::Error::custom("unknown readaloud motion")),
+        },
+    }
 }
 
 /// The longest auto-rewind on resume, in seconds; 0 turns it off.
@@ -781,8 +795,8 @@ pub struct PhoneSettings {
     pub readaloud_highlight: ReadaloudHighlight,
     /// The color of that mark; None is the app's accent.
     pub readaloud_color: Option<crate::reader::HighlightColor>,
-    /// How fast it slides to the next sentence.
-    pub readaloud_motion: ReadaloudMotion,
+    /// How long it slides to the next sentence, 0–1000 ms; 0 is not at all.
+    pub readaloud_motion_ms: u32,
     /// The kind of book the Library shows.
     pub library_media: crate::library::LibraryMediaFilter,
 }
@@ -1080,7 +1094,8 @@ pub(crate) struct SettingsFile {
     pub readaloud_double_tap: bool,
     pub readaloud_highlight: ReadaloudHighlight,
     pub readaloud_color: Option<Color>,
-    pub readaloud_motion: ReadaloudMotion,
+    #[serde(deserialize_with = "saved_motion_ms")]
+    pub readaloud_motion: u32,
     pub library_media: crate::library::LibraryMediaFilter,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -1187,7 +1202,7 @@ impl Default for SettingsFile {
             readaloud_double_tap: true,
             readaloud_highlight: ReadaloudHighlight::Tint,
             readaloud_color: None,
-            readaloud_motion: ReadaloudMotion::Normal,
+            readaloud_motion: DEFAULT_MOTION_MS,
             library_media: crate::library::LibraryMediaFilter::All,
             extra: Map::new(),
             has_secrets: false,
@@ -1260,6 +1275,7 @@ impl SettingsFile {
         }
         self.skip_back_secs = self.skip_back_secs.clamp(*SKIP_SECS.start(), *SKIP_SECS.end());
         self.skip_forward_secs = self.skip_forward_secs.clamp(*SKIP_SECS.start(), *SKIP_SECS.end());
+        self.readaloud_motion = self.readaloud_motion.clamp(*MOTION_MS.start(), *MOTION_MS.end());
         self
     }
 }
@@ -1312,7 +1328,7 @@ impl From<&SettingsFile> for PhoneSettings {
             readaloud_double_tap: settings.readaloud_double_tap,
             readaloud_highlight: settings.readaloud_highlight,
             readaloud_color: settings.readaloud_color.map(Into::into),
-            readaloud_motion: settings.readaloud_motion,
+            readaloud_motion_ms: settings.readaloud_motion,
             library_media: settings.library_media,
         }
     }
@@ -1372,7 +1388,7 @@ impl SettingsFile {
         self.readaloud_double_tap = settings.readaloud_double_tap;
         self.readaloud_highlight = settings.readaloud_highlight;
         self.readaloud_color = settings.readaloud_color.map(Into::into);
-        self.readaloud_motion = settings.readaloud_motion;
+        self.readaloud_motion = settings.readaloud_motion_ms;
         self.library_media = settings.library_media;
     }
 }
@@ -1589,9 +1605,7 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     "readaloud_color" => {
                         serde_json::from_value(value.clone()).map(|v| settings.readaloud_color = v).is_ok()
                     }
-                    "readaloud_motion" => {
-                        serde_json::from_value(value.clone()).map(|v| settings.readaloud_motion = v).is_ok()
-                    }
+                    "readaloud_motion" => saved_motion_ms(value.clone()).map(|v| settings.readaloud_motion = v).is_ok(),
                     "library_media" => {
                         serde_json::from_value(value.clone()).map(|v| settings.library_media = v).is_ok()
                     }

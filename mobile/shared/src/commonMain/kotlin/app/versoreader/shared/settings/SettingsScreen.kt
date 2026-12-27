@@ -666,23 +666,7 @@ private fun SettingRowView(
         is SettingChoice -> ChoiceRow(row, strings, actions)
         is SettingSelect -> SelectRow(row, strings, actions)
         is SettingPreview -> Unit
-        is SettingRange -> {
-            VersoRange(
-                label = row.name.resolve(strings),
-                value = row.value.toFloat(),
-                valueRange = row.min.toFloat()..row.max.toFloat(),
-                step = row.step,
-                valueText = { current ->
-                    tr(row.valueKey, mapOf(row.valueArg to row.snap(current).toString()))
-                },
-                onChange = { current -> actions.onRange(row.id, row.snap(current)) },
-                onDragging = { current -> actions.onRangePreview(row.id, row.snap(current)) },
-                onDropped = actions.onRangeDropped,
-                enabled = row.enabled,
-                hint = row.hint?.resolve(strings),
-                modifier = Modifier.padding(top = Space.s, bottom = Space.xs),
-            )
-        }
+        is SettingRange -> RangeRow(row, actions.onRange, actions.onRangePreview, actions.onRangeDropped)
         is SettingStepper -> {
             VersoStepper(
                 label = row.name.resolve(strings),
@@ -837,6 +821,30 @@ private fun SelectRow(row: SettingSelect, strings: Strings, actions: SettingsAct
     }
 }
 
+/** A slider row, also in the reader's Readaloud sheet. */
+@Composable
+internal fun RangeRow(
+    row: SettingRange,
+    onRange: (String, Int) -> Unit,
+    onPreview: (String, Int) -> Unit = { _, _ -> },
+    onDropped: () -> Unit = {},
+) {
+    val strings = LocalStrings.current
+    VersoRange(
+        label = row.name.resolve(strings),
+        value = row.value.toFloat(),
+        valueRange = row.min.toFloat()..row.max.toFloat(),
+        step = row.step,
+        valueText = { current -> tr(row.valueKey, mapOf(row.valueArg to row.snap(current).toString())) },
+        onChange = { current -> onRange(row.id, row.snap(current)) },
+        onDragging = { current -> onPreview(row.id, row.snap(current)) },
+        onDropped = onDropped,
+        enabled = row.enabled,
+        hint = row.hint?.resolve(strings),
+        modifier = Modifier.padding(top = Space.s, bottom = Space.xs),
+    )
+}
+
 @Composable
 private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsActions) {
     val labels = row.options.associateWith { it.name.resolve(strings) }
@@ -959,13 +967,13 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
             ColorChoiceDots(row, { actions.onChoice(row.id, it) }, Modifier.padding(horizontal = Space.xs))
         }
         else -> {
-            val selected = row.options.firstOrNull { it.value == row.selected } ?: row.options.firstOrNull() ?: return
+            if (row.options.isEmpty()) return
             if (!row.bare) {
                 VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = Space.s, bottom = Space.xs))
             } else {
                 Spacer(Modifier.padding(top = Space.xs))
             }
-            VersoChoices(row.options, selected, labels::getValue, select)
+            VersoChoices(row.options, row.picked, labels::getValue, select)
         }
     }
 }

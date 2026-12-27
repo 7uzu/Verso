@@ -333,10 +333,18 @@ class SettingsPagesTest {
             listOf(
                 "playback-speed", "skip-silence", "volume-boost", "auto-rewind", "skip-back", "skip-forward",
                 "shake-extend", "player-cover-color",
-                "readaloud-highlight", "readaloud-color", "readaloud-motion", "readaloud-double-tap",
+                "readaloud-highlight", "readaloud-color", "readaloud-motion", "readaloud-motion-time",
+                "readaloud-double-tap",
             ),
             rows.filterNot { it is SettingHeading }.map { it.id },
         )
+        // The slide's presets and its slider are one value: between presets none is picked.
+        for ((ms, preset) in listOf(550 to "550", 330 to null)) {
+            val motion = settingsPage(SettingsPage.Audio, settings.copy(readaloudMotionMs = ms)).rows
+            val chips = motion.filterIsInstance<SettingChoice>().single { it.id == SettingIds.ReadaloudMotion }
+            assertEquals(preset, chips.picked?.value)
+            assertEquals(ms, motion.filterIsInstance<SettingRange>().single { it.id == SettingIds.ReadaloudMotionTime }.value)
+        }
         // Dimming the rest of the page has no colour to choose.
         assertEquals(
             listOf("readaloud-highlight"),

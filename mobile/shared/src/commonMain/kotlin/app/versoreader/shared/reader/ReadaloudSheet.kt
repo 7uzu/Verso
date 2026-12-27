@@ -49,7 +49,9 @@ import app.versoreader.shared.playback.speedText
 import app.versoreader.shared.playback.timerText
 import app.versoreader.shared.settings.ChoiceLook
 import app.versoreader.shared.settings.ColorChoiceDots
+import app.versoreader.shared.settings.RangeRow
 import app.versoreader.shared.settings.SettingChoice
+import app.versoreader.shared.settings.SettingRange
 import app.versoreader.shared.settings.SettingRow
 import app.versoreader.shared.settings.SettingSwitch
 import app.versoreader.shared.settings.readaloudRows
@@ -75,7 +77,7 @@ internal fun ReadaloudSheet(
             .semantics { paneTitle = title },
     ) {
         if (quickSheetColumns()) {
-            val (choices, switches) = rows.partition { it is SettingChoice }
+            val (choices, switches) = rows.partition { it !is SettingSwitch }
             Row(horizontalArrangement = Arrangement.spacedBy(Space.l)) {
                 Column(Modifier.weight(1f)) {
                     PlayerRows(readaloud, actions)
@@ -159,7 +161,7 @@ private fun ReadaloudRow(row: SettingRow, actions: ReadaloudActions) {
             } else {
                 VersoChoices(
                     options = row.options,
-                    selected = row.options.firstOrNull { it.value == row.selected } ?: row.options.first(),
+                    selected = row.picked,
                     label = { it.name.resolve(strings) },
                     onSelect = { actions.onChoice(row.id, it.value) },
                 )
@@ -171,6 +173,7 @@ private fun ReadaloudRow(row: SettingRow, actions: ReadaloudActions) {
             hint = row.hint?.resolve(strings),
             onChange = { actions.onToggle(row.id, it) },
         )
+        is SettingRange -> RangeRow(row, actions.onRange)
         else -> Unit
     }
 }

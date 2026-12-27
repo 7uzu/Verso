@@ -8,18 +8,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.lerp
-import app.versoreader.shared.core.ReadaloudMotion
 
 /** How long the mark slides, in milliseconds; 0 for not at all. Slower, it would trail behind the voice. */
-internal fun markSlideMillis(motion: ReadaloudMotion?, reducedMotion: Boolean): Int = when {
-    reducedMotion -> 0
-    else -> when (motion ?: ReadaloudMotion.Normal) {
-        ReadaloudMotion.Off -> 0
-        ReadaloudMotion.Fast -> 120
-        ReadaloudMotion.Normal -> 200
-        ReadaloudMotion.Slow -> 400
-    }
-}
+internal fun markSlideMillis(chosenMs: Int?, reducedMotion: Boolean): Int = if (reducedMotion) 0 else chosenMs ?: 200
 
 /** A sentence too short to be seen between two looks at the audio may be passed over. */
 private const val NEXT_CUES = 3

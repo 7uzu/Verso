@@ -22,7 +22,6 @@ import app.versoreader.shared.core.ParagraphsMode
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ProgressScope
 import app.versoreader.shared.core.ReadingReset
-import app.versoreader.shared.core.ReadaloudMotion
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.TextAlignment
@@ -407,9 +406,7 @@ class SettingsViewModel(
             SettingIds.PlaybackSpeed -> value.toFloatOrNull()?.let { speed -> edit { it.copy(playbackSpeed = speed) } }
             SettingIds.AutoRewind -> value.toIntOrNull()?.let { secs -> edit { it.copy(autoRewindSecs = secs) } }
             SettingIds.ReadaloudHighlight, SettingIds.ReadaloudColor -> edit { it.withReadaloudMark(rowId, value) }
-            SettingIds.ReadaloudMotion -> ReadaloudMotion.entries.firstOrNull { it.name == value }?.let { motion ->
-                edit { it.copy(readaloudMotion = motion) }
-            }
+            SettingIds.ReadaloudMotion -> value.toIntOrNull()?.let { ms -> edit { it.copy(readaloudMotionMs = ms) } }
         }
     }
 
@@ -470,6 +467,7 @@ class SettingsViewModel(
         when (rowId) {
             SettingIds.SkipBack -> return edit { it.copy(skipBackSecs = value.coerceIn(5, 60)) }
             SettingIds.SkipForward -> return edit { it.copy(skipForwardSecs = value.coerceIn(5, 60)) }
+            SettingIds.ReadaloudMotionTime -> return edit { it.copy(readaloudMotionMs = value.coerceIn(0, 1000)) }
         }
         val draft = _textDraft.value
         viewModelScope.launch {

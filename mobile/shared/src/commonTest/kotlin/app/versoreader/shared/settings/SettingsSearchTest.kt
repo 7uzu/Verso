@@ -377,7 +377,8 @@ class SettingsSearchTest {
                 "language|", "language|app-language",
                 "audio|", "audio|playback-speed", "audio|skip-silence", "audio|volume-boost", "audio|auto-rewind",
                 "audio|skip-back", "audio|skip-forward", "audio|shake-extend", "audio|player-cover-color",
-                "audio|readaloud-highlight", "audio|readaloud-color", "audio|readaloud-motion", "audio|readaloud-double-tap",
+                "audio|readaloud-highlight", "audio|readaloud-color", "audio|readaloud-motion", "audio|readaloud-motion-time",
+                "audio|readaloud-double-tap",
                 "home-library|", "home-library|show-reading-stats", "home-library|daily-goal",
                 "home-library|count-listening", "home-library|collection-previews", "home-library|stretch-covers",
                 "home-library|series-badges", "home-library|format-badges", "storage|",
@@ -434,6 +435,9 @@ class SettingsSearchTest {
         // Switch rows carry a model and search value; the Home statistics switch starts on.
         assertEquals("On", SettingSwitch("toggle", SettingText.Raw("Test"), checked = true).searchValue(TestStrings()))
         assertEquals("Off", SettingSwitch("toggle", SettingText.Raw("Test"), checked = false).searchValue(TestStrings()))
+        // A value between the choices reads as itself.
+        val between = SettingChoice("motion", SettingText.Raw("Test"), emptyList(), "330", unmatched = SettingText.Raw("330 ms"))
+        assertEquals("330 ms", between.searchValue(TestStrings()))
         assertEquals("On", entries.first { it.key == "home-library|show-reading-stats" }.value)
         assertTrue("home-library|show-reading-stats" in searchSettings(entries, "reading").map { it.key })
 

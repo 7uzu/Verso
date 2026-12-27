@@ -996,6 +996,7 @@ private fun readaloudActions(
         player = narration,
         onChoice = settingsViewModel::onChoice,
         onToggle = settingsViewModel::onToggle,
+        onRange = settingsViewModel::onRange,
         onAudioSettings = onAudioSettings,
     )
 }

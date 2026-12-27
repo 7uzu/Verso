@@ -360,7 +360,7 @@ private fun ReaderScreenBody(
     val offersSync by remember(readaloud) { derivedStateOf { readaloud()?.offersSync == true } }
     val slide = state.slide
     val reducedMotion = LocalReducedMotion.current
-    val markSlideMs = markSlideMillis(state.settings?.readaloudMotion, reducedMotion)
+    val markSlideMs = markSlideMillis(state.settings?.readaloudMotionMs, reducedMotion)
     LaunchedEffect(spoken, narrationMotion, markSlideMs) {
         snapshotFlow { spoken.value }.collectLatest { narrationMotion.show(it, markSlideMs) }
     }

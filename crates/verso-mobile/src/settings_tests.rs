@@ -10,7 +10,7 @@ use verso_core::stats::goal::GoalKind;
 use crate::LibraryMediaFilter;
 use crate::settings::{
     Animations, AppearanceMode, AppearancePalette, CollectionPreviews, FirstLaunchStep, PageNumberSource,
-    ProgressScope, ReadaloudHighlight, ReadaloudMotion, Rotation, SavedSettings, SettingsFile, TapZone, Theme,
+    ProgressScope, ReadaloudHighlight, Rotation, SavedSettings, SettingsFile, TapZone, Theme,
 };
 
 fn phone_test_paths(root: &std::path::Path) -> Arc<CorePaths> {
@@ -478,7 +478,7 @@ fn audio_settings_default_clamp_and_fall_back_alone() {
     assert!(!fresh.skip_silence && !fresh.volume_boost && !fresh.sleep_shake_extend);
     assert!(!fresh.player_cover_color);
     assert_eq!((fresh.readaloud_highlight, fresh.readaloud_color), (ReadaloudHighlight::Tint, None));
-    assert_eq!(fresh.readaloud_motion, ReadaloudMotion::Normal);
+    assert_eq!(fresh.readaloud_motion, 200);
     assert_eq!(fresh.library_media, LibraryMediaFilter::All);
 
     for (json, expected) in [
@@ -498,9 +498,29 @@ fn audio_settings_default_clamp_and_fall_back_alone() {
     .unwrap();
     let loaded = SavedSettings::load(paths.clone()).get();
     assert_eq!((loaded.readaloud_highlight, loaded.readaloud_color), (ReadaloudHighlight::Tint, Some(Color::Pink)));
-    assert_eq!(loaded.readaloud_motion, ReadaloudMotion::Slow);
+    assert_eq!(loaded.readaloud_motion, 550);
     assert_eq!(loaded.library_media, LibraryMediaFilter::Audiobooks);
     assert!(loaded.volume_boost && !loaded.extra.contains_key("library_media"));
+
+    // Older versions saved the preset's name. Beside a broken field, each is read on its own.
+    for (saved, expected) in [
+        (r#""off""#, 0),
+        (r#""fast""#, 120),
+        (r#""normal""#, 200),
+        (r#""slow""#, 550),
+        ("330", 330),
+        ("5000", 1000),
+        (r#""warp""#, 200),
+        ("-1", 200),
+    ] {
+        for broken in ["", r#","theme":7"#] {
+            std::fs::write(&path, format!(r#"{{"readaloud_motion":{saved},"volume_boost":true{broken}}}"#)).unwrap();
+            let loaded = SavedSettings::load(paths.clone()).get();
+            assert_eq!((loaded.readaloud_motion, loaded.volume_boost), (expected, true), "{saved}{broken}");
+        }
+    }
+    SavedSettings::load(paths.clone()).update(|file| file.readaloud_motion = 330).unwrap();
+    assert!(std::fs::read_to_string(&path).unwrap().replace(' ', "").contains(r#""readaloud_motion":330"#));
 
     for style in [ReadaloudHighlight::Text, ReadaloudHighlight::Dim] {
         SavedSettings::load(paths.clone()).update(|file| file.readaloud_highlight = style).unwrap();

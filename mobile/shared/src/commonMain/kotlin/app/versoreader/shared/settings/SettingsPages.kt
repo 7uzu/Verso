@@ -21,7 +21,6 @@ import app.versoreader.shared.core.LinkedStep
 import app.versoreader.shared.core.ParagraphsMode
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReadaloudHighlight
-import app.versoreader.shared.core.ReadaloudMotion
 import app.versoreader.shared.core.ReadestSignIn
 import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.Rotation
@@ -187,8 +186,14 @@ data class SettingChoice(
     val bare: Boolean = false,
     override val hint: SettingText? = null,
     override val words: String? = null,
+    /** What the value reads as when it is none of [options]; null if it always is one. */
+    val unmatched: SettingText? = null,
 ) : SettingRow {
     override val kind: SettingKind = SettingKind.Choice
+
+    /** The chip that shows as picked; none when the value is between them. */
+    val picked: SettingChoiceOption?
+        get() = options.firstOrNull { it.value == selected } ?: options.firstOrNull().takeIf { unmatched == null }
 }
 
 /** A compact label-and-field dropdown, like the prototype's selects. */
@@ -466,6 +471,7 @@ internal object SettingIds {
     const val ReadaloudHighlight = "readaloud-highlight"
     const val ReadaloudColor = "readaloud-color"
     const val ReadaloudMotion = "readaloud-motion"
+    const val ReadaloudMotionTime = "readaloud-motion-time"
     const val ReadaloudDoubleTap = "readaloud-double-tap"
     const val ResetReading = "reset-reading"
     const val TapZones = "tap-zones"
@@ -1167,20 +1173,33 @@ private val readaloudHighlights = listOf(
     ReadaloudHighlight.Dim to "settings-readaloud-highlight-dim",
 )
 
-private val readaloudMotions = listOf(
-    ReadaloudMotion.Off to "settings-readaloud-motion-off",
-    ReadaloudMotion.Fast to "settings-readaloud-motion-fast",
-    ReadaloudMotion.Normal to "settings-readaloud-motion-normal",
-    ReadaloudMotion.Slow to "settings-readaloud-motion-slow",
+private val readaloudMotionPresets = listOf(
+    0 to "settings-readaloud-motion-off",
+    120 to "settings-readaloud-motion-fast",
+    200 to "settings-readaloud-motion-normal",
+    550 to "settings-readaloud-motion-slow",
 )
+
+private fun motionMs(ms: Int) = key("settings-readaloud-motion-value", "ms" to ms.toString())
 
 /** A readaloud's own settings, for Settings and the reader's Readaloud sheet. */
 internal fun readaloudRows(settings: PhoneSettings): List<SettingRow> = readaloudMarkRows(settings) + SettingChoice(
     id = SettingIds.ReadaloudMotion,
     name = key("settings-readaloud-motion"),
-    options = readaloudMotions.map { (motion, name) -> SettingChoiceOption(motion.name, key(name)) },
-    selected = settings.readaloudMotion.name,
+    options = readaloudMotionPresets.map { (ms, name) -> SettingChoiceOption(ms.toString(), key(name)) },
+    selected = settings.readaloudMotionMs.toString(),
     hint = key("settings-readaloud-motion-hint"),
+    words = "settings-words-readaloud-motion",
+    unmatched = motionMs(settings.readaloudMotionMs),
+) + SettingRange(
+    id = SettingIds.ReadaloudMotionTime,
+    name = key("settings-readaloud-motion-time"),
+    value = settings.readaloudMotionMs,
+    min = 0,
+    max = 1000,
+    step = 10,
+    valueKey = "settings-readaloud-motion-value",
+    valueArg = "ms",
     words = "settings-words-readaloud-motion",
 ) + SettingSwitch(
     id = SettingIds.ReadaloudDoubleTap,

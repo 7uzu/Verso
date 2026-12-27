@@ -904,6 +904,9 @@ settings-readaloud-motion-off = Off
 settings-readaloud-motion-fast = Fast
 settings-readaloud-motion-normal = Normal
 settings-readaloud-motion-slow = Slow
+# The slider under those four choices: how long one slide takes.
+settings-readaloud-motion-time = Slide time
+settings-readaloud-motion-value = { $ms } ms
 settings-readaloud-double-tap = Double-tap to play
 settings-readaloud-double-tap-description = Double-tap a narrated sentence to start playing from there. Single taps on narrated text take a moment longer.
 settings-fixed-defaults = PDFs and comics

@@ -408,7 +408,7 @@ fun VersoScreenHeader(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun <T> VersoChoices(
-    options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, enabled: Boolean = true,
+    options: List<T>, selected: T?, label: (T) -> String, onSelect: (T) -> Unit, enabled: Boolean = true,
 ) {
     val fontScale = LocalDensity.current.fontScale
     // The group is one control; its segments sit 2 dp inside its fill.

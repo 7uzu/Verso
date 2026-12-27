@@ -18,7 +18,6 @@ import app.versoreader.shared.core.LocaleInfo
 import app.versoreader.shared.core.PageNumberSource
 import app.versoreader.shared.core.ProgressScope
 import app.versoreader.shared.core.ReadaloudHighlight
-import app.versoreader.shared.core.ReadaloudMotion
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.TapZone
@@ -223,17 +222,19 @@ class SettingsViewModelTest {
 
         settings.onChoice(SettingIds.ReadaloudHighlight, "Dim")
         settings.onChoice(SettingIds.ReadaloudColor, "pink")
-        settings.onChoice(SettingIds.ReadaloudMotion, "Slow")
+        settings.onChoice(SettingIds.ReadaloudMotion, "550")
         settings.onToggle(SettingIds.ReadaloudDoubleTap, false)
         advanceUntilIdle()
         val narration = assertNotNull(reader.state.value.settings)
         assertEquals(ReadaloudHighlight.Dim, narration.readaloudHighlight)
         assertEquals(HighlightColor.Pink, narration.readaloudColor)
-        assertEquals(ReadaloudMotion.Slow, narration.readaloudMotion)
+        assertEquals(550, narration.readaloudMotionMs)
         assertEquals(false, narration.readaloudDoubleTap)
         settings.onChoice(SettingIds.ReadaloudColor, "accent")
+        settings.onRange(SettingIds.ReadaloudMotionTime, 330)
         advanceUntilIdle()
         assertNull(core.settings.phoneSettings.readaloudColor)
+        assertEquals(330, core.settings.phoneSettings.readaloudMotionMs)
 
         settings.onToggle(SettingIds.BookmarkCorner, true)
         settings.onToggle(SettingIds.PageAnimation, true)

@@ -84,6 +84,7 @@ class ReadaloudActions(
     /** Changes a row of `readaloudRows`. */
     val onChoice: (row: String, value: String) -> Unit = { _, _ -> },
     val onToggle: (row: String, on: Boolean) -> Unit = { _, _ -> },
+    val onRange: (row: String, value: Int) -> Unit = { _, _ -> },
     val onAudioSettings: () -> Unit = {},
 )
 

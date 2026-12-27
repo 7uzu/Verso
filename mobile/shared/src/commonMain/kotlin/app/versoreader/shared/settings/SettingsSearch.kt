@@ -160,7 +160,8 @@ internal fun searchHighlight(name: String, tokens: List<String>): List<SearchTex
 
 internal fun SettingRow.searchValue(strings: Strings): String = when (this) {
     is SettingPageRow -> value?.resolve(strings) ?: hint?.resolve(strings).orEmpty()
-    is SettingChoice -> options.firstOrNull { it.value == selected }?.name?.resolve(strings) ?: selected
+    is SettingChoice -> options.firstOrNull { it.value == selected }?.name?.resolve(strings)
+        ?: unmatched?.resolve(strings) ?: selected
     is SettingSelect -> options.firstOrNull { it.value == selected }?.name?.resolve(strings) ?: selected
     is SettingRange -> strings.fmt(valueKey, mapOf(valueArg to value.toString()))
     is SettingStepper -> strings.fmt(valueKey, mapOf(valueArg to value.toString()))
