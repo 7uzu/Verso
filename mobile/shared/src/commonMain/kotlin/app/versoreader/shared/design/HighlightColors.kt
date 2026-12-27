@@ -161,17 +161,19 @@ internal fun HighlightColorDots(
         horizontalArrangement = Arrangement.spacedBy(if (accent == null) 4.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (accent != null) ColorDot(MaterialTheme.colorScheme.primary, selected == null, accent.label, accent.onPick)
+        // Share a short row evenly so the last color always gets a target.
+        val dot = if (accent != null) Modifier.weight(1f, fill = false) else Modifier
+        if (accent != null) ColorDot(MaterialTheme.colorScheme.primary, selected == null, accent.label, dot, accent.onPick)
         HighlightColor.entries.forEach { color ->
-            ColorDot(highlightSwatch(color), color == selected, labels(color)) { onPick(color) }
+            ColorDot(highlightSwatch(color), color == selected, labels(color), dot) { onPick(color) }
         }
     }
 }
 
 @Composable
-private fun ColorDot(color: Color, picked: Boolean, label: String, onPick: () -> Unit) {
+private fun ColorDot(color: Color, picked: Boolean, label: String, modifier: Modifier, onPick: () -> Unit) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(48.dp)
             .clip(CircleShape)
             .selectable(selected = picked, role = Role.RadioButton, onClick = onPick)
