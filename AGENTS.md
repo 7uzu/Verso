@@ -47,7 +47,7 @@ don't link paths inside it from public files.
 
 | Command | What it does |
 |---|---|
-| `cargo sim` | Desktop simulator (`-- --screenshot out.png --tap x,y …` renders headless; see `main.rs`) |
+| `cargo sim` | Desktop simulator (`-- --screenshot out.png --tap x,y …` renders headless, `--device clara-bw` and others play a Kobo; see `main.rs`) |
 | `cargo test` / `cargo test -p verso <filter>` | Full suite (seconds) / targeted tests |
 | `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` | Lint and format checks |
 | `mobile/gradlew -p mobile …` | Kotlin host tests and compiles; the tasks CI runs are in CONTRIBUTING.md §2. They regenerate the UniFFI bindings |

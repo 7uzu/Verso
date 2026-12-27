@@ -143,9 +143,10 @@ pub enum Layout {
 }
 
 impl Layout {
-    /// The build's: the simulator browses a Kindle-like folder.
+    /// This device's; the simulator's follows its preset, as
+    /// `simulator_root` does.
     pub fn current() -> Layout {
-        if cfg!(feature = "kobo") { Layout::Kobo } else { Layout::Kindle }
+        if crate::platform::is_kobo() { Layout::Kobo } else { Layout::Kindle }
     }
 
     /// The folders above Verso's own: none on the Kindle, `.adds` on the Kobo.
@@ -1285,28 +1286,33 @@ fn read_input<T: serde::de::DeserializeOwned>(body: &mut Body<'_>) -> Result<T, 
 }
 
 /// The simulator's Files root (VERSO_SIM_FILES, or a folder in the temporary
-/// folder), never `/`. A new one gets a small Kindle-like layout.
+/// folder), never `/`. A new one gets a small layout like the preset's
+/// device, a Kindle or a Kobo, each in a folder of its own.
 #[cfg(not(any(feature = "kindle", feature = "kobo")))]
 pub fn simulator_root() -> PathBuf {
     if let Some(root) = std::env::var_os("VERSO_SIM_FILES") {
         return PathBuf::from(root);
     }
-    let root = std::env::temp_dir().join("verso-simulator-files");
+    let layout = Layout::current();
+    let (name, dirs): (_, &[&str]) = match layout {
+        Layout::Kindle => {
+            ("verso-simulator-files", &["documents", "fonts", "screenshots", "koreader", "extensions/verso"])
+        }
+        Layout::Kobo => (
+            "verso-simulator-files-kobo",
+            &["fonts", ".kobo/kepub", ".adds/koreader", ".adds/nm", ".adds/kfmon/config"],
+        ),
+    };
+    let root = std::env::temp_dir().join(name);
     if !root.exists() {
-        for dir in [
-            "documents",
-            "fonts",
-            "screenshots",
-            "koreader",
-            "extensions/verso",
-            "verso/data/dictionaries",
-            "verso/sleep",
-        ] {
+        for dir in dirs {
             let _ = fs::create_dir_all(root.join(dir));
         }
-        let _ = fs::create_dir_all(root.join("verso/data/exports"));
-        let _ = fs::write(root.join("verso/data/settings.json"), "{}\n");
-        let _ = fs::write(root.join("verso/verso.log"), "");
+        for dir in ["verso/data/dictionaries", "verso/data/exports", "verso/sleep"] {
+            let _ = fs::create_dir_all(root.join(layout.verso_path(dir)));
+        }
+        let _ = fs::write(root.join(layout.verso_path("verso/data/settings.json")), "{}\n");
+        let _ = fs::write(root.join(layout.verso_path("verso/verso.log")), "");
     }
     root
 }

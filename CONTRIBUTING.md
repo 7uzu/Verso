@@ -131,9 +131,11 @@ Copy any test EPUBs into the gitignored `testbooks/` folder (or pass
   sleep/wake; `V` toggles refresh-mode tinting (red `Fast`, blue `Ui`, green
   `Page`, orange `Full`); `P` saves a screenshot to `screenshots/`; `PgUp`/
   `PgDn` trigger hardware page-turn buttons; `C` toggles the Kaleido 3 color
-  preview on `colorsoft`.
+  preview on color presets.
 - **Device presets:** `--device basic-167|basic-300|pw5|pw6|oasis3|colorsoft|scribe`
-  (or `VERSO_SIM_DEVICE`). `scripts/sim.sh` wraps this: `--help` lists its
+  for a Kindle, `clara-bw|clara-colour|libra-colour|libra-2|forma|elipsa-2e|nia`
+  for a Kobo (or `VERSO_SIM_DEVICE`). A Kobo preset also has the Kobo's text,
+  update channel and Files tab rules. `scripts/sim.sh` wraps this: `--help` lists its
   flags, `-l` the models, and `-k`/`-g`/`-s` pick the Kaleido preview, start
   screen and window scale.
 - **Headless screenshots:** `--screenshot out.png` renders at device size
@@ -142,7 +144,9 @@ Copy any test EPUBs into the gitignored `testbooks/` folder (or pass
   `--edit` steps (see the top of `crates/verso/src/main.rs`).
 - **Useful env vars:** `VERSO_DATA` (state folder), `VERSO_FONT_DIRS`
   (`:`-separated), `VERSO_WORDFORMS`, `VERSO_SIM_BATTERY` (`82` or `82+`),
-  `VERSO_SIM_SCALE`, `VERSO_SIM_KALEIDO=1`, `VERSO_UPDATE_URL`,
+  `VERSO_SIM_SCALE`, `VERSO_SIM_KALEIDO=1`, `VERSO_STORE_BOOKS` (a folder that
+  plays the Kobo's `.kobo/kepub`), `VERSO_SIM_FILES` (the storage the Wi-Fi
+  transfer page's Files tab shows), `VERSO_UPDATE_URL`,
   `VERSO_UPDATE_KEY` (simulator-only minisign `.pub`), `VERSO_LAUNCHER_PROTOCOL=2`.
 
 ### Testing on a Kindle

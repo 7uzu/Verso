@@ -1,8 +1,8 @@
-//! Desktop simulator: shows the Kindle screen in a window.
+//! Desktop simulator: shows the Kindle or Kobo screen in a window.
 //!
 //! - The window keeps the panel's aspect ratio and scales to fit (start size
 //!   set by `VERSO_SIM_SCALE`, default 0.5). `--device <name>` or
-//!   `VERSO_SIM_DEVICE` picks a Kindle model (sim_device.rs); its screen size
+//!   `VERSO_SIM_DEVICE` picks a Kindle or Kobo model (sim_device.rs); its screen size
 //!   and density can be changed with `VERSO_SIM_SIZE=1072x1448` and
 //!   `VERSO_SIM_DPI=300`, its lights with `VERSO_SIM_LIGHT=none|white|warm`.
 //! - `VERSO_SIM_BATTERY=82` shows a battery at 82%; `82+` is charging.
