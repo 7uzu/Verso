@@ -369,14 +369,15 @@ fn library_preview_and_badge_settings_round_trip() {
     assert_eq!(raw["large_definitions"], true);
     assert_eq!(SavedSettings::load(paths.clone()).get(), updated);
 
-    // A file from before the card's position setting was removed loses it.
+    // A file from before a setting was removed loses it.
     let mut old = raw.clone();
     old["definition_position"] = "above".into();
+    old["readaloud_docked_bar"] = true.into();
     let path = paths.data.join("settings.json");
     std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
     SavedSettings::load(paths).update(|file| file.large_definitions = false).unwrap();
     let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert!(raw.get("definition_position").is_none());
+    assert!(raw.get("definition_position").is_none() && raw.get("readaloud_docked_bar").is_none());
 }
 
 #[test]
@@ -472,27 +473,30 @@ fn audio_settings_default_clamp_and_fall_back_alone() {
     let numbers =
         |file: &SettingsFile| (file.playback_speed, file.auto_rewind_secs, file.skip_back_secs, file.skip_forward_secs);
     let fresh = SavedSettings::load(paths.clone()).get();
-    assert_eq!(numbers(&fresh), (1.0, 15, 15, 30));
-    assert!(fresh.count_listening_in_goal && fresh.readaloud_docked_bar);
+    assert_eq!(numbers(&fresh), (1.0, 15, 10, 10));
+    assert!(fresh.count_listening_in_goal && fresh.readaloud_double_tap);
     assert!(!fresh.skip_silence && !fresh.volume_boost && !fresh.sleep_shake_extend);
-    assert!(!fresh.player_cover_color && !fresh.readaloud_double_tap);
-    assert_eq!(fresh.readaloud_highlight, ReadaloudHighlight::Tint);
+    assert!(!fresh.player_cover_color);
+    assert_eq!((fresh.readaloud_highlight, fresh.readaloud_color), (ReadaloudHighlight::Tint, None));
     assert_eq!(fresh.library_media, LibraryMediaFilter::All);
 
     for (json, expected) in [
         (r#"{"playback_speed":9,"auto_rewind_secs":1,"skip_back_secs":0,"skip_forward_secs":900}"#, (3.0, 2, 5, 60)),
-        (r#"{"playback_speed":0.1,"auto_rewind_secs":0}"#, (0.5, 0, 15, 30)),
-        (r#"{"playback_speed":-1,"auto_rewind_secs":40}"#, (1.0, 15, 15, 30)),
-        (r#"{"playback_speed":"fast","auto_rewind_secs":5}"#, (1.0, 5, 15, 30)),
+        (r#"{"playback_speed":0.1,"auto_rewind_secs":0}"#, (0.5, 0, 10, 10)),
+        (r#"{"playback_speed":-1,"auto_rewind_secs":40}"#, (1.0, 15, 10, 10)),
+        (r#"{"playback_speed":"fast","auto_rewind_secs":5}"#, (1.0, 5, 10, 10)),
     ] {
         std::fs::write(&path, json).unwrap();
         assert_eq!(numbers(&SavedSettings::load(paths.clone()).get()), expected, "{json}");
     }
 
-    std::fs::write(&path, r#"{"readaloud_highlight":"glow","library_media":"audiobooks","volume_boost":true}"#)
-        .unwrap();
+    std::fs::write(
+        &path,
+        r#"{"readaloud_highlight":"glow","readaloud_color":"pink","library_media":"audiobooks","volume_boost":true}"#,
+    )
+    .unwrap();
     let loaded = SavedSettings::load(paths.clone()).get();
-    assert_eq!(loaded.readaloud_highlight, ReadaloudHighlight::Tint);
+    assert_eq!((loaded.readaloud_highlight, loaded.readaloud_color), (ReadaloudHighlight::Tint, Some(Color::Pink)));
     assert_eq!(loaded.library_media, LibraryMediaFilter::Audiobooks);
     assert!(loaded.volume_boost && !loaded.extra.contains_key("library_media"));
 

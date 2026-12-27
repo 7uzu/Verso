@@ -52,49 +52,55 @@ internal fun highlightLine(color: HighlightColor, dark: Boolean): Color = when (
     HighlightColor.Green -> if (dark) Color(0xFF78D26E) else Color(0xFF28963C)
 }
 
+/** The app's own colour as a first choice beside the highlight colours. */
+internal class AccentDot(val label: String, val onPick: () -> Unit)
+
 /**
- * A row of 48 dp colour dots, the selected one ringed. The reader's palette
- * and Settings → Reading → Highlights share it; each dot names its colour.
+ * A row of 48 dp colour dots, the selected one ringed. The reader's sheets
+ * and Settings share it; each dot names its colour. With [accent], no colour
+ * [selected] is the app's own.
  */
 @Composable
 internal fun HighlightColorDots(
-    selected: HighlightColor,
+    selected: HighlightColor?,
     labels: (HighlightColor) -> String,
     onPick: (HighlightColor) -> Unit,
     modifier: Modifier = Modifier,
+    accent: AccentDot? = null,
 ) {
     Row(
         modifier = modifier.selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        // Six dots touch, to fit a narrow phone.
+        horizontalArrangement = Arrangement.spacedBy(if (accent == null) 4.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (accent != null) ColorDot(MaterialTheme.colorScheme.primary, selected == null, accent.label, accent.onPick)
         HighlightColor.entries.forEach { color ->
-            val label = labels(color)
-            val picked = color == selected
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .selectable(selected = picked, role = Role.RadioButton) { onPick(color) }
-                    .semantics { contentDescription = label },
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(highlightSwatch(color))
-                        .border(
-                            width = if (picked) 3.dp else 1.dp,
-                            color = if (picked) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.outline
-                            },
-                            shape = CircleShape,
-                        ),
-                )
-            }
+            ColorDot(highlightSwatch(color), color == selected, labels(color)) { onPick(color) }
         }
+    }
+}
+
+@Composable
+private fun ColorDot(color: Color, picked: Boolean, label: String, onPick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .selectable(selected = picked, role = Role.RadioButton, onClick = onPick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(26.dp)
+                .clip(CircleShape)
+                .background(color)
+                .border(
+                    width = if (picked) 3.dp else 1.dp,
+                    color = if (picked) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
+                    shape = CircleShape,
+                ),
+        )
     }
 }

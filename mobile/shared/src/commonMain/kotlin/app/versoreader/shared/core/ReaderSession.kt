@@ -357,13 +357,7 @@ interface ReaderSession {
  * The page area in pixels and its density. With [headerOutside] the header is drawn above
  * the page area, beside the camera, and pages are laid out as if it were off.
  */
-data class ReaderScreen(val width: Int, val height: Int, val dpi: Int, val headerOutside: Boolean = false) {
-    /** What is left for the page above the docked narration controls. */
-    fun docked(): ReaderScreen = copy(height = (height - (NARRATION_DOCK_DP * dpi + 80) / 160).coerceAtLeast(1))
-}
-
-/** The height of the narration controls docked under the page. */
-const val NARRATION_DOCK_DP = 52
+data class ReaderScreen(val width: Int, val height: Int, val dpi: Int, val headerOutside: Boolean = false)
 
 /** The result of [VersoCore.openReader]. */
 sealed interface OpenReaderResult {

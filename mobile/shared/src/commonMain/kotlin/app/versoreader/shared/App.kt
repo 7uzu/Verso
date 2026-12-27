@@ -847,7 +847,7 @@ private fun AppContent(
                                     MiniPlayer(
                                         player = audioPlayer,
                                         library = core.library,
-                                        skipBackSecs = phoneSettings?.skipBackSecs ?: 15,
+                                        skipBackSecs = phoneSettings?.skipBackSecs ?: 10,
                                         imageLoader = imageLoader,
                                         onOpen = playerViewModel::show,
                                         onHeight = { miniPlayerHeight = it },
@@ -1123,7 +1123,7 @@ private fun AppContent(
                                     MiniPlayer(
                                         player = audioPlayer,
                                         library = core.library,
-                                        skipBackSecs = phoneSettings?.skipBackSecs ?: 15,
+                                        skipBackSecs = phoneSettings?.skipBackSecs ?: 10,
                                         imageLoader = imageLoader,
                                         onOpen = playerViewModel::show,
                                         onHeight = { miniPlayerHeight = it },
@@ -1333,6 +1333,7 @@ private fun readaloudActions(readerViewModel: ReaderViewModel, onListenOnly: () 
         onClose = readaloud::stop,
         onSync = readaloud::syncToAudio,
         onPlaySelection = readerViewModel::playSelection,
+        onMark = readerViewModel::setReadaloudMark,
     )
 }
 
@@ -2219,8 +2220,8 @@ private fun PlayerDestination(
                     state = state,
                     library = core.library,
                     options = PlayerOptions(
-                        skipBackSecs = phoneSettings?.skipBackSecs ?: 15,
-                        skipForwardSecs = phoneSettings?.skipForwardSecs ?: 30,
+                        skipBackSecs = phoneSettings?.skipBackSecs ?: 10,
+                        skipForwardSecs = phoneSettings?.skipForwardSecs ?: 10,
                         coverColors = phoneSettings?.playerCoverColor == true,
                         playbackSpeed = phoneSettings?.playbackSpeed ?: 1f,
                         skipSilence = phoneSettings?.skipSilence == true,

@@ -7,6 +7,7 @@ import app.versoreader.shared.core.AudioPoint
 import app.versoreader.shared.core.CueGeometry
 import app.versoreader.shared.core.OpenAudioResult
 import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.PlaybackProblem
 import app.versoreader.shared.core.ReaderCue
 import app.versoreader.shared.playback.SessionAudioPlayer
 import app.versoreader.shared.test.FakeAudioBackend
@@ -267,62 +268,78 @@ class ReaderViewModelTest {
     }
 
     @Test
-    fun narrationIsMarkedAndDockedOnlyWhileThePlayerHasTheBook() = readaloudTest {
-        for (docks in listOf(true, false)) {
-            val read = openReadaloud { it.copy(readaloudDockedBar = docks) }
-            val vm = read.vm
-            assertNotNull(vm.readaloud.state.value?.geometry)
-            assertNull(vm.readaloud.state.value?.marked, "nothing is marked for who only reads")
-            assertFalse(vm.state.value.docked)
+    fun narrationIsMarkedOnlyWhileThePlayerHasTheBook() = readaloudTest {
+        val read = openReadaloud()
+        val vm = read.vm
+        assertNotNull(vm.readaloud.state.value?.geometry)
+        assertNull(vm.readaloud.state.value?.marked, "nothing is marked for who only reads")
 
-            vm.readaloud.playOrPause()
-            runCurrent()
-            assertTrue(read.backend.sounding)
-            assertEquals(listOf(0), vm.readaloud.state.value?.marked?.cues)
-            assertEquals(docks, vm.state.value.docked)
-            assertEquals(if (docks) listOf(screen.docked()) else emptyList(), read.session.sizes)
+        vm.readaloud.playOrPause()
+        runCurrent()
+        assertTrue(read.backend.sounding)
+        assertEquals(listOf(0), vm.readaloud.state.value?.marked?.cues)
+        assertTrue(read.session.sizes.isEmpty(), "the page keeps its size")
 
-            // A saved highlight on the sentence that plays still opens its menu.
-            read.session.updateAnnotations(snapshot(listOf(highlight())))
-            read.session.annotationAtResult = "h1"
-            runCurrent()
-            vm.onTap(0.5f, 0.1f, 200, 50)
-            runCurrent()
-            assertEquals("h1", vm.annotations.value.highlightMenu?.id)
-            assertNotNull(vm.readaloud.state.value?.marked)
+        // A saved highlight on the sentence that plays still opens its menu.
+        read.session.updateAnnotations(snapshot(listOf(highlight())))
+        read.session.annotationAtResult = "h1"
+        runCurrent()
+        vm.onTap(0.5f, 0.1f, 200, 50)
+        runCurrent()
+        assertEquals("h1", vm.annotations.value.highlightMenu?.id)
+        assertNotNull(vm.readaloud.state.value?.marked)
 
-            // The page stays under the open menu, and goes on once it closes.
-            read.backend.playTo(21_000)
-            advanceTimeBy(101)
-            assertNull(read.session.cueLookup)
-            vm.dismissHighlightMenu()
-            runCurrent()
-            assertEquals(2, read.session.cueLookup?.cue)
+        // The page stays under the open menu, and goes on once it closes.
+        read.backend.playTo(21_000)
+        advanceTimeBy(101)
+        assertNull(read.session.cueLookup)
+        vm.dismissHighlightMenu()
+        runCurrent()
+        assertEquals(2, read.session.cueLookup?.cue)
 
-            if (docks) {
-                read.store.edit { it.copy(readaloudDockedBar = false) }
-                runCurrent()
-                assertFalse(vm.state.value.docked)
-                assertEquals(screen, read.session.sizes.last())
-            }
-            vm.readaloud.stop()
-            runCurrent()
-            assertNull(read.player.state.value)
-            assertNull(vm.readaloud.state.value?.marked)
-            assertFalse(vm.state.value.docked)
-        }
+        vm.readaloud.stop()
+        runCurrent()
+        assertNull(read.player.state.value)
+        assertNull(vm.readaloud.state.value?.marked)
     }
 
     @Test
-    fun aDoubleTapPlaysItsSentenceOnlyWhenTurnedOn() = readaloudTest {
-        for (on in listOf(false, true)) {
+    fun aNarrationProblemShowsTheControlsOnceThePageIsBare() = readaloudTest {
+        val read = openReadaloud()
+        val vm = read.vm
+        vm.readaloud.play()
+        runCurrent()
+        assertFalse(vm.state.value.barsVisible)
+        read.session.updateAnnotations(snapshot(listOf(highlight())))
+        read.session.annotationAtResult = "h1"
+        runCurrent()
+        vm.onTap(0.5f, 0.1f, 200, 50)
+        runCurrent()
+        read.backend.fail(PlaybackProblem.Damaged)
+        runCurrent()
+        assertFalse(vm.state.value.barsVisible, "a menu is open")
+        vm.dismissHighlightMenu()
+        runCurrent()
+        assertTrue(vm.state.value.barsVisible)
+        // Put away, they stay away.
+        vm.toggleBars()
+        advanceTimeBy(1_000)
+        assertFalse(vm.state.value.barsVisible)
+    }
+
+    @Test
+    fun aDoubleTapPlaysItsSentenceOnlyWhenTurnedOnAndNarrating() = readaloudTest {
+        for ((on, narrating) in listOf(false to true, true to false, true to true)) {
             val read = openReadaloud { it.copy(readaloudDoubleTap = on) }
             val vm = read.vm
+            if (narrating) vm.readaloud.play()
+            runCurrent()
+            val waits = on && narrating
             // The middle of the second sentence: the zone that shows the controls.
             vm.onTap(0.5f, 0.5f, 200, 300)
             runCurrent()
-            assertEquals(!on, vm.state.value.barsVisible, "off, a tap acts at once")
-            if (!on) continue
+            assertEquals(!waits, vm.state.value.barsVisible, "on $on, narrating $narrating")
+            if (!waits) continue
             vm.onTap(0.5f, 0.5f, 210, 310)
             runCurrent()
             assertFalse(vm.state.value.barsVisible)
@@ -336,11 +353,9 @@ class ReaderViewModelTest {
             advanceTimeBy(301)
             runCurrent()
             assertEquals(listOf(true), read.session.turnCalls)
-
-            val beside = openReadaloud { it.copy(readaloudDoubleTap = true) }
-            beside.vm.onTap(0.5f, 0.5f, 200, 500)
+            vm.onTap(0.5f, 0.5f, 200, 500)
             runCurrent()
-            assertTrue(beside.vm.state.value.barsVisible)
+            assertTrue(vm.state.value.barsVisible)
         }
     }
 
@@ -437,16 +452,6 @@ class ReaderViewModelTest {
         read.session.emit(assertNotNull(read.session.cueLookup).also { assertEquals(2, it.cue) }.copy(page = 3))
         runCurrent()
         assertEquals(listOf(3), read.session.pageJumps)
-    }
-
-    @Test
-    fun theStripGoesWithItsBook() = readaloudTest {
-        val read = openReadaloud()
-        read.vm.readaloud.play()
-        runCurrent()
-        assertTrue(read.vm.state.value.docked)
-        read.vm.open("another", screen)
-        assertFalse(read.vm.state.value.docked, "while the next one opens")
     }
 
     @Test

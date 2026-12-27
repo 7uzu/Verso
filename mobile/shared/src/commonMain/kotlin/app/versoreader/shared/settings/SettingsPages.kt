@@ -172,7 +172,7 @@ data class SettingChoiceOption(
     val hint: SettingText? = null,
     val icon: SettingIcon? = null,
     val themeSample: AppearancePalette? = null,
-    /** A highlight colour's dot, for `ChoiceLook.HighlightColors`. */
+    /** A highlight colour's dot, for `ChoiceLook.HighlightColors`; the option without one is the app's accent. */
     val swatch: HighlightColor? = null,
 )
 
@@ -461,7 +461,7 @@ internal object SettingIds {
     const val ShakeExtend = "shake-extend"
     const val PlayerCoverColor = "player-cover-color"
     const val ReadaloudHighlight = "readaloud-highlight"
-    const val ReadaloudDockedBar = "readaloud-docked-bar"
+    const val ReadaloudColor = "readaloud-color"
     const val ReadaloudDoubleTap = "readaloud-double-tap"
     const val ResetReading = "reset-reading"
     const val TapZones = "tap-zones"
@@ -1162,6 +1162,42 @@ private val readaloudHighlights = listOf(
     ReadaloudHighlight.Dim to "settings-readaloud-highlight-dim",
 )
 
+/** How the spoken sentence is marked, for Settings and the reader's Aa sheet. Dimming the rest has no colour. */
+internal fun readaloudMarkRows(settings: PhoneSettings): List<SettingChoice> = listOfNotNull(
+    SettingChoice(
+        id = SettingIds.ReadaloudHighlight,
+        name = key("settings-readaloud-highlight"),
+        options = readaloudHighlights.map { (style, name) -> SettingChoiceOption(style.name, key(name)) },
+        selected = settings.readaloudHighlight.name,
+        hint = key("settings-readaloud-highlight-hint"),
+        words = "settings-words-readaloud-highlight",
+    ),
+    SettingChoice(
+        id = SettingIds.ReadaloudColor,
+        name = key("settings-readaloud-color"),
+        options = listOf(SettingChoiceOption(ACCENT_COLOR, key("settings-readaloud-color-accent"))) +
+            highlightColorOptions(),
+        selected = settings.readaloudColor?.settingValue() ?: ACCENT_COLOR,
+        look = ChoiceLook.HighlightColors,
+        words = "settings-words-readaloud-color",
+    ).takeIf { settings.readaloudHighlight != ReadaloudHighlight.Dim },
+)
+
+/** These settings with [value] picked in the row [id] of [readaloudMarkRows]. */
+internal fun PhoneSettings.withReadaloudMark(id: String, value: String): PhoneSettings = when (id) {
+    SettingIds.ReadaloudHighlight ->
+        copy(readaloudHighlight = ReadaloudHighlight.entries.firstOrNull { it.name == value } ?: readaloudHighlight)
+    SettingIds.ReadaloudColor -> copy(readaloudColor = highlightColorFromSettingValue(value))
+    else -> this
+}
+
+/** The value of a colour choice that isn't a highlight colour: the app's accent. */
+private const val ACCENT_COLOR = "accent"
+
+private fun highlightColorOptions() = HighlightColor.entries.map { color ->
+    SettingChoiceOption(color.settingValue(), key(highlightColorKey(color)), swatch = color)
+}
+
 private fun audioRows(settings: PhoneSettings): List<SettingRow> {
     // A value set elsewhere stays selectable beside the offered ones.
     val speeds = (PAGE_SPEEDS + settings.playbackSpeed).distinct().sorted()
@@ -1232,28 +1268,12 @@ private fun audioRows(settings: PhoneSettings): List<SettingRow> {
             words = "settings-words-audio-colors",
         ),
         SettingHeading("audio-readaloud-heading", key("settings-readaloud")),
-        SettingChoice(
-            id = SettingIds.ReadaloudHighlight,
-            name = key("settings-readaloud-highlight"),
-            options = readaloudHighlights.map { (style, name) -> SettingChoiceOption(style.name, key(name)) },
-            selected = settings.readaloudHighlight.name,
-            hint = key("settings-readaloud-highlight-hint"),
-            words = "settings-words-readaloud-highlight",
-        ),
-        SettingSwitch(
-            id = SettingIds.ReadaloudDockedBar,
-            name = key("settings-readaloud-docked"),
-            checked = settings.readaloudDockedBar,
-            hint = key("settings-readaloud-docked-hint"),
-            words = "settings-words-readaloud-docked",
-        ),
-        SettingSwitch(
-            id = SettingIds.ReadaloudDoubleTap,
-            name = key("settings-readaloud-double-tap"),
-            checked = settings.readaloudDoubleTap,
-            hint = key("settings-readaloud-double-tap-hint"),
-            words = "settings-words-readaloud-double-tap",
-        ),
+    ) + readaloudMarkRows(settings) + SettingSwitch(
+        id = SettingIds.ReadaloudDoubleTap,
+        name = key("settings-readaloud-double-tap"),
+        checked = settings.readaloudDoubleTap,
+        hint = key("settings-readaloud-double-tap-hint"),
+        words = "settings-words-readaloud-double-tap",
     )
 }
 
@@ -2156,9 +2176,7 @@ private fun highlightsRows(settings: PhoneSettings): List<SettingRow> = listOf(
     SettingChoice(
         id = SettingIds.HighlightColor,
         name = key("settings-highlight-color"),
-        options = HighlightColor.entries.map { color ->
-            SettingChoiceOption(color.settingValue(), key(highlightColorKey(color)), swatch = color)
-        },
+        options = highlightColorOptions(),
         selected = settings.highlight.color.settingValue(),
         look = ChoiceLook.HighlightColors,
         words = "settings-words-highlight-color",

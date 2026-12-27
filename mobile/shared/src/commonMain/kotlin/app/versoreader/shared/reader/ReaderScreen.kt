@@ -294,8 +294,6 @@ fun ReaderScreen(
     readaloud: () -> ReadaloudState? = { null },
 ) {
     val theme = state.paper
-    val area = viewport
-    val viewport = remember(area, state.docked) { if (state.docked) area.docked() else area }
     val density = LocalDensity.current
     val gapPx = with(density) { HANDLE_GAP.toPx() }
     val targetRadiusPx = with(density) { 24.dp.toPx() }
@@ -306,7 +304,7 @@ fun ReaderScreen(
     display?.excludeSystemGestures(gestureRects)
     ReadingPaper(theme) {
         ReaderScreenBody(
-            state, annotations, viewport, area, fixedPlace, actions, display, limits, wikipedia, translation, readaloud,
+            state, annotations, viewport, fixedPlace, actions, display, limits, wikipedia, translation, readaloud,
         )
     }
 }
@@ -315,10 +313,7 @@ fun ReaderScreen(
 private fun ReaderScreenBody(
     state: ReaderUiState,
     annotations: ReaderAnnotationUi,
-    /** The page's, above the docked narration controls. */
     viewport: ReaderViewport,
-    /** With the controls' room. */
-    area: ReaderViewport,
     fixedPlace: ContinuousPlace,
     actions: ReaderActions,
     display: ReaderDisplay?,
@@ -1103,7 +1098,8 @@ private fun ReaderScreenBody(
                 val style = state.settings?.readaloudHighlight ?: ReadaloudHighlight.Tint
                 drawNarration(
                     narrationMark(shape, style, narrationLine), viewport,
-                    ink = selectionAccent, paper = background, light = background.luminance() > 0.5f,
+                    color = state.settings?.readaloudColor, accent = selectionAccent,
+                    paper = background, light = background.luminance() > 0.5f,
                 )
             }
             val selection = annotations.selection
@@ -1148,18 +1144,6 @@ private fun ReaderScreenBody(
                 display = display,
             )
         }
-        if (state.docked) {
-            Box(modifier = Modifier.fillMaxSize().readerContentActive(!contentExcluded)) {
-                NarrationDock(
-                    readaloud = readaloud,
-                    viewport = viewport,
-                    skipBackSecs = state.settings?.skipBackSecs ?: 15,
-                    skipForwardSecs = state.settings?.skipForwardSecs ?: 30,
-                    actions = actions.readaloud,
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                )
-            }
-        }
         // Reading brightness: a black layer over the page and its furniture,
         // never over sheets, menus or the controls. It takes no touches and
         // has no semantics.
@@ -1175,9 +1159,8 @@ private fun ReaderScreenBody(
             )
         }
         var toolsHeight by remember { mutableStateOf(0) }
-        val footerRoom = state.settings?.let {
-            furniturePlacement(it.pageLayout, state.layout?.fixed == true).footerRoom
-        } ?: 24f
+        val furniture = state.settings?.let { furniturePlacement(it.pageLayout, state.layout?.fixed == true) }
+        val footerRoom = furniture?.footerRoom ?: 24f
         val bottomInset = with(density) { viewport.bottom.toDp() }
         SnackbarHost(
             hostState = snackbarHostState,
@@ -1204,7 +1187,7 @@ private fun ReaderScreenBody(
                 visible = controlsVisible,
                 state = state,
                 annotations = annotations,
-                viewport = area,
+                viewport = viewport,
                 actions = actions,
                 readaloud = readaloud.takeIf { narrated },
                 onToolsHeight = { toolsHeight = it },
@@ -1226,14 +1209,24 @@ private fun ReaderScreenBody(
         } else {
             bottomInset + footerRoom.dp + 8.dp
         }
+        val showsAudioPill = offersSync && showsSyncPill(state, annotations)
+        if (showsAudioPill && !controlsVisible) {
+            // Centred on the footer's line, between its fields.
+            val center = (furniture?.footerCenter ?: 0f).dp
+            NarrationSyncPill(
+                onSync = actions.readaloud.onSync,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = bottomInset + (center - Layout.touchTarget / 2).coerceAtLeast(0.dp)),
+            )
+        }
         SyncOfferHost(
             offer = if (syncShown) readerOffer(strings, state) else null,
             returnLabel = returnPage?.takeIf { showReturnOnPage }
                 ?.let { tr("reader-return-page", mapOf("page" to it)) },
             onReturn = actions.onGoBack,
             onClearReturn = actions.onClearReturn,
-            audioLabel = tr("reader-sync-audio").takeIf { offersSync && showsSyncPill(state, annotations) },
-            onAudio = actions.readaloud.onSync,
+            onAudio = actions.readaloud.onSync.takeIf { showsAudioPill && controlsVisible },
             onAccept = if (state.syncOffer != null) actions.onSyncGo else actions.onHandoffGo,
             onStay = if (state.syncOffer != null) actions.onSyncStay else actions.onHandoffStay,
             onBack = actions.onGoBack,
@@ -1269,6 +1262,7 @@ private fun ReaderScreenBody(
                 state = state,
                 annotations = annotations,
                 limits = limits,
+                onReadaloudMark = actions.readaloud.onMark.takeIf { narrated },
                 onDismiss = actions.onDismissSheet,
                 onGoTo = actions.onGoTo,
                 onContentsEntry = actions.onContentsEntry,

@@ -317,18 +317,18 @@ data class PhoneSettings(
     /** The most a resume after a pause rewinds, 2 to 15 seconds; 0 is off. */
     val autoRewindSecs: Int = 15,
     /** The skip buttons' steps, 5 to 60 seconds. */
-    val skipBackSecs: Int = 15,
-    val skipForwardSecs: Int = 30,
+    val skipBackSecs: Int = 10,
+    val skipForwardSecs: Int = 10,
     /** Shaking the phone extends the sleep timer as it runs out. */
     val sleepShakeExtend: Boolean = false,
     /** Color the player after the book's cover. */
     val playerCoverColor: Boolean = false,
-    /** Keep the playback bar below a playing readaloud's page, not only with the reader's bars. */
-    val readaloudDockedBar: Boolean = true,
-    /** Double-tap a sentence of a readaloud to play from there. */
-    val readaloudDoubleTap: Boolean = false,
+    /** Double-tap a sentence of a readaloud to play from there, while the player has the book. */
+    val readaloudDoubleTap: Boolean = true,
     /** How a readaloud marks the spoken sentence. */
     val readaloudHighlight: ReadaloudHighlight = ReadaloudHighlight.Tint,
+    /** The colour of that mark; null is the app's accent. */
+    val readaloudColor: HighlightColor? = null,
     /** The kind of book the Library shows. */
     val libraryMedia: LibraryMediaFilter = LibraryMediaFilter.All,
 )

@@ -60,7 +60,6 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -393,8 +392,8 @@ internal fun ReaderBars(
                         if (readaloud != null) {
                             NarrationControls(
                                 readaloud,
-                                skipBackSecs = state.settings?.skipBackSecs ?: 15,
-                                skipForwardSecs = state.settings?.skipForwardSecs ?: 30,
+                                skipBackSecs = state.settings?.skipBackSecs ?: 10,
+                                skipForwardSecs = state.settings?.skipForwardSecs ?: 10,
                                 actions = actions.readaloud,
                             )
                         }
@@ -573,18 +572,14 @@ internal fun ReaderBars(
     }
 }
 
-/**
- * The Return button, whose [label] names the place it goes back to for as long as it shows. Without [onClose]
- * it can't be put away.
- */
+/** The Return button, whose [label] names the place it goes back to for as long as it shows. */
 @Composable
 internal fun ReaderReturnPill(
     label: String,
     onReturn: () -> Unit,
-    onClose: (() -> Unit)?,
+    onClose: () -> Unit,
     modifier: Modifier = Modifier,
     closeLabel: String = tr("reader-return-close"),
-    icon: ImageVector = VersoIcons.Undo,
 ) {
     Surface(
         // A floating control: drawn as high as any other, with the whole touch height around it.
@@ -607,10 +602,10 @@ internal fun ReaderReturnPill(
                     .weight(1f, fill = false)
                     .height(Layout.controlHeight)
                     .clickable(role = Role.Button, onClick = onReturn)
-                    .padding(start = Space.m, end = if (onClose == null) Space.l else Space.xs),
+                    .padding(start = Space.m, end = Space.xs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(VersoIcons.Undo, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(Space.s))
                 Text(
                     text = label,
@@ -619,13 +614,11 @@ internal fun ReaderReturnPill(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (onClose != null) {
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier.size(Layout.touchTarget, Layout.controlHeight),
-                ) {
-                    Icon(VersoIcons.Close, contentDescription = closeLabel, modifier = Modifier.size(18.dp))
-                }
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.size(Layout.touchTarget, Layout.controlHeight),
+            ) {
+                Icon(VersoIcons.Close, contentDescription = closeLabel, modifier = Modifier.size(18.dp))
             }
         }
     }

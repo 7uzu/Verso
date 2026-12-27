@@ -126,6 +126,8 @@ internal fun ReaderSheetsHost(
     /** The engine's ranges, steps and defaults for the quick sheet's size stepper. */
     limits: TextSettingsLimits?,
     quick: QuickSheetActions,
+    /** Marks a readaloud's spoken sentence; null for other books. */
+    onReadaloudMark: ((row: String, value: String) -> Unit)? = null,
     onDismiss: () -> Unit,
     onGoTo: () -> Unit,
     onContentsEntry: (ContentsEntry) -> Unit,
@@ -244,6 +246,7 @@ internal fun ReaderSheetsHost(
                     fonts = state.fonts,
                     publisherFonts = state.layout?.publisherFonts == true,
                     actions = quick,
+                    onReadaloudMark = onReadaloudMark,
                 )
                 ReaderSheet.View -> ViewSheet(
                     view = state.layout?.fixedView ?: state.settings?.fixedView ?: FixedPageView(),

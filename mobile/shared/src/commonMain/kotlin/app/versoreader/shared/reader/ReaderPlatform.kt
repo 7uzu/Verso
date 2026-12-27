@@ -68,12 +68,6 @@ data class ReaderViewport(
     /** Null without a cutout at the top, or where the status bar may stay in that strip. */
     val camera: TopCamera? = null,
 ) {
-    /** The page's area above the docked narration controls. */
-    fun docked(): ReaderViewport {
-        val page = screen.docked()
-        return copy(screen = page, bottom = bottom + screen.height - page.height)
-    }
-
     // The cutout insets are physical; in a right-to-left interface the start is on the right.
     fun startInset(direction: LayoutDirection): Int = if (direction == LayoutDirection.Rtl) right else left
 

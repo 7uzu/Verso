@@ -5,6 +5,7 @@ import app.versoreader.shared.core.FixedCrop
 import app.versoreader.shared.core.FixedFit
 import app.versoreader.shared.core.FixedPageView
 import app.versoreader.shared.core.HighlightColor
+import app.versoreader.shared.core.ReadaloudHighlight
 import app.versoreader.shared.core.HighlightMark
 import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.ImportError
@@ -329,9 +330,14 @@ class SettingsPagesTest {
             listOf(
                 "playback-speed", "skip-silence", "volume-boost", "auto-rewind", "skip-back", "skip-forward",
                 "shake-extend", "player-cover-color",
-                "readaloud-highlight", "readaloud-docked-bar", "readaloud-double-tap",
+                "readaloud-highlight", "readaloud-color", "readaloud-double-tap",
             ),
             rows.filterNot { it is SettingHeading }.map { it.id },
+        )
+        // Dimming the rest of the page has no colour to choose.
+        assertEquals(
+            listOf("readaloud-highlight"),
+            readaloudMarkRows(settings.copy(readaloudHighlight = ReadaloudHighlight.Dim)).map { it.id },
         )
     }
 

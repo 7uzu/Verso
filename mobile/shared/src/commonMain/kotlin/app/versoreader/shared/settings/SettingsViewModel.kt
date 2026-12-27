@@ -21,7 +21,6 @@ import app.versoreader.shared.core.PageNumberSource
 import app.versoreader.shared.core.ParagraphsMode
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ProgressScope
-import app.versoreader.shared.core.ReadaloudHighlight
 import app.versoreader.shared.core.ReadingReset
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.TapZone
@@ -402,9 +401,7 @@ class SettingsViewModel(
             SettingIds.HighlightColor -> highlightColorFromSettingValue(value)?.let(::setHighlightColor)
             SettingIds.PlaybackSpeed -> value.toFloatOrNull()?.let { speed -> edit { it.copy(playbackSpeed = speed) } }
             SettingIds.AutoRewind -> value.toIntOrNull()?.let { secs -> edit { it.copy(autoRewindSecs = secs) } }
-            SettingIds.ReadaloudHighlight -> ReadaloudHighlight.entries.firstOrNull { it.name == value }?.let { style ->
-                edit { it.copy(readaloudHighlight = style) }
-            }
+            SettingIds.ReadaloudHighlight, SettingIds.ReadaloudColor -> edit { it.withReadaloudMark(rowId, value) }
         }
     }
 
@@ -506,7 +503,6 @@ class SettingsViewModel(
             SettingIds.VolumeBoost -> edit { it.copy(volumeBoost = value) }
             SettingIds.ShakeExtend -> edit { it.copy(sleepShakeExtend = value) }
             SettingIds.PlayerCoverColor -> setPlayerCoverColor(value)
-            SettingIds.ReadaloudDockedBar -> edit { it.copy(readaloudDockedBar = value) }
             SettingIds.ReadaloudDoubleTap -> edit { it.copy(readaloudDoubleTap = value) }
         }
     }

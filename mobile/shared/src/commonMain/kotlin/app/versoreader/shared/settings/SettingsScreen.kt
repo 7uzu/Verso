@@ -77,7 +77,6 @@ import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.core.AppLanguageState
 import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BookFont
-import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.LinkedFailure
 import app.versoreader.shared.core.LinkedFolder
 import app.versoreader.shared.core.PhoneSettings
@@ -87,6 +86,7 @@ import app.versoreader.shared.core.Strings
 import app.versoreader.shared.core.SyncServer
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.TextSettingsLimits
+import app.versoreader.shared.design.AccentDot
 import app.versoreader.shared.design.AccessibilityAnnouncement
 import app.versoreader.shared.design.DropdownMenuItem
 import app.versoreader.shared.design.HighlightColorDots
@@ -937,16 +937,8 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
             )
         }
         row.look == ChoiceLook.HighlightColors -> {
-            val colors = row.options.mapNotNull { option ->
-                option.swatch?.let { it to labels.getValue(option) }
-            }
             VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = Space.s, bottom = Space.xs))
-            HighlightColorDots(
-                selected = highlightColorFromSettingValue(row.selected) ?: HighlightColor.Yellow,
-                labels = { color -> colors.firstOrNull { it.first == color }?.second.orEmpty() },
-                onPick = { color -> actions.onChoice(row.id, color.settingValue()) },
-                modifier = Modifier.padding(horizontal = Space.xs),
-            )
+            ColorChoiceDots(row, { actions.onChoice(row.id, it) }, Modifier.padding(horizontal = Space.xs))
         }
         else -> {
             val selected = row.options.firstOrNull { it.value == row.selected } ?: row.options.firstOrNull() ?: return
@@ -958,6 +950,21 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
             VersoChoices(row.options, selected, labels::getValue, select)
         }
     }
+}
+
+/** The dots of a `ChoiceLook.HighlightColors` row. */
+@Composable
+internal fun ColorChoiceDots(row: SettingChoice, onChoice: (String) -> Unit, modifier: Modifier = Modifier) {
+    val strings = LocalStrings.current
+    HighlightColorDots(
+        selected = highlightColorFromSettingValue(row.selected),
+        labels = { color -> row.options.firstOrNull { it.swatch == color }?.name?.resolve(strings).orEmpty() },
+        onPick = { onChoice(it.settingValue()) },
+        modifier = modifier,
+        accent = row.options.firstOrNull { it.swatch == null }?.let { option ->
+            AccentDot(option.name.resolve(strings)) { onChoice(option.value) }
+        },
+    )
 }
 
 internal fun SettingIcon.vector(): ImageVector = when (this) {

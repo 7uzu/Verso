@@ -224,7 +224,7 @@ class PlayerSleepTimerTest {
         timer.startAtChapterEnd()
         assertEquals(15, running.leftSecs)
         player.skipBack()
-        assertEquals(30, running.leftSecs, "a step over the chapter's start keeps its end")
+        assertEquals(25, running.leftSecs, "a step over the chapter's start keeps its end")
         player.seekTo(AudioPoint(1, 10_000))
         assertEquals(50, running.leftSecs)
         player.seekTo(AudioPoint(0, 1_000))

@@ -64,6 +64,7 @@ import app.versoreader.shared.settings.withBrightness
 import app.versoreader.shared.settings.withCycledFooter
 import app.versoreader.shared.settings.withFont
 import app.versoreader.shared.settings.withFontSize
+import app.versoreader.shared.settings.withReadaloudMark
 import app.versoreader.shared.settings.withReadingTheme
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.coroutineContext
@@ -84,6 +85,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -304,8 +306,6 @@ data class ReaderUiState(
     val appDark: Boolean = false,
     /** The Text page's unsaved-settings image while a control is dragged; null otherwise. */
     val textPreview: ReaderTextPreview? = null,
-    /** The narration's controls have their own room under the page. */
-    val docked: Boolean = false,
     val failure: ReaderFailure? = null,
     val notice: ReaderNotice? = null,
 ) {
@@ -444,10 +444,7 @@ class ReaderViewModel(
     val requestedBookId: String?
         get() = if (_state.value.visible) pendingOpen?.bookId ?: bound?.bookId else null
 
-    /** The whole reading area; [latestScreen] is the page's part of it. */
-    private var fullScreen: ReaderScreen? = null
-    private val latestScreen: ReaderScreen?
-        get() = fullScreen?.let { if (docks()) it.docked() else it }
+    private var latestScreen: ReaderScreen? = null
     private var sessionOpenedScreen: ReaderScreen? = null
     private var latestAppDark: Boolean? = null
     private var sessionAppDark: Boolean? = null
@@ -677,7 +674,7 @@ class ReaderViewModel(
         /** The reader comes from the readaloud's own player: it opens at the sentence there. */
         alongAudio: Boolean = false,
     ) {
-        fullScreen = screen
+        latestScreen = screen
         latestAppDark = appDark
         untouched = true
         if (_finishNotice.value?.bookId == bookId) _finishNotice.value = null
@@ -854,20 +851,7 @@ class ReaderViewModel(
 
     /** The page area changed size (rotation, split screen), even while a book is still opening. */
     fun resize(screen: ReaderScreen) {
-        fullScreen = screen
-        bound?.let(::resizeBoundToLatest)
-    }
-
-    /** Whether the narration's controls take room under the page: from when the player has the book until it closes. */
-    private fun docks(): Boolean {
-        val book = pendingOpen?.bookId ?: bound?.bookId ?: return false
-        val settings = _state.value.settings ?: core.settings.current.value
-        return settings?.readaloudDockedBar != false && audioPlayer?.state?.value?.bookId == book
-    }
-
-    private fun updateDock() {
-        val docked = docks()
-        if (_state.value.docked != docked) _state.update { it.copy(docked = docked) }
+        latestScreen = screen
         bound?.let(::resizeBoundToLatest)
     }
 
@@ -907,14 +891,14 @@ class ReaderViewModel(
     }
 
     /**
-     * With the double tap on, a tap on narrated text waits for a second one, which plays from that
-     * sentence. Everywhere else, and always with it off, a tap acts at once.
+     * With the double tap on and the book in the player, a tap on narrated text waits for a second one,
+     * which plays from that sentence. Any other tap acts at once: who only reads never waits for a page.
      */
     private fun tapPage(tap: PageTap) {
         val first = waitingTap
         dropWaitingTap()
         val cue = tap.takeIf {
-            _state.value.settings?.readaloudDoubleTap == true &&
+            _state.value.settings?.readaloudDoubleTap == true && readaloud.state.value?.playback != null &&
                 pageIsBare(_state.value, annotationController.ui.value) && !inBookmarkCorner(tap.zoneX, tap.zoneY)
         }?.let { readaloud.cueAt(it.pageX, it.pageY) }
         if (first != null) {
@@ -2352,6 +2336,9 @@ class ReaderViewModel(
         editSettings { it.withReadingTheme(theme, dark) }
     }
 
+    /** Marks the spoken sentence as [value] in the row [id] of `readaloudMarkRows`. */
+    fun setReadaloudMark(id: String, value: String) = editSettings { it.withReadaloudMark(id, value) }
+
     fun setFont(font: String) = editSettings { it.withFont(font) }
 
     fun setFontSize(sizePt: Float) = editSettings { it.withFontSize(sizePt) }
@@ -2606,10 +2593,12 @@ class ReaderViewModel(
 
     private fun followPlayer(player: AudioPlayer) {
         viewModelScope.launch {
-            combine(
-                player.state.map { it?.bookId }.distinctUntilChanged(),
-                _state.map { it.settings?.readaloudDockedBar }.distinctUntilChanged(),
-            ) { _, _ -> }.collect { updateDock() }
+            // Only the controls tell what stopped the narration, so they show once nothing covers the page.
+            readaloud.state.map { it?.playback?.problem }.distinctUntilChanged().collectLatest { problem ->
+                if (problem == null) return@collectLatest
+                combine(_state, annotationController.ui, ::pageIsBare).first { it }
+                showControls()
+            }
         }
         viewModelScope.launch {
             // The controls alone leave the page free to follow.
@@ -2869,7 +2858,7 @@ class ReaderViewModel(
         }
         updateCovered()
         if (_state.value.settings == null) viewModelScope.launch { settingsStore.load() }
-        updateDock()
+        resizeBoundToLatest(session)
         applyPendingOrLatestAppDark(session)
         sessionJobs += viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             session.narration.collect { narration ->
@@ -2999,7 +2988,6 @@ class ReaderViewModel(
                 chrome = null,
                 fixedViewport = null,
                 fixedZoom = null,
-                docked = false,
                 page = null,
                 pageText = null,
                 pageWords = null,

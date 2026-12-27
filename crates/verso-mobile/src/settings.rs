@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use verso_core::annotations::mark::Mark;
+use verso_core::annotations::mark::{Color, Mark};
 use verso_core::config::{CoreConfig, SharedConfig};
 use verso_core::document::typography::{Steps, Typography};
 use verso_core::library::format::TextFiles;
@@ -760,13 +760,13 @@ pub struct PhoneSettings {
     pub sleep_shake_extend: bool,
     /// Color the player after the book's cover.
     pub player_cover_color: bool,
-    /// Keep the playback bar below a playing readaloud's page, not only with
-    /// the reader's bars.
-    pub readaloud_docked_bar: bool,
-    /// Double-tap a sentence of a readaloud to play from there.
+    /// Double-tap a sentence of a readaloud to play from there, while the
+    /// player has the book.
     pub readaloud_double_tap: bool,
     /// How a readaloud marks the spoken sentence.
     pub readaloud_highlight: ReadaloudHighlight,
+    /// The color of that mark; None is the app's accent.
+    pub readaloud_color: Option<crate::reader::HighlightColor>,
     /// The kind of book the Library shows.
     pub library_media: crate::library::LibraryMediaFilter,
 }
@@ -1061,9 +1061,9 @@ pub(crate) struct SettingsFile {
     pub skip_forward_secs: u32,
     pub sleep_shake_extend: bool,
     pub player_cover_color: bool,
-    pub readaloud_docked_bar: bool,
     pub readaloud_double_tap: bool,
     pub readaloud_highlight: ReadaloudHighlight,
+    pub readaloud_color: Option<Color>,
     pub library_media: crate::library::LibraryMediaFilter,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -1163,13 +1163,13 @@ impl Default for SettingsFile {
             skip_silence: false,
             volume_boost: false,
             auto_rewind_secs: 15,
-            skip_back_secs: 15,
-            skip_forward_secs: 30,
+            skip_back_secs: 10,
+            skip_forward_secs: 10,
             sleep_shake_extend: false,
             player_cover_color: false,
-            readaloud_docked_bar: true,
-            readaloud_double_tap: false,
+            readaloud_double_tap: true,
             readaloud_highlight: ReadaloudHighlight::Tint,
+            readaloud_color: None,
             library_media: crate::library::LibraryMediaFilter::All,
             extra: Map::new(),
             has_secrets: false,
@@ -1291,9 +1291,9 @@ impl From<&SettingsFile> for PhoneSettings {
             skip_forward_secs: settings.skip_forward_secs,
             sleep_shake_extend: settings.sleep_shake_extend,
             player_cover_color: settings.player_cover_color,
-            readaloud_docked_bar: settings.readaloud_docked_bar,
             readaloud_double_tap: settings.readaloud_double_tap,
             readaloud_highlight: settings.readaloud_highlight,
+            readaloud_color: settings.readaloud_color.map(Into::into),
             library_media: settings.library_media,
         }
     }
@@ -1350,9 +1350,9 @@ impl SettingsFile {
         self.skip_forward_secs = settings.skip_forward_secs;
         self.sleep_shake_extend = settings.sleep_shake_extend;
         self.player_cover_color = settings.player_cover_color;
-        self.readaloud_docked_bar = settings.readaloud_docked_bar;
         self.readaloud_double_tap = settings.readaloud_double_tap;
         self.readaloud_highlight = settings.readaloud_highlight;
+        self.readaloud_color = settings.readaloud_color.map(Into::into);
         self.library_media = settings.library_media;
     }
 }
@@ -1415,9 +1415,9 @@ const KNOWN_KEYS: [&str; 53] = [
     "skip_forward_secs",
     "sleep_shake_extend",
     "player_cover_color",
-    "readaloud_docked_bar",
     "readaloud_double_tap",
     "readaloud_highlight",
+    "readaloud_color",
     "library_media",
 ];
 
@@ -1433,8 +1433,10 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
         let before = installed_before(path.parent().unwrap_or(path))?;
         return Ok(if before { SettingsFile::default() } else { SettingsFile::new_install() });
     };
-    // The card's removed position setting, which would otherwise be kept in `extra`.
-    fields.remove("definition_position");
+    // Removed settings, which would otherwise be kept in `extra`.
+    for removed in ["definition_position", "readaloud_docked_bar"] {
+        fields.remove(removed);
+    }
     let has_secrets = holds_secrets(&fields);
     let has_theme = fields.contains_key("theme");
     let has_theme_dark = fields.contains_key("theme_dark");
@@ -1557,14 +1559,14 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     "player_cover_color" => {
                         serde_json::from_value(value.clone()).map(|v| settings.player_cover_color = v).is_ok()
                     }
-                    "readaloud_docked_bar" => {
-                        serde_json::from_value(value.clone()).map(|v| settings.readaloud_docked_bar = v).is_ok()
-                    }
                     "readaloud_double_tap" => {
                         serde_json::from_value(value.clone()).map(|v| settings.readaloud_double_tap = v).is_ok()
                     }
                     "readaloud_highlight" => {
                         serde_json::from_value(value.clone()).map(|v| settings.readaloud_highlight = v).is_ok()
+                    }
+                    "readaloud_color" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.readaloud_color = v).is_ok()
                     }
                     "library_media" => {
                         serde_json::from_value(value.clone()).map(|v| settings.library_media = v).is_ok()

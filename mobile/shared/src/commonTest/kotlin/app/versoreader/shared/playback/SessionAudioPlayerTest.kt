@@ -178,7 +178,7 @@ class SessionAudioPlayerTest {
         player.pause()
         assertEquals(listOf(AudioPoint(0, 10_000)), session.pauses, "where it was heard last")
         backend.land()
-        assertEquals(listOf(AudioPoint(0, 60_000)), session.seeks, "both steps, told once")
+        assertEquals(listOf(AudioPoint(0, 30_000)), session.seeks, "both steps, told once")
     }
 
     @Test
@@ -361,7 +361,7 @@ class SessionAudioPlayerTest {
 
         // Paused, it stays paused, and Play tries the place of the last jump again.
         player.pause()
-        player.seekTo(AudioPoint(1, 10_000))
+        player.seekTo(AudioPoint(1, 5_000))
         backend.fail(PlaybackProblem.Damaged)
         val last = linkedBook(place = AudioPoint(2, 0))
         player.skipBack()
@@ -425,14 +425,14 @@ class SessionAudioPlayerTest {
         assertEquals(0.5f, backend.volume)
         assertEquals(Sound(1.5f), backend.sound)
         val settings = assertNotNull(core.settings.current.value)
-        core.settings.update(settings.copy(playbackSpeed = 2f, skipSilence = true, volumeBoost = true, skipBackSecs = 10))
+        core.settings.update(settings.copy(playbackSpeed = 2f, skipSilence = true, volumeBoost = true, skipBackSecs = 5))
         assertEquals(Sound(1.5f, skipSilence = true, boost = true), backend.sound)
         player.setSpeed(null)
         assertEquals(2f, backend.sound?.speed)
         assertEquals(false, player.state.value?.ownSpeed)
         assertEquals(listOf<Float?>(null), session.speeds)
         player.skipBack()
-        assertEquals(AudioPoint(1, 5_000), backend.at)
+        assertEquals(AudioPoint(1, 10_000), backend.at)
     }
 
     @Test
@@ -454,7 +454,7 @@ class SessionAudioPlayerTest {
         assertEquals("Title linked", backend.shown?.title)
         assertEquals("One", backend.shown?.subtitle)
         assertEquals(1, backend.shown?.cover?.size)
-        assertEquals("audio-skip-forward 30", backend.shown?.controls?.skipForward)
+        assertEquals("audio-skip-forward 10", backend.shown?.controls?.skipForward)
         backend.nextTrack()
         assertEquals("Two", backend.shown?.subtitle)
         backend.fail(PlaybackProblem.Damaged)

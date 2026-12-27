@@ -118,9 +118,9 @@ class AndroidSettingsTest {
             skipForwardSecs = number(),
             sleepShakeExtend = flag(),
             playerCoverColor = flag(),
-            readaloudDockedBar = flag(),
             readaloudDoubleTap = flag(),
             readaloudHighlight = pick(ReadaloudHighlight.entries),
+            readaloudColor = pick(listOf(null) + HighlightColor.entries),
             libraryMedia = pick(LibraryMediaFilter.entries),
         )
 

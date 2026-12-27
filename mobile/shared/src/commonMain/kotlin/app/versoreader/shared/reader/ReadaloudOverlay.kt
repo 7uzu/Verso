@@ -1,17 +1,19 @@
 package app.versoreader.shared.reader
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
@@ -30,9 +32,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
@@ -41,15 +43,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.CueGeometry
-import app.versoreader.shared.core.NARRATION_DOCK_DP
+import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.PlaybackProblem
 import app.versoreader.shared.core.ReadaloudHighlight
 import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoIcons
+import app.versoreader.shared.design.highlightLine
+import app.versoreader.shared.design.highlightSwatch
 import app.versoreader.shared.i18n.tr
-import app.versoreader.shared.playback.playedFraction
 
 /** The narration's controls in the reader. */
 class ReadaloudActions(
@@ -62,6 +65,8 @@ class ReadaloudActions(
     val onSync: () -> Unit = {},
     /** Plays from the selected text. */
     val onPlaySelection: () -> Unit = {},
+    /** Marks the spoken sentence as picked in a row of `readaloudMarkRows`. */
+    val onMark: (row: String, value: String) -> Unit = { _, _ -> },
 )
 
 /** What the sentence spoken now is marked with: these areas, in page pixels, in or around which [style] paints. */
@@ -85,13 +90,14 @@ internal fun narrationMark(shape: CueGeometry, style: ReadaloudHighlight, thickn
     )
 
 /**
- * Paints [mark] over the page, whose saved highlights show through. [ink] is the accent and [paper] what the
- * rest of the page fades into.
+ * Paints [mark] over the page, whose saved highlights show through. Its colour is [color], or the [accent];
+ * [paper] is what the rest of the page fades into.
  */
 internal fun DrawScope.drawNarration(
     mark: NarrationMark,
     viewport: ReaderViewport,
-    ink: Color,
+    color: HighlightColor?,
+    accent: Color,
     paper: Color,
     light: Boolean,
 ) {
@@ -100,12 +106,15 @@ internal fun DrawScope.drawNarration(
     val corner = CornerRadius(3.dp.toPx())
     when (mark.style) {
         // Under the ink on light paper and over dark paper: the letters keep their contrast.
-        ReadaloudHighlight.Tint -> areas.forEach {
+        ReadaloudHighlight.Tint -> {
+            // The swatches are lighter than an accent.
+            val tint = color?.let { highlightSwatch(it).copy(alpha = 0.4f) } ?: accent.copy(alpha = 0.24f)
             val blend = if (light) BlendMode.Multiply else BlendMode.Screen
-            drawRoundRect(ink.copy(alpha = 0.24f), it.topLeft, it.size, corner, blendMode = blend)
+            areas.forEach { drawRoundRect(tint, it.topLeft, it.size, corner, blendMode = blend) }
         }
-        ReadaloudHighlight.Underline -> areas.forEach {
-            drawRoundRect(ink, it.topLeft, it.size, CornerRadius(it.height / 2))
+        ReadaloudHighlight.Underline -> {
+            val line = color?.let { highlightLine(it, dark = !light) } ?: accent
+            areas.forEach { drawRoundRect(line, it.topLeft, it.size, CornerRadius(it.height / 2)) }
         }
         ReadaloudHighlight.Dim -> {
             val spoken = Path().apply { areas.forEach { addRoundRect(RoundRect(it.inflate(2.dp.toPx()), corner)) } }
@@ -213,43 +222,33 @@ internal fun NarrationControls(
     }
 }
 
-/** The controls under the page, in the room [ReaderViewport.docked] left them. [viewport] is the docked one. */
+/**
+ * The way back to what is being narrated. It is smaller than the reader's other floating controls and stands
+ * in the footer's place, to leave the text free; a finger still has the whole touch height.
+ */
 @Composable
-internal fun NarrationDock(
-    readaloud: () -> ReadaloudState?,
-    viewport: ReaderViewport,
-    skipBackSecs: Int,
-    skipForwardSecs: Int,
-    actions: ReadaloudActions,
-    modifier: Modifier = Modifier,
-) {
-    val accent = MaterialTheme.colorScheme.primary
-    val track = MaterialTheme.colorScheme.outlineVariant
-    val density = LocalDensity.current
-    val bottom = with(density) { viewport.bottom.toDp() } - NARRATION_DOCK_DP.dp
-    val gutter = Layout.gutter(with(density) { viewport.screen.width.toDp() })
-    Box(
-        modifier
-            .fillMaxWidth()
-            .padding(
-                start = with(density) { viewport.startInset(LocalLayoutDirection.current).toDp() },
-                end = with(density) { viewport.endInset(LocalLayoutDirection.current).toDp() },
-                bottom = bottom.coerceAtLeast(0.dp),
-            )
-            .height(NARRATION_DOCK_DP.dp)
-            .background(MaterialTheme.colorScheme.background)
-            .blockPointerInput(),
+internal fun NarrationSyncPill(onSync: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.minimumInteractiveComponentSize().height(SYNC_PILL_HEIGHT).blockPointerInput(),
+        shape = Layout.controlShape,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.primary,
+        shadowElevation = 2.dp,
     ) {
-        // Read while drawing, as it moves twice a second.
-        Canvas(Modifier.fillMaxWidth().height(2.dp)) {
-            drawRect(track)
-            drawRect(accent, size = Size(size.width * playedFraction(readaloud()?.playback), size.height))
+        Row(
+            Modifier.fillMaxHeight().clickable(role = Role.Button, onClick = onSync).padding(start = Space.s, end = Space.m),
+            horizontalArrangement = Arrangement.spacedBy(Space.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(VersoIcons.Headphones, contentDescription = null, modifier = Modifier.size(14.dp))
+            Text(
+                tr("reader-sync-audio"),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        NarrationControls(
-            readaloud, skipBackSecs, skipForwardSecs, actions,
-            // The icons' edges, not their touch targets, line up with the text.
-            Modifier.align(Alignment.BottomCenter).padding(horizontal = (gutter - Space.m).coerceAtLeast(0.dp))
-                .height(NARRATION_DOCK_DP.dp),
-        )
     }
 }
+
+private val SYNC_PILL_HEIGHT = 32.dp

@@ -73,9 +73,9 @@ internal fun RustPhoneSettings.toModel() = PhoneSettings(
     skipForwardSecs = skipForwardSecs.toInt(),
     sleepShakeExtend = sleepShakeExtend,
     playerCoverColor = playerCoverColor,
-    readaloudDockedBar = readaloudDockedBar,
     readaloudDoubleTap = readaloudDoubleTap,
     readaloudHighlight = readaloudHighlight.toModel(),
+    readaloudColor = readaloudColor?.toModel(),
     libraryMedia = libraryMedia.toModel(),
 )
 
@@ -122,9 +122,9 @@ internal fun PhoneSettings.toRust() = RustPhoneSettings(
     skipForwardSecs = skipForwardSecs.coerceAtLeast(0).toUInt(),
     sleepShakeExtend = sleepShakeExtend,
     playerCoverColor = playerCoverColor,
-    readaloudDockedBar = readaloudDockedBar,
     readaloudDoubleTap = readaloudDoubleTap,
     readaloudHighlight = readaloudHighlight.toRust(),
+    readaloudColor = readaloudColor?.toRust(),
     libraryMedia = libraryMedia.toRust(),
 )
 
