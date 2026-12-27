@@ -571,6 +571,7 @@ impl App {
                 self.waker.clone(),
                 self.places.clone(),
                 self.storyteller_sync.clone(),
+                self.settings.clone(),
             )?;
             self.places.listening(&session);
             *audio = Arc::downgrade(&session);

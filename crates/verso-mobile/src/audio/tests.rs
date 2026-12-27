@@ -190,12 +190,12 @@ fn an_audiobook_opens_plays_and_comes_back_where_it_was() {
     }));
     assert_eq!(chapters, [(0, 0, "Ch. 1".into()), (1, 0, "Arrakis".into()), (1, 3_000, "Ch. 2".into())]);
 
-    // Looking around starts nothing; playing does, with one checkpoint in 10 s.
+    // Looking around starts nothing; playing does, with a checkpoint every `SAVE_EVERY`.
     assert!(flushed(&session, session.seeked(1, 1_000, 0)));
     assert_eq!(place(&app, &id), None);
     let start = Moment::now();
     let later = |secs| Moment { mono: start.mono + Duration::from_secs(secs), unix: start.unix + secs };
-    let at = |secs, track, ms| session.state.lock_unpoisoned().playing(track, ms, 6_000, later(secs));
+    let at = |secs, track, ms| session.state.lock_unpoisoned().playing(track, ms, 60_000, later(secs));
     let queued = || {
         let state = session.state.lock_unpoisoned();
         state.writer.as_ref().unwrap().flush().unwrap();
@@ -207,15 +207,17 @@ fn an_audiobook_opens_plays_and_comes_back_where_it_was() {
     assert_eq!(queued(), Some((0, 100)));
     at(6, 1, 0);
     assert_eq!(queued(), Some((1, 0)), "another track");
-    at(17, 1, 1_000);
-    assert_eq!(queued(), Some((1, 1_000)));
+    at(33, 1, 27_000);
+    assert_eq!(queued(), Some((1, 0)));
+    at(37, 1, 31_000);
+    assert_eq!(queued(), Some((1, 31_000)));
     assert!(session.set_speed(Some(9.0)).unwrap() && !session.set_speed(Some(f32::NAN)).unwrap());
     // Past the end as the player knows it.
-    session.state.lock_unpoisoned().paused(99, 1, 7_000, 5_500, later(20));
+    session.state.lock_unpoisoned().paused(99, 1, 60_000, 54_500, later(60));
     wait(&session, |event| *event == AudioEvent::Flushed { request_id: 99, saved: true });
     let state = saved(&app, &id);
-    assert_eq!(place(&app, &id), Some((1, 5_500)));
-    assert_eq!(state.stats.unwrap().listening_secs, 20);
+    assert_eq!(place(&app, &id), Some((1, 54_500)));
+    assert_eq!(state.stats.unwrap().listening_secs, 60);
     wait_event(&app.library().unwrap(), |event| match event {
         LibraryEvent::Home { home } => {
             home.current.as_ref().is_some_and(|b| b.book.id == id && b.book.progress == state.progress)
@@ -235,6 +237,32 @@ fn an_audiobook_opens_plays_and_comes_back_where_it_was() {
     app.store.save_book(&id, &moved).unwrap();
     let (session, book) = play(&app, &id);
     assert_eq!((book.place, book.speed), (Some(AudioPoint { track: 1, position_ms: 4_000 }), Some(3.0)));
+    close(&session);
+}
+
+#[test]
+fn time_listened_follows_the_place_at_its_speed_when_reports_are_far_apart() {
+    let (_dir, app, id) = shelf(dune);
+    let mut settings = app.settings().unwrap();
+    settings.playback_speed = 2.0;
+    app.update_settings(settings).unwrap();
+    let (session, _) = play(&app, &id);
+    let start = Moment::now();
+    let later = |secs| Moment { mono: start.mono + Duration::from_secs(secs), unix: start.unix + secs };
+    let playing = |secs, ms| session.state.lock_unpoisoned().playing(0, ms, 0, later(secs));
+    playing(0, 0);
+    // Held back an hour by sleep, two hours of audio later.
+    playing(3_600, 7_200_000);
+    // Stuck for the next one: only what the place may lag behind by.
+    playing(7_200, 7_200_000);
+    // Back near the start. The audio on both sides of the jump counts.
+    session.state.lock_unpoisoned().seeked(98, 0, 1_000, 0, later(7_210));
+    playing(7_230, 41_000);
+    // A slower speed since then: as if it was slower all along.
+    assert!(session.set_speed(Some(0.5)).unwrap());
+    session.state.lock_unpoisoned().paused(99, 0, 61_000, 0, later(7_270));
+    wait(&session, |event| *event == AudioEvent::Flushed { request_id: 99, saved: true });
+    assert_eq!(saved(&app, &id).stats.unwrap().listening_secs, 3_600 + 5 + 10 + 20 + 40);
     close(&session);
 }
 

@@ -4,14 +4,16 @@
 //! Home and the library show a book's new place after its first one, a pause,
 //! the end, `flush` and the close, not after each checkpoint or jump.
 
+use std::time::Duration;
+
 use verso_core::reader::status::Played;
 use verso_core::stats::tracker::Moment;
-use verso_core::store::audio::{AudioPlace, AudioPosition, ReadaloudMode, near_start};
+use verso_core::store::audio::{AudioPlace, AudioPosition, ReadaloudMode, SPEEDS, near_start};
 use verso_core::store::position::Status;
 
 use super::bookmarks::Reply;
 use super::open::{Note, named};
-use super::{AudioEvent, Phase, SAVE_EVERY, Session};
+use super::{AudioEvent, Phase, SAVE_EARLY, SAVE_EVERY, Session};
 use crate::library::AudioKind;
 use crate::reader::FinishUndo;
 use crate::turns::Notice;
@@ -58,6 +60,31 @@ impl Session {
         self.heard = Some(AudioPosition::new(&named(&self.tracks), at.track, at.position_ms, at.duration_ms, now));
     }
 
+    /// The speed it plays at.
+    fn speed(&self) -> f32 {
+        let speed = self.speed.unwrap_or_else(|| self.settings.get().playback_speed);
+        speed.clamp(*SPEEDS.start(), *SPEEDS.end())
+    }
+
+    /// How long the audio from the last place heard to `to` takes at the
+    /// speed it had, the slowest of several. None when it went back or a
+    /// length between them is unknown. Before `hear(to)`.
+    fn heard_since(&mut self, to: Heard) -> Option<Duration> {
+        let speed = self.speed();
+        let speed = std::mem::replace(&mut self.slowest, speed).min(speed);
+        let (track, ms) = self.last_heard;
+        let ms = if track == to.track {
+            to.position_ms.checked_sub(ms)?
+        } else {
+            let between = self.lengths.get(track..to.track)?;
+            if between.contains(&0) {
+                return None;
+            }
+            between.iter().sum::<u64>().saturating_sub(ms).saturating_add(to.position_ms)
+        };
+        Some(Duration::from_millis((ms as f64 / f64::from(speed)) as u64))
+    }
+
     pub(super) fn playing(&mut self, track: u32, position_ms: u64, duration_ms: u64, now: Moment) {
         let Some(heard) = self.at(track, position_ms, duration_ms) else { return };
         // Sent before the end, or with it, and only here now.
@@ -75,12 +102,14 @@ impl Session {
                 writer.narrating(true, now);
             }
         }
-        self.stats.play(now);
+        let listened = self.heard_since(heard);
+        let clock = now.with_sleep();
+        self.stats.play(clock, listened);
         self.playing = true;
         self.hear(heard, now.unix);
         self.storyteller_moved(now);
         let due = self.last_save.is_none_or(|(when, track)| {
-            track as usize != heard.track || now.mono.saturating_duration_since(when) >= SAVE_EVERY
+            track as usize != heard.track || clock.mono.saturating_duration_since(when) + SAVE_EARLY >= SAVE_EVERY
         });
         if due {
             self.save(now);
@@ -92,18 +121,20 @@ impl Session {
             let status = self.status.played(how, &self.book.id, now.unix);
             self.change_status(status);
         }
-        if self.stats.checkpoint_due(now.mono) {
+        if self.stats.checkpoint_due(clock.mono) {
             self.write_stats(now);
         }
     }
 
     pub(super) fn paused(&mut self, request_id: u64, track: u32, position_ms: u64, duration_ms: u64, now: Moment) {
+        let mut listened = None;
         if let Some(heard) = self.at(track, position_ms, duration_ms)
             && self.playing
         {
+            listened = self.heard_since(heard);
             self.hear(heard, now.unix);
         }
-        self.stopped(now);
+        self.stopped(now, listened);
         self.storyteller_push_or_flush(now, false);
         self.flush(request_id, true);
     }
@@ -112,6 +143,10 @@ impl Session {
         self.went_on = false;
         self.ended = false;
         if let Some(at) = self.at(track, position_ms, duration_ms) {
+            if self.playing {
+                // Where it jumped from isn't told, only where to.
+                self.stats.play(now.with_sleep(), None);
+            }
             self.arrive(at);
             if self.started {
                 self.hear(at, now.unix);
@@ -139,11 +174,13 @@ impl Session {
                 (track, ms) if track == last => ms,
                 _ => 0,
             };
-            self.hear(Heard { track: last, position_ms, duration_ms: length }, now.unix);
+            let end = Heard { track: last, position_ms, duration_ms: length };
+            let listened = if length > 0 { self.heard_since(end) } else { None };
+            self.hear(end, now.unix);
             if let Some(heard) = &mut self.heard {
                 heard.progress = 10_000;
             }
-            self.stopped(now);
+            self.stopped(now, listened);
             self.ended = true;
             let status = self.status.played(Played::Out, &self.book.id, now.unix);
             self.change_status(status);
@@ -154,7 +191,7 @@ impl Session {
 
     pub(super) fn flush_now(&mut self, request_id: u64, now: Moment) {
         if self.playing {
-            self.stats.play(now);
+            self.stats.play(now.with_sleep(), None);
         }
         self.save(now);
         self.write_stats(now);
@@ -164,18 +201,19 @@ impl Session {
 
     /// Everything still owed goes to the writer, at the end.
     pub(super) fn settle(&mut self, now: Moment) {
-        self.stats.stop(now);
-        self.stopped(now);
+        self.stats.stop(now.with_sleep());
+        self.stopped(now, None);
     }
 
-    fn stopped(&mut self, now: Moment) {
+    /// `listened` as `heard_since` says for the place it stopped at.
+    fn stopped(&mut self, now: Moment, listened: Option<Duration>) {
         if std::mem::take(&mut self.playing)
             && let Some(writer) = &self.writer
         {
             writer.narrating(false, now);
         }
         self.went_on = false;
-        self.stats.pause(now);
+        self.stats.pause(now.with_sleep(), listened);
         self.save(now);
         self.write_stats(now);
     }
@@ -192,7 +230,7 @@ impl Session {
             writer.mode(ReadaloudMode::Listen);
         }
         self.started = true;
-        self.last_save = Some((now.mono, heard.place.track_index));
+        self.last_save = Some((now.with_sleep().mono, heard.place.track_index));
         if writer.save_audio(heard).is_err() {
             return self.lost();
         }
@@ -214,7 +252,7 @@ impl Session {
     }
 
     fn write_stats(&mut self, now: Moment) {
-        let sittings = self.stats.take(now.mono);
+        let sittings = self.stats.take(now.with_sleep().mono);
         if let Some(writer) = &self.writer
             && !sittings.is_empty()
         {
@@ -277,6 +315,8 @@ impl Session {
         let usable = speed.is_none_or(|speed| speed.is_finite() && speed > 0.0);
         let Some(writer) = self.writer.as_ref().filter(|_| usable) else { return false };
         writer.save_audio_speed(speed);
+        self.speed = speed;
+        self.slowest = self.slowest.min(self.speed());
         true
     }
 

@@ -14,7 +14,10 @@
 //!   a read, so a slow provider never holds up the next player.
 //! - **Places.** Only `playing`, `paused`, `seeked` and `ended` give a place to
 //!   the writer: what was heard, never a seek still loading. `playing` comes
-//!   every few seconds; it queues a place at most every [`SAVE_EVERY`].
+//!   every few seconds, or every half minute or later while the app is hidden
+//!   and the phone sleeps; it queues a place at most every [`SAVE_EVERY`].
+//! - **Time listened.** The clock says how long, sleep included, but never more
+//!   than the place moved by at its speed (`ListeningTracker`).
 //! - **Ends.** `paused`, `seeked`, `ended`, `flush` and `close_book` write what is
 //!   owed. Only the `Flushed` with the call's id, or `Closed`, says that it is on
 //!   disk. Every request gets its answer, also when a thread died.
@@ -57,6 +60,7 @@ use crate::error::MobileError;
 use crate::handoff::{Ask, Chapters, LazySpot, Places, Request};
 use crate::jobs::JobWorker;
 use crate::library::{AudioKind, Library};
+use crate::settings::SavedSettings;
 use crate::storyteller::StorytellerSyncHub;
 use crate::turns::Claim;
 use bookmarks::Work;
@@ -66,8 +70,13 @@ pub use types::{
     AudioSource, AudioSyncOffer, AudioTrack, ReadaloudMode,
 };
 
-/// How often a place is saved while audio plays on in one track.
-const SAVE_EVERY: Duration = Duration::from_secs(10);
+/// How often a place is saved while audio plays on in one track: what a killed
+/// app may lose, against a wakeup of the storage each time. Pauses, jumps,
+/// flushes and the close save at once.
+const SAVE_EVERY: Duration = Duration::from_secs(30);
+/// Hidden, the app reports as often as that; one that comes a little early must
+/// not wait for the next.
+const SAVE_EARLY: Duration = Duration::from_secs(2);
 
 /// An open audiobook or readaloud. Dropping it without `close_book` still
 /// saves, but waits for it.
@@ -121,6 +130,12 @@ struct Session {
     /// One for as long as the session: the writer tells sittings apart by
     /// session and key.
     stats: ListeningTracker,
+    settings: Arc<SavedSettings>,
+    /// The book's own speed; None follows the phone's setting.
+    speed: Option<f32>,
+    /// The slowest speed since listening was last counted: a change comes
+    /// without the place it was made at.
+    slowest: f32,
     playing: bool,
     /// A `playing` came since audio started or jumped, so the next one means
     /// that it played on by itself.
@@ -144,7 +159,7 @@ struct Session {
     storyteller_sync: Arc<StorytellerSyncHub>,
     /// Loaded for Storyteller Readalouds so Listen-Only maps `(track, ms) ↔ (spine_href, #id)`.
     readaloud_map: Option<Box<(SmilTimeline, SpineMap)>>,
-    /// When a place was last queued, and its track.
+    /// When a place was last queued (`Moment::with_sleep`), and its track.
     last_save: Option<(Instant, u32)>,
     /// The book has a place, saved or from this session.
     started: bool,
@@ -207,9 +222,10 @@ impl AudioSession {
     }
 
     /// Audio is playing at this place: call it when sound starts, not when it
-    /// is asked for, every few seconds while it goes on, and at once when the
-    /// next track starts. `duration_ms` is the track's as the player knows it,
-    /// 0 when it doesn't. A track or time out of range is brought within it.
+    /// is asked for, every few seconds while it goes on (less often off the
+    /// screen), and at once when the next track starts. `duration_ms` is the
+    /// track's as the player knows it, 0 when it doesn't. A track or time out of
+    /// range is brought within it.
     pub fn playing(&self, track: u32, position_ms: u64, duration_ms: u64) -> Result<(), MobileError> {
         self.with("AudioSession::playing", |s| s.playing(track, position_ms, duration_ms, Moment::now()))
     }

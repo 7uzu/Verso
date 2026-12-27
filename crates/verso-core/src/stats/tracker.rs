@@ -31,6 +31,24 @@ impl Moment {
     pub fn now() -> Self {
         Self { mono: Instant::now(), unix: crate::clock::unix_now() }
     }
+
+    /// The same moment on a clock that also runs while the device sleeps:
+    /// audio can play on through it. Never mix the two in one tracker.
+    #[cfg(feature = "audio")]
+    pub fn with_sleep(self) -> Self {
+        let slept = if cfg!(any(target_os = "linux", target_os = "android")) {
+            crate::sync::service::time_asleep()
+        } else {
+            // No such clock: how far the wall clock ran ahead since the first call.
+            static FIRST: std::sync::OnceLock<Moment> = std::sync::OnceLock::new();
+            let first = FIRST.get_or_init(|| self);
+            Duration::from_secs(self.unix.saturating_sub(first.unix))
+                .saturating_sub(self.mono.saturating_duration_since(first.mono))
+        };
+        // Whole seconds: it is the difference of two clocks read one after the
+        // other, which would otherwise differ a little on every call.
+        Self { mono: self.mono + Duration::from_secs(slept.as_secs()), ..self }
+    }
 }
 
 /// A page as laid out: the same number in another layout is another page.

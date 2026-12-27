@@ -32,6 +32,7 @@ use crate::error::MobileError;
 use crate::handoff::{Ask, Chapters, Found, Places, Request};
 use crate::jobs::JobWorker;
 use crate::library::{AudioKind, Library};
+use crate::settings::SavedSettings;
 use crate::source::Links;
 use crate::storyteller::StorytellerSyncHub;
 use crate::turns::{Claim, Ticket};
@@ -404,6 +405,7 @@ impl AudioSession {
         waker: Arc<dyn Waker>,
         places: Arc<Places>,
         storyteller_sync: Arc<StorytellerSyncHub>,
+        settings: Arc<SavedSettings>,
     ) -> Result<Arc<Self>, MobileError> {
         let bridge = Arc::new(Bridge::new(waker));
         let stop = Arc::new(AtomicBool::new(false));
@@ -460,6 +462,9 @@ impl AudioSession {
             status: ReadStatus::default(),
             status_changes: 0,
             stats: Default::default(),
+            settings,
+            speed: None,
+            slowest: f32::INFINITY,
             playing: false,
             went_on: false,
             ended: false,
@@ -547,6 +552,7 @@ impl Session {
         let audio = saved.audio.as_ref();
         let place = audio.and_then(|a| a.place.as_ref()).and_then(|place| place.find(&named(&self.tracks)));
         self.started = place.is_some();
+        self.speed = audio.and_then(|a| a.speed);
         self.last_used = saved.last_opened;
         let over = |(track, ms)| {
             saved.progress_is_audio() && saved.progress >= 10_000
@@ -563,7 +569,7 @@ impl Session {
                 tracks: self.tracks.to_vec(),
                 duration_ms: playing_time_ms(&self.book),
                 place: place.map(|(track, position_ms)| AudioPoint { track: track as u32, position_ms }),
-                speed: audio.and_then(|a| a.speed),
+                speed: self.speed,
                 last_mode: audio.and_then(|a| a.last_mode).map(|mode| match mode {
                     saved_audio::ReadaloudMode::Read => ReadaloudMode::Read,
                     saved_audio::ReadaloudMode::Listen => ReadaloudMode::Listen,

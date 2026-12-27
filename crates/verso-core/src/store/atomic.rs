@@ -182,7 +182,12 @@ pub fn atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     // target directory entry and only marks it dirty; syncing the parent
     // directory does not flush that inode's size or start cluster. Syncing the
     // renamed file itself writes them into the target entry before power can cut.
-    f.sync_all()?;
+    // Android keeps its records on ext4 or F2FS, where the first sync already
+    // made the inode's data and size durable and the rename changes only
+    // directory entries, which `sync_dir` writes: a second sync is just wear.
+    if !cfg!(target_os = "android") {
+        f.sync_all()?;
+    }
     drop(f);
     sync_dir(parent, known)
 }
