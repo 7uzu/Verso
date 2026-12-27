@@ -434,7 +434,8 @@ private fun ReaderScreenBody(
     val handleGapPx = with(density) { HANDLE_GAP.toPx() }
     val handleTargetPx = with(density) { 24.dp.toPx() }
     val handleStrokePx = with(density) { 2.dp.toPx() }
-    val narrationPath = remember { Path() }
+    val narrationShape = remember { LineShapePath() }
+    val selectionShape = remember { LineShapePath() }
     val bookmarkMark = remember(viewport, density) { BookmarkMark(viewport, density) }
     val selectionFill = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
     val searchHitFill = MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)
@@ -1108,7 +1109,7 @@ private fun ReaderScreenBody(
             }
             val mark = if (atRest && place == null) narrationMotion.shown else null
             if (mark != null) {
-                drawNarration(mark, viewport, narrationPaint, state.page?.bitmap, narrationPath)
+                drawNarration(mark, viewport, narrationPaint, state.page?.bitmap, narrationShape)
             }
             val selection = annotations.selection
             val shownPage = state.page?.page
@@ -1124,6 +1125,7 @@ private fun ReaderScreenBody(
                     dotRadius = handleRadiusPx,
                     gap = handleGapPx,
                     strokeWidth = handleStrokePx,
+                    shape = selectionShape,
                 )
             }
             if (searchMark != null && !searchMark.ofPage && shownPage != null &&

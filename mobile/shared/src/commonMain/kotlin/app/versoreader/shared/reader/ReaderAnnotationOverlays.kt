@@ -27,7 +27,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.Layout
@@ -158,7 +157,7 @@ internal fun selectionHandleAt(
     return best
 }
 
-/** Draws the selected line rectangles and its handles over the page. */
+/** Draws the selected lines, as one shape, and the selection's handles over the page. */
 internal fun DrawScope.drawReaderSelection(
     selection: ReaderSelection,
     viewport: ReaderViewport,
@@ -168,14 +167,16 @@ internal fun DrawScope.drawReaderSelection(
     dotRadius: Float,
     gap: Float,
     strokeWidth: Float,
+    /** Rebuilt here, and kept by the caller. */
+    shape: LineShapePath,
 ) {
+    shape.lines.clear()
     for (rect in selection.rects) {
-        drawRect(
-            color = fill,
-            topLeft = Offset(viewport.left + rect.x.toFloat(), viewport.top + rect.y.toFloat()),
-            size = Size(rect.width.toFloat(), rect.height.toFloat()),
-        )
+        val left = viewport.left + rect.x.toFloat()
+        val top = viewport.top + rect.y.toFloat()
+        shape.lines.add(left, top, left + rect.width, top + rect.height)
     }
+    drawPath(shape.build(LINE_CORNER_DP.dp.toPx()), fill)
     for (geometry in listOf(selection.startHandle, selection.endHandle)) {
         if (!geometry.visible) continue
         val center = selectionHandleCenter(geometry, viewport, gap)

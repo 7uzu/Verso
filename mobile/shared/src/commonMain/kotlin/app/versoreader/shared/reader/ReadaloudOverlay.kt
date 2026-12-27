@@ -24,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.ClipOp
@@ -130,26 +129,22 @@ internal fun DrawScope.drawNarration(
     paint: NarrationPaint,
     page: ImageBitmap?,
     /** Rebuilt here; kept by the caller so a slide makes no path each frame. */
-    path: Path,
+    shape: LineShapePath,
 ) {
     val left = viewport.left.toFloat()
     val top = viewport.top.toFloat()
     val origin = Offset(left, top)
-    val corner = CornerRadius(3.dp.toPx())
     // One shape: where areas cross on their way to the next sentence, a tint must not double.
     fun merged(grow: Float): Path {
-        path.reset()
+        shape.lines.clear()
         for (index in mark.areas.indices) {
             val area = mark.areas[index]
-            path.addRoundRect(
-                RoundRect(
-                    area.left + left - grow, area.top + top - grow,
-                    area.right + left + grow, area.bottom + top + grow,
-                    corner,
-                ),
+            shape.lines.add(
+                area.left + left - grow, area.top + top - grow,
+                area.right + left + grow, area.bottom + top + grow,
             )
         }
-        return path
+        return shape.build(LINE_CORNER_DP.dp.toPx())
     }
     when (mark.style) {
         // Under the ink on light paper and over dark paper: the letters keep their contrast.
