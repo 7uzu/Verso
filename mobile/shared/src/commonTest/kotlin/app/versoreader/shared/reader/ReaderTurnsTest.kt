@@ -94,9 +94,10 @@ class ReaderTurnsTest {
             ReaderUiState(sheet = ReaderSheet.Contents) to false,
             ReaderUiState(externalLink = "https://example.com") to false,
         )) {
-            assertEquals(turns, volumeButtonsTurn(state, bare), "$state")
+            assertEquals(turns, volumeButtonsTurn(state, bare, narrated = false), "$state")
         }
-        assertFalse(volumeButtonsTurn(ReaderUiState(), bare.copy(selectionMenu = true)))
+        assertFalse(volumeButtonsTurn(ReaderUiState(), bare.copy(selectionMenu = true), narrated = false))
+        assertFalse(volumeButtonsTurn(ReaderUiState(), bare, narrated = true), "a readaloud leaves them to the phone")
     }
 
     @Test

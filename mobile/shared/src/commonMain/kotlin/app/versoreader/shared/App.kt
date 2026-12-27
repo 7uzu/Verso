@@ -22,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -483,6 +484,7 @@ private fun AppContent(
     val readerLimits by readerViewModel.limits.collectAsState()
     val readaloudState = readerViewModel.readaloud.state.collectAsState()
     val readaloud = remember(readaloudState) { { readaloudState.value } }
+    val narrated by remember(readaloudState) { derivedStateOf { readaloudState.value != null } }
     val switchToAudiobook: (String) -> Unit = remember(readerViewModel, playerViewModel) {
         { audiobook ->
             // Closed rather than left under the player: opened again, the ebook offers what was heard.
@@ -630,7 +632,7 @@ private fun AppContent(
         rotation = phoneSettings?.rotation ?: Rotation.FollowPhone,
         keepScreenOn = phoneSettings?.keepScreenOn ?: true,
         volumeButtons = phoneSettings?.volumeButtons == true &&
-            volumeButtonsTurn(readerState, annotationState),
+            volumeButtonsTurn(readerState, annotationState, narrated),
         onTurn = { forward -> readerViewModel.turn(forward) },
     )
     val notesActions = rememberNotesActions(

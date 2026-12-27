@@ -76,6 +76,9 @@ internal fun coversPage(state: ReaderUiState, annotations: ReaderAnnotationUi): 
         annotations.highlightMenu != null || annotations.noteEditor != null || annotations.bookmarkConfirm ||
         annotations.discardConfirm
 
-/** Whether the volume buttons may turn: the page is in view, on its own or behind the search bar. */
-internal fun volumeButtonsTurn(state: ReaderUiState, annotations: ReaderAnnotationUi): Boolean =
-    state.search?.view != ReaderSearchView.Results && !coversPage(state, annotations)
+/**
+ * Whether the volume buttons may turn: the page is in view, on its own or behind the search bar.
+ * In a readaloud ([narrated]) they always change the volume, also before it plays.
+ */
+internal fun volumeButtonsTurn(state: ReaderUiState, annotations: ReaderAnnotationUi, narrated: Boolean): Boolean =
+    !narrated && state.search?.view != ReaderSearchView.Results && !coversPage(state, annotations)
