@@ -7,6 +7,11 @@
 #   scripts/android-dev.sh capture [options] [out]
 #   scripts/android-dev.sh reset [--dry-run]
 #
+# Every command takes:
+#   --check-app                use "Verso check" (app.versoreader.check), a second app with
+#                              its own data, instead of Verso. On a phone with a real library,
+#                              check and test with this one. Build, install and run must agree.
+#
 # Build and install options:
 #   --optimized                use the optimized build type (release code, debug key)
 #   --fast                     with --optimized: build the native code with the quick
@@ -33,7 +38,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APK_DEBUG="$ROOT/mobile/androidApp/build/outputs/apk/debug/androidApp-debug.apk"
 APK_OPTIMIZED="$ROOT/mobile/androidApp/build/outputs/apk/optimized/androidApp-optimized.apk"
 PACKAGE=app.versoreader
-ACTIVITY="$PACKAGE/.MainActivity"
+ACTIVITY="$PACKAGE/app.versoreader.MainActivity"
+CHECK_APP=0
 
 DRY_RUN=0
 OPTIMIZED=0
@@ -48,12 +54,24 @@ WAIT_SECS=""
 HAS_LAUNCH_OPTS=0
 
 usage() {
-    sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
     echo "$0: $*" >&2
     exit 2
+}
+
+use_check_app() {
+    CHECK_APP=1
+    PACKAGE=app.versoreader.check
+    ACTIVITY="$PACKAGE/app.versoreader.MainActivity"
+}
+
+# Both apps build to the same file, so the last build decides which one it is.
+need_apk_of_package() {
+    grep -q "\"applicationId\": \"$PACKAGE\"" "$(dirname "$1")/output-metadata.json" 2>/dev/null ||
+        die "the last build at $1 isn't $PACKAGE; run $2 first"
 }
 
 adb_cmd() {
@@ -160,7 +178,7 @@ need_debug_app() {
     [ "$DRY_RUN" -eq 1 ] && return
     local package
     package="$(adb_cmd shell dumpsys package "$PACKAGE")"
-    [[ "$package" == *DEBUGGABLE* ]] || die "--scenario needs the debug build; run scripts/android-dev.sh install first"
+    [[ "$package" == *DEBUGGABLE* ]] || die "--scenario needs the debug build of $PACKAGE; install it first"
 }
 
 launch_app() {
@@ -203,6 +221,10 @@ parse_launch_options() {
                 ;;
             --no-reset)
                 RESET_SCENARIO=0
+                shift
+                ;;
+            --check-app)
+                use_check_app
                 shift
                 ;;
             --locale)
@@ -270,6 +292,7 @@ case "${1:-}" in
             case "$1" in
                 --optimized) OPTIMIZED=1; shift ;;
                 --fast) fast=1; shift ;;
+                --check-app) gradle_args+=("-Pverso.checkApp=true"); shift ;;
                 --abi)
                     [ $# -ge 2 ] || die "--abi requires a value"
                     case "$2" in
@@ -294,6 +317,7 @@ case "${1:-}" in
         while [ $# -gt 0 ]; do
             case "$1" in
                 --optimized) OPTIMIZED=1; shift ;;
+                --check-app) use_check_app; shift ;;
                 *) die "unknown option for install: $1" ;;
             esac
         done
@@ -304,7 +328,9 @@ case "${1:-}" in
             apk="$APK_DEBUG"
             build_hint="scripts/android-dev.sh build"
         fi
+        [ "$CHECK_APP" -eq 0 ] || build_hint+=" --check-app"
         [ -f "$apk" ] || die "no APK at $apk; run $build_hint first"
+        need_apk_of_package "$apk" "$build_hint"
         need_device
         adb_cmd install -r "$apk"
         ;;

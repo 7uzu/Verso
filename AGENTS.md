@@ -53,7 +53,7 @@ don't link paths inside it from public files.
 | `mobile/gradlew -p mobile …` | Kotlin host tests and compiles; the tasks CI runs are in CONTRIBUTING.md §2. They regenerate the UniFFI bindings |
 | `cargo kindle-build` | Release build for the Kindle (armv7, cargo-zigbuild) |
 | `cargo kobo-build` | Release build for the Kobo (in progress; output in `target/…/kobo/`) |
-| `scripts/android-dev.sh build\|install\|run\|capture` | Android app on a device or emulator: Gradle debug build (Rust via cargo-ndk + UniFFI bindings), install, run and screenshot; `build` and `install` take `--optimized` for a build to measure speed with |
+| `scripts/android-dev.sh build\|install\|run\|capture` | Android app on a device or emulator: Gradle debug build (Rust via cargo-ndk + UniFFI bindings), install, run and screenshot; `build` and `install` take `--optimized` for a build to measure speed with. `--check-app` on any of them uses a second app with its own data |
 | `scripts/android-deploy.sh` | Build the optimized (release code, debug-signed) Android app for the phone's ABI with the quick `mobile-dev` native profile, install it and launch it; `--full` builds the native code as a release does, for measuring speed |
 | `scripts/check-core-android.sh` | Builds the native libraries and `verso-core` for Android, and links the native archives whole into one shared library (needs the NDK) |
 | `scripts/check-core-edges.sh` | Fails when `verso-core` uses an app module or a Kindle message ID, or a normal build enables `test-support` |
@@ -124,6 +124,26 @@ these safety invariants always hold:
   running, awake mode off, and the latest build installed
   (`scripts/deploy.sh --no-run`).
 
+## On the phone
+
+It's the maintainer's own phone, and `app.versoreader` on it is their real
+library. Use an emulator for whatever doesn't need the phone. The `verify` skill
+has the steps; these safety invariants always hold:
+
+- Check and test with the second app: `scripts/android-dev.sh … --check-app`
+  (`app.versoreader.check`). Only `scripts/android-deploy.sh` touches the real
+  app: it installs over it and keeps its data. Never clear or uninstall the
+  real app, or open, import or change books in it. If a check needs the real
+  library, ask the user first or leave it to them.
+- Device tests uninstall the app they tested, with its data. On the phone, run
+  `connectedDebugAndroidTest` only with `-Pverso.checkApp=true`.
+- Set `ANDROID_SERIAL` for every command, Gradle's too: without it, device tests
+  run on everything attached.
+- In shared storage, write only in a folder of your own under
+  `/sdcard/Download/`, and never touch the user's linked book folders.
+- Save each phone setting before changing it and put that value back, also
+  after a failed run. When done, remove the check app and your files.
+
 ## What goes where
 
 | Knowledge | Goes in |
@@ -161,7 +181,8 @@ changed, and move the plan to `notes/archive/` (listed in its `README.md`).
   and `cargo fmt --check` once before committing, plus `cargo kindle-build` when
   changing Kindle-only code. For `crates/verso-mobile` or `mobile/`, also the
   Gradle tasks in CONTRIBUTING.md §2; for `verso-core`, `scripts/check-core-edges.sh`.
-- Simulator captures only for new or changed UI, in one orientation unless the
+- Captures (the simulator, or `scripts/android-dev.sh capture` on an emulator for
+  the phone app) only for new or changed UI, in one orientation unless the
   layouts differ. Device checks only for what needs the device: touch, refresh,
   device integration, performance on paths with a target.
 - Extend the shared helpers (`scripts/sim.py`, `scripts/perf/redraw.py`) instead

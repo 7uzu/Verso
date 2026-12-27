@@ -21,6 +21,10 @@ val minifyEnabled = providers.gradleProperty("verso.minify").map { raw ->
     }
 }.getOrElse(true)
 
+// `-Pverso.checkApp=true`: a second app, "Verso check", with data of its own, for checks and device tests on a
+// phone that also holds someone's real library.
+val checkApp = providers.gradleProperty("verso.checkApp").map { it.toBooleanStrict() }.getOrElse(false)
+
 // The source is committed, so this needs no network beyond what cargo already does.
 val buildWordForms = tasks.register<Exec>("buildWordForms") {
     group = "build"
@@ -100,6 +104,8 @@ android {
 
     defaultConfig {
         applicationId = "app.versoreader"
+        if (checkApp) applicationIdSuffix = ".check"
+        manifestPlaceholders["appLabel"] = if (checkApp) "Verso check" else "@string/app_name"
         versionName = appVersion
         minSdk = 26
         targetSdk = 37

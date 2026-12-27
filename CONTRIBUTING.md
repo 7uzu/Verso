@@ -338,7 +338,10 @@ Keep verification focused and fast:
 
   Tests in `mobile/androidApp/src/androidTest` need an emulator or a phone:
   `mobile/gradlew -p mobile :androidApp:connectedDebugAndroidTest`. CI only
-  compiles them, so run the ones your change touches.
+  compiles them, so run the ones your change touches. Gradle uninstalls the app
+  when they finish, and its books and settings go with it. On a phone where you
+  read with Verso, add `-Pverso.checkApp=true`, which tests a second app, and set
+  `ANDROID_SERIAL` to choose the device.
 
 - **What CI checks.** Every pull request that changes more than docs runs the
   format check, `check-core-edges.sh`, Clippy, `cargo test`, the Gradle command in

@@ -97,7 +97,7 @@ class LinkedFolderProbe {
     private fun tree(): Uri {
         resolver.persistedUriPermissions.firstOrNull { it.uri.toString().contains("VersoProbe") }?.let { return it.uri }
         // Started by the shell: some phones refuse an activity started from the background.
-        instrumentation.uiAutomation.executeShellCommand("am start -n app.versoreader/.MainActivity").close()
+        instrumentation.uiAutomation.executeShellCommand("am start -n ${instrumentation.targetContext.packageName}/app.versoreader.MainActivity").close()
         val activity = resumedActivity()
         var picked: Uri? = null
         val done = CountDownLatch(1)
