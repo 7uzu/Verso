@@ -8,9 +8,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.lerp
+import app.versoreader.shared.core.ReadaloudMotion
 
-/** Short, as it repeats with every sentence. */
-private const val MARK_SLIDE_MS = 200
+/** How long the mark slides, in milliseconds; 0 for not at all. Slower, it would trail behind the voice. */
+internal fun markSlideMillis(motion: ReadaloudMotion?, reducedMotion: Boolean): Int = when {
+    reducedMotion -> 0
+    else -> when (motion ?: ReadaloudMotion.Normal) {
+        ReadaloudMotion.Off -> 0
+        ReadaloudMotion.Fast -> 120
+        ReadaloudMotion.Normal -> 200
+        ReadaloudMotion.Slow -> 400
+    }
+}
 
 /** A sentence too short to be seen between two looks at the audio may be passed over. */
 private const val NEXT_CUES = 3
@@ -28,15 +37,15 @@ internal class NarrationMotion {
     val shown: NarrationMark?
         get() = target?.let { if (progress == 1f) it else it.copy(areas = slidAreas(from, it.areas, progress)) }
 
-    /** Moves the mark to [mark]. Cancelled by the next one, which goes on from where this got to. */
-    suspend fun show(mark: NarrationMark?, reducedMotion: Boolean) {
+    /** Moves the mark to [mark] in [slideMs]. Cancelled by the next one, which goes on from where this got to. */
+    suspend fun show(mark: NarrationMark?, slideMs: Int) {
         val now = shown
         if (now == mark) return
-        val slides = !reducedMotion && now != null && mark != null && (mark == target || slidesTo(now, mark))
+        val slides = slideMs > 0 && now != null && mark != null && (mark == target || slidesTo(now, mark))
         from = if (slides) now.areas else emptyList()
         target = mark
         progress = if (slides) 0f else 1f
-        if (slides) animate(0f, 1f, animationSpec = tween(MARK_SLIDE_MS, easing = StandardEasing)) { value, _ -> progress = value }
+        if (slides) animate(0f, 1f, animationSpec = tween(slideMs, easing = StandardEasing)) { value, _ -> progress = value }
     }
 }
 

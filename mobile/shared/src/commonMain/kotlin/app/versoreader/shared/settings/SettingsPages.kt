@@ -21,6 +21,7 @@ import app.versoreader.shared.core.LinkedStep
 import app.versoreader.shared.core.ParagraphsMode
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReadaloudHighlight
+import app.versoreader.shared.core.ReadaloudMotion
 import app.versoreader.shared.core.ReadestSignIn
 import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.Rotation
@@ -462,6 +463,7 @@ internal object SettingIds {
     const val PlayerCoverColor = "player-cover-color"
     const val ReadaloudHighlight = "readaloud-highlight"
     const val ReadaloudColor = "readaloud-color"
+    const val ReadaloudMotion = "readaloud-motion"
     const val ReadaloudDoubleTap = "readaloud-double-tap"
     const val ResetReading = "reset-reading"
     const val TapZones = "tap-zones"
@@ -1162,6 +1164,13 @@ private val readaloudHighlights = listOf(
     ReadaloudHighlight.Dim to "settings-readaloud-highlight-dim",
 )
 
+private val readaloudMotions = listOf(
+    ReadaloudMotion.Off to "settings-readaloud-motion-off",
+    ReadaloudMotion.Fast to "settings-readaloud-motion-fast",
+    ReadaloudMotion.Normal to "settings-readaloud-motion-normal",
+    ReadaloudMotion.Slow to "settings-readaloud-motion-slow",
+)
+
 /** How the spoken sentence is marked, for Settings and the reader's Aa sheet. Dimming the rest has no colour. */
 internal fun readaloudMarkRows(settings: PhoneSettings): List<SettingChoice> = listOfNotNull(
     SettingChoice(
@@ -1268,7 +1277,14 @@ private fun audioRows(settings: PhoneSettings): List<SettingRow> {
             words = "settings-words-audio-colors",
         ),
         SettingHeading("audio-readaloud-heading", key("settings-readaloud")),
-    ) + readaloudMarkRows(settings) + SettingSwitch(
+    ) + readaloudMarkRows(settings) + SettingChoice(
+        id = SettingIds.ReadaloudMotion,
+        name = key("settings-readaloud-motion"),
+        options = readaloudMotions.map { (motion, name) -> SettingChoiceOption(motion.name, key(name)) },
+        selected = settings.readaloudMotion.name,
+        hint = key("settings-readaloud-motion-hint"),
+        words = "settings-words-readaloud-motion",
+    ) + SettingSwitch(
         id = SettingIds.ReadaloudDoubleTap,
         name = key("settings-readaloud-double-tap"),
         checked = settings.readaloudDoubleTap,

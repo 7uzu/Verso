@@ -358,8 +358,9 @@ private fun ReaderScreenBody(
     val offersSync by remember(readaloud) { derivedStateOf { readaloud()?.offersSync == true } }
     val slide = state.slide
     val reducedMotion = LocalReducedMotion.current
-    LaunchedEffect(spoken, narrationMotion, reducedMotion) {
-        snapshotFlow { spoken.value }.collectLatest { narrationMotion.show(it, reducedMotion) }
+    val markSlideMs = markSlideMillis(state.settings?.readaloudMotion, reducedMotion)
+    LaunchedEffect(spoken, narrationMotion, markSlideMs) {
+        snapshotFlow { spoken.value }.collectLatest { narrationMotion.show(it, markSlideMs) }
     }
     val animateTurns = turnsSlide(reducedMotion, state.settings?.pageAnimation)
     val controlsVisible = state.barsVisible && state.sheet == null && state.search == null

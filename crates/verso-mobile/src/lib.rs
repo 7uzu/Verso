@@ -77,9 +77,9 @@ pub use reader::{
 pub use settings::{
     Animations, AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, FirstLaunchStep,
     FixedCrop, FixedFit, FixedLayout, FixedPageLimits, FixedPageView, HighlightMark, PageLayoutSettings,
-    PageNumberSource, ParagraphsMode, PhoneSettings, ProgressLineMode, ProgressScope, ReadaloudHighlight, ReadingReset,
-    ReadingSettings, Rotation, SettingLimits, TapZone, TextAlignment, TextSettingsLimits, Theme, TypographySettings,
-    fixed_page_limits, text_settings_limits,
+    PageNumberSource, ParagraphsMode, PhoneSettings, ProgressLineMode, ProgressScope, ReadaloudHighlight,
+    ReadaloudMotion, ReadingReset, ReadingSettings, Rotation, SettingLimits, TapZone, TextAlignment,
+    TextSettingsLimits, Theme, TypographySettings, fixed_page_limits, text_settings_limits,
 };
 pub use source::{
     BookSource, DocumentCapabilities, LinkFailure, LinkedDeletePreview, LinkedDocument, LinkedFileChange,

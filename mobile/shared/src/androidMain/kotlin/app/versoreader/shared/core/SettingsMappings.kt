@@ -23,6 +23,7 @@ import uniffi.verso_mobile.ReadingReset as RustReadingReset
 import uniffi.verso_mobile.ReadingSettings as RustReadingSettings
 import uniffi.verso_mobile.Rotation as RustRotation
 import uniffi.verso_mobile.ReadaloudHighlight as RustReadaloudHighlight
+import uniffi.verso_mobile.ReadaloudMotion as RustReadaloudMotion
 import uniffi.verso_mobile.SettingLimits as RustSettingLimits
 import uniffi.verso_mobile.TapZone as RustTapZone
 import uniffi.verso_mobile.TextAlignment as RustTextAlignment
@@ -76,6 +77,7 @@ internal fun RustPhoneSettings.toModel() = PhoneSettings(
     readaloudDoubleTap = readaloudDoubleTap,
     readaloudHighlight = readaloudHighlight.toModel(),
     readaloudColor = readaloudColor?.toModel(),
+    readaloudMotion = readaloudMotion.toModel(),
     libraryMedia = libraryMedia.toModel(),
 )
 
@@ -125,6 +127,7 @@ internal fun PhoneSettings.toRust() = RustPhoneSettings(
     readaloudDoubleTap = readaloudDoubleTap,
     readaloudHighlight = readaloudHighlight.toRust(),
     readaloudColor = readaloudColor?.toRust(),
+    readaloudMotion = readaloudMotion.toRust(),
     libraryMedia = libraryMedia.toRust(),
 )
 
@@ -457,6 +460,20 @@ private fun ReadaloudHighlight.toRust(): RustReadaloudHighlight = when (this) {
     ReadaloudHighlight.Tint -> RustReadaloudHighlight.TINT
     ReadaloudHighlight.Underline -> RustReadaloudHighlight.UNDERLINE
     ReadaloudHighlight.Dim -> RustReadaloudHighlight.DIM
+}
+
+private fun RustReadaloudMotion.toModel(): ReadaloudMotion = when (this) {
+    RustReadaloudMotion.OFF -> ReadaloudMotion.Off
+    RustReadaloudMotion.FAST -> ReadaloudMotion.Fast
+    RustReadaloudMotion.NORMAL -> ReadaloudMotion.Normal
+    RustReadaloudMotion.SLOW -> ReadaloudMotion.Slow
+}
+
+private fun ReadaloudMotion.toRust(): RustReadaloudMotion = when (this) {
+    ReadaloudMotion.Off -> RustReadaloudMotion.OFF
+    ReadaloudMotion.Fast -> RustReadaloudMotion.FAST
+    ReadaloudMotion.Normal -> RustReadaloudMotion.NORMAL
+    ReadaloudMotion.Slow -> RustReadaloudMotion.SLOW
 }
 
 private fun RustTapZone.toModel(): TapZone = when (this) {

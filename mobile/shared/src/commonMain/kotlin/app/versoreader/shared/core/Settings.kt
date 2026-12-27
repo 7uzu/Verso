@@ -65,6 +65,9 @@ enum class TapZone { Standard, Mirrored, Halves, SwipeOnly }
 /** How a readaloud marks the sentence being spoken; `Dim` fades the rest of the page. */
 enum class ReadaloudHighlight { Tint, Underline, Dim }
 
+/** How fast that mark slides to the next sentence; `Off` shows it there at once. */
+enum class ReadaloudMotion { Off, Fast, Normal, Slow }
+
 /** How the reader's screen turns while reading. */
 enum class Rotation { FollowPhone, Portrait, Landscape }
 
@@ -329,6 +332,8 @@ data class PhoneSettings(
     val readaloudHighlight: ReadaloudHighlight = ReadaloudHighlight.Tint,
     /** The colour of that mark; null is the app's accent. */
     val readaloudColor: HighlightColor? = null,
+    /** How fast it slides to the next sentence. */
+    val readaloudMotion: ReadaloudMotion = ReadaloudMotion.Normal,
     /** The kind of book the Library shows. */
     val libraryMedia: LibraryMediaFilter = LibraryMediaFilter.All,
 )

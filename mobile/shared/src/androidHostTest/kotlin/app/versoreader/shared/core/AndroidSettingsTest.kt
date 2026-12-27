@@ -121,6 +121,7 @@ class AndroidSettingsTest {
             readaloudDoubleTap = flag(),
             readaloudHighlight = pick(ReadaloudHighlight.entries),
             readaloudColor = pick(listOf(null) + HighlightColor.entries),
+            readaloudMotion = pick(ReadaloudMotion.entries),
             libraryMedia = pick(LibraryMediaFilter.entries),
         )
 

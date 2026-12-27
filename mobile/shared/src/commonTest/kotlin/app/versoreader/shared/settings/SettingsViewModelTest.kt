@@ -18,6 +18,7 @@ import app.versoreader.shared.core.LocaleInfo
 import app.versoreader.shared.core.PageNumberSource
 import app.versoreader.shared.core.ProgressScope
 import app.versoreader.shared.core.ReadaloudHighlight
+import app.versoreader.shared.core.ReadaloudMotion
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.TapZone
@@ -222,11 +223,13 @@ class SettingsViewModelTest {
 
         settings.onChoice(SettingIds.ReadaloudHighlight, "Dim")
         settings.onChoice(SettingIds.ReadaloudColor, "pink")
+        settings.onChoice(SettingIds.ReadaloudMotion, "Slow")
         settings.onToggle(SettingIds.ReadaloudDoubleTap, false)
         advanceUntilIdle()
         val narration = assertNotNull(reader.state.value.settings)
         assertEquals(ReadaloudHighlight.Dim, narration.readaloudHighlight)
         assertEquals(HighlightColor.Pink, narration.readaloudColor)
+        assertEquals(ReadaloudMotion.Slow, narration.readaloudMotion)
         assertEquals(false, narration.readaloudDoubleTap)
         reader.setReadaloudMark(SettingIds.ReadaloudColor, "accent")
         advanceUntilIdle()

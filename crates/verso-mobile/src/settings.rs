@@ -141,6 +141,18 @@ pub enum ReadaloudHighlight {
     Dim,
 }
 
+/// How fast that mark slides to the next sentence.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadaloudMotion {
+    /// It shows there at once.
+    Off,
+    Fast,
+    #[default]
+    Normal,
+    Slow,
+}
+
 /// The longest auto-rewind on resume, in seconds; 0 turns it off.
 const REWIND_SECS: std::ops::RangeInclusive<u32> = 2..=15;
 /// The skip buttons' step, in seconds.
@@ -767,6 +779,8 @@ pub struct PhoneSettings {
     pub readaloud_highlight: ReadaloudHighlight,
     /// The color of that mark; None is the app's accent.
     pub readaloud_color: Option<crate::reader::HighlightColor>,
+    /// How fast it slides to the next sentence.
+    pub readaloud_motion: ReadaloudMotion,
     /// The kind of book the Library shows.
     pub library_media: crate::library::LibraryMediaFilter,
 }
@@ -1064,6 +1078,7 @@ pub(crate) struct SettingsFile {
     pub readaloud_double_tap: bool,
     pub readaloud_highlight: ReadaloudHighlight,
     pub readaloud_color: Option<Color>,
+    pub readaloud_motion: ReadaloudMotion,
     pub library_media: crate::library::LibraryMediaFilter,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -1170,6 +1185,7 @@ impl Default for SettingsFile {
             readaloud_double_tap: true,
             readaloud_highlight: ReadaloudHighlight::Tint,
             readaloud_color: None,
+            readaloud_motion: ReadaloudMotion::Normal,
             library_media: crate::library::LibraryMediaFilter::All,
             extra: Map::new(),
             has_secrets: false,
@@ -1294,6 +1310,7 @@ impl From<&SettingsFile> for PhoneSettings {
             readaloud_double_tap: settings.readaloud_double_tap,
             readaloud_highlight: settings.readaloud_highlight,
             readaloud_color: settings.readaloud_color.map(Into::into),
+            readaloud_motion: settings.readaloud_motion,
             library_media: settings.library_media,
         }
     }
@@ -1353,6 +1370,7 @@ impl SettingsFile {
         self.readaloud_double_tap = settings.readaloud_double_tap;
         self.readaloud_highlight = settings.readaloud_highlight;
         self.readaloud_color = settings.readaloud_color.map(Into::into);
+        self.readaloud_motion = settings.readaloud_motion;
         self.library_media = settings.library_media;
     }
 }
@@ -1365,7 +1383,7 @@ const MAX_PAGE_CHARS: u32 = 5_000;
 const BRIGHTNESS: Steps = Steps::new(25, 100, 1);
 const MAX_BRIGHTNESS: u32 = BRIGHTNESS.max as u32;
 
-const KNOWN_KEYS: [&str; 53] = [
+const KNOWN_KEYS: [&str; 54] = [
     "typography",
     "page_layout",
     "brightness",
@@ -1418,6 +1436,7 @@ const KNOWN_KEYS: [&str; 53] = [
     "readaloud_double_tap",
     "readaloud_highlight",
     "readaloud_color",
+    "readaloud_motion",
     "library_media",
 ];
 
@@ -1567,6 +1586,9 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     }
                     "readaloud_color" => {
                         serde_json::from_value(value.clone()).map(|v| settings.readaloud_color = v).is_ok()
+                    }
+                    "readaloud_motion" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.readaloud_motion = v).is_ok()
                     }
                     "library_media" => {
                         serde_json::from_value(value.clone()).map(|v| settings.library_media = v).is_ok()

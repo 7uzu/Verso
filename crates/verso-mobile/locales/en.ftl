@@ -886,6 +886,13 @@ settings-readaloud-highlight-dim = Dim the rest
 # The color of the spoken sentence's mark: the app's own, or a highlight color.
 settings-readaloud-color = Sentence color
 settings-readaloud-color-accent = App color
+# How fast the spoken sentence's mark slides to the next sentence.
+settings-readaloud-motion = Sentence movement
+settings-readaloud-motion-hint = How fast the mark moves to the next sentence. It never slides while animations are off.
+settings-readaloud-motion-off = Off
+settings-readaloud-motion-fast = Fast
+settings-readaloud-motion-normal = Normal
+settings-readaloud-motion-slow = Slow
 settings-readaloud-double-tap = Double-tap to play
 settings-readaloud-double-tap-hint = While the narration is open, double-tap a sentence to play from it. Single taps on the text then take a moment longer.
 settings-fixed-defaults = PDFs and comics
@@ -1505,6 +1512,7 @@ settings-words-audio-shake = sleep, timer, extend, night
 settings-words-audio-colors = colour, color, theme, cover, player
 settings-words-readaloud-highlight = readaloud, read along, narration, highlight, sentence, underline
 settings-words-readaloud-color = readaloud, read along, narration, highlight, sentence, colour
+settings-words-readaloud-motion = readaloud, read along, narration, highlight, sentence, animation, speed, slide
 settings-words-readaloud-double-tap = readaloud, read along, narration, sentence, gesture
 settings-words-count-listening = listening, audiobook, goal, streak, time
 covers-collection-previews = Collection previews

@@ -377,7 +377,7 @@ class SettingsSearchTest {
                 "language|", "language|app-language",
                 "audio|", "audio|playback-speed", "audio|skip-silence", "audio|volume-boost", "audio|auto-rewind",
                 "audio|skip-back", "audio|skip-forward", "audio|shake-extend", "audio|player-cover-color",
-                "audio|readaloud-highlight", "audio|readaloud-color", "audio|readaloud-double-tap",
+                "audio|readaloud-highlight", "audio|readaloud-color", "audio|readaloud-motion", "audio|readaloud-double-tap",
                 "home-library|", "home-library|show-reading-stats", "home-library|daily-goal",
                 "home-library|count-listening", "home-library|collection-previews", "home-library|stretch-covers",
                 "home-library|series-badges", "home-library|format-badges", "storage|",
