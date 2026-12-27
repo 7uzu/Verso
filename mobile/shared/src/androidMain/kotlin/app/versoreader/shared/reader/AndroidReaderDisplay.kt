@@ -31,6 +31,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import app.versoreader.shared.core.AndroidBatteryMonitor
 import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.Rotation
@@ -316,10 +319,13 @@ class AndroidReaderDisplay(private val activity: Activity) : ReaderDisplay {
         val configuration = LocalConfiguration.current
         val is24 = DateFormat.is24HourFormat(activity)
         var now by remember { mutableStateOf(System.currentTimeMillis()) }
-        LaunchedEffect(is24) {
-            while (true) {
-                now = System.currentTimeMillis()
-                delay(60_000L - now % 60_000L + 50L)
+        val owner = LocalLifecycleOwner.current
+        LaunchedEffect(is24, owner) {
+            owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    now = System.currentTimeMillis()
+                    delay(60_000L - now % 60_000L + 50L)
+                }
             }
         }
         return remember(now, is24, configuration) {
@@ -333,10 +339,14 @@ class AndroidReaderDisplay(private val activity: Activity) : ReaderDisplay {
     @Composable
     override fun batteryPercent(): Int? {
         var tick by remember { mutableStateOf(0) }
-        LaunchedEffect(Unit) {
-            while (true) {
-                delay(60_000L)
-                tick++
+        val owner = LocalLifecycleOwner.current
+        LaunchedEffect(owner) {
+            owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    // Read again on coming back, as it may be long since.
+                    tick++
+                    delay(60_000L)
+                }
             }
         }
         return remember(tick) { AndroidBatteryMonitor(activity).reading().percent }

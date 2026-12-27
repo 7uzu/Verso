@@ -12,6 +12,9 @@ import app.versoreader.shared.design.nowSeconds
 import app.versoreader.shared.library.clock
 import app.versoreader.shared.reader.OfferSource
 import app.versoreader.shared.reader.SyncCardCopy
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -59,6 +62,15 @@ class AudioPlayerScreenTest {
             ).map(::timerText),
         )
         assertEquals(listOf(null, null, 1, 720, null), listOf("", "0", "1", "720", "721").map(::sleepMinutes))
+    }
+
+    @Test
+    fun theScrubberHearsOfThePlaceOnlyWhenATimeShownChanges() = runTest {
+        // The chapter starts inside a second of the track, so its own seconds count.
+        val two = AudioChapter(0, 10_500, 40_000, "Two")
+        fun at(ms: Long) = state(AudioPoint(0, ms), two)
+        val states = listOf(at(10_600), at(11_100), at(11_600), at(11_600).copy(jumps = 1), at(10_400))
+        assertEquals(listOf(states[0], states[2], states[3], states[4]), flowOf(*states.toTypedArray()).wholeSeconds().toList())
     }
 
     @Test

@@ -56,6 +56,14 @@ class SessionAudioPlayerTest {
 
     private val session get() = core.audio.value as FakeAudioSession
 
+    private val ids = object : Strings {
+        override val code = "en"
+        override val name = "English"
+        override fun t(id: String) = id
+        override fun fmt(id: String, args: Map<String, String>) = id
+        override fun count(id: String, count: Long) = "$id $count"
+    }
+
     /** Three linked tracks, the last of unknown duration, saved in the second. */
     private fun linkedBook(place: AudioPoint? = AudioPoint(1, 30_000), speed: Float? = null) = FakeAudioSession("linked").also {
         it.opened.value = AudioOpened(
@@ -279,6 +287,49 @@ class SessionAudioPlayerTest {
     }
 
     @Test
+    fun offTheScreenItWakesOnlyForAChapterOrAReport() = runTest {
+        core.strings.value = ids
+        val session = linkedBook(place = null)
+        session.chapters.value =
+            AudioChapters(listOf(AudioChapter(0, 0, 40_000, "One"), AudioChapter(0, 40_000, 20_000, "Two")), true)
+        val player = player()
+        backend.clock = { currentTime }
+        player.play("linked")
+        player.visible = false
+
+        advanceTimeBy(29_999)
+        assertEquals(AudioPoint(0, 0), player.state.value?.at)
+        assertEquals(1, session.heard.size)
+        advanceTimeBy(2)
+        assertEquals(AudioPoint(0, 30_000), session.heard.last())
+        advanceTimeBy(9_998)
+        assertEquals("One", backend.shown?.subtitle)
+        advanceTimeBy(2)
+        assertEquals("Two", backend.shown?.subtitle, "the media controls name the chapter when it starts")
+        assertEquals(2, session.heard.size)
+
+        advanceTimeBy(4_999)
+        player.visible = true
+        assertEquals(AudioPoint(0, 45_000), player.state.value?.at, "at once")
+
+        // A stop before a jump arrives tells where it played last, however long ago the report was.
+        player.visible = false
+        advanceTimeBy(5_000)
+        backend.slow = true
+        backend.durationMs = 0
+        player.seekTo(AudioPoint(2, 10_000))
+        player.pause()
+        assertEquals(listOf(AudioPoint(0, 50_000)), session.pauses)
+
+        // A track of unknown length is looked at until it is known.
+        player.play()
+        backend.land()
+        backend.durationMs = 90_000
+        advanceTimeBy(501)
+        assertEquals(90_000, player.state.value?.trackDurationMs)
+    }
+
+    @Test
     fun anotherBookReplacesThisOneAfterItsPlaceIsWritten() = runTest {
         val player = player()
         player.play("a")
@@ -440,13 +491,7 @@ class SessionAudioPlayerTest {
         core.library.librarySnapshot.value =
             LibrarySnapshot(1, partial = false, cached = false, books = listOf(item("linked", AudioKind.Audiobook)))
         core.library.playerCovers["linked"] = byteArrayOf(1)
-        core.strings.value = object : Strings {
-            override val code = "en"
-            override val name = "English"
-            override fun t(id: String) = id
-            override fun fmt(id: String, args: Map<String, String>) = id
-            override fun count(id: String, count: Long) = "$id $count"
-        }
+        core.strings.value = ids
         val session = linkedBook(place = null)
         session.chapters.value = AudioChapters(listOf(AudioChapter(0, 0, 60_000, "One"), AudioChapter(1, 0, 60_000, "Two")), true)
         val player = player()

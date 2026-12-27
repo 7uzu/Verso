@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.os.SystemClock
 import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import app.versoreader.shared.core.AndroidBatteryMonitor
@@ -133,6 +134,7 @@ class VersoApplication : Application(), AudioPlaybackHost {
                     appScope.launch { core.storyteller.returned() }
                 }
                 startedOnce = true
+                if (::sessionPlayer.isInitialized) sessionPlayer.visible = true
             }
 
             // Not in onTrimMemory: Android doesn't call that while the audio plays on, as its service
@@ -140,7 +142,10 @@ class VersoApplication : Application(), AudioPlaybackHost {
             override fun onStop(owner: LifecycleOwner) {
                 pageDecoder.onHidden(true)
                 if (androidCore == null) return
-                appScope.launch(Dispatchers.Main.immediate) { audioPlayer.flush() }
+                appScope.launch(Dispatchers.Main.immediate) {
+                    sessionPlayer.visible = false
+                    audioPlayer.flush()
+                }
                 val session = androidCore?.reader?.value ?: return
                 appScope.launch { session.background() }
             }
@@ -196,6 +201,8 @@ class VersoApplication : Application(), AudioPlaybackHost {
             opened, audioBackend, languagePlatform,
             CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), SystemClock::elapsedRealtime,
         )
+        // A headset starts the app without a screen, and then no onStop comes.
+        sessionPlayer.visible = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
         playerSleepTimer = PlayerSleepTimer(
             sessionPlayer, opened.settings.current, AndroidShakeSource(this),
             CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), SystemClock::elapsedRealtime,

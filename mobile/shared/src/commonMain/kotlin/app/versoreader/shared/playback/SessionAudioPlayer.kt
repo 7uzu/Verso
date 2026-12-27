@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -51,8 +52,11 @@ import kotlinx.coroutines.withTimeoutOrNull
  * [AudioSession] keeps the place, the status and the time listened.
  *
  * - The session hears only of places that really played or that a jump reached. It is told when sound
- *   starts, every [REPORT_MS] while it goes on, at each new track and at every stop. Its calls are
- *   made in the order things happened ([save] starts each before returning).
+ *   starts, every [REPORT_MS] while it goes on ([HIDDEN_REPORT_MS] off the screen), at each new track and
+ *   at every stop. Its calls are made in the order things happened ([save] starts each before returning).
+ * - While sound goes on, [state] is told anew every [TICK_MS]. Off the screen ([visible]) only for a
+ *   report and at a chapter's start, which the media controls name; they take the place itself from the
+ *   backend.
  * - A book ends here when its session does: deleted or replaced.
  * - [stoppedAt][Book.stoppedAt] tells how long a pause was. A jump clears it, as the listener chose
  *   that place exactly; a book opened at its saved place counts as paused for long.
@@ -124,6 +128,18 @@ class SessionAudioPlayer(
     private var book: Book? = null
     private var volume = 1f
     private var shown: List<Any?>? = null
+
+    /** The app is on the screen. */
+    var visible = true
+        set(value) {
+            if (field == value) return
+            field = value
+            val book = book?.takeIf { it.ticks?.isActive == true } ?: return
+            book.ticks?.cancel()
+            // Whoever looks again sees the place at once.
+            if (value) publish(book)
+            book.ticks = book.scope.launch { tick(book) }
+        }
 
     private val _state = MutableStateFlow<PlaybackState?>(null)
     override val state: StateFlow<PlaybackState?> = _state.asStateFlow()
@@ -414,6 +430,8 @@ class SessionAudioPlayer(
         book.atEnd = false
         book.ended = false
         book.stoppedAt = null
+        // The last report may be long ago, and a stop before the jump arrives tells that place.
+        if (!visible && book.sounding && !book.landing) report(book)
         book.jumps++
         val to = within(book, at)
         book.asked = to
@@ -455,11 +473,26 @@ class SessionAudioPlayer(
     }
 
     private suspend fun tick(book: Book) {
-        while (true) {
-            delay(TICK_MS)
-            if (!book.landing && clock() - book.heardWhen >= REPORT_MS) report(book)
-            publish(book)
+        // A jump, a new speed or chapters read only now move the next wake.
+        _state.collectLatest {
+            while (true) {
+                delay(nextTickMs(book))
+                val every = if (visible) REPORT_MS else HIDDEN_REPORT_MS
+                if (!book.landing && clock() - book.heardWhen >= every) report(book)
+                publish(book)
+            }
         }
+    }
+
+    private fun nextTickMs(book: Book): Long {
+        if (visible || book.landing) return TICK_MS
+        val at = backend.at
+        // An unknown duration is found out by looking, and the sleep timer may be waiting for it.
+        if ((book.tracks.getOrNull(at.track)?.durationMs ?: 0) <= 0) return TICK_MS
+        var next = book.heardWhen + HIDDEN_REPORT_MS - clock()
+        val chapter = book.chapters.firstOrNull { it.track == at.track && it.startMs > at.positionMs }
+        if (chapter != null) next = minOf(next, ((chapter.startMs - at.positionMs) / sound(book).speed).toLong())
+        return next.coerceAtLeast(TICK_MS)
     }
 
     override fun onNextTrack() {
@@ -674,6 +707,7 @@ class SessionAudioPlayer(
 
         /** Listening time is lost when this is a minute or more. */
         const val REPORT_MS = 5_000L
+        const val HIDDEN_REPORT_MS = 30_000L
         const val STALL_MS = 2_000L
 
         /** The library's index is read soon after the app starts. */

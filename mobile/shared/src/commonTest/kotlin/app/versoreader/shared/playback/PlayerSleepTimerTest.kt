@@ -180,6 +180,18 @@ class PlayerSleepTimerTest {
     }
 
     @Test
+    fun offTheScreenTheTimerStillPausesOnTime() = runTest {
+        open()
+        player.visible = false
+        timer.startAtChapterEnd()
+        pass(39_999)
+        assertEquals(PlaybackStatus.Playing, status)
+        pass(1)
+        assertEquals(PlaybackStatus.Paused, status)
+        assertEquals(AudioPoint(0, 40_000), player.position())
+    }
+
+    @Test
     fun aChapterPausesAtItsEndAtAnySpeed() = runTest {
         open(speed = 2f)
         timer.startAtChapterEnd()

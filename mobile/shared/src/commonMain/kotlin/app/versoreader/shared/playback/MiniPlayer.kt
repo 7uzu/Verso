@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.Library
@@ -129,9 +130,9 @@ internal fun MiniPlayer(
     modifier: Modifier = Modifier,
 ) {
     val current by remember(player) { player.state.map(::miniPlayerView).distinctUntilChanged() }
-        .collectAsState(miniPlayerView(player.state.value))
+        .collectAsStateWithLifecycle(miniPlayerView(player.state.value))
     val view = current ?: return
-    val loading by remember(player) { player.state.slowLoading() }.collectAsState(false)
+    val loading by remember(player) { player.state.slowLoading() }.collectAsStateWithLifecycle(false)
     val book = rememberListedBook(library, view.bookId)
     val title = view.title.ifBlank { safeDisplayName(book?.title.orEmpty()) }
     val scope = rememberCoroutineScope()
@@ -238,7 +239,7 @@ internal fun rememberListedBook(library: Library, bookId: String): BookItem? {
 /** Fills from the side reading starts on, as the bar on Home's card does. */
 @Composable
 private fun PlayedBar(player: AudioPlayer) {
-    val state = player.state.collectAsState()
+    val state = player.state.collectAsStateWithLifecycle()
     val track = MaterialTheme.colorScheme.outlineVariant
     val fill = MaterialTheme.colorScheme.primary
     Spacer(

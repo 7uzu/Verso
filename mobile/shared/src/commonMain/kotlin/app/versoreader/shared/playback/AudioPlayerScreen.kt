@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.versoreader.shared.core.AudioKind
 import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.AudioPoint
@@ -109,7 +110,9 @@ import app.versoreader.shared.reader.handoffCopy
 import app.versoreader.shared.reader.syncDeviceName
 import app.versoreader.shared.reader.syncOfferAgo
 import coil3.ImageLoader
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.map
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -269,7 +272,7 @@ internal fun AudioPlayerScreen(
     actions: AudioPlayerActions,
 ) {
     val current by remember(player) { player.state.map { it?.let(::playerView) }.distinctUntilChanged() }
-        .collectAsState(player.state.value?.let(::playerView))
+        .collectAsStateWithLifecycle(player.state.value?.let(::playerView))
     val view = current ?: return
     val book = rememberListedBook(library, view.bookId)
     val appScheme = MaterialTheme.colorScheme
@@ -541,7 +544,7 @@ private fun PlayerPlace(
     title: String,
     actions: AudioPlayerActions,
 ) {
-    val loading by remember(player) { player.state.slowLoading() }.collectAsState(false)
+    val loading by remember(player) { player.state.slowLoading() }.collectAsStateWithLifecycle(false)
     val strings = LocalStrings.current
     Column(
         Modifier.fillMaxWidth(),
@@ -605,11 +608,19 @@ private fun PlayerHeading(text: String, chapters: Boolean, onClick: () -> Unit) 
     }
 }
 
-/** The scrubber with its times, and how far the whole book is. */
+/** Passes on a change of the place only when a time shown changes with it, and every other change at once. */
+internal fun Flow<PlaybackState?>.wholeSeconds(): Flow<PlaybackState?> = distinctUntilChangedBy { state ->
+    state?.let {
+        val span = scrubSpan(it)
+        it.copy(at = AudioPoint(it.at.track, 0)) to span.copy(positionMs = span.positionMs / 1_000)
+    }
+}
+
+/** The scrubber with its times, and how far the whole book is. A drag moves it at once. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlayerProgress(player: AudioPlayer, loading: Boolean, onJump: (AudioPoint) -> Unit) {
-    val current by player.state.collectAsState()
+    val current by remember(player) { player.state.wholeSeconds() }.collectAsStateWithLifecycle(player.state.value)
     val state = current ?: return
     // Held from the touch on, so a chapter that ends under the finger doesn't move the jump.
     var dragged by remember(state.bookId) { mutableStateOf<Pair<ScrubSpan, Float>?>(null) }
