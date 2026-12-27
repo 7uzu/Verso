@@ -11,10 +11,12 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import uniffi.verso_mobile.CapturedBuild as RustCapturedBuild
 import uniffi.verso_mobile.ExitReport as RustExitReport
 import uniffi.verso_mobile.MobileException
 import uniffi.verso_mobile.NoHandle
 import uniffi.verso_mobile.PendingPrompt as RustPendingPrompt
+import uniffi.verso_mobile.ReportFailure
 import uniffi.verso_mobile.ReportFile as RustReportFile
 import uniffi.verso_mobile.Reports as RustReports
 import uniffi.verso_mobile.ReportsEvent as Event
@@ -34,11 +36,11 @@ class AndroidReportsTest {
             return next++
         }
 
-        override fun ingestExit(report: RustExitReport) = request(
+        override fun ingestExit(report: RustExitReport, build: RustCapturedBuild?) = request(
             when (report) {
                 is RustExitReport.Crash -> "crash ${report.exitJson} ${report.tombstone?.size}"
                 else -> "$report"
-            },
+            } + " ${build?.appVersion} ${build?.buildId}",
         )
         override fun flushIfEnabled() {
             calls += "flush"
@@ -93,7 +95,7 @@ class AndroidReportsTest {
             assertEquals(1, opened.single().promptReads, "its logs are handed over once")
 
             val crash = ask { reports.ingestExit(ExitReport.Crash("{}", ByteArray(3))) }
-            val jvm = ask { reports.ingestExit(ExitReport.Jvm("stack")) }
+            val jvm = ask { reports.ingestExit(ExitReport.Jvm("stack"), CapturedBuild("1.0", "7:abc")) }
             val send = ask { reports.sendPending("a") }
             val dismiss = ask { reports.dismissPending("a") to reports.pendingPrompt.value }
             val unread = ask { reports.previewFeedback() }
@@ -102,8 +104,8 @@ class AndroidReportsTest {
             drain(
                 Event.Preview(6u, listOf(RustReportFile("verso.log", "line"))),
                 Event.Preview(5u, null),
-                Event.Dismissed(4u, true),
-                Event.Sent(3u, false),
+                Event.Dismissed(4u, null),
+                Event.Sent(3u, ReportFailure.RETRY),
                 Event.Ingested(2u, false),
                 Event.Ingested(1u, true),
             ) { prompt = null }
@@ -117,14 +119,25 @@ class AndroidReportsTest {
             assertEquals(FeedbackPreviewResult.Ready(logs), preview.await())
 
             val feedback = ask { reports.sendFeedback("hi", null, includeLogs = true, previewId = logs.id) }
-            drain(Event.Sent(7u, true))
+            drain(Event.Sent(7u, null))
             assertEquals(ReportResult.Done, feedback.await())
             assertEquals(
                 listOf(
-                    "flush", "crash {} 3", "${RustExitReport.Jvm("stack")}", "send a", "dismiss a", "preview", "preview",
+                    "flush", "crash {} 3 null null", "${RustExitReport.Jvm("stack")} 1.0 7:abc", "send a", "dismiss a", "preview", "preview",
                     "feedback hi null true 6",
                 ),
                 opened.single().calls,
+            )
+
+            val refused = List(3) { ask { reports.sendFeedback("hi", null, includeLogs = false) } }
+            drain(
+                Event.Sent(8u, ReportFailure.LOGS_UNAVAILABLE),
+                Event.Sent(9u, ReportFailure.STALE),
+                Event.Sent(10u, ReportFailure.REJECTED),
+            )
+            assertEquals(
+                listOf(ReportResult.LogsUnavailable, ReportResult.Stale, ReportResult.Rejected),
+                refused.awaitAll(),
             )
         }
     }
@@ -148,7 +161,7 @@ class AndroidReportsTest {
             drain { prompt = rustPrompt }
             assertEquals(prompt, reports.pendingPrompt.value)
             val again = ask { reports.sendPending("a") }
-            drain(Event.Sent(4u, true))
+            drain(Event.Sent(4u, null))
             assertEquals(ReportResult.Done, again.await())
         }
     }

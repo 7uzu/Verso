@@ -29,7 +29,7 @@ use crate::library::{AudioKind, Library};
 use crate::notes::{Notes, OpenReader};
 use crate::online::Online;
 use crate::reader::{BookThread, OpenBook, ReaderScreen, ReaderSession};
-use crate::reports::{Inputs, ReportDevice, Reports};
+use crate::reports::{CapturedBuild, Inputs, ReportDevice, Reports};
 use crate::settings::{PhoneSettings, ReadingReset, SavedSettings, settings_error};
 use crate::source::{BookSource, Links};
 use crate::stats::Stats;
@@ -47,6 +47,8 @@ pub struct AppConfig {
     pub cache_dir: String,
     /// Applies only to a fresh install.
     pub default_crash_reports: bool,
+    /// Names the build in reports and panic markers, to find its symbols.
+    pub build_id: String,
 }
 
 /// Android connectivity as the core's network sees it.
@@ -221,6 +223,11 @@ pub struct App {
     library: Mutex<Option<Arc<Library>>>,
     dictionary: DictionarySlot,
     reports: Mutex<Option<Arc<Reports>>>,
+    /// The running build, for reports.
+    build: CapturedBuild,
+    /// The reader sent or dismissed a crash prompt in this run. Kept here
+    /// so that a new Reports object doesn't offer another one.
+    prompt_answered: Arc<AtomicBool>,
     stats: Mutex<Option<Arc<Stats>>>,
     notes: Mutex<Option<Arc<Notes>>>,
     online: Mutex<Option<Arc<Online>>>,
@@ -396,6 +403,8 @@ impl App {
                 links: self.links.clone(),
                 settings: self.settings.clone(),
                 secrets: self.secrets.clone(),
+                build: self.build.clone(),
+                prompt_answered: self.prompt_answered.clone(),
             };
             let reports = Reports::open(inputs, device, self.waker.clone())?;
             *slot = Some(reports.clone());
@@ -620,7 +629,8 @@ impl App {
     fn open(config: AppConfig, waker: Arc<dyn Waker>) -> Result<Arc<Self>, MobileError> {
         let paths = phone_paths(&config)?;
         create_dirs(&paths)?;
-        crate::logging::init(&paths.data);
+        let build = CapturedBuild::running(&config.build_id);
+        crate::logging::init(&paths.data, &build);
         let settings = Arc::new(SavedSettings::load_with_defaults(paths.clone(), config.default_crash_reports));
         let network = Arc::new(PhoneNetwork::new());
         let secrets = Arc::new(OnceLock::new());
@@ -640,6 +650,8 @@ impl App {
             library: Mutex::new(None),
             dictionary: Arc::new(Mutex::new(None)),
             reports: Mutex::new(None),
+            build,
+            prompt_answered: Arc::default(),
             stats: Mutex::new(None),
             notes: Mutex::new(None),
             online: Mutex::new(None),

@@ -3,9 +3,11 @@ package app.versoreader.shared.core
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import uniffi.verso_mobile.CapturedBuild as RustCapturedBuild
 import uniffi.verso_mobile.ExitReport as RustExitReport
 import uniffi.verso_mobile.MobileException
 import uniffi.verso_mobile.PendingPrompt as RustPendingPrompt
+import uniffi.verso_mobile.ReportFailure as RustReportFailure
 import uniffi.verso_mobile.ReportFile as RustReportFile
 import uniffi.verso_mobile.Reports as RustReports
 import uniffi.verso_mobile.ReportsEvent as RustReportsEvent
@@ -29,8 +31,10 @@ internal class AndroidReports(
     private val promptFlow = MutableStateFlow<PendingPrompt?>(null)
     override val pendingPrompt: StateFlow<PendingPrompt?> = promptFlow.asStateFlow()
 
-    override suspend fun ingestExit(report: ExitReport): ReportResult? =
-        operations.request("ingest_exit") { it.ingestExit(report.toRust()) }
+    override suspend fun ingestExit(report: ExitReport, build: CapturedBuild?): ReportResult? =
+        operations.request("ingest_exit") {
+            it.ingestExit(report.toRust(), build?.let { b -> RustCapturedBuild(b.appVersion, b.buildId) })
+        }
 
     override fun flushIfEnabled() {
         dispatcher.post {
@@ -63,9 +67,9 @@ internal class AndroidReports(
     /** Hands out the answers that are ready; on the dispatcher. */
     fun drain() = handle.drain(::take) { event ->
         when (event) {
-            is RustReportsEvent.Ingested -> answer(event.requestId, event.saved)
-            is RustReportsEvent.Sent -> answer(event.requestId, event.success)
-            is RustReportsEvent.Dismissed -> answer(event.requestId, event.success)
+            is RustReportsEvent.Ingested -> answer(event.requestId, if (event.saved) ReportResult.Done else ReportResult.Failed)
+            is RustReportsEvent.Sent -> answer(event.requestId, event.failure.toResult())
+            is RustReportsEvent.Dismissed -> answer(event.requestId, event.failure.toResult())
             is RustReportsEvent.Preview -> {
                 val id = event.requestId.toLong()
                 val files = event.files?.map { it.toModel() }
@@ -93,8 +97,7 @@ internal class AndroidReports(
         return events
     }
 
-    private fun answer(request: ULong, done: Boolean) =
-        operations.answer(request.toLong(), if (done) ReportResult.Done else ReportResult.Failed)
+    private fun answer(request: ULong, result: ReportResult) = operations.answer(request.toLong(), result)
 
     private fun onLost() {
         val prompted = promptFlow.value != null
@@ -123,6 +126,14 @@ private fun ExitReport.toRust(): RustExitReport = when (this) {
     is ExitReport.Oom -> RustExitReport.Oom(exitJson)
     is ExitReport.Jvm -> RustExitReport.Jvm(stack)
     is ExitReport.Panic -> RustExitReport.Panic(stack)
+}
+
+private fun RustReportFailure?.toResult(): ReportResult = when (this) {
+    null -> ReportResult.Done
+    RustReportFailure.RETRY -> ReportResult.Failed
+    RustReportFailure.LOGS_UNAVAILABLE -> ReportResult.LogsUnavailable
+    RustReportFailure.STALE -> ReportResult.Stale
+    RustReportFailure.REJECTED -> ReportResult.Rejected
 }
 
 private fun RustPendingPrompt.toModel() = PendingPrompt(id, createdAtUnix, files.map { it.toModel() })

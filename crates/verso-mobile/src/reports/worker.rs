@@ -20,7 +20,7 @@ pub(super) struct Worker {
     bridge: Arc<Bridge<ReportsEvent>>,
     shared: Arc<Shared>,
     queue: Queue,
-    pending: Vec<(u64, ExitReport)>,
+    pending: Vec<(u64, ExitReport, Option<CapturedBuild>)>,
     flush: bool,
     preview: Option<(u64, FeedbackLogs)>,
 }
@@ -36,14 +36,14 @@ impl Worker {
             return;
         }
         let event = match job {
-            Job::Ingest(id, report) => {
+            Job::Ingest(id, report, build) => {
                 // The startup batch has at most five OS exits and two
                 // markers. Don't accumulate unbounded traces on a locked phone.
                 if self.pending.len() >= 7 {
                     self.bridge.post_always(ReportsEvent::Ingested { request_id: id, saved: false });
                     return;
                 }
-                self.pending.push((id, report));
+                self.pending.push((id, report, build));
                 self.resume();
                 return;
             }
@@ -52,10 +52,8 @@ impl Worker {
                 self.resume();
                 return;
             }
-            Job::Send(id, key) => ReportsEvent::Sent { request_id: id, success: self.resolve(key, true).is_ok() },
-            Job::Dismiss(id, key) => {
-                ReportsEvent::Dismissed { request_id: id, success: self.resolve(key, false).is_ok() }
-            }
+            Job::Send(id, key) => ReportsEvent::Sent { request_id: id, failure: self.send_prompted(&key).err() },
+            Job::Dismiss(id, key) => ReportsEvent::Dismissed { request_id: id, failure: self.dismiss(&key).err() },
             Job::Preview(request_id) => {
                 let files = self.logs().ok().map(|logs| {
                     let files = files(logs.files());
@@ -65,8 +63,8 @@ impl Worker {
                 ReportsEvent::Preview { request_id, files }
             }
             Job::Feedback { id, message, contact, logs, preview } => {
-                let success = self.feedback(Feedback { message, contact }, logs, preview).is_ok();
-                ReportsEvent::Sent { request_id: id, success }
+                let failure = self.feedback(Feedback { message, contact }, logs, preview).err();
+                ReportsEvent::Sent { request_id: id, failure }
             }
             #[cfg(test)]
             Job::Die => panic!("reports worker killed by test"),
@@ -85,8 +83,8 @@ impl Worker {
             return;
         }
         self.shared.waiting.store(false, Ordering::Release);
-        for (request_id, report) in std::mem::take(&mut self.pending) {
-            let saved = self.ingest(report).is_ok();
+        for (request_id, report, build) in std::mem::take(&mut self.pending) {
+            let saved = self.ingest(report, build).is_ok();
             self.bridge.post_always(ReportsEvent::Ingested { request_id, saved });
         }
         let flush = std::mem::take(&mut self.flush);
@@ -154,14 +152,14 @@ impl Worker {
         ))
     }
 
-    fn envelope(&self, kind: ReportKind) -> ReportEnvelope {
+    fn envelope(&self, kind: ReportKind, build: CapturedBuild) -> ReportEnvelope {
         let d = &self.device;
         ReportEnvelope {
             schema: 1,
             platform: Platform::Android,
             kind,
-            app_version: env!("CARGO_PKG_VERSION").into(),
-            build_id: d.build_id.clone(),
+            app_version: build.app_version,
+            build_id: build.build_id,
             created_at_unix: (now() / 1_000_000_000) as i64,
             device: DeviceInfo {
                 model: d.model.clone(),
@@ -174,9 +172,15 @@ impl Worker {
         }
     }
 
-    fn ingest(&self, exit: ExitReport) -> Result<()> {
+    fn ingest(&self, exit: ExitReport, build: Option<CapturedBuild>) -> Result<()> {
         let redactor = self.redactor()?;
         let mut files = Vec::new();
+        let mut marked = None;
+        let mut marker = |text| {
+            let (build, text) = CapturedBuild::split_marker(text);
+            marked = build;
+            text
+        };
         let kind = match exit {
             ExitReport::Crash { exit_json, tombstone } => {
                 files.push(Attachment::text("exit.json", exit_json));
@@ -199,15 +203,16 @@ impl Worker {
                 ReportKind::Oom
             }
             ExitReport::Jvm { stack } => {
-                files.push(Attachment::text("crash.txt", stack));
+                files.push(Attachment::text("crash.txt", marker(stack)));
                 ReportKind::Crash
             }
             ExitReport::Panic { stack } => {
-                files.push(Attachment::text("panic.txt", stack));
+                files.push(Attachment::text("panic.txt", marker(stack)));
                 ReportKind::Panic
             }
         };
-        let mut report = self.envelope(kind);
+        let build = marked.or(build).unwrap_or_else(|| self.inputs.build.clone());
+        let mut report = self.envelope(kind, build);
         report.files = files;
         if kind != ReportKind::Oom {
             report.attach_logs(&self.inputs.data)?;
@@ -221,11 +226,10 @@ impl Worker {
     }
 
     fn refresh_prompt(&self) {
-        let entry = self
-            .queue
-            .list(now())
-            .ok()
-            .and_then(|entries| entries.into_iter().find(|e| e.report.kind != ReportKind::Oom));
+        if self.inputs.prompt_answered.load(Ordering::Acquire) {
+            return self.prompt(None);
+        }
+        let entry = self.queue.list(now()).ok().and_then(|entries| entries.into_iter().find(awaits_choice));
         self.prompt(entry.map(|entry| PendingPrompt {
             id: entry.id,
             created_at_unix: entry.report.created_at_unix,
@@ -233,22 +237,57 @@ impl Worker {
         }));
     }
 
-    fn resolve(&self, key: String, send: bool) -> Result<()> {
-        ensure!(!self.enabled()?, "automatic reporting enabled");
-        ensure!(self.shared.prompt.lock_unpoisoned().as_ref().is_some_and(|p| p.id == key), "stale prompt");
-        let entry = self.queue.list(now())?.into_iter().find(|e| e.id == key);
-        let outcome = match entry {
-            Some(entry) if !send => entry.delete(),
-            Some(entry) if self.online() => self.send(&entry).and_then(|sent| {
-                ensure!(sent, "rejected");
-                Ok(())
-            }),
-            _ => Err(anyhow::anyhow!("report unavailable")),
+    /// Ok while the prompt with this ID still waits for an answer.
+    fn check_prompt(&self, key: &str) -> Result<(), ReportFailure> {
+        let settings = self.inputs.settings.read().map_err(|_| ReportFailure::Retry)?;
+        let shown = self.shared.prompt.lock_unpoisoned().as_ref().is_some_and(|p| p.id == key);
+        if shown && !settings.crash_reports { Ok(()) } else { Err(ReportFailure::Stale) }
+    }
+
+    fn diagnostics_ready(&self) -> Result<(), ReportFailure> {
+        if self.credentials_ready() && self.inputs.links.folders().is_ok() {
+            Ok(())
+        } else {
+            Err(ReportFailure::LogsUnavailable)
+        }
+    }
+
+    fn send_prompted(&self, key: &str) -> Result<(), ReportFailure> {
+        self.check_prompt(key)?;
+        self.diagnostics_ready()?;
+        if !self.online() {
+            return Err(ReportFailure::Retry);
+        }
+        let entries = self.queue.list(now()).map_err(|_| ReportFailure::Retry)?;
+        let outcome = match entries.iter().find(|e| e.id == key) {
+            Some(entry) => match self.send(entry) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(ReportFailure::Rejected),
+                Err(_) => return Err(ReportFailure::Retry),
+            },
+            None => Err(ReportFailure::Stale), // it expired
         };
-        self.refresh_prompt();
+        self.end_prompt();
         outcome
     }
 
+    fn dismiss(&self, key: &str) -> Result<(), ReportFailure> {
+        self.check_prompt(key)?;
+        // The prompt stays until all are gone, so a failure can be tried again.
+        self.queue
+            .list(now())
+            .and_then(|entries| entries.iter().filter(|e| awaits_choice(e)).try_for_each(Entry::delete))
+            .map_err(|_| ReportFailure::Retry)?;
+        self.end_prompt();
+        Ok(())
+    }
+
+    fn end_prompt(&self) {
+        self.inputs.prompt_answered.store(true, Ordering::Release);
+        self.prompt(None);
+    }
+
+    /// Whether the entry was accepted. It's gone either way, but not on an error.
     fn send(&self, entry: &Entry) -> Result<bool> {
         let sent = match self.upload(&entry.gzip) {
             Ok(()) => true,
@@ -263,22 +302,29 @@ impl Worker {
         FeedbackLogs::read(&self.inputs.data, &self.redactor()?)
     }
 
-    fn feedback(&mut self, feedback: Feedback, logs: bool, preview: Option<u64>) -> Result<()> {
-        ensure!(self.online(), "offline");
-        if logs {
-            self.enabled()?;
+    fn feedback(&mut self, feedback: Feedback, logs: bool, preview: Option<u64>) -> Result<(), ReportFailure> {
+        if !self.online() {
+            return Err(ReportFailure::Retry);
         }
-        let mut report = self.envelope(ReportKind::Feedback);
+        if logs {
+            self.diagnostics_ready()?;
+        }
+        let mut report = self.envelope(ReportKind::Feedback, self.inputs.build.clone());
         report.feedback = Some(feedback);
-        let gzip = if !logs {
-            report.encode(&Redactor::default())?
+        let encoded = if !logs {
+            report.encode(&Redactor::default())
         } else if let Some(id) = preview {
-            let (_, logs) = self.preview.as_ref().filter(|(key, _)| *key == id).ok_or(MobileError::NotReady)?;
-            logs.encode(report)?
+            let (_, logs) = self.preview.as_ref().filter(|(key, _)| *key == id).ok_or(ReportFailure::Stale)?;
+            logs.encode(report)
         } else {
-            self.logs()?.encode(report)?
+            self.logs().map_err(|_| ReportFailure::LogsUnavailable)?.encode(report)
         };
-        ensure!(self.upload(&gzip).is_ok(), "sending feedback failed");
+        // It fails only for a message or size the server would refuse too.
+        let gzip = encoded.map_err(|_| ReportFailure::Rejected)?;
+        self.upload(&gzip).map_err(|error| match error {
+            UploadError::Rejected(_) => ReportFailure::Rejected,
+            UploadError::Retry { .. } => ReportFailure::Retry,
+        })?;
         self.preview = None;
         Ok(())
     }
@@ -291,6 +337,11 @@ impl Worker {
             report::upload(gzip)
         }
     }
+}
+
+/// An OOM kill is never worth a prompt: it only goes out with the rest.
+fn awaits_choice(entry: &Entry) -> bool {
+    entry.report.kind != ReportKind::Oom
 }
 
 fn files(files: &[Attachment]) -> Vec<ReportFile> {

@@ -56,7 +56,12 @@ fn open_waking(
 ) -> (Arc<App>, Arc<Storyteller>) {
     let folder = |name: &str| dir.path().join(name).display().to_string();
     let app = App::new(
-        AppConfig { default_crash_reports: false, files_dir: folder("files"), cache_dir: folder("cache") },
+        AppConfig {
+            default_crash_reports: false,
+            build_id: "test".into(),
+            files_dir: folder("files"),
+            cache_dir: folder("cache"),
+        },
         waker,
     )
     .unwrap();

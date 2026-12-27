@@ -1,5 +1,9 @@
 //! The worker alone owns the queue. Its file names are enqueue times in
 //! nanoseconds and double as opaque prompt IDs. Retry the exact gzip bytes.
+//!
+//! The clock can be set back. A report from the future would then count as
+//! the newest and push out each new one, so a new report is always named
+//! after the ones there, and a name over a day ahead counts as expired.
 
 use anyhow::Result;
 use std::{
@@ -14,7 +18,8 @@ use verso_core::{
 };
 
 const CAP: usize = 5;
-const WEEK: u128 = 7 * 86400 * 1_000_000_000;
+const DAY: u128 = 86400 * 1_000_000_000;
+const WEEK: u128 = 7 * DAY;
 
 pub(super) fn now() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos()
@@ -37,16 +42,15 @@ pub(super) struct Queue(pub PathBuf);
 
 impl Queue {
     pub fn push(&self, bytes: &[u8], time: u128) -> Result<()> {
-        let mut id = time;
-        while self.0.join(format!("{id}.gz")).try_exists()? {
-            id += 1;
-        }
+        let newest = self.list(time)?.first().and_then(|entry| timestamp(&entry.path));
+        let id = newest.map_or(time, |newest| time.max(newest + 1));
         atomic_bytes(&self.0.join(format!("{id}.gz")), bytes)?;
         let key = id.to_string();
         anyhow::ensure!(self.list(time)?.iter().any(|entry| entry.id == key), "report not retained");
         Ok(())
     }
 
+    /// The newest first. Deletes what is expired, damaged or over the cap.
     pub fn list(&self, time: u128) -> Result<Vec<Entry>> {
         let dir = match fs::read_dir(&self.0) {
             Ok(dir) => dir,
@@ -61,7 +65,7 @@ impl Queue {
                 continue;
             }
             match timestamp(&path) {
-                Some(id) if time.saturating_sub(id) < WEEK => paths.push((id, path)),
+                Some(id) if time.saturating_sub(id) < WEEK && id.saturating_sub(time) <= DAY => paths.push((id, path)),
                 _ => fs::remove_file(path)?,
             }
         }

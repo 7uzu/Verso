@@ -271,7 +271,13 @@ class LinkedFolderProbe {
     private fun openApp(root: File): App {
         val data = File(root, "files/verso")
         EngineFiles(context.assets, data, "probe").extractIfNeeded()
-        return App(AppConfig(File(root, "files").path, File(root, "cache").path, defaultCrashReports = false), Quiet)
+        val config = AppConfig(
+            File(root, "files").path,
+            File(root, "cache").path,
+            defaultCrashReports = false,
+            buildId = "probe",
+        )
+        return App(config, Quiet)
     }
 
     /**

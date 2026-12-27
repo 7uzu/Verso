@@ -88,7 +88,12 @@ fn tracks(book: &Book) -> Vec<&str> {
 fn reopen(dir: &tempfile::TempDir, files: &Arc<Files>) -> (Arc<App>, Arc<Library>) {
     let path = |name: &str| dir.path().join(name).display().to_string();
     let app = App::new(
-        AppConfig { default_crash_reports: false, files_dir: path("files"), cache_dir: path("cache") },
+        AppConfig {
+            default_crash_reports: false,
+            build_id: "test".into(),
+            files_dir: path("files"),
+            cache_dir: path("cache"),
+        },
         TestWaker::new(),
     )
     .unwrap();

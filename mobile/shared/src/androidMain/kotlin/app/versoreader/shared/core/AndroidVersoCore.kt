@@ -48,8 +48,10 @@ class AndroidVersoCore(
     private val secretCipher: KeystoreCipher = KeystoreCipher(),
     /** Android's `isLowRamDevice`. */
     private val lowRam: Boolean = false,
-    /** Names the build in reports, to find its symbols; Rust refuses a report with an empty one. */
+    /** Names the build in reports and panic markers, to find its symbols. */
     private val buildId: String = "unknown",
+    /** Whether a fresh install sends crash reports until the reader chooses. */
+    private val defaultCrashReports: Boolean = false,
     /** Where a debug build sends reports instead; always null in a release. */
     private val reportUrl: String? = null,
 ) : VersoCore {
@@ -335,7 +337,13 @@ class AndroidVersoCore(
                 "EngineFiles",
                 if (extracted) "extracted engine files in ${elapsedMs}ms" else "engine files up to date in ${elapsedMs}ms",
             )
-            val app = App(AppConfig(filesDir = filesDir, cacheDir = cacheDir, defaultCrashReports = false), waker)
+            val config = AppConfig(
+                filesDir = filesDir,
+                cacheDir = cacheDir,
+                defaultCrashReports = defaultCrashReports,
+                buildId = buildId,
+            )
+            val app = App(config, waker)
             this.app = app
             app.setBookSource(bookSource)
             app.setLowRam(lowRam)
@@ -429,7 +437,6 @@ class AndroidVersoCore(
     }
 
     private fun reportDevice() = ReportDevice(
-        buildId = buildId,
         model = Build.MODEL,
         os = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
         abi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty(),

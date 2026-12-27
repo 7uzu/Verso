@@ -10,7 +10,8 @@ import kotlinx.coroutines.flow.StateFlow
 interface Reports {
     /**
      * The crash to offer on Home while crash reports are off; null when there is none. A crash of
-     * an earlier run shows up after [flushIfEnabled].
+     * an earlier run shows up after [flushIfEnabled]. Once one was sent or dismissed, there is no
+     * other until the next launch.
      */
     val pendingPrompt: StateFlow<PendingPrompt?>
 
@@ -18,19 +19,22 @@ interface Reports {
      * Queues what an earlier run left. Only [ReportResult.Done] means it is on disk: until then
      * keep the marker and the exit watermark. Waits for the linked folders and for logins that can
      * be read, which may take the whole run. Leaving the call doesn't take the report back.
+     *
+     * [build] is the one that crashed; without it the report names the running one. A marker goes
+     * in whole: the build in its first line is taken off, and counts before [build].
      */
-    suspend fun ingestExit(report: ExitReport): ReportResult?
+    suspend fun ingestExit(report: ExitReport, build: CapturedBuild? = null): ReportResult?
 
     /** Sends the queue when crash reports are on, and looks for a [pendingPrompt] when they are off. */
     fun flushIfEnabled()
 
     /**
-     * Sends the prompt with this id. It fails when that is no longer the one in [pendingPrompt], and
-     * when the server refused it for good, which deletes it.
+     * Sends the prompt with this id, and nothing else that waits. The prompt stays after
+     * [ReportResult.Failed] and [ReportResult.LogsUnavailable].
      */
     suspend fun sendPending(promptId: String): ReportResult?
 
-    /** Deletes the prompt with this id. It fails when that is no longer the one in [pendingPrompt]. */
+    /** Deletes the prompt with this id, and every other crash that waits for the reader's choice. */
     suspend fun dismissPending(promptId: String): ReportResult?
 
     /** Reads the redacted logs that feedback would attach. */
@@ -38,8 +42,8 @@ interface Reports {
 
     /**
      * Sends feedback, with logs when [includeLogs]. [previewId] sends exactly the logs of that
-     * [FeedbackPreview]. Only the latest preview can be sent, and none from before a
-     * [ReportResult.Lost]: this fails then, and needs a new preview.
+     * [FeedbackPreview]. Only the latest preview can be sent, once, and none from before a
+     * [ReportResult.Lost]: any other is [ReportResult.Stale], and needs a new preview.
      */
     suspend fun sendFeedback(
         message: String,
@@ -51,11 +55,28 @@ interface Reports {
 
 enum class ReportResult {
     Done,
+
+    /** Offline, or something else that may work later. Nothing was lost. */
     Failed,
+
+    /**
+     * The logs can't be read, or can't be redacted while the saved logins are unreadable. Feedback
+     * can be sent without them.
+     */
+    LogsUnavailable,
+
+    /** The id is no longer the one in [Reports.pendingPrompt], or no longer the latest preview's. */
+    Stale,
+
+    /** Refused for good. A crash report is deleted. */
+    Rejected,
 
     /** The worker stopped before it answered; it may be done all the same. */
     Lost,
 }
+
+/** The build that crashed, which an update may have replaced since. */
+data class CapturedBuild(val appVersion: String, val buildId: String)
 
 /** One process exit Android recorded, or one marker a crash left behind. */
 sealed interface ExitReport {

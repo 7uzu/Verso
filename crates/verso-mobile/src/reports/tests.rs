@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{
-    App, NetworkLink,
+    App, AppConfig, NetworkLink,
     credentials::tests::FakeCipher,
     library::tests::{TestWaker, test_app},
 };
@@ -12,12 +12,11 @@ use std::{
 };
 use verso_core::{
     net::test_server::{Gate, Reply, Server},
-    report::{Attachment, Redactor, ReportEnvelope},
+    report::{Attachment, Redactor, ReportEnvelope, ReportKind},
 };
 
 fn open(app: &App, url: String) -> Arc<Reports> {
     app.reports(ReportDevice {
-        build_id: "build".into(),
         model: "device".into(),
         os: "15".into(),
         abi: "arm64".into(),
@@ -86,7 +85,7 @@ fn readiness_resumes_ingestion_and_feedback_sends_the_exact_preview() {
     for file in ["verso.log", "verso.log.old"] {
         fs::write(data.join(file), &raw).unwrap();
     }
-    let id = reports.ingest_exit(ExitReport::Crash { exit_json: raw.clone(), tombstone: None }).unwrap();
+    let id = reports.ingest_exit(ExitReport::Crash { exit_json: raw.clone(), tombstone: None }, None).unwrap();
     reports.flush_if_enabled().unwrap();
     reports.preview_feedback().unwrap();
     assert!(matches!(events(&reports, 1).as_slice(), [ReportsEvent::Preview { files: None, .. }]));
@@ -139,9 +138,10 @@ fn readiness_resumes_ingestion_and_feedback_sends_the_exact_preview() {
     let second = reports.send_feedback("second".into(), None, false, None).unwrap();
     let replies = events(&reports, 2);
     for (event, id) in replies.iter().zip([first, second]) {
-        assert!(matches!(event, ReportsEvent::Sent { request_id, success: true } if *request_id == id));
+        assert!(matches!(event, ReportsEvent::Sent { request_id, failure: None } if *request_id == id));
     }
     let sent = ReportEnvelope::decode(&server.request(0).body_bytes).unwrap();
+    assert_eq!((sent.app_version.as_str(), sent.build_id.as_str()), (env!("CARGO_PKG_VERSION"), "test"));
     assert_eq!(sent.files.len(), 2);
     for (file, shown) in sent.files.iter().zip(files) {
         assert_eq!(file.name, shown.name);
@@ -157,13 +157,16 @@ fn feedback_without_logs_only_needs_network_even_before_loading_credentials_or_l
     let (_dir, app) = test_app(TestWaker::new());
     let reports = open(&app, server.url("/report"));
     reports.send_feedback("offline".into(), None, false, None).unwrap();
-    assert!(matches!(events(&reports, 1).as_slice(), [ReportsEvent::Sent { success: false, .. }]));
+    assert!(matches!(events(&reports, 1).as_slice(), [ReportsEvent::Sent { failure: Some(ReportFailure::Retry), .. }]));
     app.set_network_link(NetworkLink::Connected).unwrap();
     reports.send_feedback("with logs".into(), None, true, None).unwrap();
     reports.send_feedback("without logs".into(), None, false, None).unwrap();
     assert!(matches!(
         events(&reports, 2).as_slice(),
-        [ReportsEvent::Sent { success: false, .. }, ReportsEvent::Sent { success: true, .. }]
+        [
+            ReportsEvent::Sent { failure: Some(ReportFailure::LogsUnavailable), .. },
+            ReportsEvent::Sent { failure: None, .. }
+        ]
     ));
     assert_eq!(server.paths(), ["/report"]);
     let sent = ReportEnvelope::decode(&server.request(0).body_bytes).unwrap();
@@ -187,7 +190,7 @@ fn lost_credentials_block_diagnostics_until_replaced() {
     enable(&app);
     app.set_network_link(NetworkLink::Connected).unwrap();
     let reports = open(&app, server.url("/report"));
-    reports.ingest_exit(ExitReport::Jvm { stack: "trace".into() }).unwrap();
+    reports.ingest_exit(ExitReport::Jvm { stack: "trace".into() }, None).unwrap();
     reports.flush_if_enabled().unwrap();
     reports.preview_feedback().unwrap();
     assert!(matches!(events(&reports, 1).as_slice(), [ReportsEvent::Preview { files: None, .. }]));
@@ -207,7 +210,7 @@ fn restored_links_wake_an_already_unlocked_worker() {
     let (_dir, app) = test_app(waker.clone());
     load_credentials(&app);
     let reports = open(&app, String::new());
-    reports.ingest_exit(ExitReport::Jvm { stack: "trace".into() }).unwrap();
+    reports.ingest_exit(ExitReport::Jvm { stack: "trace".into() }, None).unwrap();
     reports.preview_feedback().unwrap();
     assert!(matches!(events(&reports, 1).as_slice(), [ReportsEvent::Preview { files: None, .. }]));
     waker.take();
@@ -218,18 +221,17 @@ fn restored_links_wake_an_already_unlocked_worker() {
 
 #[test]
 fn queue_bounds_corruption_prompt_identity_and_durable_receipts() {
-    let (_dir, app) = test_app(TestWaker::new());
+    let (dir, app) = test_app(TestWaker::new());
     ready(&app);
-    let server = Server::start(vec![("/report", Reply::Status(202))]);
-    let reports = open(&app, server.url("/report"));
+    let reports = open(&app, String::new());
     let queue = queue::Queue(app.paths.data.join("reports/queue"));
     fs::create_dir_all(queue.0.parent().unwrap()).unwrap();
     fs::write(&queue.0, "blocks writes").unwrap();
-    reports.ingest_exit(ExitReport::Jvm { stack: "trace".into() }).unwrap();
+    reports.ingest_exit(ExitReport::Jvm { stack: "trace".into() }, None).unwrap();
     assert!(matches!(events(&reports, 1).as_slice(), [ReportsEvent::Ingested { saved: false, .. }]));
     fs::remove_file(&queue.0).unwrap();
     fs::write(app.paths.data.join("verso.log"), "private log").unwrap();
-    reports.ingest_exit(ExitReport::Oom { exit_json: "oom".into() }).unwrap();
+    reports.ingest_exit(ExitReport::Oom { exit_json: "oom".into() }, None).unwrap();
     assert!(matches!(events(&reports, 1).as_slice(), [ReportsEvent::Ingested { saved: true, .. }]));
     barrier(&reports);
     assert!(reports.pending_prompt().unwrap().is_none());
@@ -238,8 +240,11 @@ fn queue_bounds_corruption_prompt_identity_and_durable_receipts() {
     assert_eq!(oom.files[0].name, "exit.json");
     oom.files.push(Attachment::text("verso.log", "private log".into()));
     assert!(queue.push(&oom.encode(&Redactor::default()).unwrap(), queue::now()).is_err());
+    let given = CapturedBuild { app_version: "0.1".into(), build_id: "given".into() };
     for n in 0..6 {
-        reports.ingest_exit(ExitReport::Panic { stack: n.to_string() }).unwrap();
+        // The last is a marker from before the build line.
+        let line = if n < 5 { format!("verso-build 0.2 {n}:abc\n") } else { String::new() };
+        reports.ingest_exit(ExitReport::Panic { stack: format!("{line}{n}") }, (n > 3).then(|| given.clone())).unwrap();
     }
     events(&reports, 6);
     barrier(&reports);
@@ -250,21 +255,64 @@ fn queue_bounds_corruption_prompt_identity_and_durable_receipts() {
     let items = queue.list(queue::now()).unwrap();
     assert!(!corrupt.exists() && tmp.exists());
     assert_eq!(items.iter().map(|i| i.report.files[0].content.as_str()).collect::<Vec<_>>(), ["5", "4", "3", "2", "1"]);
+    assert_eq!(
+        items.iter().map(|i| (i.report.app_version.as_str(), i.report.build_id.as_str())).collect::<Vec<_>>(),
+        [("0.1", "given"), ("0.2", "4:abc"), ("0.2", "3:abc"), ("0.2", "2:abc"), ("0.2", "1:abc")]
+    );
     let prompt = reports.pending_prompt().unwrap().unwrap();
     assert_eq!(prompt.id, items[0].id);
     assert_eq!(reports.pending_prompt_id().unwrap().as_ref(), Some(&prompt.id));
-    app.set_network_link(NetworkLink::Connected).unwrap();
+
+    // Dismissing clears every crash, and no other is offered in this run.
+    reports.ingest_exit(ExitReport::Oom { exit_json: "oom".into() }, None).unwrap();
     reports.dismiss_pending(prompt.id.clone()).unwrap();
     reports.send_pending(prompt.id).unwrap();
     assert!(matches!(
-        events(&reports, 2).as_slice(),
-        [ReportsEvent::Dismissed { success: true, .. }, ReportsEvent::Sent { success: false, .. }]
+        events(&reports, 3).as_slice(),
+        [
+            ReportsEvent::Ingested { saved: true, .. },
+            ReportsEvent::Dismissed { failure: None, .. },
+            ReportsEvent::Sent { failure: Some(ReportFailure::Stale), .. }
+        ]
     ));
-    assert!(server.paths().is_empty());
-    reports.send_pending(items[1].id.clone()).unwrap();
-    assert!(matches!(events(&reports, 1).as_slice(), [ReportsEvent::Sent { success: true, .. }]));
-    assert_eq!(server.request(0).body_bytes, items[1].gzip);
-    assert!(queue.list(queue::now() + 7 * 86400 * 1_000_000_000).unwrap().is_empty());
+    let kinds = || queue.list(queue::now()).unwrap().iter().map(|i| i.report.kind).collect::<Vec<_>>();
+    assert_eq!(kinds(), [ReportKind::Oom]);
+    reports.ingest_exit(ExitReport::Jvm { stack: "later".into() }, None).unwrap();
+    reports.jobs.send(Job::Die).unwrap();
+    until(|| reports.drain().is_err());
+    let reports = open(&app, String::new());
+    reports.flush_if_enabled().unwrap();
+    barrier(&reports);
+    assert_eq!(kinds(), [ReportKind::Crash, ReportKind::Oom]);
+    assert!(reports.pending_prompt().unwrap().is_none());
+    drop((reports, app));
+    let path = |name: &str| dir.path().join(name).display().to_string();
+    let config = AppConfig {
+        files_dir: path("files"),
+        cache_dir: path("cache"),
+        default_crash_reports: false,
+        build_id: "test".into(),
+    };
+    let app = App::new(config, TestWaker::new()).unwrap();
+    ready(&app);
+    let reports = open(&app, String::new());
+    reports.flush_if_enabled().unwrap();
+    barrier(&reports);
+    assert!(reports.pending_prompt().unwrap().is_some(), "the next launch offers it");
+    drop((reports, app));
+
+    // The clock was an hour ahead when the queue filled up, and once two days.
+    let now = queue::now();
+    let hour = 3600 * 1_000_000_000;
+    for n in 0..5 {
+        queue.push(&items[0].gzip, now + hour + n).unwrap();
+    }
+    fs::write(queue.0.join(format!("{}.gz", now + 48 * hour)), &items[0].gzip).unwrap();
+    queue.push(&items[1].gzip, now).unwrap();
+    let kept = queue.list(now).unwrap();
+    assert_eq!(kept.len(), 5);
+    assert_eq!(kept[0].gzip, items[1].gzip);
+    assert!(queue.list(now + 8 * 24 * hour).unwrap().is_empty());
 }
 
 #[test]
@@ -275,24 +323,49 @@ fn reconnect_and_http_retirement() {
         ready(&app);
         let url = if status == 0 { "http://127.0.0.1:0/".into() } else { server.url("/report") };
         let reports = open(&app, url);
-        reports.ingest_exit(ExitReport::Jvm { stack: "stack".into() }).unwrap();
-        events(&reports, 1);
+        for stack in ["first", "second"] {
+            reports.ingest_exit(ExitReport::Jvm { stack: stack.into() }, None).unwrap();
+        }
+        events(&reports, 2);
         barrier(&reports);
-        assert!(reports.pending_prompt().unwrap().is_some());
         let queue = queue::Queue(app.paths.data.join("reports/queue"));
+        let shown = queue.list(queue::now()).unwrap().remove(0);
+
+        // The reader sends the one shown. Only an answer that can't change ends the prompt.
+        let retired = matches!(status, 202 | 400 | 413 | 415);
+        let send = || {
+            reports.send_pending(shown.id.clone()).unwrap();
+            let replies = events(&reports, 1);
+            let [ReportsEvent::Sent { failure, .. }] = replies.as_slice() else { panic!("missing answer") };
+            (*failure, reports.pending_prompt_id().unwrap())
+        };
+        assert_eq!(send(), (Some(ReportFailure::Retry), Some(shown.id.clone())), "offline");
+        app.set_network_link(NetworkLink::Connected).unwrap();
+        let failure = match status {
+            202 => None,
+            _ if retired => Some(ReportFailure::Rejected),
+            _ => Some(ReportFailure::Retry),
+        };
+        assert_eq!(send(), (failure, (!retired).then(|| shown.id.clone())));
+        assert_eq!(queue.list(queue::now()).unwrap().len(), if retired { 1 } else { 2 });
+        let manual = usize::from(status != 0);
+        assert_eq!(server.paths().len(), manual);
+        if status != 0 {
+            assert_eq!(server.request(0).body_bytes, shown.gzip);
+        }
+        app.set_network_link(NetworkLink::Off).unwrap();
+
         let expired = queue.0.join("1.gz");
         fs::write(&expired, &queue.list(queue::now()).unwrap()[0].gzip).unwrap();
         enable(&app);
         barrier(&reports);
         assert!(!expired.exists());
         assert!(reports.pending_prompt().unwrap().is_none());
-        assert!(server.paths().is_empty());
+        assert_eq!(server.paths().len(), manual);
         app.set_network_link(NetworkLink::Connected).unwrap();
         barrier(&reports);
-        if status != 0 {
-            assert_eq!(server.paths(), ["/report"]);
-        }
-        assert_eq!(queue.list(queue::now()).unwrap().is_empty(), matches!(status, 202 | 400 | 413 | 415));
+        assert_eq!(server.paths().len(), manual * 2);
+        assert_eq!(queue.list(queue::now()).unwrap().is_empty(), retired);
     }
 }
 
@@ -312,7 +385,10 @@ fn worker_loss_preserves_prior_outcomes_and_close_detaches_http() {
     fs::write(app.paths.data.join("verso.log"), "new log").unwrap();
     barrier(&reopened);
     reopened.send_feedback("hi".into(), None, true, Some(stale)).unwrap();
-    assert!(matches!(events(&reopened, 1).as_slice(), [ReportsEvent::Sent { success: false, .. }]));
+    assert!(matches!(
+        events(&reopened, 1).as_slice(),
+        [ReportsEvent::Sent { failure: Some(ReportFailure::Stale), .. }]
+    ));
     assert!(server.paths().is_empty());
     reopened.send_feedback("hi".into(), None, false, None).unwrap();
     until(|| !server.paths().is_empty());

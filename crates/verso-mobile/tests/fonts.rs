@@ -20,6 +20,7 @@ fn available_fonts_loads_the_configured_fonts_before_any_book_opens() {
     let files = dir.path().join("files");
     let config = AppConfig {
         default_crash_reports: false,
+        build_id: "test".into(),
         files_dir: files.display().to_string(),
         cache_dir: dir.path().join("cache").display().to_string(),
     };

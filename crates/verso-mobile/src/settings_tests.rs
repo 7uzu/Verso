@@ -16,6 +16,7 @@ use crate::settings::{
 fn phone_test_paths(root: &std::path::Path) -> Arc<CorePaths> {
     let config = crate::app::AppConfig {
         default_crash_reports: false,
+        build_id: "test".into(),
         files_dir: root.join("files").display().to_string(),
         cache_dir: root.join("cache").display().to_string(),
     };
@@ -1059,6 +1060,7 @@ fn an_unreadable_file_is_an_error_and_a_later_edit_keeps_its_values() {
     let dir = tempfile::tempdir().unwrap();
     let config = crate::app::AppConfig {
         default_crash_reports: false,
+        build_id: "test".into(),
         files_dir: dir.path().join("files").display().to_string(),
         cache_dir: dir.path().join("cache").display().to_string(),
     };
