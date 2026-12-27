@@ -18,34 +18,74 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** An area's bitmaps hold this many pixels squared: 4 MiB, and at most 4096 rows from 256 across. */
 private const val STRIP_SIDE = 1024
 private const val STRIP_PAUSE_MS = 8L
 
-/** Copies page pixels into bitmaps off the main thread; app-scoped and keeps no activity. */
-class AndroidPageDecoder(context: Context) : PageDecoder {
+/**
+ * Copies page pixels into bitmaps off the main thread; app-scoped and keeps no activity.
+ *
+ * A page becomes a hardware bitmap, which is only a texture: its pixels are copied into one bitmap
+ * that is kept for the next page and never drawn, and [hardwareCopy] uploads that. Nothing may read a
+ * page's pixels or draw it on a software canvas.
+ */
+class AndroidPageDecoder(
+    context: Context,
+    private val hardwareCopy: (Bitmap) -> Bitmap? = { it.copy(Bitmap.Config.HARDWARE, false) },
+) : PageDecoder {
     private val debug: Boolean =
         (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+    private val onePage = Mutex()
+    private val keptLock = Any()
+    private var kept: Bitmap? = null
+    private var keptDrops = 0
 
     // No cancellation cuts the copy short: withContext returns only after it, and then the caller
     // closes the pixels.
     override suspend fun loadPage(pixels: LentPixels): PageBitmap? = withContext(Dispatchers.Default) {
-        try {
-            traced("verso.picture.decode") {
-                val image = Bitmap.createBitmap(pixels.width, pixels.height, Bitmap.Config.ARGB_8888).asImageBitmap()
-                pixels.copyTo(image, 0)
-                PageBitmap(image)
+        onePage.withLock {
+            try {
+                traced("verso.picture.decode") { PageBitmap(copyPage(pixels).asImageBitmap()) }
+            } catch (t: Throwable) {
+                VersoLog.e("Reader", "copying a page failed: $t")
+                null
             }
-        } catch (t: Throwable) {
-            VersoLog.e("Reader", "copying a page failed: $t")
-            null
         }
     }
 
-    // Only queues the upload on RenderThread, behind the frame it is drawing, so any thread may ask.
-    override fun uploadPage(bitmap: ImageBitmap) = bitmap.asAndroidBitmap().prepareToDraw()
+    private fun copyPage(pixels: LentPixels): Bitmap {
+        val (spare, drops) = synchronized(keptLock) { kept.also { kept = null } to keptDrops }
+        val copy = spare?.takeIf { it.width == pixels.width && it.height == pixels.height }
+            ?: Bitmap.createBitmap(pixels.width, pixels.height, Bitmap.Config.ARGB_8888)
+        pixels.copyTo(copy.asImageBitmap(), 0)
+        val page = try {
+            // Returns once uploaded: through RenderThread up to Android 9, on a thread of its own since.
+            traced("verso.picture.upload") { hardwareCopy(copy) }
+        } catch (t: Throwable) {
+            VersoLog.e("Reader", "uploading a page failed: $t")
+            null
+        }
+        if (page == null) {
+            // The page takes this bitmap itself, so it can't be kept. Only queues its upload.
+            copy.prepareToDraw()
+            return copy
+        }
+        synchronized(keptLock) { if (drops == keptDrops) kept = copy }
+        return page
+    }
+
+    // Also when a page is being copied: then it isn't kept afterwards.
+    override fun dropKept() {
+        synchronized(keptLock) {
+            kept = null
+            keptDrops++
+        }
+    }
 
     override suspend fun decodePreview(pixels: PagePixels): PageBitmap? =
         decode(pixels.width, pixels.height, pixels.rgba, "preview", "verso.picture.preview")
@@ -57,6 +97,7 @@ class AndroidPageDecoder(context: Context) : PageDecoder {
     override val memoryLow: Flow<Unit> = _memoryLow
 
     fun onMemoryLow() {
+        dropKept()
         _memoryLow.tryEmit(Unit)
     }
 

@@ -26,14 +26,15 @@ interface PageDecoder {
     val memoryLow: Flow<Unit>
         get() = emptyFlow()
 
-    /** Copies a drawn page into a bitmap of its own; the caller closes [pixels] after it. */
+    /**
+     * Copies a drawn page into a bitmap of its own and uploads it as a texture; the caller closes
+     * [pixels] after it. The upload can delay a frame, so ask while no page moves.
+     */
     suspend fun loadPage(pixels: LentPixels): PageBitmap?
 
-    /**
-     * Asks for a page's bitmap to be uploaded as a texture before a frame needs it. Returns at once;
-     * the upload can delay a frame, so ask while the page rests.
-     */
-    fun uploadPage(bitmap: ImageBitmap)
+    /** Lets go of what is kept to copy the next page with; no page shown depends on it. */
+    fun dropKept()
+
     suspend fun decodePreview(pixels: PagePixels): PageBitmap?
     suspend fun decodeImage(image: ReaderImage): PageBitmap?
 

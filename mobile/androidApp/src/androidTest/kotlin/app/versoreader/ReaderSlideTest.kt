@@ -250,6 +250,24 @@ class ReaderSlideTest {
     }
 
     @Test
+    fun aDragAsksForAPageWithoutAPictureAndThenShowsIt() = reader(rtl = false) {
+        onMain { state.value = state.value.copy(next = ReaderPageImage(next.page, null)) }
+        settle()
+        down(width * 0.7f)
+        move(width * 0.6f)
+        onMain { assertEquals("the way asked for", setOf(true), dragged.toSet()) }
+        onMain {
+            dragged.clear()
+            state.value = state.value.copy(next = next)
+        }
+        settle()
+        move(width * 0.5f)
+        assertTrue("the page follows the finger: ${edge()}", edge() > width * 0.15f)
+        onMain { assertTrue("it is there", dragged.isEmpty()) }
+        up(width * 0.5f)
+    }
+
+    @Test
     fun aPageIsReportedOnlyOnceTheScreensOwnMotionEnds() = reader(rtl = false) {
         fun neighbour(page: ReaderPageImage?) = onMain { state.value = state.value.copy(previous = page) }
         // Opening a book, also when another change of screen cuts the motion short.
@@ -336,6 +354,9 @@ class ReaderSlideTest {
         val rested = mutableListOf<Rested>()
         private var inFrame = false
 
+        /** The ways a drag asked for a neighbour's picture. */
+        val dragged = mutableListOf<Boolean>()
+
         /** The reader words its page's description each time it composes. */
         val strings = object : Strings {
             override val code = "en"
@@ -353,6 +374,7 @@ class ReaderSlideTest {
             onSlideFrame = {},
             onSlideFinished = { state.value = state.value.copy(page = landing, slide = null) },
             onPageRested = { rested += Rested(it, state.value.slide != null, inFrame) },
+            onNeighbourDragged = { dragged += it },
         )
 
         private fun page(number: Int, color: Int) = ReaderPageImage(

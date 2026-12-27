@@ -135,6 +135,8 @@ data class ReaderActions(
     val onSlideFinished: (Long) -> Unit,
     /** After a frame with this page at rest: no slide, drag, settling back, zoom gesture or motion of the whole screen. */
     val onPageRested: (ReaderPageImage) -> Unit = {},
+    /** A finger drags towards this neighbour, which has no picture yet. */
+    val onNeighbourDragged: (forward: Boolean) -> Unit = {},
     val onBack: () -> Unit,
     val onGoBack: () -> Unit,
     val onClearReturn: () -> Unit,
@@ -999,6 +1001,9 @@ private fun ReaderScreenBody(
                                         latestState.value.previous
                                     }
                                     val hasImage = neighbour?.bitmap != null
+                                    if (animateTurns && neighbour != null && !hasImage) {
+                                        latestActions.value.onNeighbourDragged(forward)
+                                    }
                                     dragOffset = if (!animateTurns) 0f else if (hasImage) {
                                         totalDx.coerceIn(-pageWidth, pageWidth)
                                     } else {

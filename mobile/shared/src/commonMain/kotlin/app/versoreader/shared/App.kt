@@ -1371,6 +1371,7 @@ internal fun rememberReaderActions(
         onSlideFrame = readerViewModel::onSlideFrame,
         onSlideFinished = readerViewModel::onSlideFinished,
         onPageRested = readerViewModel::onPageRested,
+        onNeighbourDragged = readerViewModel::onNeighbourDragged,
         onBack = readerViewModel::leave,
         onGoBack = readerViewModel::goBack,
         onClearReturn = readerViewModel::clearReturnHistory,

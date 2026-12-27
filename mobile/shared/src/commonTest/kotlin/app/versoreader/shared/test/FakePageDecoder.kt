@@ -25,11 +25,10 @@ class FakePageDecoder : PageDecoder {
         return pageCopy()
     }
 
-    /** The page bitmaps whose upload was asked for, in order. */
-    val uploads = mutableListOf<ImageBitmap>()
+    var keptDrops = 0
 
-    override fun uploadPage(bitmap: ImageBitmap) {
-        uploads += bitmap
+    override fun dropKept() {
+        keptDrops += 1
     }
 
     override suspend fun decodePreview(pixels: PagePixels): PageBitmap? = PageBitmap(null)

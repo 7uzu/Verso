@@ -75,7 +75,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -389,10 +388,7 @@ class ReaderViewModel(
         val revision: Long,
         val copyNanos: Long,
         val decodeNanos: Long,
-    ) {
-        /** Whether its bitmap was drawn at rest or its upload asked for. */
-        var uploaded = false
-    }
+    )
 
     private data class TurnRequest(
         val forward: Boolean,
@@ -469,12 +465,12 @@ class ReaderViewModel(
     private var activeSearchId: Long? = null
 
     private val cache = LinkedHashMap<PageKey, CachedFrame>()
-    private var desiredKeys: Set<PageKey> = emptySet()
-    private var neighbourPrev: PageKey? = null
-    private var neighbourNext: PageKey? = null
-    /** The way the last turn went: the neighbour there is uploaded first. */
+    private var neighbourPrev: ReaderPage? = null
+    private var neighbourNext: ReaderPage? = null
+    /** The way the last turn went: the neighbour there is copied first. */
     private var turnedForward = true
     private var prefetchToken = 0L
+    /** Looks up the neighbours; then, once a page rests, copies one of them. */
     private var prefetchJob: Job? = null
 
     private var current: ReaderPageImage? = null
@@ -2763,18 +2759,42 @@ class ReaderViewModel(
     }
 
     /**
-     * A frame with [page] at rest was drawn and handed over, so uploading the neighbours that wait
-     * delays nothing. The screen draws, and so reports, again when a neighbour arrives.
+     * A frame with [page] at rest was drawn and handed over, so copying a neighbour, which uploads
+     * it, delays nothing. One at a time: the screen draws, and so reports, again when the neighbours
+     * are known and when a copy arrives.
      */
     fun onPageRested(page: ReaderPageImage) {
         // An older page's report, or the still frame between a slide cut short and the turn that cut it.
-        if (page != current || slide != null || turnJob?.isActive == true) return
-        cache[keyOf(page.page)]?.uploaded = true
-        val neighbours = if (turnedForward) listOf(neighbourNext, neighbourPrev) else listOf(neighbourPrev, neighbourNext)
-        for (key in neighbours) {
-            val waiting = neighbourAt(key)?.takeIf { !it.uploaded } ?: continue
-            waiting.uploaded = true
-            waiting.frame.bitmap?.let(platform::uploadPage)
+        if (page != current) return
+        copyNeighbour(if (turnedForward) listOf(neighbourNext, neighbourPrev) else listOf(neighbourPrev, neighbourNext))
+    }
+
+    /**
+     * A finger drags towards a neighbour that has no picture yet, as in a swipe begun during a slide.
+     * The page would not come in under the finger, so it is copied without waiting for rest.
+     */
+    fun onNeighbourDragged(forward: Boolean) = copyNeighbour(listOf(if (forward) neighbourNext else neighbourPrev))
+
+    /** Copies the first of [pages] that has no picture yet; the next one only if that fails. */
+    private fun copyNeighbour(pages: List<ReaderPage?>) {
+        val session = bound ?: return
+        if (slide != null || turnJob?.isActive == true || prefetchJob?.isActive == true) return
+        val waiting = pages.filterNotNull().filter { cachedFrame(it) == null }
+        if (waiting.isEmpty()) return
+        val token = prefetchToken
+        prefetchJob = viewModelScope.launch {
+            for (page in waiting) {
+                val loaded = loadPageImage(session, page)
+                if (bound !== session || token != prefetchToken) return@launch
+                if (loaded == null) {
+                    // A turn that began meanwhile may slide by now.
+                    if (slide != null || turnJob?.isActive == true) return@launch
+                    continue
+                }
+                cache[keyOf(page)] = loaded
+                publishNeighbours()
+                return@launch
+            }
         }
     }
 
@@ -2947,7 +2967,7 @@ class ReaderViewModel(
         settingsStore.setBookLanguage(null)
         saveFailureReported = false
         cache.clear()
-        desiredKeys = emptySet()
+        platform.dropKept()
         neighbourPrev = null
         neighbourNext = null
         turnedForward = true
@@ -3277,7 +3297,6 @@ class ReaderViewModel(
             slide = null
             slideTiming = null
             cache.clear()
-            desiredKeys = emptySet()
             neighbourPrev = null
             neighbourNext = null
             presented = null
@@ -3323,6 +3342,7 @@ class ReaderViewModel(
         if (layoutNow.continuous) {
             // The drawn area shows it; the page before stays until there is one.
             cache.clear()
+            platform.dropKept()
             prefetchJob?.cancel()
             prefetchToken++
             neighbourPrev = null
@@ -3443,10 +3463,7 @@ class ReaderViewModel(
     }
 
     private suspend fun loadPageImage(session: ReaderSession, page: ReaderPage): CachedFrame? {
-        val key = keyOf(page)
-        cache[key]?.let { cached ->
-            if (cached.revision == page.revision && cached.frame.page.generation == page.generation) return cached
-        }
+        cachedFrame(page)?.let { return it }
         val copyStart = TimeSource.Monotonic.markNow()
         val pixels: LentPixels? = try {
             session.pixels(page)
@@ -3472,6 +3489,11 @@ class ReaderViewModel(
         return CachedFrame(ReaderPageImage(page, decoded.bitmap), page.revision, copyNanos, decodeNanos)
     }
 
+    /** The page's picture, if it was copied since the page last changed. */
+    private fun cachedFrame(page: ReaderPage): CachedFrame? =
+        cache[keyOf(page)]?.takeIf { it.revision == page.revision && it.frame.page.generation == page.generation }
+
+    /** Has the neighbours drawn; [onPageRested] copies them, so that no upload lands inside a slide. */
     private fun requestNeighbours(session: ReaderSession, target: ReaderPage) {
         if (bound !== session) return
         val targetKey = keyOf(target)
@@ -3486,18 +3508,10 @@ class ReaderViewModel(
             val prev = neighbourOf(session, false)
             val next = neighbourOf(session, true)
             if (bound !== session || token != prefetchToken) return@launch
-            val prevKey = prev?.let(::keyOf)
-            val nextKey = next?.let(::keyOf)
-            neighbourPrev = prevKey
-            neighbourNext = nextKey
-            val desired = setOfNotNull(targetKey, prevKey, nextKey)
-            desiredKeys = desired
-            evictExcept(desired)
+            neighbourPrev = prev
+            neighbourNext = next
+            evictExcept(setOfNotNull(targetKey, prev?.let(::keyOf), next?.let(::keyOf)))
             publishNeighbours()
-            coroutineScope {
-                if (prev != null) launch { prefetchImage(session, token, desired, prev) }
-                if (next != null) launch { prefetchImage(session, token, desired, next) }
-            }
         }
     }
 
@@ -3507,21 +3521,6 @@ class ReaderViewModel(
         throw e
     } catch (e: Throwable) {
         null
-    }
-
-    private suspend fun prefetchImage(
-        session: ReaderSession,
-        token: Long,
-        desired: Set<PageKey>,
-        page: ReaderPage,
-    ) {
-        val key = keyOf(page)
-        val cached = cache[key]
-        if (cached != null && cached.revision == page.revision && cached.frame.page.generation == page.generation) return
-        val loaded = loadPageImage(session, page) ?: return
-        if (bound !== session || token != prefetchToken || key !in desiredKeys || key !in desired) return
-        cache[key] = loaded
-        publishNeighbours()
     }
 
     private fun evictExcept(keep: Set<PageKey>) {
@@ -3564,14 +3563,15 @@ class ReaderViewModel(
     }
 
     private fun publishNeighbours() {
-        val prev = neighbourAt(neighbourPrev)?.frame
-        val next = neighbourAt(neighbourNext)?.frame
+        val prev = neighbourImage(neighbourPrev)
+        val next = neighbourImage(neighbourNext)
         _state.update { it.copy(previous = prev, next = next) }
     }
 
-    /** A neighbour's page, once copied and while the layout is still its own. */
-    private fun neighbourAt(key: PageKey?): CachedFrame? =
-        key?.let { cache[it] }?.takeIf { it.frame.page.generation == _state.value.layout?.generation }
+    /** A neighbour while the layout is still its own; without a picture until it is copied. */
+    private fun neighbourImage(page: ReaderPage?): ReaderPageImage? =
+        page?.takeIf { it.generation == _state.value.layout?.generation }
+            ?.let { cache[keyOf(it)]?.frame ?: ReaderPageImage(it, null) }
 
     private fun presentIfSettled() {
         if (appScreenCovered) return
