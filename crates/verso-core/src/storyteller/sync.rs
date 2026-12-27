@@ -861,10 +861,11 @@ impl SyncService {
                 let mut worker = Worker::new(path, hooks, worker_shared.clone(), rx);
                 worker.run();
             }));
-            if run.is_err() {
+            let panicked = run.is_err();
+            if panicked {
                 log::error!("verso-storyteller-sync panicked");
             }
-            let woke = {
+            let stranded = {
                 let mut shared = worker_shared.lock_unpoisoned();
                 shared.dead = true;
                 let stranded = std::mem::take(&mut shared.pending_sync_now);
@@ -876,7 +877,8 @@ impl SyncService {
                 }
                 had_stranded
             };
-            if woke {
+            // Nothing else tells that the worker is gone.
+            if stranded || panicked {
                 exit_waker.wake();
             }
         });

@@ -640,33 +640,27 @@ fn sleep_aware_backoff_and_sync_now_panic_recovery() {
     assert_eq!(service.status().pending_count, 0);
     service.quit();
 
-    // Panic inside worker settles pending SyncNow with WorkerGone and wakes the bridge.
-    let wakes = Arc::new(AtomicUsize::new(0));
-    let wakes_hook = wakes.clone();
-    let panicking = SyncService::with_hooks(
-        SyncState::path(dir.path()),
-        net,
-        Waker::new(move || {
-            wakes_hook.fetch_add(1, Ordering::SeqCst);
-        }),
-        Box::new(|| panic!("boom")),
-        Box::new(Instant::now),
-        Box::new(|| Duration::ZERO),
-        vec![Duration::from_secs(60)],
-    );
-    assert!(panicking.send(SyncJob::SyncNow { request_id: 99, open: None }));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let events = loop {
-        let ev = panicking.take_events();
-        if !ev.is_empty() {
-            break ev;
-        }
-        assert!(Instant::now() < deadline, "timed out waiting for WorkerGone settlement");
-        std::thread::sleep(Duration::from_millis(5));
-    };
-    assert_eq!(events, vec![SyncEvent::SyncNowDone { request_id: 99, result: Err(PositionSyncError::WorkerGone) }]);
-    assert!(wakes.load(Ordering::SeqCst) > 0);
-    assert!(!panicking.send(SyncJob::Flush), "dead worker must reject subsequent sends");
+    // A panic inside the worker settles a waiting SyncNow with WorkerGone, and wakes
+    // the bridge also when nobody waited.
+    let gone = SyncEvent::SyncNowDone { request_id: 99, result: Err(PositionSyncError::WorkerGone) };
+    for (job, events) in [(SyncJob::SyncNow { request_id: 99, open: None }, vec![gone]), (SyncJob::Flush, vec![])] {
+        let (woken, wakes) = std::sync::mpsc::channel();
+        let panicking = SyncService::with_hooks(
+            SyncState::path(dir.path()),
+            net.clone(),
+            Waker::new(move || {
+                let _ = woken.send(());
+            }),
+            Box::new(|| panic!("boom")),
+            Box::new(Instant::now),
+            Box::new(|| Duration::ZERO),
+            vec![Duration::from_secs(60)],
+        );
+        assert!(panicking.send(job));
+        wakes.recv_timeout(Duration::from_secs(5)).expect("a wake once the worker is gone");
+        assert_eq!(panicking.take_events(), events);
+        assert!(!panicking.send(SyncJob::Flush), "dead worker must reject subsequent sends");
+    }
 }
 
 #[test]
