@@ -82,11 +82,14 @@ internal class AndroidReports(
     /**
      * The events, with the prompt read after them: Rust changes it before it answers, so whoever
      * gets an answer sees the prompt that goes with it. An object whose worker is gone refuses the
-     * read, which would lose the answers that came before.
+     * read, which would lose the answers that came before. Every book that opens or closes drains
+     * this too, so the prompt with its logs is only handed over when it is another one.
      */
     private fun take(reports: RustReports): List<RustReportsEvent> {
         val events = reports.drain()
-        if (events.none { it is RustReportsEvent.WorkerGone }) promptFlow.value = reports.pendingPrompt()?.toModel()
+        if (events.none { it is RustReportsEvent.WorkerGone } && reports.pendingPromptId() != promptFlow.value?.id) {
+            promptFlow.value = reports.pendingPrompt()?.toModel()
+        }
         return events
     }
 

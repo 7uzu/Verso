@@ -174,6 +174,12 @@ impl Reports {
         self.guarded(|| Ok(self.shared.prompt.lock_unpoisoned().clone()))
     }
 
+    /// Kotlin compares this on every drain. The prompt itself holds whole
+    /// logs, too much to hand over again each time a book opens.
+    pub fn pending_prompt_id(&self) -> Result<Option<String>, MobileError> {
+        self.guarded(|| Ok(self.shared.prompt.lock_unpoisoned().as_ref().map(|prompt| prompt.id.clone())))
+    }
+
     pub fn send_pending(&self, prompt_id: String) -> Result<u64, MobileError> {
         self.request(|id| Job::Send(id, prompt_id))
     }

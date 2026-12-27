@@ -25,6 +25,7 @@ class AndroidReportsTest {
         val calls = mutableListOf<String>()
         var ready = emptyList<Event>()
         var prompt: RustPendingPrompt? = null
+        var promptReads = 0
         private var gone = false
 
         private fun request(call: String): ULong {
@@ -42,7 +43,8 @@ class AndroidReportsTest {
         override fun flushIfEnabled() {
             calls += "flush"
         }
-        override fun pendingPrompt() = if (gone) throw MobileException.Closed() else prompt
+        override fun pendingPromptId() = if (gone) throw MobileException.Closed() else prompt?.id
+        override fun pendingPrompt() = prompt.also { promptReads++ }
         override fun sendPending(promptId: String) = request("send $promptId")
         override fun dismissPending(promptId: String) = request("dismiss $promptId")
         override fun previewFeedback() = request("preview")
@@ -86,7 +88,9 @@ class AndroidReportsTest {
             reports.flushIfEnabled()
             dispatcher.call {}
             drain { prompt = rustPrompt }
+            drain()
             assertEquals(prompt, reports.pendingPrompt.value)
+            assertEquals(1, opened.single().promptReads, "its logs are handed over once")
 
             val crash = ask { reports.ingestExit(ExitReport.Crash("{}", ByteArray(3))) }
             val jvm = ask { reports.ingestExit(ExitReport.Jvm("stack")) }

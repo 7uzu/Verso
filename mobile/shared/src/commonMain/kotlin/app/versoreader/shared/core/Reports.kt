@@ -16,14 +16,18 @@ interface Reports {
 
     /**
      * Queues what an earlier run left. Only [ReportResult.Done] means it is on disk: until then
-     * keep the marker and the exit watermark. Waits while the saved logins are still unknown.
+     * keep the marker and the exit watermark. Waits for the linked folders and for logins that can
+     * be read, which may take the whole run. Leaving the call doesn't take the report back.
      */
     suspend fun ingestExit(report: ExitReport): ReportResult?
 
     /** Sends the queue when crash reports are on, and looks for a [pendingPrompt] when they are off. */
     fun flushIfEnabled()
 
-    /** Sends the prompt with this id. It fails when that is no longer the one in [pendingPrompt]. */
+    /**
+     * Sends the prompt with this id. It fails when that is no longer the one in [pendingPrompt], and
+     * when the server refused it for good, which deletes it.
+     */
     suspend fun sendPending(promptId: String): ReportResult?
 
     /** Deletes the prompt with this id. It fails when that is no longer the one in [pendingPrompt]. */
@@ -66,7 +70,7 @@ sealed interface ExitReport {
 /** One attachment as it is sent; [text] is null for a binary one. */
 data class ReportFile(val name: String, val text: String?)
 
-/** A crash that waits for the reader's choice. */
+/** A crash that waits for the reader's choice. [createdAtUnix] is when it was queued, not when it crashed. */
 data class PendingPrompt(val id: String, val createdAtUnix: Long, val files: List<ReportFile>)
 
 /** The logs that feedback attaches when it is sent with this [id]. */

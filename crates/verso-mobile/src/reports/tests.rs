@@ -252,6 +252,7 @@ fn queue_bounds_corruption_prompt_identity_and_durable_receipts() {
     assert_eq!(items.iter().map(|i| i.report.files[0].content.as_str()).collect::<Vec<_>>(), ["5", "4", "3", "2", "1"]);
     let prompt = reports.pending_prompt().unwrap().unwrap();
     assert_eq!(prompt.id, items[0].id);
+    assert_eq!(reports.pending_prompt_id().unwrap().as_ref(), Some(&prompt.id));
     app.set_network_link(NetworkLink::Connected).unwrap();
     reports.dismiss_pending(prompt.id.clone()).unwrap();
     reports.send_pending(prompt.id).unwrap();
