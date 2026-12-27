@@ -100,7 +100,7 @@ impl Attachment {
             }
             "verso.log" | "verso.log.old" => {
                 ensure!(self.encoding == "utf8", "invalid log encoding");
-                self.content = redactor.redact(tail(&self.content, LOG_LIMIT));
+                self.content = redactor.redact(complete_tail(&self.content, LOG_LIMIT));
                 self.content = tail(&self.content, LOG_LIMIT).into();
                 return Ok(());
             }
@@ -114,21 +114,23 @@ impl Attachment {
     }
 }
 
-/// If the cut lands within a line, prefer the next complete line. Keep
-/// the suffix when the final line alone fills the budget.
-fn tail(text: &str, limit: usize) -> &str {
+/// A cut can lose an authorization header or the start of a secret.
+/// Never pass a partial first line to the redactor.
+fn complete_tail(text: &str, limit: usize) -> &str {
     if text.len() <= limit {
         return text;
     }
-    let start = text.ceil_char_boundary(text.len() - limit);
-    let rest = &text[start..];
-    if !text[..start].ends_with('\n')
-        && let Some((_, lines)) = rest.split_once('\n')
-        && !lines.is_empty()
-    {
-        return lines;
+    let start = text.ceil_char_boundary(text.len() - limit - 1);
+    text[start..].split_once('\n').map_or("", |(_, lines)| lines)
+}
+
+/// Once redacted, even a single long line is safe to keep in part.
+fn tail(text: &str, limit: usize) -> &str {
+    let lines = complete_tail(text, limit);
+    if lines.is_empty() && text.len() > limit {
+        return &text[text.ceil_char_boundary(text.len() - limit)..];
     }
-    rest
+    lines
 }
 
 impl ReportEnvelope {
@@ -146,7 +148,7 @@ impl ReportEnvelope {
             file.seek(SeekFrom::Start(start))?;
             let mut bytes = Vec::new();
             file.take(count).read_to_end(&mut bytes)?;
-            self.files.push(Attachment::text(name, tail(&String::from_utf8_lossy(&bytes), LOG_LIMIT).into()));
+            self.files.push(Attachment::text(name, complete_tail(&String::from_utf8_lossy(&bytes), LOG_LIMIT).into()));
         }
         Ok(())
     }

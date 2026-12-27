@@ -82,20 +82,24 @@ fn sanitizes_by_unicode_scalar_and_requires_nonblank_feedback_even_after_cleanin
 #[test]
 fn tails_both_logs_at_line_or_utf8_boundaries() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("verso.log"), format!("{}🚀{}\n", "a".repeat(99), "b".repeat(LOG_LIMIT - 3)))
-        .unwrap();
+    let long = format!("Authorization: Bearer private🚀{}\n", "b".repeat(LOG_LIMIT - 3));
+    std::fs::write(dir.path().join("verso.log"), &long).unwrap();
     let mut old = vec![b'x'; LOG_LIMIT + 10];
     old.extend_from_slice(b"\nlatest\xff\n");
     std::fs::write(dir.path().join("verso.log.old"), old).unwrap();
     let mut r = report();
     r.attach_logs(dir.path()).unwrap();
-    assert_eq!(r.files[1].content, format!("{}\n", "b".repeat(LOG_LIMIT - 3)));
+    assert!(r.files[1].content.is_empty());
     assert_eq!(r.files[2].content, "latest�\n");
-    assert_eq!(tail("abc\nok\n", 3), "ok\n");
-    let bytes = r.encode(&Redactor::new(&["b"], &[])).unwrap();
+    assert_eq!(complete_tail("abc\nok\n", 3), "ok\n");
+    assert_eq!(tail(&long, LOG_LIMIT), format!("{}\n", "b".repeat(LOG_LIMIT - 3)));
+    r.files[1].content = format!("private{}", "x".repeat(LOG_LIMIT - 4));
+    r.files[2].content = "b ".repeat(LOG_LIMIT / 2);
+    let bytes = r.encode(&Redactor::new(&["private", "b"], &[])).unwrap();
     let decoded = decode(&bytes);
-    assert!(decoded.files[1].content.len() <= LOG_LIMIT);
-    assert!(decoded.files[1].content.ends_with("<redacted>\n"));
+    assert!(decoded.files[1].content.is_empty());
+    assert!(decoded.files[2].content.len() <= LOG_LIMIT);
+    assert!(decoded.files[2].content.ends_with("<redacted> "));
 }
 
 #[test]
@@ -143,6 +147,8 @@ fn compressed_size_also_triggers_shedding() {
 #[test]
 fn covers_overlapping_secrets_escaped_spellings_and_short_folder_names() {
     assert_eq!(Redactor::new(&["aba"], &[]).redact("ababa"), "<redacted>");
+    assert_eq!(Redactor::new(&["a"], &[]).redact(&"a".repeat(LOG_LIMIT)), "<redacted>");
+    assert_eq!(Redactor::new(&["https://private"], &[]).redact(r#"https:\/\/private"#), "<redacted>");
     let secret = "a\"\\\n\0";
     let redactor = Redactor::new(&["abc", "abcdef", "defgh", "red", "x", secret], &["SF", "日本語", "日本語版"]);
     assert_eq!(redactor.redact("abcdefgh x SF 日本語 日本語版"), "<redacted> <redacted> SF 日本語 <redacted>");
@@ -156,7 +162,7 @@ fn covers_overlapping_secrets_escaped_spellings_and_short_folder_names() {
 fn scrubs_json_values_and_headers_without_known_secrets() {
     let redactor = Redactor::default();
     let text = r#"info {"api_key":"one\"two","auth_key":23,"userkey":["hidden"],"token":{"nested":true},
-"authorization":"Bearer token","cookie":"abc","secr\u0065t":"secret","PASSWORD":"secret","code":7}"#;
+"authorization":"Bearer token","cookie":"abc","secr\u0065t":"secret","PASSWORD":"secret","DeepL-Auth-Key":"key","code":7}"#;
     let clean = redactor.redact(text);
     let json: serde_json::Value = serde_json::from_str(&clean[5..]).unwrap();
     for (key, value) in json.as_object().unwrap() {
@@ -170,6 +176,10 @@ fn scrubs_json_values_and_headers_without_known_secrets() {
         redactor.redact("Authorization: Basic abc\r\n\nbearer secret\nDeepL-Auth-Key: XYZ"),
         "Authorization: <redacted>\r\n\nbearer <redacted>\nDeepL-Auth-Key: <redacted>"
     );
+    assert_eq!(
+        redactor.redact(r#"{"error":"got Authorization: Bearer private","file":"open /storage/Title.epub","code":7}"#),
+        r#"{"error":"got Authorization: <redacted>","file":"open <path>.epub","code":7}"#
+    );
 }
 
 #[test]
@@ -180,13 +190,26 @@ fn paths_keep_only_known_book_extensions() {
         (r#"/storage/A\"Private.epub"#, "<path>.epub"),
         ("/sdcard/Secret.folder", "<path>"),
         ("/data/user/0/app/files/books/Private Book.fb2.zip", "<path>.fb2.zip"),
+        ("/data/user/0/app/files/verso/exports/Private (123).md", "<path>.md"),
+        ("/data/user/0/app/cache/share/Private.txt", "<path>.txt"),
         ("/verso-linked/store/id/Secret/Book.epub", "<path>.epub"),
+        (r#"content:\/\/provider\/Private.epub"#, "<path>.epub"),
+        (r#"\/storage\/emulated\/0\/Private.pdf"#, "<path>.pdf"),
+        (r#"\/data\/app\/files\/books\/Private.fb2"#, "<path>.fb2"),
     ] {
         assert_eq!(
             Redactor::default().redact(&format!("open \"{path}\" failed")),
             format!("open \"{expected}\" failed")
         );
     }
+    assert_eq!(
+        Redactor::default().redact(r#"no chapters from /verso-linked/a/b/The "Private" Book.mp3: bad file"#),
+        "no chapters from <path>"
+    );
+    assert_eq!(
+        Redactor::default().redact("WARN Sharing: sharing Private Book.md failed: error\nnext"),
+        "WARN Sharing: sharing <path>\nnext"
+    );
 }
 
 #[test]

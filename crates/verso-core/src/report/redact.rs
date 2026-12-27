@@ -16,7 +16,11 @@ impl Redactor {
         let folders = folders.iter().filter(|s| s.chars().count() >= 4);
         for &needle in secrets.iter().chain(folders).filter(|s| !s.is_empty()) {
             needles.push(needle.to_owned());
-            for quoted in [format!("{needle:?}"), serde_json::to_string(needle).unwrap()] {
+            let json = serde_json::to_string(needle).unwrap();
+            if needle.contains('/') {
+                needles.push(json[1..json.len() - 1].replace('/', r"\/"));
+            }
+            for quoted in [format!("{needle:?}"), json] {
                 needles.push(quoted[1..quoted.len() - 1].to_owned());
             }
         }
@@ -26,14 +30,23 @@ impl Redactor {
     }
 
     pub fn redact(&self, text: &str) -> String {
-        let mut spans = Vec::new();
+        let mut spans: Vec<Span> = Vec::new();
         for needle in &self.needles {
             // Advance by one scalar so overlapping matches cannot leak a suffix.
+            let first = spans.len();
             let mut from = 0;
             while let Some(at) = text[from..].find(needle) {
                 let start = from + at;
                 from = text.ceil_char_boundary(start + 1);
-                spans.push((start, start + needle.len(), "<redacted>"));
+                // A short secret repeated across a log can otherwise cost
+                // a span and a replacement string for every byte.
+                if let Some(last) = spans[first..].last_mut()
+                    && start <= last.1
+                {
+                    last.1 = start + needle.len();
+                } else {
+                    spans.push((start, start + needle.len(), "<redacted>"));
+                }
             }
         }
         json_values(text, &mut spans);
@@ -42,17 +55,14 @@ impl Redactor {
             let line = raw.trim_end_matches(['\r', '\n']);
             let lower = line.to_ascii_lowercase();
             for header in ["authorization:", "bearer ", "bearer\t", "deepl-auth-key"] {
+                let mut value_end = value_ends(line);
                 for (at, _) in lower.match_indices(header) {
-                    let value = line[at + header.len()..].trim_start_matches([' ', '\t', ':', '=']);
-                    let start = offset + line.len() - value.len();
-                    // A JSON or Debug string may contain a whole header.
-                    // Keep its closing quote and the fields after it.
-                    let quoted = line[..at].ends_with('"');
-                    let value = if quoted { before_quote(value) } else { value };
+                    let end = value_end(at);
+                    let value = line[at + header.len()..end].trim_start_matches([' ', '\t', ':', '=']);
                     if !value.is_empty() {
-                        spans.push((start, start + value.len(), "<redacted>"));
+                        spans.push((offset + end - value.len(), offset + end, "<redacted>"));
                     }
-                    if !quoted {
+                    if end == line.len() {
                         break;
                     }
                 }
@@ -93,7 +103,15 @@ fn json_values(text: &str, spans: &mut Vec<Span>) {
         let Some(Ok(key)) = keys.next() else { continue };
         if !matches!(
             key.to_ascii_lowercase().as_str(),
-            "token" | "password" | "api_key" | "auth_key" | "authorization" | "cookie" | "secret" | "userkey"
+            "token"
+                | "password"
+                | "api_key"
+                | "auth_key"
+                | "authorization"
+                | "cookie"
+                | "secret"
+                | "userkey"
+                | "deepl-auth-key"
         ) {
             continue;
         }
@@ -111,38 +129,57 @@ fn json_values(text: &str, spans: &mut Vec<Span>) {
     }
 }
 
-fn before_quote(text: &str) -> &str {
+/// A header or path inside a JSON or Debug string ends at its closing
+/// quote. In an unquoted path, quotes can be part of the title. Scan
+/// the quotes once as matches arrive left to right.
+fn value_ends(line: &str) -> impl FnMut(usize) -> usize + '_ {
     let mut escaped = false;
-    for (index, byte) in text.bytes().enumerate() {
-        if byte == b'"' && !escaped {
-            return &text[..index];
+    let mut quotes = line
+        .bytes()
+        .enumerate()
+        .filter_map(move |(i, byte)| {
+            let quote = byte == b'"' && !escaped;
+            escaped = byte == b'\\' && !escaped;
+            quote.then_some(i)
+        })
+        .peekable();
+    let mut quoted = false;
+    move |at| {
+        while quotes.next_if(|&i| i < at).is_some() {
+            quoted = !quoted;
         }
-        escaped = byte == b'\\' && !escaped;
+        if quoted { quotes.peek().copied().unwrap_or(line.len()) } else { line.len() }
     }
-    text
 }
 
 fn paths(line: &str, offset: usize, spans: &mut Vec<Span>) {
+    // Older sharing failures logged only a basename derived from the title.
+    if let Some((_, failure)) = line.split_once("sharing: sharing ")
+        && failure.contains(" failed:")
+    {
+        spans.push((offset + line.len() - failure.len(), offset + line.len(), "<path>"));
+    }
+    let mut value_end = value_ends(line);
     let mut skip = 0;
     for (at, _) in line.match_indices('/') {
         if at < skip {
             continue;
         }
         let rest = &line[at..];
-        let before = &line[..at];
-        let start = if before.ends_with("content:") && rest.starts_with("//") {
-            at - "content:".len()
-        } else if rest.starts_with("/storage/") || rest.starts_with("/sdcard/") || rest.starts_with("/verso-linked/") {
-            at
-        } else if rest.starts_with("/books/") {
-            before.rfind([' ', '\t', '"', '(', '=', ':', '[']).map_or(0, |i| i + 1)
-        } else {
-            continue;
+        // JSON writers may escape each slash as `\/`.
+        let Some((folder, _)) = rest[1..].split_once('/') else { break };
+        let before = line[..at].strip_suffix('\\').unwrap_or(&line[..at]);
+        let start = match folder.strip_suffix('\\').unwrap_or(folder) {
+            "" if before.ends_with("content:") => before.len() - "content:".len(),
+            "storage" | "sdcard" | "verso-linked" => before.len(),
+            "share" if !before.ends_with("/cache") => continue,
+            "books" | "exports" | "share" => before.rfind([' ', '\t', '"', '(', '=', ':', '[']).map_or(0, |i| i + 1),
+            _ => continue,
         };
         // Spaces and punctuation can belong to a title. Prefer dropping
         // trailing diagnostics to exposing an unquoted filename.
-        let path = before_quote(rest);
-        skip = at + path.len();
+        skip = value_end(at);
+        let path = &line[at..skip];
         let name = path.split(['?', '#']).next().unwrap();
         let keep = match crate::library::format::split_name(name).1 {
             Some(
