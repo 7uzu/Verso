@@ -3,6 +3,7 @@ package app.versoreader.shared.reader
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,7 +38,6 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.isSupported
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -222,81 +222,85 @@ internal fun NarrationControls(
         }
     }
     val label = tr("reader-narration")
-    // Seven buttons and the skips' gaps; a narrow phone has room for the six there are.
-    val centered = LocalWindowInfo.current.containerDpSize.width * 0.9f >= Layout.touchTarget * 7 + Space.m * 2
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Row(
-            modifier.fillMaxWidth().semantics {
-                isTraversalGroup = true
-                contentDescription = label
-            },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = actions.onListenOnly, modifier = Modifier.size(Layout.touchTarget)) {
-                Icon(VersoIcons.Headphones, contentDescription = tr("reader-listen-only"))
-            }
-            IconButton(
-                onClick = { actions.onSheet(ReaderSheet.Readaloud) },
-                modifier = Modifier.size(Layout.touchTarget),
-            ) {
-                Icon(VersoIcons.Sliders, contentDescription = tr("reader-readaloud-options"))
-            }
+        BoxWithConstraints(modifier.fillMaxWidth()) {
+            // Give up the centering spacer and then the gaps before narrowing all six buttons equally.
+            val centered = maxWidth >= Layout.touchTarget * 7 + Space.m * 2
+            val gap = ((maxWidth - Layout.touchTarget * 6) / 2).coerceIn(0.dp, Space.m)
+            val button = Modifier.size(minOf(Layout.touchTarget, maxWidth / 6), Layout.touchTarget)
             Row(
-                Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(Space.m, Alignment.CenterHorizontally),
+                Modifier.fillMaxWidth().semantics {
+                    isTraversalGroup = true
+                    contentDescription = label
+                },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val problem = view.problem
-                if (problem != null) {
-                    Text(
-                        text = tr(problem.messageId),
-                        modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                } else {
-                    IconButton(
-                        onClick = actions.onSkipBack,
-                        enabled = view.open,
-                        modifier = Modifier.size(Layout.touchTarget),
-                    ) {
-                        Icon(VersoIcons.SkipBack, contentDescription = tr("audio-skip-back", skipBackSecs.toLong()))
+                IconButton(onClick = actions.onListenOnly, modifier = button) {
+                    Icon(VersoIcons.Headphones, contentDescription = tr("reader-listen-only"))
+                }
+                IconButton(
+                    onClick = { actions.onSheet(ReaderSheet.Readaloud) },
+                    modifier = button,
+                ) {
+                    Icon(VersoIcons.Sliders, contentDescription = tr("reader-readaloud-options"))
+                }
+                Row(
+                    Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val problem = view.problem
+                    if (problem != null) {
+                        Text(
+                            text = tr(problem.messageId),
+                            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        IconButton(
+                            onClick = actions.onSkipBack,
+                            enabled = view.open,
+                            modifier = button,
+                        ) {
+                            Icon(VersoIcons.SkipBack, contentDescription = tr("audio-skip-back", skipBackSecs.toLong()))
+                        }
                     }
-                }
-                IconButton(onClick = actions.onPlayOrPause, modifier = Modifier.size(Layout.touchTarget)) {
-                    Icon(
-                        if (view.active) VersoIcons.Pause else VersoIcons.Play,
-                        contentDescription = tr(if (view.active) "audio-pause" else "audio-play"),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                if (problem == null) {
-                    IconButton(
-                        onClick = actions.onSkipForward,
-                        enabled = view.open,
-                        modifier = Modifier.size(Layout.touchTarget),
-                    ) {
+                    IconButton(onClick = actions.onPlayOrPause, modifier = button) {
                         Icon(
-                            VersoIcons.SkipForward,
-                            contentDescription = tr("audio-skip-forward", skipForwardSecs.toLong()),
+                            if (view.active) VersoIcons.Pause else VersoIcons.Play,
+                            contentDescription = tr(if (view.active) "audio-pause" else "audio-play"),
+                            tint = MaterialTheme.colorScheme.primary,
                         )
                     }
+                    if (problem == null) {
+                        IconButton(
+                            onClick = actions.onSkipForward,
+                            enabled = view.open,
+                            modifier = button,
+                        ) {
+                            Icon(
+                                VersoIcons.SkipForward,
+                                contentDescription = tr("audio-skip-forward", skipForwardSecs.toLong()),
+                            )
+                        }
+                    }
                 }
-            }
-            // Weighs as much as the two buttons at the start, so Play stays in the middle.
-            if (centered && view.problem == null) Box(Modifier.size(Layout.touchTarget))
-            if (view.open) {
-                IconButton(onClick = actions.onClose, modifier = Modifier.size(Layout.touchTarget)) {
-                    Icon(
-                        VersoIcons.Close,
-                        contentDescription = tr("audio-close"),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                // Weighs as much as the two buttons at the start, so Play stays in the middle.
+                if (centered && view.problem == null) Box(button)
+                if (view.open) {
+                    IconButton(onClick = actions.onClose, modifier = button) {
+                        Icon(
+                            VersoIcons.Close,
+                            contentDescription = tr("audio-close"),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    Box(button)
                 }
-            } else {
-                Box(Modifier.size(Layout.touchTarget))
             }
         }
     }
