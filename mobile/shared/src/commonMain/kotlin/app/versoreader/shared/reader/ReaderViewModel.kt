@@ -3361,6 +3361,10 @@ class ReaderViewModel(
             releaseTurnWaiter()
             return
         }
+        // Drawn again since, as while a zoomed page is moved: Rust gives only the newest picture, and
+        // tells of it after this one.
+        val latest = session.page.value
+        if (latest != null && keyOf(latest) == key && latest.revision > page.revision) return
         // A slide's own target updates in place; the slide goes on.
         val shown = listOfNotNull(current, slide?.to).firstOrNull { keyOf(it.page) == key }
         if (shown != null) {
@@ -3379,8 +3383,14 @@ class ReaderViewModel(
                 }
                 return
             }
-            val loaded = loadPageImage(session, page) ?: return
+            val loaded = loadPageImage(session, page) { return }
             if (bound !== session) return
+            if (loaded == null) {
+                platform.logDebug("Reader", "no new picture of page ${page.page}")
+                if (turnWaiterBefore == key) releaseTurnWaiter()
+                showNotice(ReaderMessage.PageFailed)
+                return
+            }
             cache[key] = loaded
             if (current != null && keyOf(current!!.page) == key) current = loaded.frame
             if (slide != null) {
@@ -3457,21 +3467,24 @@ class ReaderViewModel(
                     current = loaded.frame
                     publishState()
                     presentIfSettled()
-                    requestNeighbours(session, page)
+                    requestNeighbours(session, page, left = keyOf(fromImage.page))
                 }
             }
             turnWaiter = null
             turnWaiterBefore = null
             waiter.complete(Unit)
         } else {
-            cache.clear()
+            // The page left may be beside this one, as when a readaloud goes on to the next page: Rust
+            // would have to draw it again.
+            val left = (slide?.to ?: current)?.page?.let(::keyOf)
+            evictExcept(setOfNotNull(key, left))
             cache[key] = loaded
             slide = null
             slideTiming = null
             current = loaded.frame
             publishState()
             presentIfSettled()
-            requestNeighbours(session, page)
+            requestNeighbours(session, page, left = left)
         }
     }
 
@@ -3537,15 +3550,21 @@ class ReaderViewModel(
     /**
      * Looks up the neighbours; [onPageRested] copies them, so that no upload lands inside a slide.
      * With [drawnLater], one of the same [target]'s was drawn only now: the other keeps its picture,
-     * which a finger may be dragging in, and a copy under way.
+     * which a finger may be dragging in, and a copy under way. The picture of [left], the page before
+     * [target], stays until it is known whether that is a neighbour.
      */
-    private fun requestNeighbours(session: ReaderSession, target: ReaderPage, drawnLater: Boolean = false) {
+    private fun requestNeighbours(
+        session: ReaderSession,
+        target: ReaderPage,
+        drawnLater: Boolean = false,
+        left: PageKey? = null,
+    ) {
         if (bound !== session) return
         val targetKey = keyOf(target)
         val copying = prefetchJob.takeIf { drawnLater }
         if (!drawnLater) {
             val displayed = current?.let { keyOf(it.page) }?.takeIf { it.generation == target.generation }
-            evictExcept(setOfNotNull(targetKey, displayed))
+            evictExcept(setOfNotNull(targetKey, displayed, left.takeUnless { _state.value.neighboursDropped }))
             neighbourPrev = null
             neighbourNext = null
             publishNeighbours()

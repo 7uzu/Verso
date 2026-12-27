@@ -1118,12 +1118,81 @@ class ReaderViewModelTest {
         viewModel.turn(forward = true)
         advanceUntilIdle()
         assertNull(viewModel.state.value.slide)
+        assertNotNull(viewModel.neighbours.previous?.bitmap, "the page it left is still there")
         viewModel.onPageRested(left)
         advanceUntilIdle()
         assertNull(viewModel.neighbours.next?.bitmap, "the turned page isn't drawn yet")
         viewModel.rest()
         advanceUntilIdle()
         assertNotNull(viewModel.neighbours.next?.bitmap)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aJumpToTheNextPageKeepsThePictureOfTheOneItLeft() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val decoder = FakePageDecoder()
+        decoder.pageCopy = { PageBitmap(FakeImageBitmap()) }
+        val viewModel = ReaderViewModel(core, decoder, FakeSharing())
+        val session = open(core, viewModel)
+        // As a readaloud follows its text, also while a turn slides.
+        for (page in listOf(1, 2, 4)) {
+            restUntilCopied(viewModel)
+            if (page == 4) {
+                viewModel.turn(forward = true)
+                advanceUntilIdle()
+                assertEquals(3, viewModel.state.value.slide?.to?.page?.page)
+            }
+            session.followCue(session.layout.value!!.generation, page)
+            advanceUntilIdle()
+            assertNull(viewModel.state.value.slide)
+            assertNotNull(viewModel.neighbours.previous?.bitmap)
+        }
+        restUntilCopied(viewModel)
+        assertEquals((0..5).toList(), session.pixelRequests.map { it.page }.sorted(), "each once")
+
+        // Out of sight, only the page shown is kept.
+        decoder.hidden.value = true
+        session.followCue(session.layout.value!!.generation, 5)
+        advanceUntilIdle()
+        assertNull(viewModel.neighbours.previous)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun ofAPageDrawnAgainAndAgainTheNewestIsCopiedAndAFailedCopyEndsTheTurn() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val decoder = FakePageDecoder()
+        val viewModel = ReaderViewModel(core, decoder, FakeSharing())
+        val session = open(core, viewModel)
+        val first = session.page.value!!
+        val copied = CompletableDeferred<Unit>()
+        decoder.pageCopy = {
+            copied.await()
+            PageBitmap(null)
+        }
+        session.pixelRequests.clear()
+        for (revision in 1L..3L) {
+            session.page.value = first.copy(revision = revision)
+            runCurrent()
+        }
+        copied.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(1L, 3L), session.pixelRequests.map { it.revision })
+        assertEquals(3L, viewModel.state.value.page?.page?.revision)
+
+        // A step within a zoomed page.
+        session.failNextTurn = ReaderEvent.FixedViewStep(page = 1, view = 2, views = 2)
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        decoder.pageCopy = { null }
+        session.page.value = first.copy(revision = 4)
+        advanceUntilIdle()
+        assertEquals(ReaderMessage.PageFailed, viewModel.state.value.notice?.message)
+        decoder.pageCopy = { PageBitmap(null) }
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        assertEquals(1, viewModel.state.value.slide?.to?.page?.page, "the next turn isn't held up")
         viewModel.viewModelScope.cancel()
     }
 
