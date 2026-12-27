@@ -989,9 +989,10 @@ fn a_gesture_changing_the_fit_redraws_the_pages_drawn_ahead() {
     settle(&session, "the page before at Page fit again", |s| drawn(s, 0).is_some_and(|p| p == page0));
 
     // A turn right behind the gesture draws at its fit too, without a region of its own.
-    assert!(session.set_fixed_zoom_pan(FixedFit::Zoom, 200, 0.0, 0.0).unwrap());
+    // It leaves the page, though the zoomed one had steps before this.
+    assert!(session.set_fixed_zoom_pan(FixedFit::Zoom, 200, 1.0, 1.0).unwrap());
     settle(&session, "the page zoomed", |s| s.fixed_state.drawn());
-    assert!(session.set_fixed_zoom_pan(FixedFit::Page, 200, 0.0, 0.0).unwrap());
+    assert!(session.set_fixed_zoom_pan(FixedFit::Page, 200, 1.0, 1.0).unwrap());
     assert!(session.turn(false).unwrap());
     settle(&session, "the page before", |s| s.announced.is_some_and(|(_, page, _)| page == 0));
     assert!(drawn(&session.state.lock_unpoisoned(), 0).is_some_and(|p| p == page0));

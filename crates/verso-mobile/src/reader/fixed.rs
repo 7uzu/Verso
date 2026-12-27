@@ -393,7 +393,7 @@ impl Session {
         }
         let rtl = self.turns_rtl();
         let dir = if forward { 1 } else { -1 };
-        let step_result = if let Some(frame) = self.current_fixed_frame() {
+        let step_result = if let Some(frame) = self.stepping_frame() {
             if continuous {
                 pdf::continuous_step(frame.cols, frame.rows, self.fixed_state.pan, dir, rtl)
             } else {
@@ -453,12 +453,19 @@ impl Session {
         }
     }
 
+    /// The geometry a turn steps through. None for a whole page, which has one
+    /// step also while the zoomed frame before it is still the latest drawn.
+    fn stepping_frame(&self) -> Option<FixedFrame> {
+        let whole = !self.is_fixed_continuous() && self.active_fixed_mode().0 == View::Page;
+        self.current_fixed_frame().filter(|_| !whole)
+    }
+
     /// Whether a turn from here stays on this page, at another region.
     pub(super) fn steps_within_page(&self, forward: bool) -> bool {
         if forward && self.is_fixed_continuous() && self.continuous.at_end {
             return !self.in_last_column(self.fixed_state.pan);
         }
-        self.current_fixed_frame().is_some_and(|frame| {
+        self.stepping_frame().is_some_and(|frame| {
             let step = if self.is_fixed_continuous() { pdf::continuous_step } else { pdf::fixed_step };
             step(frame.cols, frame.rows, self.fixed_state.pan, if forward { 1 } else { -1 }, self.turns_rtl()).is_ok()
         })
