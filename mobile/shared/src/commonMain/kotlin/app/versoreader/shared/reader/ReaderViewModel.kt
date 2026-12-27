@@ -3037,7 +3037,9 @@ class ReaderViewModel(
             }
             is ReaderEvent.NeighbourReady -> {
                 val target = slide?.to?.page ?: current?.page ?: return
-                if (event.page.generation == target.generation) requestNeighbours(session, target)
+                // A lookup may have found it already.
+                if (event.page == neighbourPrev || event.page == neighbourNext) return
+                if (event.page.generation == target.generation) requestNeighbours(session, target, drawnLater = true)
             }
             is ReaderEvent.CueLocated -> readaloud.located(event)
             is ReaderEvent.PageTextReady -> _state.update {
@@ -3408,6 +3410,9 @@ class ReaderViewModel(
             if (turnWaiterBefore == key) releaseTurnWaiter()
             return
         }
+        // It may be the neighbour being copied right now; another one's copy would go first anyway.
+        prefetchJob?.join()
+        if (bound !== session || session.layout.value?.generation != page.generation) return
         val loaded = loadPageImage(session, page)
         if (bound !== session) return
         if (loaded == null) {
@@ -3526,19 +3531,29 @@ class ReaderViewModel(
         bound?.keepNeighbours(false)
     }
 
-    /** Has the neighbours drawn; [onPageRested] copies them, so that no upload lands inside a slide. */
-    private fun requestNeighbours(session: ReaderSession, target: ReaderPage) {
+    /**
+     * Looks up the neighbours; [onPageRested] copies them, so that no upload lands inside a slide.
+     * With [drawnLater], one of the same [target]'s was drawn only now: the other keeps its picture,
+     * which a finger may be dragging in, and a copy under way.
+     */
+    private fun requestNeighbours(session: ReaderSession, target: ReaderPage, drawnLater: Boolean = false) {
         if (bound !== session) return
         val targetKey = keyOf(target)
-        val displayed = current?.let { keyOf(it.page) }?.takeIf { it.generation == target.generation }
-        evictExcept(setOfNotNull(targetKey, displayed))
-        neighbourPrev = null
-        neighbourNext = null
-        publishNeighbours()
-        prefetchJob?.cancel()
-        val token = ++prefetchToken
+        val copying = prefetchJob.takeIf { drawnLater }
+        if (!drawnLater) {
+            val displayed = current?.let { keyOf(it.page) }?.takeIf { it.generation == target.generation }
+            evictExcept(setOfNotNull(targetKey, displayed))
+            neighbourPrev = null
+            neighbourNext = null
+            publishNeighbours()
+            prefetchJob?.cancel()
+            prefetchToken++
+        }
+        val token = prefetchToken
         if (_state.value.neighboursDropped) return
         prefetchJob = viewModelScope.launch {
+            copying?.join()
+            if (token != prefetchToken) return@launch
             val prev = neighbourOf(session, false)
             val next = neighbourOf(session, true)
             if (bound !== session || token != prefetchToken) return@launch
@@ -3605,7 +3620,7 @@ class ReaderViewModel(
     /** A neighbour while the layout is still its own; without a picture until it is copied. */
     private fun neighbourImage(page: ReaderPage?): ReaderPageImage? =
         page?.takeIf { it.generation == _state.value.layout?.generation }
-            ?.let { cache[keyOf(it)]?.frame ?: ReaderPageImage(it, null) }
+            ?.let { cachedFrame(it)?.frame ?: ReaderPageImage(it, null) }
 
     private fun presentIfSettled() {
         if (appScreenCovered) return

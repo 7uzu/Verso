@@ -839,6 +839,68 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun aNeighbourDrawnLaterCostsTheOtherNeitherItsPictureNorItsCopy() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val decoder = FakePageDecoder()
+        decoder.pageCopy = { PageBitmap(FakeImageBitmap()) }
+        val viewModel = ReaderViewModel(core, decoder, FakeSharing())
+        val session = open(core, viewModel)
+        fun picture() = viewModel.state.value.next?.bitmap
+        viewModel.goToProgress(5_000)
+        advanceUntilIdle()
+        val previous = viewModel.state.value.previous!!.page
+
+        // The other one arrives while this one is copied: that copy counts.
+        val copied = CompletableDeferred<Unit>()
+        decoder.pageCopy = {
+            copied.await()
+            PageBitmap(FakeImageBitmap())
+        }
+        decoder.pageCopies = 0
+        viewModel.rest()
+        advanceUntilIdle()
+        session.emit(ReaderEvent.NeighbourReady(previous.copy(revision = previous.revision + 1)))
+        advanceUntilIdle()
+        copied.complete(Unit)
+        advanceUntilIdle()
+        val next = assertNotNull(picture())
+
+        // And once it is copied, as when a finger already drags it in.
+        session.emit(ReaderEvent.NeighbourReady(previous.copy(revision = previous.revision + 2)))
+        runCurrent()
+        assertEquals(next, picture())
+        advanceUntilIdle()
+        assertEquals(next, picture())
+        restUntilCopied(viewModel)
+        assertEquals(2, decoder.pageCopies, "one for each")
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun aTurnToAPageBeingCopiedDoesNotCopyItAgain() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val decoder = FakePageDecoder()
+        decoder.pageCopy = { PageBitmap(FakeImageBitmap()) }
+        val viewModel = ReaderViewModel(core, decoder, FakeSharing())
+        open(core, viewModel)
+        val copied = CompletableDeferred<Unit>()
+        decoder.pageCopy = {
+            copied.await()
+            PageBitmap(FakeImageBitmap())
+        }
+        decoder.pageCopies = 0
+        viewModel.rest()
+        advanceUntilIdle()
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        copied.complete(Unit)
+        advanceUntilIdle()
+        assertNotNull(viewModel.state.value.slide?.to?.bitmap)
+        assertEquals(1, decoder.pageCopies)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun withPageAnimationOffANeighbourIsCopiedAfterTheTurnedPageWasDrawn() = runTest(dispatcher) {
         val core = FakeVersoCore()
         core.settings.phoneSettings = core.settings.phoneSettings.copy(pageAnimation = false)
