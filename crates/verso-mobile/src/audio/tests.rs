@@ -543,7 +543,12 @@ fn a_readaloud_goes_between_the_reader_and_the_player_with_one_writer() {
     let session = shelf.open("aloud.epub");
     let (_, page) = reader::laid_out(&session);
     assert_eq!(place(app, &id), Some((0, 3_000)));
+    // The page it opens on isn't read yet, with the place heard still ahead.
     assert!(reader::present(&session, &page));
+    for number in [6, page.page] {
+        assert!(session.go_to_page(number).unwrap());
+        assert!(reader::present(&session, &reader::page_shown(&session, number)));
+    }
     session.close_book().unwrap();
     reader::closed(&session);
     let read_again = saved(app, &id);

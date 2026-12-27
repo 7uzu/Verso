@@ -395,7 +395,11 @@ pub fn read_metadata_from_reader<R: Read + Seek>(reader: R) -> Result<Metadata> 
     // Kobo's DRM scrambles entries while leaving the OPF readable, and
     // `META-INF/encryption.xml` doesn't reliably name it. Both checks run
     // before the cover and length work, which an encrypted book would waste.
-    let mut drm_protected = encrypted(&mut zip).unwrap_or(false);
+    // A storage error fails the read: opening relies on the answer kept here.
+    let mut drm_protected = match encrypted(&mut zip) {
+        Err(e) if failed_read(&e) => return Err(e),
+        found => found.unwrap_or(false),
+    };
     if !drm_protected {
         let (mut tried, mut pages) = (HashSet::new(), 0);
         for (href, page) in candidates {
@@ -490,7 +494,6 @@ fn readaloud<R: Read + Seek>(zip: &mut ZipArchive<R>, package: &Node, result: &m
 
 /// Whether the storage failed, rather than the archive: damage shows as
 /// these kinds, or as no I/O error at all.
-#[cfg(feature = "audio")]
 fn failed_read(error: &anyhow::Error) -> bool {
     use std::io::ErrorKind::{InvalidData, InvalidInput, UnexpectedEof};
     error
@@ -1580,25 +1583,56 @@ pub mod tests {
         Ok(())
     }
 
+    /// Fails every read that starts in the range.
+    #[cfg(test)]
+    struct Flaky(std::io::Cursor<Vec<u8>>, std::ops::Range<u64>);
+    #[cfg(test)]
+    impl std::io::Read for Flaky {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.1.contains(&self.0.position()) {
+                return Err(std::io::Error::other("the card is gone"));
+            }
+            self.0.read(buf)
+        }
+    }
+    #[cfg(test)]
+    impl std::io::Seek for Flaky {
+        fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+            self.0.seek(to)
+        }
+    }
+
+    #[test]
+    fn a_storage_error_in_the_drm_check_fails_the_metadata_read() -> Result<()> {
+        use std::io::{Cursor, Write};
+        // Longer than what is read with its header; not XML, so only the storage error counts.
+        let encryption = vec![b' '; 200_000];
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let container = br#"<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>"#;
+        for (name, data) in [
+            ("META-INF/container.xml", &container[..]),
+            ("book.opf", b"<package><metadata/></package>"),
+            ("before", &[0; 1 << 20]),
+            ("META-INF/encryption.xml", &encryption),
+            ("after", &[0; 1 << 20]),
+        ] {
+            zip.start_file(name, stored)?;
+            zip.write_all(data)?;
+        }
+        let bytes = zip.finish()?.into_inner();
+        let start =
+            zip::ZipArchive::new(Cursor::new(&bytes))?.by_name("META-INF/encryption.xml")?.data_start().unwrap();
+        assert!(!read_metadata_from_reader(Cursor::new(bytes.clone()))?.drm_protected);
+        let failing = Flaky(Cursor::new(bytes), start..start + encryption.len() as u64);
+        assert!(read_metadata_from_reader(failing).is_err());
+        Ok(())
+    }
+
     #[cfg(feature = "audio")]
     #[test]
     fn a_cover_that_cant_be_read_is_looked_at_again_and_a_damaged_one_is_not_square() -> Result<()> {
-        use std::io::{Cursor, Read, Seek, SeekFrom};
-        /// Fails every read that starts in `bad`.
-        struct Flaky(Cursor<Vec<u8>>, std::ops::Range<u64>);
-        impl Read for Flaky {
-            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                if self.1.contains(&self.0.position()) {
-                    return Err(std::io::Error::other("the card is gone"));
-                }
-                self.0.read(buf)
-            }
-        }
-        impl Seek for Flaky {
-            fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
-                self.0.seek(to)
-            }
-        }
+        use std::io::Cursor;
         // Far from the parts read ahead with the package and the directory.
         let pad = vec![0; 1 << 20];
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));

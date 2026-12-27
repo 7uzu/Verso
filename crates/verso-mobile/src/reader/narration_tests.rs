@@ -115,7 +115,7 @@ fn a_reader_opened_after_listening_gets_the_place_heard_without_asking() {
     session.close_book().unwrap();
     closed(&session);
 
-    // Closed before its timeline was read, it still opens there next time, also
+    // Closed before the reader got there, it still opens there next time, also
     // after a new layout of the page, unless the reader turned it meanwhile.
     for (relaid, turned) in [(false, false), (true, false), (false, true)] {
         let session = shelf.open("aloud.epub");
@@ -126,7 +126,6 @@ fn a_reader_opened_after_listening_gets_the_place_heard_without_asking() {
             session.drain().unwrap();
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        session.with("unread", |s| s.narration.awaiting_heard = true).unwrap();
         assert!(present(&session, &page));
         if relaid {
             session.resize(ReaderScreen { width: 420, ..super::tests::SCREEN }).unwrap();

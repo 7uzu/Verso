@@ -33,8 +33,8 @@ pub(super) struct Narration {
     heard: Option<AudioPlace>,
     /// That was after the last page read.
     listened: bool,
-    /// The reader goes to that place once the timeline is read. The page the
-    /// book opened on isn't read until then: saved, it would undo the place.
+    /// The reader is on its way to that place. The page the book opened on isn't
+    /// read until another one shows: saved, it would undo the place.
     pub(super) awaiting_heard: bool,
 }
 
@@ -104,7 +104,6 @@ impl Session {
             return;
         }
         self.narration.timeline = timeline;
-        self.narration.awaiting_heard = false;
         self.announce_narration();
     }
 
@@ -133,6 +132,8 @@ impl Session {
             .as_ref()
             .and_then(|place| place.find(&tracks))
             .map(|(track, position_ms)| crate::AudioPoint { track: track as u32, position_ms });
+        // Nowhere to go: the page shown is read as any page.
+        self.narration.awaiting_heard &= place.is_some();
         let cues = timeline
             .cues
             .iter()
