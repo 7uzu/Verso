@@ -10,6 +10,10 @@ import androidx.activity.compose.setContent
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.design.VersoTheme
 import org.junit.Assert.assertEquals
@@ -72,6 +76,45 @@ class SharedControlsTest {
             scenario.onActivity { activity ->
                 activity.setContent {
                     VersoTheme { VersoChoices(labels, labels.first(), { it }, {}) }
+                }
+            }
+            val bounds = labels.map { label -> Rect().also { control(label).getBoundsInScreen(it) } }
+            assertEquals(1, bounds.map { it.top to it.bottom }.distinct().size)
+        }
+    }
+
+    @Test
+    fun labelsOnOneLineLeaveTheRowOneLineHigh() {
+        val words = listOf("Off", "Fast", "Normal", "Slow")
+        val phrases = listOf("Tint", "Underline", "Dim the rest")
+        ActivityScenario.launch(GalleryActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    VersoTheme {
+                        Column {
+                            VersoChoices(words, words.first(), { it }, {})
+                            VersoChoices(phrases, phrases.first(), { it }, {})
+                        }
+                    }
+                }
+            }
+            val heights = (words + phrases).map { label ->
+                Rect().also { control(label).getBoundsInScreen(it) }.height()
+            }
+            assertEquals(1, heights.distinct().size)
+        }
+    }
+
+    @Test
+    fun aWordWiderThanItsShareKeepsTheRow() {
+        val labels = listOf("Fill", "Text", "Underline", "Dim")
+        ActivityScenario.launch(GalleryActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    VersoTheme {
+                        // What a 360 dp phone's sheet leaves.
+                        Column(Modifier.width(328.dp)) { VersoChoices(labels, labels.first(), { it }, {}) }
+                    }
                 }
             }
             val bounds = labels.map { label -> Rect().also { control(label).getBoundsInScreen(it) } }

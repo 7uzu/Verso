@@ -48,6 +48,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout as ComposeLayout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
@@ -63,8 +65,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -418,10 +423,52 @@ fun <T> VersoChoices(
             options.forEach { option -> segment(option, Modifier.widthIn(min = 72.dp)) }
         }
     } else {
-        FlowRow(group) {
-            options.forEach { option ->
-                segment(option, Modifier.weight(1f).widthIn(min = 72.dp * fontScale).fillMaxRowHeight())
+        EqualSegments(group, minWidth = 72.dp * fontScale) {
+            options.forEach { option -> segment(option, Modifier) }
+        }
+    }
+}
+
+/**
+ * Equal segments sharing the width. Where a word is wider than its share, they share only the room left
+ * over, and move to more rows when that isn't enough. A row is as high as its tallest label at that width.
+ * Not a weighted FlowRow: it guesses a row's height at each label's longest word, so "Dim the rest" on
+ * one line still got room for two.
+ */
+@Composable
+private fun EqualSegments(modifier: Modifier, minWidth: Dp, content: @Composable () -> Unit) {
+    ComposeLayout(content, modifier) { segments, constraints ->
+        val needs = segments.map { maxOf(it.minIntrinsicWidth(Constraints.Infinity), minWidth.roundToPx()) }
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else needs.sum()
+        val spare = width - needs.sum()
+        val uneven = spare >= 0 && segments.isNotEmpty() && width / segments.size < needs.max()
+        var start = 0
+        var y = 0
+        val placed = buildList {
+            while (start < segments.size) {
+                var count = if (uneven) segments.size else 1
+                var widest = needs[start]
+                while (start + count < segments.size) {
+                    widest = maxOf(widest, needs[start + count])
+                    if (width / (count + 1) < widest) break
+                    count++
+                }
+                val row = segments.subList(start, start + count)
+                // Cumulative edges, so the pixels left over don't leave a gap at the end.
+                val edges = IntArray(count + 1) {
+                    if (uneven) needs.take(it).sum() + spare * it / count else width * it / count
+                }
+                val height = row.indices.maxOf { row[it].maxIntrinsicHeight(edges[it + 1] - edges[it]) }
+                row.forEachIndexed { i, segment ->
+                    val fixed = Constraints.fixed(edges[i + 1] - edges[i], height)
+                    add(segment.measure(fixed) to IntOffset(edges[i], y))
+                }
+                y += height
+                start += count
             }
+        }
+        layout(width, constraints.constrainHeight(y)) {
+            placed.forEach { (segment, at) -> segment.placeRelative(at) }
         }
     }
 }
