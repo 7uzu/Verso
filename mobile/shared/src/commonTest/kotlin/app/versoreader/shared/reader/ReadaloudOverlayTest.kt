@@ -25,4 +25,27 @@ class ReadaloudOverlayTest {
             narrationMark(shape, ReadaloudHighlight.Underline, 2f).areas,
         )
     }
+
+    @Test
+    fun theMarkSlidesOnlyToWhatIsReadNext() {
+        fun mark(cue: Int, top: Float, style: ReadaloudHighlight = ReadaloudHighlight.Tint) =
+            NarrationMark(listOf(cue), style, listOf(Rect(0f, top, 100f, top + 30f)))
+        val from = mark(4, 200f)
+        for ((to, slides) in listOf(
+            mark(5, 240f) to true,
+            mark(5, 200f) to true, // On the same line.
+            mark(5, 20f) to false, // The next column.
+            mark(3, 160f) to false,
+            mark(9, 400f) to false,
+            mark(5, 240f, ReadaloudHighlight.Dim) to false,
+        )) assertEquals(slides, slidesTo(from, to), "$to")
+    }
+
+    @Test
+    fun linesWithoutACounterpartGrowFromTheLastOne() {
+        val one = listOf(Rect(0f, 0f, 100f, 20f))
+        val two = listOf(Rect(0f, 40f, 200f, 60f), Rect(0f, 80f, 60f, 100f))
+        assertEquals(listOf(Rect(0f, 20f, 150f, 40f), Rect(0f, 40f, 80f, 60f)), slidAreas(one, two, 0.5f))
+        assertEquals(listOf(Rect(0f, 20f, 150f, 40f), Rect(0f, 40f, 80f, 60f)), slidAreas(two, one, 0.5f))
+    }
 }

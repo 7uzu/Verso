@@ -106,6 +106,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -340,20 +341,26 @@ private fun ReaderScreenBody(
         markSnapshot.generation == shownPageForMark.generation &&
         markSnapshot.bookmarkedPages.contains(shownPageForMark.page)
     val showBookmarkMark = !state.barsVisible && bookmarked
-    val spoken by remember(readaloud, state.page?.page, state.settings?.readaloudHighlight) {
+    val narrationLine = with(LocalDensity.current) { 2.5.dp.toPx() }
+    val markStyle = state.settings?.readaloudHighlight ?: ReadaloudHighlight.Tint
+    val spoken = remember(readaloud, state.page?.page, markStyle, narrationLine) {
         // Not from `state` in there: that would keep this frame's neighbours, 9 MB each, until the next page.
         val page = state.page?.page
         derivedStateOf {
             val now = readaloud()
             now?.marked?.takeIf { page != null && now.generation == page.generation && now.page == page.page }
+                ?.let { narrationMark(it, markStyle, narrationLine) }
         }
     }
+    val narrationMotion = remember(state.page?.page?.let { Triple(it.generation, it.page, it.part) }) { NarrationMotion() }
     val narrated by remember(readaloud) { derivedStateOf { readaloud() != null } }
     val playSelection = actions.readaloud.onPlaySelection.takeIf { narrated }
     val offersSync by remember(readaloud) { derivedStateOf { readaloud()?.offersSync == true } }
-    val narrationLine = with(LocalDensity.current) { 2.5.dp.toPx() }
     val slide = state.slide
     val reducedMotion = LocalReducedMotion.current
+    LaunchedEffect(spoken, narrationMotion, reducedMotion) {
+        snapshotFlow { spoken.value }.collectLatest { narrationMotion.show(it, reducedMotion) }
+    }
     val animateTurns = turnsSlide(reducedMotion, state.settings?.pageAnimation)
     val controlsVisible = state.barsVisible && state.sheet == null && state.search == null
     // The reading brightness, with a drag's value shown before it is saved.
@@ -1093,11 +1100,10 @@ private fun ReaderScreenBody(
                 // screen's own motion draws again, which sends the report held back here.
                 if (place == null && !surfaceMoving()) state.page?.let(restedPages::trySend)
             }
-            val shape = spoken
-            if (atRest && shape != null && place == null) {
-                val style = state.settings?.readaloudHighlight ?: ReadaloudHighlight.Tint
+            val mark = if (atRest && place == null) narrationMotion.shown else null
+            if (mark != null) {
                 drawNarration(
-                    narrationMark(shape, style, narrationLine), viewport,
+                    mark, viewport,
                     color = state.settings?.readaloudColor, accent = selectionAccent,
                     paper = background, light = background.luminance() > 0.5f,
                 )

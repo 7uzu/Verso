@@ -18,6 +18,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
+/** The longest silence between two clips in which the first one's sentence stays marked. */
+private const val HELD_GAP_MS = 1_000L
+
 /** A readaloud open in the reader. */
 data class ReadaloudState(
     val cue: Int?,
@@ -285,6 +288,16 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         point.positionMs >= cues[it].beginMs && point.positionMs < (cues[it].endMs ?: Long.MAX_VALUE)
     }
 
+    /** The clip marked at [point]: the one that plays, or in a short silence the one before, so the mark doesn't blink. */
+    private fun markedAt(point: AudioPoint): Int? {
+        active(point)?.let { return it }
+        val before = nearest(point) ?: return null
+        val end = cues[before].endMs?.takeIf { point.positionMs >= it } ?: return null
+        val indices = tracks.getValue(point.track)
+        val next = indices.getOrNull(indices.indexOf(before) + 1) ?: return null
+        return before.takeIf { cues[next].beginMs - end <= HELD_GAP_MS }
+    }
+
     /** The clip whose page [point] belongs to: the last one begun, or the track's first before that. */
     private fun nearest(point: AudioPoint): Int? {
         val indices = tracks[point.track] ?: return null
@@ -310,7 +323,8 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
             if (!page.shows(target)) browsing = true
         }
         val cue = at?.let(::active)
-        val geometry = if (previewing || cue == null) null else page?.cueRects?.firstOrNull { cue in it.cues }
+        val marked = at?.let(::markedAt)
+        val geometry = if (previewing || marked == null) null else page?.cueRects?.firstOrNull { marked in it.cues }
         mutable.value = ReadaloudState(
             cue, geometry, browsing && at != null, page?.generation, page?.page, playback(),
         )

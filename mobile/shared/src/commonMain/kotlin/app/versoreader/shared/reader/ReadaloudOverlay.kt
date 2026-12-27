@@ -69,8 +69,11 @@ class ReadaloudActions(
     val onMark: (row: String, value: String) -> Unit = { _, _ -> },
 )
 
-/** What the sentence spoken now is marked with: these areas, in page pixels, in or around which [style] paints. */
-internal data class NarrationMark(val style: ReadaloudHighlight, val areas: List<Rect>)
+/**
+ * What the sentence spoken now, of these [cues], is marked with: these areas, in page pixels, in or around
+ * which [style] paints.
+ */
+internal data class NarrationMark(val cues: List<Int>, val style: ReadaloudHighlight, val areas: List<Rect>)
 
 /**
  * The mark for [shape]. An underline runs below the letters' own, where a saved
@@ -78,6 +81,7 @@ internal data class NarrationMark(val style: ReadaloudHighlight, val areas: List
  */
 internal fun narrationMark(shape: CueGeometry, style: ReadaloudHighlight, thickness: Float): NarrationMark =
     NarrationMark(
+        shape.cues,
         style,
         shape.rects.mapIndexed { index, rect ->
             val area = Rect(
@@ -104,21 +108,23 @@ internal fun DrawScope.drawNarration(
     val origin = Offset(viewport.left.toFloat(), viewport.top.toFloat())
     val areas = mark.areas.map { it.translate(origin) }
     val corner = CornerRadius(3.dp.toPx())
+    // One shape: where areas cross on their way to the next sentence, a tint must not double.
+    fun merged(corner: CornerRadius, grow: Float = 0f) =
+        Path().apply { areas.forEach { addRoundRect(RoundRect(it.inflate(grow), corner)) } }
     when (mark.style) {
         // Under the ink on light paper and over dark paper: the letters keep their contrast.
         ReadaloudHighlight.Tint -> {
             // The swatches are lighter than an accent.
             val tint = color?.let { highlightSwatch(it).copy(alpha = 0.4f) } ?: accent.copy(alpha = 0.24f)
             val blend = if (light) BlendMode.Multiply else BlendMode.Screen
-            areas.forEach { drawRoundRect(tint, it.topLeft, it.size, corner, blendMode = blend) }
+            drawPath(merged(corner), tint, blendMode = blend)
         }
         ReadaloudHighlight.Underline -> {
             val line = color?.let { highlightLine(it, dark = !light) } ?: accent
             areas.forEach { drawRoundRect(line, it.topLeft, it.size, CornerRadius(it.height / 2)) }
         }
         ReadaloudHighlight.Dim -> {
-            val spoken = Path().apply { areas.forEach { addRoundRect(RoundRect(it.inflate(2.dp.toPx()), corner)) } }
-            clipPath(spoken, ClipOp.Difference) {
+            clipPath(merged(corner, grow = 2.dp.toPx()), ClipOp.Difference) {
                 val page = Size(viewport.screen.width.toFloat(), viewport.screen.height.toFloat())
                 drawRect(paper.copy(alpha = 0.6f), origin, page)
             }

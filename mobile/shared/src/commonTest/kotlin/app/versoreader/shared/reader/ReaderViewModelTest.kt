@@ -455,6 +455,21 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun aSentenceStaysMarkedThroughAShortSilenceOnly() = readaloudTest {
+        for ((next, held) in listOf(10_800L to listOf(0), 15_000L to null)) {
+            val read = openReadaloud()
+            read.session.narration.value = ReaderNarration(
+                listOf(ReaderCue(0, 0, 10_000), ReaderCue(0, next, 20_000)), AudioPoint(0, 500), listened = true,
+            )
+            read.vm.readaloud.play()
+            runCurrent()
+            read.backend.playTo(10_400)
+            advanceTimeBy(101)
+            assertEquals(held, read.vm.readaloud.state.value?.marked?.cues, "next at $next")
+        }
+    }
+
+    @Test
     fun listenOnlyOpensThePlayerAtTheReadersPlace() = readaloudTest {
         // Playing: the audio isn't touched.
         val playing = openReadaloud()
