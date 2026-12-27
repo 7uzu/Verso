@@ -1,6 +1,5 @@
 package app.versoreader.shared.reader
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
@@ -112,7 +111,6 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-private const val SLIDE_MS = 220
 private const val LOADING_DELAY_MS = 300L
 internal val StandardEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
@@ -284,6 +282,8 @@ internal val Theme.isLight: Boolean
 fun ReaderScreen(
     state: ReaderUiState,
     annotations: ReaderAnnotationUi,
+    /** The pages beside the shown one, which come and go without `state` changing. */
+    neighbours: ReaderNeighbours,
     viewport: ReaderViewport,
     /** Where a Continuous book is, which moves without `state` changing. */
     fixedPlace: ContinuousPlace,
@@ -306,7 +306,8 @@ fun ReaderScreen(
     display?.excludeSystemGestures(gestureRects)
     ReadingPaper(theme) {
         ReaderScreenBody(
-            state, annotations, viewport, fixedPlace, actions, display, limits, wikipedia, translation, readaloud,
+            state, annotations, neighbours, viewport, fixedPlace, actions, display, limits, wikipedia, translation,
+            readaloud,
         )
     }
 }
@@ -315,6 +316,7 @@ fun ReaderScreen(
 private fun ReaderScreenBody(
     state: ReaderUiState,
     annotations: ReaderAnnotationUi,
+    neighbours: ReaderNeighbours,
     viewport: ReaderViewport,
     fixedPlace: ContinuousPlace,
     actions: ReaderActions,
@@ -345,7 +347,7 @@ private fun ReaderScreenBody(
     val narrationLine = with(LocalDensity.current) { 2.5.dp.toPx() }
     val markStyle = state.settings?.readaloudHighlight ?: ReadaloudHighlight.Tint
     val spoken = remember(readaloud, state.page?.page, markStyle, narrationLine) {
-        // Not from `state` in there: that would keep this frame's neighbours, 9 MB each, until the next page.
+        // Not from `state` in there: that would keep this frame's slide, with pages of 9 MB each, until the next page.
         val page = state.page?.page
         derivedStateOf {
             val now = readaloud()
@@ -371,9 +373,10 @@ private fun ReaderScreenBody(
     LaunchedEffect(state.sheet) {
         if (state.sheet != ReaderSheet.Settings && state.sheet != ReaderSheet.View) dragBrightness = null
     }
-    val slideProgress = remember { Animatable(1f) }
+    var slideProgress by remember { mutableFloatStateOf(1f) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     var dragAnimation by remember { mutableStateOf<Job?>(null) }
+    val liftFrames = remember { LiftFrames() }
     // The slide whose progress `slideProgress` holds. It is set in an effect, after the frame
     // that first shows a slide.
     var startedSlide by remember { mutableStateOf<Long?>(null) }
@@ -496,26 +499,23 @@ private fun ReaderScreenBody(
     LaunchedEffect(slide?.id, animateTurns) {
         if (slide == null) {
             // A drag begun during the slide goes on from the page it ended on.
-            slideProgress.snapTo(1f)
+            slideProgress = 1f
             return@LaunchedEffect
         }
+        // Before the cancel, which forgets it.
+        val liftFrame = liftFrames.last
         dragAnimation?.cancel()
         dragAnimation = null
         dragOffset = 0f
         val start = if (!animateTurns) 1f else slide.initialProgress.coerceIn(0f, 1f)
-        slideProgress.snapTo(start)
+        slideProgress = start
         startedSlide = slide.id
-        withFrameNanos { }
-        onSlideFrame(slide.id)
-        if (!animateTurns) {
-            onSlideFinished(slide.id)
-            return@LaunchedEffect
+        if (animateTurns) {
+            slidePage(start, liftFrame, onShown = { onSlideFrame(slide.id) }) { slideProgress = it }
+        } else {
+            withFrameNanos { }
+            onSlideFrame(slide.id)
         }
-        val duration = ((1f - start) * SLIDE_MS).roundToInt().coerceAtLeast(1)
-        slideProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = duration, easing = StandardEasing),
-        )
         onSlideFinished(slide.id)
     }
 
@@ -861,11 +861,7 @@ private fun ReaderScreenBody(
                                         val elapsed = (change.uptimeMillis - down.uptimeMillis).coerceAtLeast(1)
                                         val velocity = totalDx * 1000f / elapsed
                                         val forward = swipeTurnsForward(totalDx, rtl)
-                                        val neighbour = if (forward) {
-                                            latestState.value.next
-                                        } else {
-                                            latestState.value.previous
-                                        }
+                                        val neighbour = neighbours.towards(forward)
                                         val fraction = (abs(totalDx) / pageWidth).coerceIn(0f, 1f)
                                         val vp = latestState.value.fixedViewport
                                         val fixedWideSwipe = isFixed &&
@@ -888,7 +884,8 @@ private fun ReaderScreenBody(
                                         if (commit) {
                                             latestOnTurn.value(forward, fraction.coerceAtLeast(0.01f))
                                             dragAnimation = scope.launch {
-                                                if (!pastEnd) delay(600)
+                                                // Without the slide nothing counts from the lift.
+                                                if (!pastEnd) if (animateTurns) liftFrames.follow(600) else delay(600)
                                                 if (latestState.value.slide == null && dragOffset != 0f) {
                                                     val from = dragOffset
                                                     animate(
@@ -1007,11 +1004,7 @@ private fun ReaderScreenBody(
                                 } else if (dragging) {
                                     change.consume()
                                     val forward = swipeTurnsForward(totalDx, rtl)
-                                    val neighbour = if (forward) {
-                                        latestState.value.next
-                                    } else {
-                                        latestState.value.previous
-                                    }
+                                    val neighbour = neighbours.towards(forward)
                                     val hasImage = neighbour?.bitmap != null
                                     if (animateTurns && neighbour != null && !hasImage) {
                                         latestActions.value.onNeighbourDragged(forward)
@@ -1074,7 +1067,7 @@ private fun ReaderScreenBody(
                     !animateTurns -> 1f
                     // Not started yet: `slideProgress` still rests where the last slide ended.
                     startedSlide != shownSlide.id -> shownSlide.initialProgress.coerceIn(0f, 1f)
-                    else -> slideProgress.value
+                    else -> slideProgress
                 }
                 val enterSign = if (shownSlide.forward != rtl) 1f else -1f
                 val fromX = -progress * pageWidth * enterSign
@@ -1083,7 +1076,7 @@ private fun ReaderScreenBody(
                 drawPageFrame(shownSlide.to.bitmap, viewport, toX, twoPagesShown, spreadRule, spreadTopInsetPx, spreadBottomInsetPx)
             } else if (drag != 0f) {
                 val forward = if (rtl) drag > 0 else drag < 0
-                val neighbour = if (forward) state.next else state.previous
+                val neighbour = neighbours.towards(forward)
                 if (neighbour?.bitmap != null) {
                     val enterSign = if (forward != rtl) 1f else -1f
                     val fraction = (abs(drag) / pageWidth).coerceIn(0f, 1f)
@@ -1100,10 +1093,14 @@ private fun ReaderScreenBody(
                     drawShownPage(0f)
                 }
             } else {
-                drawShownPage(0f)
                 // Continuous has no neighbours, and draws on every frame of a scroll. The end of the
                 // screen's own motion draws again, which sends the report held back here.
-                if (place == null && !surfaceMoving()) state.page?.let(restedPages::trySend)
+                val rests = place == null && !surfaceMoving()
+                // Reading the neighbours here also draws, and so reports, again when one arrives. A
+                // slide must not read them: they change as it starts.
+                if (rests) neighbours.forEachToWarm(state) { drawPagePixel(it, viewport) }
+                drawShownPage(0f)
+                if (rests) state.page?.let(restedPages::trySend)
             }
             val mark = if (atRest && place == null) narrationMotion.shown else null
             if (mark != null) {
@@ -1509,6 +1506,16 @@ private fun DrawScope.drawPageFrame(
         )
     }
 }
+
+/** A pixel of [bitmap] at the page's corner, where the page drawn after it covers it. */
+private fun DrawScope.drawPagePixel(bitmap: ImageBitmap, viewport: ReaderViewport) = drawImage(
+    image = bitmap,
+    srcOffset = IntOffset.Zero,
+    srcSize = IntSize(1, 1),
+    dstOffset = IntOffset(viewport.left, viewport.top),
+    dstSize = IntSize(1, 1),
+    filterQuality = FilterQuality.None,
+)
 
 /** The bookmark ribbon's outline and halo stroke, made once for a viewport and density. */
 private class BookmarkMark(viewport: ReaderViewport, density: Density) {

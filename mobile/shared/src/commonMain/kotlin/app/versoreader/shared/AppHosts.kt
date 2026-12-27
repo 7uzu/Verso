@@ -147,6 +147,7 @@ internal fun ReaderHost(
             ReaderScreen(
                 state = state,
                 annotations = annotations,
+                neighbours = readerViewModel.neighbours,
                 viewport = viewport,
                 fixedPlace = readerViewModel.fixedPlace,
                 actions = actions,

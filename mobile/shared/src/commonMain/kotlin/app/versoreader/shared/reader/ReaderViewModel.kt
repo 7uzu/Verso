@@ -260,12 +260,9 @@ data class ReaderUiState(
     /** Selectable words for the displayed page (for More → Select text). */
     val pageWords: ReaderPageWords? = null,
     val slide: ReaderSlide? = null,
-    /** Drawn neighbours for swiping and next-turn prefetch. */
-    val previous: ReaderPageImage? = null,
-    val next: ReaderPageImage? = null,
     /**
-     * They were dropped when the app went out of sight, and wait for the page to be drawn again. Part
-     * of the state so that coming back always draws, also where it changes nothing else.
+     * The [ReaderNeighbours] were dropped when the app went out of sight, and wait for the page to be
+     * drawn again. Part of the state so that coming back always draws, also where it changes nothing else.
      */
     val neighboursDropped: Boolean = false,
     val barsVisible: Boolean = false,
@@ -331,6 +328,9 @@ class ReaderViewModel(
     val readaloud = ReadaloudController(viewModelScope, audioPlayer)
     private val _state = MutableStateFlow(ReaderUiState())
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()
+
+    /** The pages before and after [ReaderUiState.page], or during a slide its target. */
+    val neighbours = ReaderNeighbours()
 
     private val _finishNotice = MutableStateFlow<FinishUndo?>(null)
 
@@ -2983,6 +2983,7 @@ class ReaderViewModel(
         handoffAsk = null
         handoffPage = null
         dropFixedPlace()
+        publishNeighbours()
         _state.update {
             it.copy(
                 layout = null,
@@ -2993,8 +2994,6 @@ class ReaderViewModel(
                 pageText = null,
                 pageWords = null,
                 slide = null,
-                previous = null,
-                next = null,
                 barsVisible = false,
                 sheet = null,
                 search = null,
@@ -3319,8 +3318,6 @@ class ReaderViewModel(
                     layout = layout,
                     fixedViewport = if (layout.fixed) it.fixedViewport?.takeIf { v -> v.generation == layout.generation } else null,
                     slide = null,
-                    previous = null,
-                    next = null,
                     footnote = null,
                     viewer = null,
                     textPreview = it.textPreview.takeIf { heldPreviewGeneration != null },
@@ -3515,7 +3512,8 @@ class ReaderViewModel(
         neighbourPrev = null
         neighbourNext = null
         evictExcept(listOfNotNull(current, slide?.to).map { keyOf(it.page) }.toSet())
-        _state.update { it.copy(previous = null, next = null, neighboursDropped = true) }
+        publishNeighbours()
+        _state.update { it.copy(neighboursDropped = true) }
         fixedAreas.trim()
         bound?.trimMemory()
         bound?.keepNeighbours(false)
@@ -3602,9 +3600,7 @@ class ReaderViewModel(
     }
 
     private fun publishNeighbours() {
-        val prev = neighbourImage(neighbourPrev)
-        val next = neighbourImage(neighbourNext)
-        _state.update { it.copy(previous = prev, next = next) }
+        neighbours.show(previous = neighbourImage(neighbourPrev), next = neighbourImage(neighbourNext))
     }
 
     /** A neighbour while the layout is still its own; without a picture until it is copied. */

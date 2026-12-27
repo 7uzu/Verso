@@ -636,7 +636,7 @@ class ReaderViewModelTest {
         assertEquals(1, slide.to.page.page)
         assertTrue(session.neighbourCalls.contains(false), "the previous neighbour is requested")
         assertTrue(session.neighbourCalls.contains(true), "the next neighbour is requested")
-        assertEquals(2, viewModel.state.value.next?.page?.page)
+        assertEquals(2, viewModel.neighbours.next?.page?.page)
         assertTrue(session.pixelRequests.none { it.page == 2 }, "nothing is copied during the slide")
         viewModel.endSlide()
         viewModel.rest()
@@ -755,12 +755,14 @@ class ReaderViewModelTest {
         decoder.pageCopy = { PageBitmap(FakeImageBitmap()) }
         val viewModel = ReaderViewModel(core, decoder, FakeSharing())
         open(core, viewModel)
-        fun next() = viewModel.state.value.next!!
+        fun next() = viewModel.neighbours.next!!
         assertNull(next().bitmap, "no frame at rest was drawn yet")
         assertEquals(1, decoder.pageCopies)
+        val shown = viewModel.state.value
         restUntilCopied(viewModel)
         assertNotNull(next().bitmap)
         assertEquals(2, decoder.pageCopies, "once")
+        assertSame(shown, viewModel.state.value, "what the reader composes from stays")
 
         // The next page is known during the slide, and copied after it.
         viewModel.turn(forward = true)
@@ -826,7 +828,7 @@ class ReaderViewModelTest {
         decoder.pageCopy = { PageBitmap(FakeImageBitmap()) }
         val viewModel = ReaderViewModel(core, decoder, FakeSharing())
         val session = open(core, viewModel)
-        fun copied() = viewModel.state.value.run { listOf(previous?.bitmap != null, next?.bitmap != null) }
+        fun copied() = viewModel.neighbours.run { listOf(previous?.bitmap != null, next?.bitmap != null) }
 
         viewModel.goToProgress(5_000)
         advanceUntilIdle()
@@ -867,7 +869,7 @@ class ReaderViewModelTest {
         decoder.pageCopy = { PageBitmap(FakeImageBitmap()) }
         val viewModel = ReaderViewModel(core, decoder, FakeSharing())
         val session = open(core, viewModel)
-        fun neighbours() = viewModel.state.value.run { listOf(previous, next) }
+        fun neighbours() = viewModel.neighbours.run { listOf(previous, next) }
         fun copied() = neighbours().map { it?.bitmap != null }
         viewModel.goToProgress(5_000)
         advanceUntilIdle()
@@ -927,13 +929,13 @@ class ReaderViewModelTest {
         viewModel.turn(forward = true)
         advanceUntilIdle()
         val slide = assertNotNull(viewModel.state.value.slide)
-        val next = assertNotNull(viewModel.state.value.next)
+        val next = assertNotNull(viewModel.neighbours.next)
 
         // In front, a neighbour that went would be fetched again at once: it stays.
         decoder.memoryLow.emit(Unit)
         advanceUntilIdle()
         assertEquals(slide, viewModel.state.value.slide)
-        assertEquals(next, viewModel.state.value.next)
+        assertEquals(next, viewModel.neighbours.next)
 
         decoder.hidden.value = true
         advanceUntilIdle()
@@ -942,8 +944,8 @@ class ReaderViewModelTest {
         viewModel.endSlide()
         assertEquals(slide.to, viewModel.state.value.page)
         repeat(2) { restUntilCopied(viewModel) }
-        assertNotNull(viewModel.state.value.previous?.bitmap)
-        assertNotNull(viewModel.state.value.next?.bitmap)
+        assertNotNull(viewModel.neighbours.previous?.bitmap)
+        assertNotNull(viewModel.neighbours.next?.bitmap)
         viewModel.viewModelScope.cancel()
     }
 
@@ -954,10 +956,10 @@ class ReaderViewModelTest {
         decoder.pageCopy = { PageBitmap(FakeImageBitmap()) }
         val viewModel = ReaderViewModel(core, decoder, FakeSharing())
         val session = open(core, viewModel)
-        fun picture() = viewModel.state.value.next?.bitmap
+        fun picture() = viewModel.neighbours.next?.bitmap
         viewModel.goToProgress(5_000)
         advanceUntilIdle()
-        val previous = viewModel.state.value.previous!!.page
+        val previous = viewModel.neighbours.previous!!.page
 
         // The other one arrives while this one is copied: that copy counts.
         val copied = CompletableDeferred<Unit>()
@@ -1023,10 +1025,10 @@ class ReaderViewModelTest {
         assertNull(viewModel.state.value.slide)
         viewModel.onPageRested(left)
         advanceUntilIdle()
-        assertNull(viewModel.state.value.next?.bitmap, "the turned page isn't drawn yet")
+        assertNull(viewModel.neighbours.next?.bitmap, "the turned page isn't drawn yet")
         viewModel.rest()
         advanceUntilIdle()
-        assertNotNull(viewModel.state.value.next?.bitmap)
+        assertNotNull(viewModel.neighbours.next?.bitmap)
         viewModel.viewModelScope.cancel()
     }
 

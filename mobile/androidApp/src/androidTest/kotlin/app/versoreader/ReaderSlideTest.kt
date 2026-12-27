@@ -34,6 +34,7 @@ import app.versoreader.shared.navTarget
 import app.versoreader.shared.reader.ContinuousPlace
 import app.versoreader.shared.reader.ReaderActions
 import app.versoreader.shared.reader.ReaderAnnotationUi
+import app.versoreader.shared.reader.ReaderNeighbours
 import app.versoreader.shared.reader.ReaderPageImage
 import app.versoreader.shared.reader.ReaderScreen
 import app.versoreader.shared.reader.ReaderSearchUi
@@ -233,7 +234,7 @@ class ReaderSlideTest {
             onMain { rested.clear() }
             move(width * 0.55f)
             // A neighbour that arrives under the finger draws the page again.
-            onMain { state.value = state.value.copy(previous = next) }
+            onMain { neighbours.show(next, next) }
             settle()
             onMain { assertTrue("a report during a drag", rested.isEmpty()) }
             up(width * 0.55f)
@@ -241,25 +242,27 @@ class ReaderSlideTest {
             onMain { assertEquals("after the drag settled back", setOf(from), rested.map { it.page }.toSet()) }
 
             // One that arrives at rest does too, and is reported without a turn.
+            val compositions = compositions()
             onMain {
                 rested.clear()
-                state.value = state.value.copy(previous = null)
+                neighbours.show(null, next)
             }
             settle()
             onMain { assertEquals("after a neighbour arrived", setOf(from), rested.map { it.page }.toSet()) }
+            assertEquals("compositions for a neighbour", compositions, compositions())
         }
     }
 
     @Test
     fun aDragAsksForAPageWithoutAPictureAndThenShowsIt() = reader(rtl = false) {
-        onMain { state.value = state.value.copy(next = ReaderPageImage(next.page, null)) }
+        onMain { neighbours.show(null, ReaderPageImage(next.page, null)) }
         settle()
         down(width * 0.7f)
         move(width * 0.6f)
         onMain { assertEquals("the way asked for", setOf(true), dragged.toSet()) }
         onMain {
             dragged.clear()
-            state.value = state.value.copy(next = next)
+            neighbours.show(null, next)
         }
         settle()
         move(width * 0.5f)
@@ -270,7 +273,7 @@ class ReaderSlideTest {
 
     @Test
     fun aSwipeTurnsToAPageNotKnownYetButNotBeforeTheFirst() = reader(rtl = false) {
-        onMain { state.value = state.value.copy(next = null) }
+        onMain { neighbours.show(null, null) }
         settle()
         // Back from the first page.
         down(width * 0.3f)
@@ -288,7 +291,7 @@ class ReaderSlideTest {
 
     @Test
     fun aPageIsReportedOnlyOnceTheScreensOwnMotionEnds() = reader(rtl = false) {
-        fun neighbour(page: ReaderPageImage?) = onMain { state.value = state.value.copy(previous = page) }
+        fun neighbour(page: ReaderPageImage?) = onMain { neighbours.show(page, next) }
         // Opening a book, also when another change of screen cuts the motion short.
         for (changes in listOf(listOf(Destination.Home), listOf(Destination.Reader, Destination.Home, Destination.Reader))) {
             var started = 0L
@@ -300,7 +303,7 @@ class ReaderSlideTest {
                 }
                 SystemClock.sleep(50)
                 // A neighbour that arrives meanwhile draws the page again.
-                neighbour(if (state.value.previous == null) next else null)
+                neighbour(if (neighbours.previous == null) next else null)
                 SystemClock.sleep(20)
             }
             settle()
@@ -361,9 +364,9 @@ class ReaderSlideTest {
             ReaderUiState(
                 layout = ReaderLayout(1L, "", "", 10, 1, fixed = false, rtl = rtl, textColor = -0x1000000, backgroundColor = -1),
                 page = from,
-                next = next,
             ),
         )
+        val neighbours = ReaderNeighbours().apply { show(null, next) }
         val annotations = mutableStateOf(ReaderAnnotationUi())
         private var composed = 0
         private var slides = 0L
@@ -514,6 +517,7 @@ class ReaderSlideTest {
                                 ReaderScreen(
                                     state = reader.state.value,
                                     annotations = reader.annotations.value,
+                                    neighbours = reader.neighbours,
                                     viewport = ReaderViewport(PageSize(width, height, dpi)),
                                     fixedPlace = place,
                                     actions = reader.actions,
@@ -534,7 +538,7 @@ class ReaderSlideTest {
     fun comingBackReportsThePageThoughNothingElseChanged() {
         reader(rtl = false) {
             // Its neighbours weren't known yet, so dropping them changes nothing on the screen.
-            onMain { state.value = state.value.copy(next = null) }
+            onMain { neighbours.show(null, null) }
             settle()
             scenario.moveToState(Lifecycle.State.CREATED)
             onMain {
