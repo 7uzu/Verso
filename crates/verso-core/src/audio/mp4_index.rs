@@ -184,6 +184,8 @@ pub struct Mp4AudioIndex {
     info: AudioTrackInfo,
     /// Leading presentation timestamp shift from a 2-entry `elst` empty edit.
     pts_offset_us: u64,
+    /// Highest `offset + size` across all indexed samples.
+    max_sample_end_offset: u64,
     stts: Vec<SttsRun>,
     stsc: Vec<StscRun>,
     chunks: ChunkOffsets,
@@ -380,7 +382,7 @@ impl Mp4AudioIndex {
         let stsc = parse_stsc(stsc_body, chunk_count, sample_count)?;
 
         // Validate every sample's byte range fits in `u64` now so playback never overflows.
-        validate_chunk_offsets(&stsc, &chunks, &sizes, sample_count)?;
+        let max_sample_end_offset = validate_chunk_offsets(&stsc, &chunks, &sizes, sample_count)?;
 
         let sample_rate = if stsd.sample_rate > 0 { stsd.sample_rate } else { timescale };
         let channels = stsd.channels;
@@ -425,12 +427,17 @@ impl Mp4AudioIndex {
             max_bitrate: stsd.max_bitrate,
         };
 
-        Ok(Self { info, pts_offset_us: elst.pts_offset_us, stts, stsc, chunks, sizes })
+        Ok(Self { info, pts_offset_us: elst.pts_offset_us, max_sample_end_offset, stts, stsc, chunks, sizes })
     }
 
     /// Track metadata, codec configuration, and gapless delay/padding.
     pub fn info(&self) -> &AudioTrackInfo {
         &self.info
+    }
+
+    /// Highest `offset + size` across all indexed samples.
+    pub fn max_sample_end_offset(&self) -> u64 {
+        self.max_sample_end_offset
     }
 
     /// Number of audio samples in the track.
@@ -1544,8 +1551,9 @@ fn validate_chunk_offsets(
     chunks: &ChunkOffsets,
     sizes: &SampleSizes,
     sample_count: u32,
-) -> Result<(), Mp4IndexError> {
+) -> Result<u64, Mp4IndexError> {
     let mut sample_idx = 0u32;
+    let mut max_end = 0u64;
     for (run_i, run) in stsc.iter().enumerate() {
         let run_end_sample = stsc.get(run_i + 1).map_or(sample_count, |next| next.first_sample).min(sample_count);
         let mut chunk_idx = run.first_chunk;
@@ -1557,7 +1565,7 @@ fn validate_chunk_offsets(
                     let bytes = u64::from(chunk_samples)
                         .checked_mul(u64::from(*size))
                         .ok_or(Mp4IndexError::Malformed("chunk byte size overflow"))?;
-                    offset.checked_add(bytes).ok_or(Mp4IndexError::Malformed("sample offset overflow"))?;
+                    offset = offset.checked_add(bytes).ok_or(Mp4IndexError::Malformed("sample offset overflow"))?;
                 }
                 SampleSizes::Variable { .. } => {
                     for i in sample_idx..sample_idx + chunk_samples {
@@ -1567,11 +1575,14 @@ fn validate_chunk_offsets(
                     }
                 }
             }
+            if offset > max_end {
+                max_end = offset;
+            }
             sample_idx += chunk_samples;
             chunk_idx += 1;
         }
     }
-    Ok(())
+    Ok(max_end)
 }
 
 // ---------------------------------------------------------------------------

@@ -17,6 +17,7 @@ mod import;
 mod jobs;
 mod library;
 mod logging;
+mod mp4_index;
 mod notes;
 mod online;
 mod reader;
@@ -55,6 +56,7 @@ pub use library::{
     LibraryGroupSort, LibraryListing, LibraryMediaFilter, LibraryQuery, LibraryQuerySource, LibrarySnapshot,
     LibrarySort, LibraryWorker, LinkedBookCheck, NextBook, NextBookKind,
 };
+pub use mp4_index::{Mp4AudioCodec, Mp4Index, Mp4IndexError, Mp4MoovBuilder, Mp4Sample, Mp4SeekPoint, Mp4TrackInfo};
 pub use notes::{
     NoteAudio, NoteEntry, Notes, NotesBook, NotesBookLine, NotesBookSort, NotesBooks, NotesCounts, NotesEditFailure,
     NotesEntries, NotesEvent, NotesExport, NotesExportFormat, NotesQuery, NotesScope, NotesShow, NotesSkipped,

@@ -326,15 +326,15 @@ class Media3Backend(private val context: Context, private val player: () -> Audi
         }
     }
 
-    private companion object {
+    internal companion object {
         /** About a minute at 64 kbit/s: a place saved only on waking is late by no more than this buffer. */
-        const val OFFLOAD_BYTES = 512 * 1024
+        private const val OFFLOAD_BYTES = 512 * 1024
 
         /**
          * Media3's own offload buffer is sized for 50 s at the format's highest bitrate and at 8x speed,
          * 40 MB for AAC: the bitrate of speech would never fill it.
          */
-        val BUFFER_SIZES = AudioTrackBufferSizeProvider { least, encoding, mode, frame, rate, bitrate, speed ->
+        private val BUFFER_SIZES = AudioTrackBufferSizeProvider { least, encoding, mode, frame, rate, bitrate, speed ->
             if (mode == DefaultAudioSink.OUTPUT_MODE_OFFLOAD) {
                 maxOf(least, OFFLOAD_BYTES)
             } else {
@@ -344,11 +344,12 @@ class Media3Backend(private val context: Context, private val player: () -> Audi
         }
 
         /** Loud enough for quiet recordings; the effect keeps loud ones from distorting. */
-        const val BOOST_MILLIBELS = 900
+        private const val BOOST_MILLIBELS = 900
 
         /** The kinds of files the core takes for audiobooks. Pictures in the tags stay unread. */
-        val EXTRACTORS = ExtractorsFactory {
+        internal val EXTRACTORS = ExtractorsFactory {
             arrayOf<Extractor>(
+                CompactMp4Extractor(),
                 Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED, Mp4Extractor.FLAG_DISABLE_ARTWORK_METADATA),
                 FragmentedMp4Extractor(SubtitleParser.Factory.UNSUPPORTED),
                 FlacExtractor(FlacExtractor.FLAG_DISABLE_ARTWORK_METADATA),
