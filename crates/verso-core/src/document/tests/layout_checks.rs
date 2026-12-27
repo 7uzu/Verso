@@ -679,7 +679,7 @@ pub(super) fn alignment_checks(engine: &CreEngine, layout: &Layout) {
 <div class="wrap"><p class="inwrap">WrapMark</p></div>
 <p class="just">JustStart in a sea of it 1234567890123456</p>
 <p class="rag">RagStart in a sea of it 1234567890123456</p>
-<p class="just">Sparse alpha beta 1234567890123456</p>
+<p class="just">Sparse alpha beta 1234567890123456 &#x65E5;</p>
 </body></html>"#,
     )
     .unwrap();
@@ -744,6 +744,7 @@ pub(super) fn alignment_checks(engine: &CreEngine, layout: &Layout) {
     check_headers(&mut doc, "Left");
     let just_left = line_width(&mut doc, "JustStart");
     // The unbreakable number leaves too much room for just two spaces.
+    // A CJK character on a later line must not exempt this Latin line.
     let sparse_left = line_width(&mut doc, "Sparse");
     assert!(sparse_left < 500, "fixture needs a short first line");
     assert_eq!(sparse_book, sparse_left, "overly loose lines keep natural spacing");

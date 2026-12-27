@@ -1567,7 +1567,17 @@ lUInt32 lStr_crc32( lUInt32 prevValue, const void * buf, int size )
     (
         "crengine/src/lvtextfm.cpp",
         "                if ( addSpacePoints>0 ) {",
-        r#"                if ( !m_has_cjk && minSpaceWidth && extraSpace > minSpaceWidth * addSpacePoints ) {
+        r#"                bool tooLoose = minSpaceWidth && extraSpace > minSpaceWidth * addSpacePoints;
+                // m_has_cjk describes the paragraph. Only exempt lines with CJK words.
+                if ( tooLoose && m_has_cjk ) {
+                    for ( int w=0; w<frmline->word_count; w++ ) {
+                        if ( frmline->words[w].flags & LTEXT_WORD_IS_CJK ) {
+                            tooLoose = false;
+                            break;
+                        }
+                    }
+                }
+                if ( tooLoose ) {
                     if ( m_para_dir_is_rtl )
                         frmline->x += extraSpace;
                 }
@@ -1650,8 +1660,8 @@ lUInt32 lStr_crc32( lUInt32 prevValue, const void * buf, int size )
     // centered paragraphs; 0x0039: non-linear-combining test; 0x003A: small
     // caps synthesized outside full shaping; 0x003B: object-fit; 0x003C:
     // crengine 5c7c6e02, whose own layout changes didn't bump it; 0x003D:
-    // bounded justification moves cached inline boxes).
-    ("crengine/src/lvtinydom.cpp", "#define FORMATTING_VERSION_ID 0x0036", "#define FORMATTING_VERSION_ID 0x003D"),
+    // bounded justification moves cached inline boxes, 0x003E: per-line CJK exemption).
+    ("crengine/src/lvtinydom.cpp", "#define FORMATTING_VERSION_ID 0x0036", "#define FORMATTING_VERSION_ID 0x003E"),
     // HarfBuzz light and FreeType shaping draw the original codepoints, so a
     // font's own 'smcp' never applies there and font-variant: small-caps came
     // out as plain lowercase. Synthesize small caps unless shaping is full.
