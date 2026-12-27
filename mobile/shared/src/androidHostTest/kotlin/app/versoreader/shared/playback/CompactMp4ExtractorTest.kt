@@ -21,8 +21,10 @@ import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 import java.util.zip.CRC32
 import java.util.zip.Deflater
@@ -847,8 +849,9 @@ class CompactMp4ExtractorTest {
             ),
         )
 
-        // Opus with non-zero dOps pre-skip (312 samples = 0x01, 0x38): 3 CSD buffers, no double encoderDelay.
-        val dopsWithPreSkip = byteArrayOf(0, 2, 0x01, 0x38, 0x00, 0x00, 0xBB.toByte(), 0x80.toByte(), 0, 0, 0)
+        // Opus with non-zero dOps pre-skip (312 = 0x0138 BE) and +0.5 dB gain (0x0080 BE):
+        // converted to RFC 7845 OpusHead (version 1, little-endian fields) with exact CSD-1 ns.
+        val dopsWithPreSkip = byteArrayOf(0, 2, 0x01, 0x38, 0x00, 0x00, 0xBB.toByte(), 0x80.toByte(), 0x00, 0x80.toByte(), 0)
         val opus = assertNotNull(
             CompactMp4Extractor.buildFormat(
                 Mp4TrackInfo(Mp4AudioCodec.OPUS, 48_000, 2, 0, dopsWithPreSkip, 312, 120, 1_000_000L, 10, 400, 0, 0),
@@ -856,7 +859,11 @@ class CompactMp4ExtractorTest {
         )
         assertEquals(MimeTypes.AUDIO_OPUS, opus.sampleMimeType)
         assertEquals(3, opus.initializationData.size)
-        assertContentEquals("OpusHead".toByteArray(Charsets.US_ASCII) + dopsWithPreSkip, opus.initializationData[0])
+        val expectedOpusHead = "OpusHead".toByteArray(Charsets.US_ASCII) +
+            byteArrayOf(1, 2, 0x38, 0x01, 0x80.toByte(), 0xBB.toByte(), 0x00, 0x00, 0x80.toByte(), 0x00, 0)
+        assertContentEquals(expectedOpusHead, opus.initializationData[0])
+        val preSkipNs = ByteBuffer.wrap(opus.initializationData[1]).order(ByteOrder.nativeOrder()).long
+        assertEquals(312L * 1_000_000_000L / 48_000L, preSkipNs)
         assertEquals(0, opus.encoderDelay, "Opus pre-skip in dOps must not be double-applied as encoderDelay")
         assertEquals(120, opus.encoderPadding)
 
@@ -1109,6 +1116,129 @@ class CompactMp4ExtractorTest {
         extractor.init(output)
         driveExtractor(extractor, source, output)
         assertTrue(delegatedFragmented)
+        extractor.release()
+    }
+
+    @Test
+    fun recoversFromTransientIoErrorMidMoovAndHandlesEdgeSampleCasesAndPostReleaseSeekMap() {
+        val payloads = listOf(byteArrayOf(10, 20, 30), ByteArray(0), byteArrayOf(40, 50, 60, 70))
+        val built = buildM4b(payloads, trailingMoov = true, extraMoovPaddingBytes = 300 * 1024)
+        val durationUs = (3L * 1024L * 1_000_000L) / 44_100L
+        // Put sample 2 BEFORE sample 0 to exercise backward RESULT_SEEK in readSample, plus a 0-byte sample 1.
+        val samples = listOf(
+            built.samples[2].copy(ptsUs = 0L),
+            Mp4Sample(built.samples[0].offset, 0, 23_219L),
+            built.samples[0].copy(ptsUs = 46_439L),
+        )
+
+        var failedOnce = false
+        val flakySource = object : SeekableSource {
+            override val length: Long get() = built.bytes.size.toLong()
+            override fun openAt(position: Long): DataReader {
+                var pos = position.toInt()
+                return DataReader { buffer, offset, readLength ->
+                    // Fail mid-moov once after the first 256 KiB chunk to simulate a SAF retry at mid-moov offset.
+                    if (!failedOnce && pos > built.mdatOffset + built.mdatSize + CompactMp4Extractor.MOOV_CHUNK_BYTES) {
+                        failedOnce = true
+                        throw IOException("transient read error mid-moov")
+                    }
+                    if (pos >= built.bytes.size) return@DataReader C.RESULT_END_OF_INPUT
+                    val n = minOf(readLength, built.bytes.size - pos)
+                    System.arraycopy(built.bytes, pos, buffer, offset, n)
+                    pos += n
+                    n
+                }
+            }
+        }
+
+        val extractor = CompactMp4Extractor(
+            createBuilder = {
+                FakeMoovBuilder { FakeMp4Index(aacTrackInfo(3, 4, durationUs), samples) }
+            },
+        )
+        val output = RecordingExtractorOutput()
+        extractor.init(output)
+
+        // Drive until transient IOException occurs mid-moov, then resume at the interrupted position
+        // (matching ProgressiveMediaPeriod.configureRetry on known-length streams without calling seek()).
+        var pos = 0L
+        var input = DefaultExtractorInput(flakySource.openAt(0), 0, flakySource.length)
+        val holder = PositionHolder()
+        var caughtIo = false
+        while (true) {
+            val res = try {
+                extractor.read(input, holder)
+            } catch (_: IOException) {
+                caughtIo = true
+                pos = input.position
+                input = DefaultExtractorInput(flakySource.openAt(pos), pos, flakySource.length)
+                continue
+            }
+            when (res) {
+                Extractor.RESULT_CONTINUE -> Unit
+                Extractor.RESULT_SEEK -> {
+                    pos = holder.position
+                    input = DefaultExtractorInput(flakySource.openAt(pos), pos, flakySource.length)
+                }
+                Extractor.RESULT_END_OF_INPUT -> break
+            }
+        }
+        assertTrue(caughtIo, "test must trigger the mid-moov transient IOException")
+        assertTrue(extractor.underlyingImplementation is CompactMp4Extractor, "must recover without delegating")
+        val track = assertNotNull(output.tracks[0])
+        assertEquals(3, track.samples.size)
+        assertContentEquals(payloads[2], track.samples[0].bytes)
+        assertEquals(0, track.samples[1].bytes.size)
+        assertContentEquals(payloads[0], track.samples[2].bytes)
+
+        // SeekMap queried after release() must not touch the closed handle.
+        val seekMap = assertNotNull(output.seekMap)
+        extractor.release()
+        assertEquals(0L, seekMap.getSeekPoints(50_000L).first.position)
+    }
+
+    @Test
+    fun sizeZeroMdatWithoutMoovDelegatesWithoutSeekingToEof() {
+        // ftyp + >256 KiB mdat with size == 0 reaching EOF and no moov.
+        val bytes = concat(ftypBox(), concat(ByteArray(4), "mdat".toByteArray(Charsets.US_ASCII), ByteArray(300 * 1024)))
+        val openedPositions = mutableListOf<Long>()
+        val source = object : SeekableSource {
+            override val length: Long get() = bytes.size.toLong()
+            override fun openAt(position: Long): DataReader {
+                openedPositions += position
+                var pos = position.toInt()
+                return DataReader { buffer, offset, readLength ->
+                    if (pos >= bytes.size) return@DataReader C.RESULT_END_OF_INPUT
+                    val n = minOf(readLength, bytes.size - pos)
+                    System.arraycopy(bytes, pos, buffer, offset, n)
+                    pos += n
+                    n
+                }
+            }
+        }
+        var delegated = false
+        val extractor = CompactMp4Extractor(
+            createBuilder = { error("no moov present") },
+            fallbackMp4 = {
+                object : Extractor {
+                    override fun sniff(input: androidx.media3.extractor.ExtractorInput) = true
+                    override fun init(output: ExtractorOutput) {
+                        delegated = true
+                    }
+
+                    override fun read(input: androidx.media3.extractor.ExtractorInput, seekPosition: PositionHolder): Int =
+                        Extractor.RESULT_END_OF_INPUT
+
+                    override fun seek(position: Long, timeUs: Long) = Unit
+                    override fun release() = Unit
+                }
+            },
+        )
+        val output = RecordingExtractorOutput()
+        extractor.init(output)
+        driveExtractor(extractor, source, output)
+        assertTrue(delegated)
+        assertFalse(openedPositions.contains(bytes.size.toLong()), "must not RESULT_SEEK to exact EOF")
         extractor.release()
     }
 }

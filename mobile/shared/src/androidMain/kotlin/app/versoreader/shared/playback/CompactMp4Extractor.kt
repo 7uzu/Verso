@@ -60,6 +60,8 @@ internal class CompactMp4Extractor(
 
     private var index: Mp4Index? = null
     private var pendingSeekTimeUs: Long = 0L
+    private var expectedBoxOffset: Long = 0L
+    private var topLevelBoxesScanned: Int = 0
 
     private var batch: List<Mp4Sample> = emptyList()
     private var batchPos: Int = 0
@@ -98,6 +100,10 @@ internal class CompactMp4Extractor(
             current.seekCursor(timeUs.coerceAtLeast(0L))
         } else {
             pendingSeekTimeUs = timeUs.coerceAtLeast(0L)
+            if (position == 0L) {
+                expectedBoxOffset = 0L
+                topLevelBoxesScanned = 0
+            }
         }
     }
 
@@ -107,15 +113,21 @@ internal class CompactMp4Extractor(
         delegate = null
         trackOutput = null
         extractorOutput = null
+        pendingSeekTimeUs = 0L
+        expectedBoxOffset = 0L
+        topLevelBoxesScanned = 0
         batch = emptyList()
         batchPos = 0
         sampleBytesWritten = 0
     }
 
     private fun scanForMoov(input: ExtractorInput, seekPosition: PositionHolder): Int {
-        var boxesScanned = 0
-        while (boxesScanned < MAX_TOP_LEVEL_BOXES) {
-            boxesScanned++
+        if (input.position != expectedBoxOffset) {
+            seekPosition.position = expectedBoxOffset
+            return Extractor.RESULT_SEEK
+        }
+        while (topLevelBoxesScanned < MAX_TOP_LEVEL_BOXES) {
+            topLevelBoxesScanned++
             val boxStart = input.position
             val hasHeader = try {
                 input.readFully(headerScratch, 0, 8, /* allowEndOfInput = */ true)
@@ -161,6 +173,9 @@ internal class CompactMp4Extractor(
                 TYPE_MOOF -> return delegateTo(fragmented = true, seekPosition = seekPosition)
                 TYPE_MOOV -> return handleMoov(input, bodySize, seekPosition)
                 else -> {
+                    if (fileLen != C.LENGTH_UNSET.toLong() && nextBoxOffset == fileLen) {
+                        return delegateTo(fragmented = false, seekPosition = seekPosition)
+                    }
                     if (bodySize <= MAX_IN_PLACE_SKIP) {
                         if (bodySize > 0L) {
                             try {
@@ -169,7 +184,9 @@ internal class CompactMp4Extractor(
                                 return delegateTo(fragmented = false, seekPosition = seekPosition)
                             }
                         }
+                        expectedBoxOffset = nextBoxOffset
                     } else {
+                        expectedBoxOffset = nextBoxOffset
                         seekPosition.position = nextBoxOffset
                         return Extractor.RESULT_SEEK
                     }
@@ -188,27 +205,32 @@ internal class CompactMp4Extractor(
             MoovResult.Fragmented -> return delegateTo(fragmented = true, seekPosition = seekPosition)
             MoovResult.Fallback -> return delegateTo(fragmented = false, seekPosition = seekPosition)
         }
-        val info = parsed.info()
-        val format = if (info.sampleCount > 0 && info.durationUs >= 0L) buildFormat(info) else null
-        if (format == null) {
-            parsed.close()
-            return delegateTo(fragmented = false, seekPosition = seekPosition)
+        var committed = false
+        try {
+            val info = parsed.info()
+            val format = if (info.sampleCount > 0 && info.durationUs >= 0L) buildFormat(info) else null
+            if (format == null) {
+                return delegateTo(fragmented = false, seekPosition = seekPosition)
+            }
+            if (pendingSeekTimeUs > 0L) {
+                parsed.seekCursor(pendingSeekTimeUs)
+                pendingSeekTimeUs = 0L
+            }
+            val output = checkNotNull(extractorOutput) { "init() must be called before read()" }
+            synchronized(indexLock) {
+                index = parsed
+            }
+            committed = true
+            val track = output.track(0, C.TRACK_TYPE_AUDIO)
+            track.durationUs(info.durationUs)
+            track.format(format)
+            output.endTracks()
+            output.seekMap(CompactSeekMap(info.durationUs))
+            trackOutput = track
+            return Extractor.RESULT_CONTINUE
+        } finally {
+            if (!committed) parsed.close()
         }
-        if (pendingSeekTimeUs > 0L) {
-            parsed.seekCursor(pendingSeekTimeUs)
-            pendingSeekTimeUs = 0L
-        }
-        synchronized(indexLock) {
-            index = parsed
-        }
-        val output = checkNotNull(extractorOutput) { "init() must be called before read()" }
-        val track = output.track(0, C.TRACK_TYPE_AUDIO)
-        track.durationUs(info.durationUs)
-        track.format(format)
-        output.endTracks()
-        output.seekMap(CompactSeekMap(info.durationUs))
-        trackOutput = track
-        return Extractor.RESULT_CONTINUE
     }
 
     private fun readAndParseMoov(input: ExtractorInput, bodySize: Int): MoovResult {
@@ -284,6 +306,12 @@ internal class CompactMp4Extractor(
 
     private fun delegateTo(fragmented: Boolean, seekPosition: PositionHolder): Int {
         closeIndex()
+        pendingSeekTimeUs = 0L
+        expectedBoxOffset = 0L
+        topLevelBoxesScanned = 0
+        batch = emptyList()
+        batchPos = 0
+        sampleBytesWritten = 0
         val fallback = if (fragmented) fallbackFragmented() else fallbackMp4()
         val output = checkNotNull(extractorOutput) { "init() must be called before read()" }
         fallback.init(output)
@@ -355,18 +383,18 @@ internal class CompactMp4Extractor(
                 }
                 Mp4AudioCodec.OPUS -> {
                     if (info.codecConfig.size < 11) return null
-                    // Match Media3 BoxParser: prepend "OpusHead" to the raw `dOps` body and build
-                    // the 3-buffer Opus CSD (header, pre-skip ns, seek pre-roll ns).
-                    val header = OPUS_MAGIC + info.codecConfig
+                    // Convert MP4 big-endian `dOps` (version 0) to RFC 7845 little-endian
+                    // `OpusHead` (version 1) so OpusUtil.buildInitializationData computes the
+                    // right pre-skip nanoseconds in CSD-1 and Android's Opus MediaCodec receives
+                    // valid little-endian pre-skip, input sample rate, and output gain fields.
+                    val header = dopsToOpusHead(info.codecConfig)
                     builder
                         .setSampleMimeType(MimeTypes.AUDIO_OPUS)
                         .setSampleRate(info.sampleRate)
                         .setChannelCount(info.channels)
                         .setInitializationData(OpusUtil.buildInitializationData(header))
                     // Avoid double-trimming when `dOps` already carries non-zero pre-skip in CSD-1.
-                    val dopsPreSkip = ((info.codecConfig[2].toInt() and 0xFF) shl 8) or
-                        (info.codecConfig[3].toInt() and 0xFF)
-                    if (dopsPreSkip > 0) applyEncoderDelay = false
+                    if (OpusUtil.getPreSkipSamples(header) > 0) applyEncoderDelay = false
                 }
                 Mp4AudioCodec.FLAC -> {
                     if (info.codecConfig.size < 38) return null
@@ -402,6 +430,22 @@ internal class CompactMp4Extractor(
             if (applyEncoderDelay && info.encoderDelay > 0) builder.setEncoderDelay(info.encoderDelay)
             if (info.encoderPadding > 0) builder.setEncoderPadding(info.encoderPadding)
             return builder.build()
+        }
+
+        private fun dopsToOpusHead(dops: ByteArray): ByteArray {
+            val header = ByteArray(OPUS_MAGIC.size + dops.size)
+            System.arraycopy(OPUS_MAGIC, 0, header, 0, OPUS_MAGIC.size)
+            System.arraycopy(dops, 0, header, OPUS_MAGIC.size, dops.size)
+            header[8] = 1
+            header[10] = dops[3]
+            header[11] = dops[2]
+            header[12] = dops[7]
+            header[13] = dops[6]
+            header[14] = dops[5]
+            header[15] = dops[4]
+            header[16] = dops[9]
+            header[17] = dops[8]
+            return header
         }
 
         private fun readUnsignedIntBE(buf: ByteArray, offset: Int): Long =
