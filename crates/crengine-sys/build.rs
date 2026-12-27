@@ -54,8 +54,10 @@ fn main() {
 
     // Cache the shim, crengine, and third-party C/C++ libraries separately so
     // shim edits don't rebuild crengine or harfbuzz/freetype/lunasvg/etc.
+    // The `audio` feature adds functions to the shim, so each has its own entry.
+    let shim_kind = if cfg!(feature = "audio") { "shim-audio-v1" } else { "shim-v1" };
     let shim_cache =
-        native_cache_entry("shim-v1", &manifest, &tp, arm, LIBS, &["build.rs", "config", "shim", "lunasvg"]);
+        native_cache_entry(shim_kind, &manifest, &tp, arm, LIBS, &["build.rs", "config", "shim", "lunasvg"]);
     let crengine_cache =
         native_cache_entry("crengine-v3", &manifest, &tp, arm, LIBS, &["build.rs", "config", "lunasvg"]);
     let deps_cache = native_cache_entry("deps-v2", &manifest, &tp, arm, &LIBS[1..], &["build.rs", "config", "lunasvg"]);
