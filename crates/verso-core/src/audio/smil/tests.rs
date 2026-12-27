@@ -85,6 +85,11 @@ fn malformed_external_and_oversized_overlays_fail() {
         format!(r#"<?xml version="1.0"?><?xml version="1.0"?>{SMIL}"#),
         SMIL.replace("</body>", "</body><body/>"),
         SMIL.replace("12.5s", "1:70"),
+        SMIL.replace(r#"clipBegin="500ms" clipEnd="12.5s""#, r#"clipBegin="12.5s" clipEnd="500ms""#),
+        SMIL.replace(
+            r#"clipBegin="500ms" clipEnd="12.5s"/>"#,
+            r#"clipBegin="500ms" clipEnd="500ms"/><audio src="caf%C3%A9.mp3" clipBegin="500ms" clipEnd="12.5s"/>"#,
+        ),
         SMIL.replace("caf%C3%A9.mp3", "https://example.org/a"),
         SMIL.replace("one.xhtml", "//example.org/a"),
         SMIL.replace("<seq>", &"<seq>".repeat(33)).replace("</seq>", &"</seq>".repeat(33)),
@@ -92,7 +97,21 @@ fn malformed_external_and_oversized_overlays_fail() {
     ] {
         assert!(builder.parse("m.smil", bad.as_bytes()).is_err(), "{bad}");
     }
+    // Zero-length clips (e.g. Storyteller's dropped sentences) are skipped as text-only,
+    // while an overlay with only zero-length clips still fails as unplayable.
+    let mut dropped = Builder::default();
+    dropped.chapters.insert("one.xhtml".into(), 0);
+    dropped.chapters.insert("two.xhtml".into(), 1);
+    let with_zero = SMIL.replace(r#"clipBegin="500ms" clipEnd="12.5s""#, r#"clipBegin="500ms" clipEnd="500ms""#);
+    dropped.parse("m.smil", with_zero.as_bytes()).unwrap();
+    assert_eq!(dropped.timeline.cues.len(), 2);
+    assert!(dropped.timeline.cues.iter().all(|c| valid_clip(c.begin_ms, c.end_ms)));
     let dir = tempfile::tempdir().unwrap();
+    let empty_path = dir.path().join("empty.epub");
+    let only_zero = r#"<smil xmlns="http://www.w3.org/ns/SMIL"><body><par><text src="one.xhtml#s1"/><audio src="caf%C3%A9.mp3" clipBegin="500ms" clipEnd="500ms"/></par></body></smil>"#;
+    epub::tests::fixture(&empty_path, OPF, &[("OPS/narration.smil", only_zero.as_bytes()), ("OPS/café.mp3", b"audio")])
+        .unwrap();
+    assert!(compile(File::open(empty_path).unwrap(), u64::MAX, &AtomicBool::new(false)).is_err());
     let path = dir.path().join("big.epub");
     epub::tests::fixture(&path, OPF, &[("OPS/narration.smil", &vec![b' '; MAX_FILE as usize + 1])]).unwrap();
     let error = compile(File::open(path).unwrap(), u64::MAX, &AtomicBool::new(false)).unwrap_err();

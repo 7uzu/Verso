@@ -155,6 +155,7 @@ struct Builder {
 struct Par {
     text: Option<(usize, String)>,
     audio: Option<(String, u64, Option<u64>)>,
+    seen_audio: bool,
 }
 
 impl Builder {
@@ -254,8 +255,14 @@ impl Builder {
                         b"audio" => {
                             ensure!(depth == seq + 4, "invalid par child");
                             let p = par.as_mut().context("audio outside par")?;
-                            ensure!(p.audio.is_none() && valid_clip(begin, end), "bad audio clip");
-                            p.audio = Some((src.context("missing audio src")?.0, begin, end));
+                            let path = src.context("missing audio src")?.0;
+                            ensure!(!p.seen_audio, "bad audio clip");
+                            p.seen_audio = true;
+                            // Aligners such as Storyteller emit zero-length clips for dropped sentences.
+                            if end != Some(begin) || begin > MAX_MS {
+                                ensure!(valid_clip(begin, end), "bad audio clip");
+                                p.audio = Some((path, begin, end));
+                            }
                         }
                         b"smil" => ensure!(depth == 1, "nested SMIL"),
                         _ => ensure!(head, "unexpected SMIL element"),
