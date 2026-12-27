@@ -1186,9 +1186,9 @@ private val readaloudHighlights = listOf(
 
 private val readaloudMotionPresets = listOf(
     0 to "settings-readaloud-motion-off",
-    120 to "settings-readaloud-motion-fast",
-    200 to "settings-readaloud-motion-normal",
-    550 to "settings-readaloud-motion-slow",
+    300 to "settings-readaloud-motion-fast",
+    700 to "settings-readaloud-motion-normal",
+    1000 to "settings-readaloud-motion-slow",
 )
 
 private fun motionMs(ms: Int) = key("settings-readaloud-motion-value", "ms" to ms.toString())
@@ -1207,7 +1207,7 @@ internal fun readaloudRows(settings: PhoneSettings): List<SettingRow> = readalou
     hint = key("settings-readaloud-motion-hint"),
     value = settings.readaloudMotionMs,
     min = 0,
-    max = 1000,
+    max = 1500,
     step = 10,
     valueKey = "settings-readaloud-motion-value",
     valueArg = "ms",

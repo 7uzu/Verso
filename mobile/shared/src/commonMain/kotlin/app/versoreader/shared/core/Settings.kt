@@ -332,7 +332,7 @@ data class PhoneSettings(
     /** The colour of that mark; null is the app's accent. */
     val readaloudColor: HighlightColor? = null,
     /** How fast it slides to the next sentence. */
-    val readaloudMotionMs: Int = 200,
+    val readaloudMotionMs: Int = 700,
     /** The kind of book the Library shows. */
     val libraryMedia: LibraryMediaFilter = LibraryMediaFilter.All,
 )

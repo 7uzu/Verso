@@ -478,7 +478,7 @@ fn audio_settings_default_clamp_and_fall_back_alone() {
     assert!(!fresh.skip_silence && !fresh.volume_boost && !fresh.audio_offload && !fresh.sleep_shake_extend);
     assert!(!fresh.player_cover_color);
     assert_eq!((fresh.readaloud_highlight, fresh.readaloud_color), (ReadaloudHighlight::Tint, None));
-    assert_eq!(fresh.readaloud_motion, 200);
+    assert_eq!(fresh.readaloud_motion, 700);
     assert_eq!(fresh.library_media, LibraryMediaFilter::All);
 
     for (json, expected) in [
@@ -498,20 +498,20 @@ fn audio_settings_default_clamp_and_fall_back_alone() {
     .unwrap();
     let loaded = SavedSettings::load(paths.clone()).get();
     assert_eq!((loaded.readaloud_highlight, loaded.readaloud_color), (ReadaloudHighlight::Tint, Some(Color::Pink)));
-    assert_eq!(loaded.readaloud_motion, 550);
+    assert_eq!(loaded.readaloud_motion, 1000);
     assert_eq!(loaded.library_media, LibraryMediaFilter::Audiobooks);
     assert!(loaded.volume_boost && loaded.audio_offload && !loaded.extra.contains_key("library_media"));
 
     // Older versions saved the preset's name. Beside a broken field, each is read on its own.
     for (saved, expected) in [
         (r#""off""#, 0),
-        (r#""fast""#, 120),
-        (r#""normal""#, 200),
-        (r#""slow""#, 550),
+        (r#""fast""#, 300),
+        (r#""normal""#, 700),
+        (r#""slow""#, 1000),
         ("330", 330),
-        ("5000", 1000),
-        (r#""warp""#, 200),
-        ("-1", 200),
+        ("5000", 1500),
+        (r#""warp""#, 700),
+        ("-1", 700),
     ] {
         for broken in ["", r#","theme":7"#] {
             std::fs::write(&path, format!(r#"{{"readaloud_motion":{saved},"volume_boost":true{broken}}}"#)).unwrap();

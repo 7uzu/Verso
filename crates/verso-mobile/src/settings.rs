@@ -145,8 +145,8 @@ pub enum ReadaloudHighlight {
 
 /// How long that mark slides to the next sentence, in milliseconds; 0 shows it
 /// there at once.
-const MOTION_MS: std::ops::RangeInclusive<u32> = 0..=1000;
-const DEFAULT_MOTION_MS: u32 = 200;
+const MOTION_MS: std::ops::RangeInclusive<u32> = 0..=1500;
+const DEFAULT_MOTION_MS: u32 = 700;
 
 /// [`SettingsFile::readaloud_motion`] as saved: a number, or the preset names
 /// older versions wrote.
@@ -161,9 +161,9 @@ fn saved_motion_ms<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<
         Saved::Millis(ms) => Ok(ms),
         Saved::Name(name) => match name.as_str() {
             "off" => Ok(0),
-            "fast" => Ok(120),
+            "fast" => Ok(300),
             "normal" => Ok(DEFAULT_MOTION_MS),
-            "slow" => Ok(550),
+            "slow" => Ok(1000),
             _ => Err(serde::de::Error::custom("unknown readaloud motion")),
         },
     }
@@ -797,7 +797,7 @@ pub struct PhoneSettings {
     pub readaloud_highlight: ReadaloudHighlight,
     /// The color of that mark; None is the app's accent.
     pub readaloud_color: Option<crate::reader::HighlightColor>,
-    /// How long it slides to the next sentence, 0–1000 ms; 0 is not at all.
+    /// How long it slides to the next sentence, 0–1500 ms; 0 is not at all.
     pub readaloud_motion_ms: u32,
     /// The kind of book the Library shows.
     pub library_media: crate::library::LibraryMediaFilter,

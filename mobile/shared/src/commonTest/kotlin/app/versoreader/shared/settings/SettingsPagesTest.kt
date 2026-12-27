@@ -339,7 +339,7 @@ class SettingsPagesTest {
             rows.filterNot { it is SettingHeading }.map { it.id },
         )
         // The slide's presets and its slider are one value: between presets none is picked.
-        for ((ms, preset) in listOf(550 to "550", 330 to null)) {
+        for ((ms, preset) in listOf(1000 to "1000", 330 to null)) {
             val motion = settingsPage(SettingsPage.Audio, settings.copy(readaloudMotionMs = ms)).rows
             val chips = motion.filterIsInstance<SettingChoice>().single { it.id == SettingIds.ReadaloudMotion }
             assertEquals(preset, chips.picked?.value)

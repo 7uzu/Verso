@@ -467,7 +467,7 @@ class SettingsViewModel(
         when (rowId) {
             SettingIds.SkipBack -> return edit { it.copy(skipBackSecs = value.coerceIn(5, 60)) }
             SettingIds.SkipForward -> return edit { it.copy(skipForwardSecs = value.coerceIn(5, 60)) }
-            SettingIds.ReadaloudMotionTime -> return edit { it.copy(readaloudMotionMs = value.coerceIn(0, 1000)) }
+            SettingIds.ReadaloudMotionTime -> return edit { it.copy(readaloudMotionMs = value.coerceIn(0, 1500)) }
         }
         val draft = _textDraft.value
         viewModelScope.launch {

@@ -12,7 +12,7 @@ import androidx.compose.ui.util.lerp
 import app.versoreader.shared.core.ReadaloudHighlight
 
 /** How long the mark slides, in milliseconds; 0 for not at all. Slower, it would trail behind the voice. */
-internal fun markSlideMillis(chosenMs: Int?, reducedMotion: Boolean): Int = if (reducedMotion) 0 else chosenMs ?: 200
+internal fun markSlideMillis(chosenMs: Int?, reducedMotion: Boolean): Int = if (reducedMotion) 0 else chosenMs ?: 700
 
 /** A sentence too short to be seen between two looks at the audio may be passed over. */
 private const val NEXT_CUES = 3
