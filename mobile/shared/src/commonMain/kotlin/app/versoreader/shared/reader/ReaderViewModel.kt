@@ -3368,6 +3368,17 @@ class ReaderViewModel(
         // A slide's own target updates in place; the slide goes on.
         val shown = listOfNotNull(current, slide?.to).firstOrNull { keyOf(it.page) == key }
         if (shown != null) {
+            // A jump back to the page a slide is leaving, as to the audio's place: the slide ends there.
+            val undone = slide?.takeIf {
+                turnWaiter == null && keyOf(it.from.page) == key && keyOf(it.to.page) != key
+            }
+            if (undone != null) {
+                slide = null
+                slideTiming = null
+                current = undone.from
+                publishState()
+                requestNeighbours(session, page, left = keyOf(undone.to.page))
+            }
             if (shown.page.revision == page.revision) {
                 if (shown.page != page) {
                     if (current?.page?.let(::keyOf) == key) current = shown.copy(page = page)
@@ -3381,6 +3392,7 @@ class ReaderViewModel(
                     }
                     publishState()
                 }
+                if (undone != null) presentIfSettled()
                 return
             }
             val loaded = loadPageImage(session, page) { return }

@@ -1160,6 +1160,26 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun aJumpBackToThePageASlideLeavesEndsTheSlideThere() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())
+        val session = open(core, viewModel)
+        val first = session.page.value!!
+        // As "Sync to audio" does; the second time the page was also drawn again.
+        for (back in listOf(first, first.copy(revision = first.revision + 1))) {
+            viewModel.turn(forward = true)
+            advanceUntilIdle()
+            assertEquals(1, viewModel.state.value.slide?.to?.page?.page)
+            session.page.value = back
+            advanceUntilIdle()
+            assertNull(viewModel.state.value.slide)
+            assertEquals(back, viewModel.state.value.page?.page)
+            assertEquals(back, session.presented.last())
+        }
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun ofAPageDrawnAgainAndAgainTheNewestIsCopiedAndAFailedCopyEndsTheTurn() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val decoder = FakePageDecoder()
