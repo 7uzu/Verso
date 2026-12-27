@@ -199,12 +199,8 @@ mod tests {
         let signal = [vec![8, 11], bytes(2, b"SIGSEGV"), vec![24, 1], bytes(4, b"SEGV_MAPERR")].concat();
         let name = [vec![8, 12], bytes(2, b"verso-book")].concat();
         let frame = [vec![8, 0x81, 1], bytes(4, b"render"), vec![40, 3], bytes(8, b"abcd")].concat();
-        let raw_frame = [
-            frame.clone(),
-            vec![16, 42, 24, 51],
-            bytes(6, b"/data/private/base.apk!/lib/arm64-v8a/libverso_mobile.so"),
-        ]
-        .concat();
+        let raw_frame =
+            [frame.clone(), vec![16, 42, 24, 51], bytes(6, b"/data/private/base.apk!libverso_mobile.so")].concat();
         let raw = [
             header.clone(),
             bytes(9, private),
@@ -230,7 +226,7 @@ mod tests {
             header,
             bytes(10, &signal),
             bytes(14, b"failed: <redacted>"),
-            thread(&[name, bytes(4, &[frame, bytes(6, b"libverso_mobile.so")].concat())].concat()),
+            thread(&[name, bytes(4, &[frame, bytes(6, b"base.apk!libverso_mobile.so")].concat())].concat()),
         ]
         .concat();
         assert!(!valid_filtered(&raw));

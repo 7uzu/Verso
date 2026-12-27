@@ -139,17 +139,24 @@ def libraries():
 
 
 def short(path):
-    for known in (r"^/rustc/[0-9a-f]+/", r"^.*/\.cargo/registry/src/[^/]+/", r"^.*/lib/rustlib/src/rust/", "^" + re.escape(ROOT) + "/"):
+    # The last: crates/ and third_party/ of any checkout, as the C libraries' build cache is shared by worktrees.
+    for known in (r"^/rustc/[0-9a-f]+/", r"^.*/\.cargo/registry/src/[^/]+/", r"^.*/lib/rustlib/src/rust/",
+                  "^" + re.escape(ROOT) + "/", r"^/.*?/(?=(?:crates|third_party)/)"):
         path = re.sub(known, "", path)
     return path
+
+
+def ours(library, build):
+    # Android names a library inside the package "base.apk!libverso_mobile.so". A login that is also
+    # part of the name, such as "verso", is redacted from it, but the build ID still tells.
+    return library.rsplit("!", 1)[-1].rsplit("/", 1)[-1] == LIBRARY or build in libraries()
 
 
 def symbolize(frames, notes):
     """The lines for each (address, library, build ID): several where calls were inlined."""
     wanted = {}
     for pc, library, build in frames:
-        # Android names a library inside the package "base.apk!libverso_mobile.so".
-        if library.rsplit("!", 1)[-1].rsplit("/", 1)[-1] == LIBRARY:
+        if ours(library, build):
             wanted.setdefault(build, set()).add(pc)
     names = {}
     for build, pcs in wanted.items():
@@ -189,7 +196,7 @@ def panic(data):
     lines = text.splitlines()
     parsed = [PANIC_FRAME.fullmatch(line) for line in lines]
     frames = [(int(m[2], 16), m[3], m[4]) for m in parsed if m]
-    if not any(library == LIBRARY for _, library, _ in frames):
+    if not any(ours(library, build) for _, library, build in frames):
         notes.append(f"panic.txt has no addresses in {LIBRARY}, so there is nothing to look up.")
     found = iter(symbolize(frames, notes))
     out = "".join(
@@ -273,6 +280,7 @@ def tombstone(data):
         out += f"Signal: {number(signal, 1)} ({string(signal, 2)}), code {number(signal, 3)} ({string(signal, 4)})"
         out += f", fault address 0x{number(signal, 9):x}\n" if number(signal, 8) else "\n"
         out += f"Abort message: {string(top, 14)}\n" if 14 in top else ""
+        out += "Only frames in .so libraries are in the report, so callers can be missing between two lines.\n"
     except Damaged:
         problem("tombstone.pb is damaged, so it was skipped")
         return

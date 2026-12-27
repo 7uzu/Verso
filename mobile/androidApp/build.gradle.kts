@@ -220,6 +220,9 @@ androidComponents {
                 from(sharedJniLibsRelease) { include("*/libverso_mobile.so") }
                 if (minifyEnabled) from(variant.artifacts.get(SingleArtifact.OBFUSCATION_MAPPING_FILE))
                 dependsOn(":shared:buildRustAndroidRelease")
+                // Only a warning says that the package has the unstripped library, with paths of this machine.
+                val ndk = sdkComponents.sdkDirectory.map { it.dir("ndk/$pinnedNdk").asFile }
+                doFirst { check(ndk.get().isDirectory) { "Stripping the native library needs the NDK at ${ndk.get()}" } }
             }
             tasks.matching { it.name == "assemble$taskName" || it.name == "bundle$taskName" }.configureEach { dependsOn(archive) }
         }

@@ -111,6 +111,12 @@ else
     fail "the crashed thread is first"
 fi
 
+cp "$R/panic.txt" "$W/panic.txt"
+sed -i 's/libverso_mobile/lib<redacted>_mobile/' "$R/panic.txt"
+run "a library whose name was redacted" 0 "$R" "$W/symbols"
+has "is known by its build ID" "$R/panic-symbolicated.txt" "  #00 inner0x1234"
+mv "$W/panic.txt" "$R/panic.txt"
+
 run "another build's symbols are refused" 1 "$R" "$W/symbols/0-old"
 has "naming the report's" "$W/out" "from build 0:abc"
 has "the library's" "$W/out" "has the build ID aaaaaaaa11, but the symbols folder has bbbbbbbb22"
