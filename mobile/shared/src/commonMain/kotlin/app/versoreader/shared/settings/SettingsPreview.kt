@@ -434,10 +434,11 @@ internal fun TextPreview(
     fonts: List<BookFont>,
     appDark: Boolean,
     modifier: Modifier = Modifier,
+    paper: Theme = settings.readingTheme(appDark),
 ) {
     val typography = draft?.typography ?: settings.typography
     val brightness = draft?.brightness ?: settings.brightness
-    val colors = paperPreviewColors(settings.readingTheme(appDark))
+    val colors = paperPreviewColors(paper)
     val height = (LocalWindowInfo.current.containerDpSize.height * 0.28f).coerceIn(110.dp, 240.dp)
     Box(modifier.fillMaxWidth().padding(top = Space.xs, bottom = Space.xs)) {
         PreviewCard(colors.background, colors.text.copy(alpha = 0.16f), 0.dp, dimAlpha(brightness)) {

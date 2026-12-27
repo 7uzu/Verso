@@ -42,6 +42,9 @@ class SettingsPagesTest {
         assertEquals(Theme.entries.map { it.nameKey() }, paper.options.map { (it.name as SettingText.Key).id })
         val paperDark = text.rows.filterIsInstance<SettingChoice>().first { it.id == SettingIds.PaperDark }
         assertEquals(Theme.entries.map { it.settingValue() }, paperDark.options.map { it.value })
+        assertTrue(text.rows.first() is SettingPreview, "the sample stays over both rows")
+        val fixed = settingsPage(SettingsPage.ReadingTheme, settings, origin = SettingsOrigin(fixedPage = true))
+        assertEquals(listOf(SettingIds.TextNote, SettingsPage.Appearance.id), fixed.rows.map { it.id })
 
         val appearance = settingsPage(SettingsPage.Appearance, settings)
         assertEquals(listOf(SettingIds.AppMode, SettingsPage.ReadingTheme.id), appearance.rows.take(2).map { it.id })

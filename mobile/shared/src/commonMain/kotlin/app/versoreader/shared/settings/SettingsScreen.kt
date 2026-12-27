@@ -42,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -60,6 +61,8 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -69,6 +72,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -93,7 +97,7 @@ import app.versoreader.shared.design.HighlightColorDots
 import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.core.Theme
-import app.versoreader.shared.design.PaperPreviewChoices
+import app.versoreader.shared.design.PaperPreviewRow
 import app.versoreader.shared.design.PressSurface
 import app.versoreader.shared.design.RowAction
 import app.versoreader.shared.design.Space
@@ -188,6 +192,8 @@ fun SettingsScreen(
     var tintRowId by remember { mutableStateOf<String?>(null) }
     var announcement by remember { mutableStateOf<String?>(null) }
     var folderMenu by remember { mutableStateOf<SettingFolder?>(null) }
+    // Which of the Reading theme page's two rows was tapped last: its preview shows that paper.
+    var tappedPaperDark by rememberSaveable { mutableStateOf<Boolean?>(null) }
     // The typed sync password lives only here, never in the view model or a
     // saved state, so it can't survive the process or reach a log. It belongs
     // to one server and one attempt: switching the server or signing out clears it, and so
@@ -329,6 +335,24 @@ fun SettingsScreen(
                                                 fonts = fonts,
                                                 appDark = appDark,
                                             )
+                                        } else if (row.id == SettingIds.PaperPreview) {
+                                            val paper = settings.readingTheme(tappedPaperDark ?: appDark)
+                                            Column {
+                                                TextPreview(
+                                                    settings = settings,
+                                                    draft = null,
+                                                    preview = null,
+                                                    fonts = fonts,
+                                                    appDark = appDark,
+                                                    paper = paper,
+                                                )
+                                                Text(
+                                                    text = tr("settings-paper-preview", mapOf("name" to tr(paper.nameKey()))),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(bottom = Space.xs),
+                                                )
+                                            }
                                         } else if (row.id == SettingIds.HighlightPreview) {
                                             HighlightsPreview(settings = settings, fonts = fonts, appDark = appDark)
                                         } else {
@@ -359,7 +383,13 @@ fun SettingsScreen(
                                 } else Modifier
                                 Column {
                                     Column(Modifier.fillMaxWidth().then(tint)) {
-                                        SettingRowView(
+                                        if (row is SettingChoice && row.look == ChoiceLook.PaperPreviews) {
+                                            val dark = row.id == SettingIds.PaperDark
+                                            PaperSection(row, inUse = dark == appDark, gutter = gutter) {
+                                                tappedPaperDark = dark
+                                                actions.onChoice(row.id, it.settingValue())
+                                            }
+                                        } else SettingRowView(
                                             row = row,
                                             actions = actions,
                                             onFolderMenu = { folderMenu = it },
@@ -924,18 +954,6 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
                 onSelect = { zone -> actions.onChoice(row.id, zone.settingValue()) },
             )
         }
-        row.look == ChoiceLook.PaperPreviews -> {
-            val themeLabels = row.options.mapNotNull { option ->
-                themeFromSettingValue(option.value)?.let { it to labels.getValue(option) }
-            }.toMap()
-            val selected = themeFromSettingValue(row.selected) ?: Theme.Light
-            VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = Space.s, bottom = Space.s))
-            PaperPreviewChoices(
-                selected = selected,
-                label = { themeLabels[it].orEmpty() },
-                onSelect = { actions.onChoice(row.id, it.settingValue()) },
-            )
-        }
         row.look == ChoiceLook.HighlightColors -> {
             VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = Space.s, bottom = Space.xs))
             ColorChoiceDots(row, { actions.onChoice(row.id, it) }, Modifier.padding(horizontal = Space.xs))
@@ -950,6 +968,34 @@ private fun ChoiceRow(row: SettingChoice, strings: Strings, actions: SettingsAct
             VersoChoices(row.options, selected, labels::getValue, select)
         }
     }
+}
+
+/** A `ChoiceLook.PaperPreviews` row; [inUse] marks the one that applies while the app looks as it does now. */
+@Composable
+private fun PaperSection(row: SettingChoice, inUse: Boolean, gutter: Dp, onSelect: (Theme) -> Unit) {
+    val strings = LocalStrings.current
+    Row(
+        modifier = Modifier.semantics(mergeDescendants = true) { heading() },
+        horizontalArrangement = Arrangement.spacedBy(Space.s),
+    ) {
+        Box(Modifier.weight(1f, fill = false).alignByBaseline()) { VersoSection(row.name.resolve(strings)) }
+        if (inUse) {
+            Text(
+                text = tr("settings-paper-in-use"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.alignByBaseline(),
+            )
+        }
+    }
+    PaperPreviewRow(
+        selected = themeFromSettingValue(row.selected) ?: Theme.Light,
+        darkFirst = row.id == SettingIds.PaperDark,
+        label = { theme -> strings.t(theme.nameKey()) },
+        onSelect = onSelect,
+        gutter = gutter,
+        modifier = Modifier.padding(bottom = Space.s),
+    )
 }
 
 /** The dots of a `ChoiceLook.HighlightColors` row. */

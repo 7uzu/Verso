@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -809,7 +811,7 @@ internal val paperRows: List<List<Theme>> = listOf(
     listOf(Theme.Dark, Theme.Black, Theme.Nord, Theme.Dracula, Theme.GitHubDark, Theme.TokyoNight),
 )
 
-/** One paper in [PaperPreviewChoices]. */
+/** One paper in [PaperPreviewChoices] and [PaperPreviewRow]. */
 @Composable
 private fun PaperPreviewCard(
     theme: Theme,
@@ -910,6 +912,47 @@ fun PaperPreviewChoices(
                         PaperPreviewCard(theme, selected, label, onSelect, Modifier.weight(1f).fillMaxHeight())
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * The reading themes in one row that scrolls sideways, the dark or the light
+ * ones first. It opens with the chosen paper in view and then stays where the
+ * reader leaves it. The row reaches [gutter] past its parent on both sides, so
+ * a cut-off card at the edge shows there is more.
+ */
+@Composable
+internal fun PaperPreviewRow(
+    selected: Theme,
+    darkFirst: Boolean,
+    label: (Theme) -> String,
+    onSelect: (Theme) -> Unit,
+    gutter: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val themes = (if (darkFirst) paperRows.reversed() else paperRows).flatten()
+    BoxWithConstraints(
+        modifier.layout { measurable, constraints ->
+            val side = gutter.roundToPx()
+            val placeable = measurable.measure(Constraints.fixedWidth(constraints.maxWidth + side * 2))
+            layout(constraints.maxWidth, placeable.height) { placeable.place(-side, 0) }
+        },
+    ) {
+        // Wider with large type, so a paper's name isn't cut.
+        val width = 96.dp * LocalDensity.current.fontScale.coerceIn(1f, 2f)
+        val gap = Space.s
+        val centered = gutter + (width + gap) * themes.indexOf(selected) + width / 2 - maxWidth / 2
+        val scroll = rememberScrollState(with(LocalDensity.current) { centered.coerceAtLeast(0.dp).roundToPx() })
+        // Not a LazyRow: its height would change as cards with longer names scroll in.
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(scroll).selectableGroup()
+                .padding(horizontal = gutter).height(IntrinsicSize.Max),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+        ) {
+            themes.forEach { theme ->
+                PaperPreviewCard(theme, selected, label, onSelect, Modifier.width(width).fillMaxHeight())
             }
         }
     }

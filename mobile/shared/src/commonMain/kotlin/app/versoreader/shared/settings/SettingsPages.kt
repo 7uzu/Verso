@@ -441,6 +441,8 @@ internal object SettingIds {
     const val TextSize = "text-size"
     const val Paper = "paper"
     const val PaperDark = "paper-dark"
+    const val PaperPreview = "paper-preview"
+    const val PaperNote = "paper-note"
     const val Brightness = "brightness"
     const val Typeface = "typeface"
     const val Weight = "weight"
@@ -2382,8 +2384,10 @@ private fun readingThemeRows(settings: PhoneSettings, origin: SettingsOrigin): L
     if (origin.fixedPage) {
         add(SettingNote(SettingIds.TextNote, key("reader-settings-fixed")))
     } else {
-        add(paperChoice(SettingIds.Paper, "settings-paper-light", settings.theme))
-        add(paperChoice(SettingIds.PaperDark, "settings-paper-dark", settings.themeDark))
+        add(SettingPreview(SettingIds.PaperPreview))
+        add(SettingNote(SettingIds.PaperNote, key("settings-paper-note")))
+        add(paperChoice(SettingIds.Paper, "settings-paper-when-light", settings.theme))
+        add(paperChoice(SettingIds.PaperDark, "settings-paper-when-dark", settings.themeDark))
     }
     add(
         SettingPageRow(

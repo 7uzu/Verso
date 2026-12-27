@@ -126,8 +126,8 @@ class SettingsSearchTest {
             "reader-settings-size" to "Text size",
             "reader-settings-size-value" to "{ \$size } pt",
             "reader-settings-theme" to "Paper",
-            "settings-paper-light" to "Paper in light mode",
-            "settings-paper-dark" to "Paper in dark mode",
+            "settings-paper-when-light" to "When the app is light",
+            "settings-paper-when-dark" to "When the app is dark",
             "reader-theme-light" to "Light",
             "reader-theme-sepia" to "Sepia",
             "reader-theme-dark" to "Dark",
@@ -396,12 +396,12 @@ class SettingsSearchTest {
         assertEquals("10 pt", size.value)
         assertEquals("Reading › Text · 10 pt", size.subtitle)
         val paper = entries.first { it.key == "reading-theme|paper" }
-        assertEquals("Paper in light mode", paper.name)
+        assertEquals("When the app is light", paper.name)
         assertEquals("Light", paper.value)
         assertTrue(paper.keywords.contains("Dark"), "choice names are searchable")
         assertTrue(paper.keywords.any { it.contains("night") }, "the words message is resolved")
         val paperDark = entries.first { it.key == "reading-theme|paper-dark" }
-        assertEquals("Paper in dark mode", paperDark.name)
+        assertEquals("When the app is dark", paperDark.name)
         assertEquals("Dark", paperDark.value)
         assertEquals("Literata · 10", entries.first { it.key == "text|" }.value)
         assertEquals("Reading · Literata · 10", entries.first { it.key == "text|" }.subtitle)
