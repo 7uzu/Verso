@@ -22,6 +22,9 @@ uniffi = "0.33.0"
 verso-core = { path = "../verso-core", features = ["audio"] }
 verso-update = { path = "../verso-update", default-features = false }
 
+[target.'cfg(target_os = "android")'.dependencies]
+libc = { workspace = true }
+
 [dev-dependencies]
 flate2 = { workspace = true }
 libc = { workspace = true }

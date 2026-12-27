@@ -135,6 +135,7 @@ jobs:
         with:
           shared-key: verso-release
       - run: scripts/test-release.sh
+      - run: scripts/test-symbolicate-android.sh
 
   device:
     name: Build ${{ matrix.platform }}

@@ -26,6 +26,8 @@ mod settings;
 #[cfg(test)]
 mod settings_tests;
 mod source;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+mod stack;
 mod stats;
 mod storyteller;
 mod strings;

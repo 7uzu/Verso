@@ -4,7 +4,8 @@
 //! for the process; Kotlin rotates the file before the Rust App opens.
 //! The first panic also leaves a marker in the current data folder. The
 //! next launch can report it even when only a background worker died. The
-//! marker starts with the build that panicked (`CapturedBuild::marker_line`).
+//! marker starts with the build that panicked (`CapturedBuild::marker_line`)
+//! and on Android ends with the stack's addresses (`stack.rs`).
 //!
 //! First means of this run: an earlier run's `pending-panic.txt` is
 //! overwritten. So the next launch renames that file before reading it, and
@@ -122,9 +123,19 @@ fn write_marker(dir: &Path, build_line: String, name: &str, info: &PanicHookInfo
     } else {
         text.push_str(&format!("thread {name} {info}"));
     }
-    text.push_str(&format!("\nBacktrace:\n{}", std::backtrace::Backtrace::force_capture()));
+    text.push_str(&format!("\nBacktrace:\n{}", backtrace()));
     text.truncate(text.floor_char_boundary(MARKER_LIMIT));
     let _ = verso_core::store::atomic_bytes(&dir.join("pending-panic.txt"), text.as_bytes());
+}
+
+#[cfg(target_os = "android")]
+fn backtrace() -> String {
+    crate::stack::capture()
+}
+
+#[cfg(not(target_os = "android"))]
+fn backtrace() -> std::backtrace::Backtrace {
+    std::backtrace::Backtrace::force_capture()
 }
 
 #[test]
