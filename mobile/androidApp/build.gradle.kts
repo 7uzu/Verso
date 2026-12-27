@@ -19,7 +19,7 @@ val minifyEnabled = providers.gradleProperty("verso.minify").map { raw ->
         "false" -> false
         else -> error("verso.minify must be 'true' or 'false' (got '$raw')")
     }
-}.getOrElse(false)
+}.getOrElse(true)
 
 // The source is committed, so this needs no network beyond what cargo already does.
 val buildWordForms = tasks.register<Exec>("buildWordForms") {
