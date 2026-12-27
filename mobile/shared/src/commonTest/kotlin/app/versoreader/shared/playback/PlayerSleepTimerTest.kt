@@ -55,7 +55,7 @@ class PlayerSleepTimerTest {
         core.settings.update(core.settings.phoneSettings.copy(sleepShakeExtend = shake, autoRewindSecs = 0))
         fun scope() = CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler))
         player = SessionAudioPlayer(core, backend, EnglishLanguagePlatform, scope()) { currentTime }
-        timer = PlayerSleepTimer(player, core.settings.current, shakes, scope()) { currentTime }
+        timer = PlayerSleepTimer(player, core.settings.current, shakes, scope(), { currentTime }) { player.timed = it }
         val session = FakeAudioSession("book")
         session.opened.value = AudioOpened(
             kind = AudioKind.Audiobook,
@@ -183,12 +183,42 @@ class PlayerSleepTimerTest {
     fun offTheScreenTheTimerStillPausesOnTime() = runTest {
         open()
         player.visible = false
+        timer.visible = false
+        timer.start(1)
+        pass(20_000)
+        assertEquals(60, running.leftSecs, "nobody sees it")
+        timer.visible = true
+        assertEquals(40, running.leftSecs)
+        timer.visible = false
+        pass(35_000)
+        assertEquals(0.5f, backend.volume, 0.01f)
+        pass(5_000)
+        assertEquals(PlaybackStatus.Paused, status)
+
+        player.seekTo(AudioPoint(0, 0))
+        player.play()
         timer.startAtChapterEnd()
         pass(39_999)
         assertEquals(PlaybackStatus.Playing, status)
         pass(1)
         assertEquals(PlaybackStatus.Paused, status)
         assertEquals(AudioPoint(0, 40_000), player.position())
+    }
+
+    @Test
+    fun thePhoneStaysAwakeUntilTheTimerIsOver() = runTest {
+        open()
+        assertEquals(true, backend.sound?.offload)
+        timer.startAtChapterEnd()
+        assertEquals(false, backend.sound?.offload)
+        pass(40_000)
+        assertEquals(SleepTimerState.JustPaused, timer.state.value)
+        timer.extend()
+        assertEquals(false, backend.sound?.offload)
+        timer.cancel()
+        player.pause()
+        player.play()
+        assertEquals(true, backend.sound?.offload)
     }
 
     @Test

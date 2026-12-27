@@ -43,6 +43,12 @@ interface AudioBackend {
         /** The track at [at] can play from there: after loading, and after each jump. */
         fun onReady()
 
+        /**
+         * The phone slept while the sound went on ([Sound.offload]) and woke for more of it. What
+         * waited meanwhile is late, as waiting counts only the time awake.
+         */
+        fun onWoke()
+
         /** The next track started by itself. */
         fun onNextTrack()
 
@@ -61,7 +67,17 @@ interface AudioBackend {
 }
 
 /** How the audio sounds; changes apply while it plays. */
-data class Sound(val speed: Float = 1f, val skipSilence: Boolean = false, val boost: Boolean = false)
+data class Sound(
+    val speed: Float = 1f,
+    val skipSilence: Boolean = false,
+    val boost: Boolean = false,
+    /**
+     * The phone's sound chip may decode while the processor sleeps, if it can at this [speed]. Not with
+     * [skipSilence] or [boost], which change the decoded sound. A change while it plays may leave a
+     * short silence.
+     */
+    val offload: Boolean = false,
+)
 
 /** The media controls' texts, in the app's language, and the cover. */
 class NowPlaying(

@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioManager
 import android.media.audiofx.LoudnessEnhancer
+import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import androidx.annotation.OptIn
@@ -17,10 +18,17 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.RenderersFactory
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink.AudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -53,6 +61,10 @@ import kotlinx.coroutines.withContext
  * system. The service is bound while a book is loaded, so it stays through a long pause, and Media3
  * makes it a foreground service while it plays.
  *
+ * With [Sound.offload] the sound chip decodes a buffer of [OFFLOAD_BYTES] by itself, where the phone can do
+ * that for the format and speed. ExoPlayer then sleeps and lets its wake lock go until the buffer needs more
+ * ([Listener.onWoke][AudioBackend.Listener.onWoke]); meanwhile it reckons its position from the clock.
+ *
  * [player] hears what the media controls ask for.
  */
 @OptIn(UnstableApi::class)
@@ -65,6 +77,9 @@ class Media3Backend(private val context: Context, private val player: () -> Audi
     private var service: VersoAudioService? = null
     private var bound = false
     private var enhancer: LoudnessEnhancer? = null
+
+    /** What [exo] was last told. */
+    private var sound: Sound? = null
     private var coverJob: Job? = null
     private var cover: ByteArray? = null
     private var coverSource: ByteArray? = null
@@ -124,6 +139,14 @@ class Media3Backend(private val context: Context, private val player: () -> Audi
 
     override fun setSound(sound: Sound) {
         val exo = exo ?: return
+        // While it sleeps, ExoPlayer applies a change at the place where it fell asleep, maybe a minute
+        // back. A jump to where it is now wakes it there.
+        if (sound != this.sound && exo.isPlaying && exo.isSleepingForOffload) exo.seekTo(exo.currentPosition)
+        this.sound = sound
+        // Before the boost, whose effect works only on sound decoded here.
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .setAudioOffloadPreferences(offloadPreferences(sound))
+            .build()
         exo.setPlaybackSpeed(sound.speed)
         exo.skipSilenceEnabled = sound.skipSilence
         try {
@@ -202,6 +225,7 @@ class Media3Backend(private val context: Context, private val player: () -> Audi
         enhancer = null
         exo?.release()
         exo = null
+        sound = null
         session = null
     }
 
@@ -216,8 +240,17 @@ class Media3Backend(private val context: Context, private val player: () -> Audi
         override fun onServiceDisconnected(name: ComponentName?) = Unit
     }
 
-    private fun exo(): ExoPlayer = exo ?: ExoPlayer.Builder(context, AUDIO_ONLY(context))
+    private fun exo(): ExoPlayer = exo ?: ExoPlayer.Builder(context, audioOnly())
         .setLooper(Looper.getMainLooper())
+        .setLoadControl(
+            // ExoPlayer would take the made-up addresses of the tracks for a network's. By size, as the
+            // sleep needs more read ahead than the sound chip's buffer holds, at any bitrate.
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(LOAD_MS, LOAD_MS, PLAY_AFTER_MS, PLAY_AFTER_MS)
+                .setTargetBufferBytes(LOAD_BYTES)
+                .setPrioritizeTimeOverSizeThresholds(false)
+                .build(),
+        )
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(),
             /* handleAudioFocus = */ true,
@@ -263,16 +296,60 @@ class Media3Backend(private val context: Context, private val player: () -> Audi
         }
     }
 
-    private companion object {
-        /** Loud enough for quiet recordings; the effect keeps loud ones from distorting. */
-        const val BOOST_MILLIBELS = 900
+    /** No other kind of track is read, so a cover or a video in the file costs nothing. */
+    private fun audioOnly() = RenderersFactory { handler, _, audio, _, _ ->
+        arrayOf(AudioRenderer(handler, audio))
+    }
 
-        /** No other kind of track is read, so a cover or a video in the file costs nothing. */
-        val AUDIO_ONLY = { context: Context ->
-            RenderersFactory { handler, _, audio, _, _ ->
-                arrayOf(MediaCodecAudioRenderer(context, MediaCodecSelector.DEFAULT, handler, audio))
+    private inner class AudioRenderer(handler: Handler, events: AudioRendererEventListener) : MediaCodecAudioRenderer(
+        context, MediaCodecSelector.DEFAULT, handler, events,
+        DefaultAudioSink.Builder(context)
+            .setAudioOutputProvider(
+                AudioTrackAudioOutputProvider.Builder(context).setAudioTrackBufferSizeProvider(BUFFER_SIZES).build(),
+            )
+            .build(),
+    ) {
+        /** ExoPlayer's own listener isn't told of a wake that only fills the buffer again. */
+        override fun handleMessage(messageType: Int, message: Any?) {
+            if (messageType != Renderer.MSG_SET_WAKEUP_LISTENER) return super.handleMessage(messageType, message)
+            val wakeup = message as Renderer.WakeupListener
+            super.handleMessage(
+                messageType,
+                object : Renderer.WakeupListener {
+                    override fun onSleep() = wakeup.onSleep()
+                    override fun onWakeup() {
+                        wakeup.onWakeup()
+                        scope.launch { listener?.onWoke() }
+                    }
+                },
+            )
+        }
+    }
+
+    private companion object {
+        /** About a minute at 64 kbit/s: a place saved only on waking is late by no more than this buffer. */
+        const val OFFLOAD_BYTES = 512 * 1024
+
+        /** More than [OFFLOAD_BYTES], or that buffer never fills and ExoPlayer never sleeps. */
+        const val LOAD_BYTES = 2 * 1024 * 1024
+        const val LOAD_MS = 10 * 60_000
+        const val PLAY_AFTER_MS = 1_000
+
+        /**
+         * Media3's own offload buffer is sized for 50 s at the format's highest bitrate and at 8x speed,
+         * 40 MB for AAC: the bitrate of speech would never fill it.
+         */
+        val BUFFER_SIZES = AudioTrackBufferSizeProvider { least, encoding, mode, frame, rate, bitrate, speed ->
+            if (mode == DefaultAudioSink.OUTPUT_MODE_OFFLOAD) {
+                maxOf(least, OFFLOAD_BYTES)
+            } else {
+                AudioTrackBufferSizeProvider.DEFAULT
+                    .getBufferSizeInBytes(least, encoding, mode, frame, rate, bitrate, speed)
             }
         }
+
+        /** Loud enough for quiet recordings; the effect keeps loud ones from distorting. */
+        const val BOOST_MILLIBELS = 900
 
         /** The kinds of files the core takes for audiobooks. Pictures in the tags stay unread. */
         val EXTRACTORS = ExtractorsFactory {
@@ -289,6 +366,16 @@ class Media3Backend(private val context: Context, private val player: () -> Audi
         }
     }
 }
+
+/** Without support for the speed it is decoded here, as a sound chip may play the wrong speed. */
+@OptIn(UnstableApi::class)
+internal fun offloadPreferences(sound: Sound): AudioOffloadPreferences = AudioOffloadPreferences.Builder()
+    .setAudioOffloadMode(
+        if (sound.offload) AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+        else AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED,
+    )
+    .setIsSpeedChangeSupportRequired(sound.offload && sound.speed != 1f)
+    .build()
 
 private fun PlaybackException.toProblem() = when (errorCode) {
     PlaybackException.ERROR_CODE_IO_NO_PERMISSION -> PlaybackProblem.Access

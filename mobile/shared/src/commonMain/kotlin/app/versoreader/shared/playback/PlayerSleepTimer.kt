@@ -27,6 +27,8 @@ import kotlinx.coroutines.launch
  *   the sound goes down from where it is.
  * - A chapter's end is found again from [Timer.from] each time, as chapters and durations may be
  *   read only while the book plays.
+ * - While it is on ([onActive]), the phone must not sleep through the sound: the fade and the pause wait
+ *   with `delay`, which stands still then.
  *
  * [scope] runs on the main thread, without dispatching when already there. [clock] is in
  * milliseconds and counts the time the device sleeps.
@@ -37,6 +39,7 @@ class PlayerSleepTimer(
     private val shakes: ShakeSource,
     private val scope: CoroutineScope,
     private val clock: () -> Long,
+    private val onActive: (Boolean) -> Unit,
 ) : SleepTimer {
     /** [chosenMs] is null for a chapter's end. */
     private class Timer(val chosenMs: Long?, val bookId: String) {
@@ -70,6 +73,15 @@ class PlayerSleepTimer(
     private var level = 1f
     private var listening = false
     private var shookAt: Long? = null
+    private var active = false
+
+    /** The app is on the screen, where the time left is shown. Off it, only what is due wakes the timer. */
+    var visible = true
+        set(value) {
+            if (field == value) return
+            field = value
+            advance()
+        }
 
     private val _state = MutableStateFlow<SleepTimerState>(SleepTimerState.Off)
     override val state: StateFlow<SleepTimerState> = _state.asStateFlow()
@@ -95,6 +107,7 @@ class PlayerSleepTimer(
     private fun begin(next: Timer) {
         paused = null
         timer = next
+        setActive(true)
         setLevel(1f)
         advance()
     }
@@ -195,7 +208,7 @@ class PlayerSleepTimer(
             setLevel(1f)
             listen(false)
             tell(timer, book, left)
-            return TICK_MS
+            return if (left == null) TICK_MS else shown(left.coerceAtLeast(TICK_MS))
         }
         if (left <= 0) {
             pause(timer, book)
@@ -209,10 +222,12 @@ class PlayerSleepTimer(
         tell(timer, book, left)
         return when {
             left <= FADE_MS -> minOf(left, FADE_STEP_MS)
-            left <= SHAKE_BEFORE_MS -> minOf(left - FADE_MS, TICK_MS)
-            else -> minOf(left - SHAKE_BEFORE_MS, TICK_MS)
+            left <= SHAKE_BEFORE_MS -> shown(left - FADE_MS)
+            else -> shown(left - SHAKE_BEFORE_MS)
         }
     }
+
+    private fun shown(waitMs: Long) = if (visible) minOf(waitMs, TICK_MS) else waitMs
 
     private fun pause(timer: Timer, book: PlaybackState) {
         this.timer = null
@@ -242,6 +257,7 @@ class PlayerSleepTimer(
         listen(false)
         setLevel(1f)
         _state.value = SleepTimerState.Off
+        setActive(false)
         return null
     }
 
@@ -275,6 +291,12 @@ class PlayerSleepTimer(
     private fun tell(timer: Timer, book: PlaybackState, leftMs: Long?) {
         val seconds = leftMs?.let { ((it + 999) / 1_000).toInt() }
         _state.value = SleepTimerState.Running(seconds, timer.chosenMs == null, timer.fading, canExtend(timer, book))
+    }
+
+    private fun setActive(on: Boolean) {
+        if (on == active) return
+        active = on
+        onActive(on)
     }
 
     private fun setLevel(level: Float) {

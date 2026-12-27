@@ -52,7 +52,10 @@ class SessionAudioPlayerTest {
     private fun TestScope.player() =
         SessionAudioPlayer(
             core, backend, languages, CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)),
-        ) { currentTime }
+        ) { currentTime + slept }
+
+    /** How long the phone slept: the clock went on, and what waited didn't. */
+    private var slept = 0L
 
     private val session get() = core.audio.value as FakeAudioSession
 
@@ -330,6 +333,68 @@ class SessionAudioPlayerTest {
     }
 
     @Test
+    fun wakingAfterASleepTellsWhatIsLate() = runTest {
+        core.strings.value = ids
+        val session = linkedBook(place = null)
+        session.chapters.value =
+            AudioChapters(listOf(AudioChapter(0, 0, 40_000, "One"), AudioChapter(0, 40_000, 20_000, "Two")), true)
+        val player = player()
+        backend.clock = { currentTime + slept }
+        player.play("linked")
+        player.visible = false
+        slept = 45_000
+        backend.wake()
+        assertEquals(AudioPoint(0, 45_000), session.heard.last())
+        assertEquals("Two", backend.shown?.subtitle)
+        slept += 5_000
+        backend.wake()
+        assertEquals(2, session.heard.size, "not at every wake")
+    }
+
+    @Test
+    fun thePhoneMaySleepOnlyWhileNothingNeedsTheSoundItself() = runTest {
+        linkedBook()
+        val player = player()
+        player.play("linked")
+        fun offload() = backend.sound?.offload
+        assertEquals(true, offload(), "from the start")
+        val settings = assertNotNull(core.settings.current.value)
+        val needs = listOf<Pair<String, suspend (Boolean) -> Unit>>(
+            "skipped silence" to { on -> core.settings.update(settings.copy(skipSilence = on)) },
+            "a boost" to { on -> core.settings.update(settings.copy(volumeBoost = on)) },
+            "a sleep timer" to { on -> player.timed = on },
+        )
+        for ((name, need) in needs) {
+            need(true)
+            assertEquals(false, offload(), name)
+            need(false)
+            assertEquals(false, offload(), "$name: the change would be heard")
+            player.pause()
+            player.play()
+            assertEquals(true, offload(), name)
+        }
+        player.timed = true
+        player.timed = false
+        player.skipForward()
+        assertEquals(true, offload(), "a jump is silent anyway")
+        player.visible = false
+        player.visible = true
+        assertEquals(true, offload(), "an audiobook plays on the same on and off the screen")
+
+        // A readaloud marks its sentences on the screen.
+        linkedBook().let { it.opened.value = it.opened.value?.copy(kind = AudioKind.Readaloud) }
+        player.play("readaloud")
+        assertEquals(false, offload())
+        player.visible = false
+        advanceTimeBy(29_999)
+        assertEquals(false, offload(), "a short look elsewhere isn't heard")
+        advanceTimeBy(2)
+        assertEquals(true, offload())
+        player.visible = true
+        assertEquals(false, offload())
+    }
+
+    @Test
     fun anotherBookReplacesThisOneAfterItsPlaceIsWritten() = runTest {
         val player = player()
         player.play("a")
@@ -474,7 +539,7 @@ class SessionAudioPlayerTest {
         player.play("linked")
         assertEquals(true, player.state.value?.canSetOwnSpeed)
         assertEquals(0.5f, backend.volume)
-        assertEquals(Sound(1.5f), backend.sound)
+        assertEquals(Sound(1.5f, offload = true), backend.sound)
         val settings = assertNotNull(core.settings.current.value)
         core.settings.update(settings.copy(playbackSpeed = 2f, skipSilence = true, volumeBoost = true, skipBackSecs = 5))
         assertEquals(Sound(1.5f, skipSilence = true, boost = true), backend.sound)

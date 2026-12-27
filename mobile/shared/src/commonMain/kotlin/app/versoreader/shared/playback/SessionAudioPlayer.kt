@@ -57,6 +57,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - While sound goes on, [state] is told anew every [TICK_MS]. Off the screen ([visible]) only for a
  *   report and at a chapter's start, which the media controls name; they take the place itself from the
  *   backend.
+ * - The phone may sleep while the sound goes on ([Sound.offload]), so off the screen both can be late, until
+ *   it wakes for more sound ([onWoke]). What must be on time asks for [timed]; a readaloud on the screen
+ *   marks sentences and stays awake too. Allowing it again waits for a silence or for the app to be off the
+ *   screen for a while, as the change can be heard.
  * - A book ends here when its session does: deleted or replaced.
  * - [stoppedAt][Book.stoppedAt] tells how long a pause was. A jump clears it, as the listener chose
  *   that place exactly; a book opened at its saved place counts as paused for long.
@@ -101,6 +105,9 @@ class SessionAudioPlayer(
         var interrupted = false
         var jumps = 0
 
+        /** [Sound.offload] as last told to the backend. */
+        var offload = false
+
         /** The audio stands at the end of the last track; [ended] when it played out. */
         var atEnd = false
         var ended = false
@@ -134,11 +141,21 @@ class SessionAudioPlayer(
         set(value) {
             if (field == value) return
             field = value
-            val book = book?.takeIf { it.ticks?.isActive == true } ?: return
+            val book = book ?: return
+            applySound(book)
+            if (book.ticks?.isActive != true) return
             book.ticks?.cancel()
             // Whoever looks again sees the place at once.
             if (value) publish(book)
             book.ticks = book.scope.launch { tick(book) }
+        }
+
+    /** Something waits for a moment of the sound, as the sleep timer does, so the phone must stay awake. */
+    var timed = false
+        set(value) {
+            if (field == value) return
+            field = value
+            book?.let { applySound(it) }
         }
 
     private val _state = MutableStateFlow<PlaybackState?>(null)
@@ -265,7 +282,7 @@ class SessionAudioPlayer(
         if (speed?.isNaN() == true) return
         book.ownSpeed = speed?.coerceIn(SLOWEST, FASTEST)
         session.setSpeed(book.ownSpeed)
-        backend.setSound(sound(book))
+        applySound(book)
         publish(book)
     }
 
@@ -360,6 +377,7 @@ class SessionAudioPlayer(
         val back = if (asked == null && !book.narrated) {
             rewindMs(Long.MAX_VALUE, core.settings.current.value?.autoRewindSecs ?: 0)
         } else 0
+        book.offload = mayOffload(book)
         backend.load(book.tracks.map { it.source }, start.earlier(back), sound(book))
         backend.setVolume(volume)
         book.loaded = true
@@ -379,7 +397,7 @@ class SessionAudioPlayer(
         }
         book.scope.launch {
             combine(core.settings.current, core.strings) { settings, _ -> settings }.collect {
-                backend.setSound(sound(book))
+                applySound(book)
                 publish(book)
             }
         }
@@ -414,6 +432,7 @@ class SessionAudioPlayer(
     private fun start(book: Book) {
         if (book.atEnd && !book.ended) return finish(book)
         if (book.ended) jump(book, AudioPoint(0, 0)) else rewind(book)
+        applySound(book)
         backend.play()
         publish(book)
     }
@@ -435,6 +454,8 @@ class SessionAudioPlayer(
         book.jumps++
         val to = within(book, at)
         book.asked = to
+        // A jump interrupts the sound anyway.
+        applySound(book, silent = true)
         backend.seekTo(to)
     }
 
@@ -477,11 +498,23 @@ class SessionAudioPlayer(
         _state.collectLatest {
             while (true) {
                 delay(nextTickMs(book))
-                val every = if (visible) REPORT_MS else HIDDEN_REPORT_MS
-                if (!book.landing && clock() - book.heardWhen >= every) report(book)
-                publish(book)
+                look(book)
             }
         }
+    }
+
+    private fun look(book: Book) {
+        val every = if (visible) REPORT_MS else HIDDEN_REPORT_MS
+        if (!book.landing && clock() - book.heardWhen >= every) {
+            report(book)
+            // Off the screen for a while: sleeping from now on is worth one short silence.
+            if (!visible) applySound(book, silent = true)
+        }
+        publish(book)
+    }
+
+    override fun onWoke() {
+        sounded()?.takeIf { it.sounding }?.let(::look)
     }
 
     private fun nextTickMs(book: Book): Long {
@@ -648,7 +681,19 @@ class SessionAudioPlayer(
 
     private fun sound(book: Book): Sound {
         val settings = core.settings.current.value ?: return Sound(book.ownSpeed ?: 1f)
-        return Sound(book.ownSpeed ?: settings.playbackSpeed, settings.skipSilence, settings.volumeBoost)
+        return Sound(book.ownSpeed ?: settings.playbackSpeed, settings.skipSilence, settings.volumeBoost, book.offload)
+    }
+
+    private fun mayOffload(book: Book): Boolean {
+        val settings = core.settings.current.value ?: return false
+        return !timed && !(visible && book.narrated) && !settings.skipSilence && !settings.volumeBoost
+    }
+
+    /** Forbids [Sound.offload] at once, but allows it again only when the change isn't heard. */
+    private fun applySound(book: Book, silent: Boolean = !book.sounding) {
+        if (!book.loaded) return
+        book.offload = mayOffload(book) && (book.offload || silent)
+        backend.setSound(sound(book))
     }
 
     private fun publish(book: Book) {
@@ -705,7 +750,7 @@ class SessionAudioPlayer(
     private companion object {
         const val TICK_MS = 500L
 
-        /** Listening time is lost when this is a minute or more. */
+        /** After a jump, listening time is lost beyond a minute without a report. */
         const val REPORT_MS = 5_000L
         const val HIDDEN_REPORT_MS = 30_000L
         const val STALL_MS = 2_000L

@@ -134,7 +134,7 @@ class VersoApplication : Application(), AudioPlaybackHost {
                     appScope.launch { core.storyteller.returned() }
                 }
                 startedOnce = true
-                if (::sessionPlayer.isInitialized) sessionPlayer.visible = true
+                if (::playerSleepTimer.isInitialized) showPlayer(true)
             }
 
             // Not in onTrimMemory: Android doesn't call that while the audio plays on, as its service
@@ -143,7 +143,7 @@ class VersoApplication : Application(), AudioPlaybackHost {
                 pageDecoder.onHidden(true)
                 if (androidCore == null) return
                 appScope.launch(Dispatchers.Main.immediate) {
-                    sessionPlayer.visible = false
+                    showPlayer(false)
                     audioPlayer.flush()
                 }
                 val session = androidCore?.reader?.value ?: return
@@ -168,6 +168,11 @@ class VersoApplication : Application(), AudioPlaybackHost {
         _displayOverrides.value = DebugHarness.displayOverrides(this)
         ensureCore(forceReopen = result.storageChanged)
         return result
+    }
+
+    private fun showPlayer(visible: Boolean) {
+        sessionPlayer.visible = visible
+        playerSleepTimer.visible = visible
     }
 
     private fun ensureCore(forceReopen: Boolean = false): VersoCore = synchronized(coreLock) {
@@ -197,16 +202,17 @@ class VersoApplication : Application(), AudioPlaybackHost {
         activeStorage = desired
         if (::playerSleepTimer.isInitialized) playerSleepTimer.dispose()
         if (::sessionPlayer.isInitialized) sessionPlayer.dispose()
-        sessionPlayer = SessionAudioPlayer(
+        val player = SessionAudioPlayer(
             opened, audioBackend, languagePlatform,
             CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), SystemClock::elapsedRealtime,
         )
-        // A headset starts the app without a screen, and then no onStop comes.
-        sessionPlayer.visible = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        sessionPlayer = player
         playerSleepTimer = PlayerSleepTimer(
-            sessionPlayer, opened.settings.current, AndroidShakeSource(this),
+            player, opened.settings.current, AndroidShakeSource(this),
             CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), SystemClock::elapsedRealtime,
-        )
+        ) { player.timed = it }
+        // A headset starts the app without a screen, and then no onStop comes.
+        showPlayer(ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
         coverLoader = CoverLoader(opened)
         imageLoader = versoImageLoader(this, coverLoader)
         _coreGeneration.value += 1

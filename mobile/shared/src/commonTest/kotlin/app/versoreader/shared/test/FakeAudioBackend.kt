@@ -112,6 +112,11 @@ class FakeAudioBackend : AudioBackend {
         at = at.copy(positionMs = positionMs)
     }
 
+    /** The phone slept and wakes for more sound. */
+    fun wake() {
+        listener?.onWoke()
+    }
+
     fun nextTrack() {
         at = AudioPoint(at.track + 1, 0)
         listener?.onNextTrack()
