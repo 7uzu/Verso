@@ -588,6 +588,7 @@ class ReaderViewModel(
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             settingsStore.settings.collect { loaded ->
+                readaloud.doubleTapEnabled = loaded?.readaloudDoubleTap == true
                 _state.update { if (it.settings == loaded) it else it.copy(settings = loaded) }
             }
         }
@@ -890,14 +891,14 @@ class ReaderViewModel(
     }
 
     /**
-     * With the double tap on and the book in the player, a tap on narrated text waits for a second one,
-     * which plays from that sentence. Any other tap acts at once: who only reads never waits for a page.
+     * Only taps on narrated text wait for a second tap when double-tap to play is enabled.
+     * All other taps act immediately.
      */
     private fun tapPage(tap: PageTap) {
         val first = waitingTap
         dropWaitingTap()
         val cue = tap.takeIf {
-            _state.value.settings?.readaloudDoubleTap == true && readaloud.state.value?.playback != null &&
+            readaloud.doubleTapEnabled &&
                 pageIsBare(_state.value, annotationController.ui.value) && !inBookmarkCorner(tap.zoneX, tap.zoneY)
         }?.let { readaloud.cueAt(it.pageX, it.pageY) }
         if (first != null) {

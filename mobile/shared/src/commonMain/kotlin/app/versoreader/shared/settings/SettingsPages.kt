@@ -1186,7 +1186,7 @@ internal fun readaloudRows(settings: PhoneSettings): List<SettingRow> = readalou
     id = SettingIds.ReadaloudDoubleTap,
     name = key("settings-readaloud-double-tap"),
     checked = settings.readaloudDoubleTap,
-    hint = key("settings-readaloud-double-tap-hint"),
+    hint = key("settings-readaloud-double-tap-description"),
     words = "settings-words-readaloud-double-tap",
 )
 

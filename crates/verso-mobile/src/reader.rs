@@ -428,7 +428,7 @@ impl ReaderSession {
         self.with("ReaderSession::pixels", |s| s.pixels(generation, page as usize, part as usize))
     }
 
-    /// The player has this book, or is about to: its clips are wanted.
+    /// Request clips for playback or double-tap to play.
     /// `Narration` follows once they are read, then `PageCues` for the pages
     /// drawn without them. Asking again brings only those `PageCues`; false in
     /// a book without narration.

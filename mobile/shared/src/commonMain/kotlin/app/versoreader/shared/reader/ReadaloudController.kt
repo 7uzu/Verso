@@ -67,7 +67,7 @@ data class ReadaloudState(
  * ends; a jump, a new speed or track and a change of status wake it at once. The clip index stays stable
  * across layouts. Only a missing shape on a new cue or layout needs the book thread.
  * The clips come after the book is open, and only once they are wanted: when the player has the
- * book, or something here needs a place. What asked for one waits in [waiting].
+ * book, double-tap to play is enabled, or something here needs a place. What asked for one waits in [waiting].
  * The controls here ask the player, whose state comes back in [ReadaloudState.playback].
  */
 class ReadaloudController internal constructor(private val scope: CoroutineScope, private val player: AudioPlayer?) {
@@ -76,6 +76,13 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
     private var reader: ReaderSession? = null
     private var ticks: Job? = null
     private var foreground = true
+
+    // Settings and narration can arrive in either order.
+    internal var doubleTapEnabled = false
+        set(value) {
+            if (value && !field && !loaded) reader?.attachNarration()
+            field = value
+        }
 
     /** The clips have come. */
     private var loaded = false
@@ -116,8 +123,8 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
             reader = session
             readSince = !narration.listened && !synced && playback()?.active == false
             shown = session.page.value
-            // Taken over from an earlier screen, which had the pages' sentences.
-            if (narration.cues != null) session.attachNarration()
+            // A previous screen may already have received the page's sentences.
+            if (doubleTapEnabled || narration.cues != null) session.attachNarration()
         }
         narration.cues?.let { clips ->
             loaded = true
@@ -175,7 +182,7 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
             player.state
                 .distinctUntilChangedBy { it?.run { Wake(bookId, status, jumps, speed, skipsSilence, at.track, problem) } }
                 .collectLatest { playback ->
-                    if (!loaded && playback?.bookId == session.bookId) session.attachNarration()
+                    if (!loaded && !doubleTapEnabled && playback?.bookId == session.bookId) session.attachNarration()
                     if (playback?.bookId != session.bookId || playback.status == PlaybackStatus.Loading) {
                         update()
                         return@collectLatest

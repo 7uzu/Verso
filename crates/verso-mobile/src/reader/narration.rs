@@ -1,10 +1,9 @@
 //! A readaloud's narration. The book opens and draws its pages without it:
 //! `NarrationAvailable` says at once that there is some, while the session's
 //! own thread reads the timeline (`Job::Timeline`). The clips and the pages'
-//! sentences cost time and memory that who only reads doesn't need, so they
-//! come once Kotlin wants them (`attach_narration`: the player has the book, or
-//! Play was tapped), or by themselves when the reader goes to what was heard
-//! last. Pages drawn before that get their sentences by `Command::PageCues`,
+//! sentences come when Kotlin requests them (`attach_narration`) for playback
+//! or double-tap to play, or when the reader goes to what was heard last.
+//! Pages drawn before that get their sentences by `Command::PageCues`,
 //! without being drawn again; later ones carry them.
 
 use std::sync::Arc;

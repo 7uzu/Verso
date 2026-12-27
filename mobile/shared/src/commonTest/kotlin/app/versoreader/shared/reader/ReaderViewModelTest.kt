@@ -328,18 +328,29 @@ class ReaderViewModelTest {
     }
 
     @Test
-    fun aDoubleTapPlaysItsSentenceOnlyWhenTurnedOnAndNarrating() = readaloudTest {
+    fun aDoubleTapPlaysItsSentenceEvenBeforeTheFirstPlay() = readaloudTest {
         for ((on, narrating) in listOf(false to true, true to false, true to true)) {
             val read = openReadaloud { it.copy(readaloudDoubleTap = on) }
             val vm = read.vm
-            if (narrating) vm.readaloud.play()
-            runCurrent()
-            val waits = on && narrating
+            val session = if (narrating) {
+                vm.readaloud.play()
+                runCurrent()
+                read.session
+            } else {
+                val bare = reopenBare(read)
+                assertTrue(bare.narrationWanted)
+                bare.narration.value = narration(listened = false)
+                runCurrent()
+                bare.emit(ReaderEvent.PageCues(bare.page.value!!.generation, 0, sentences))
+                runCurrent()
+                assertNull(read.player.state.value)
+                bare
+            }
             // The middle of the second sentence: the zone that shows the controls.
             vm.onTap(0.5f, 0.5f, 200, 300)
             runCurrent()
-            assertEquals(!waits, vm.state.value.barsVisible, "on $on, narrating $narrating")
-            if (!waits) continue
+            assertEquals(!on, vm.state.value.barsVisible, "on $on, narrating $narrating")
+            if (!on) continue
             vm.onTap(0.5f, 0.5f, 210, 310)
             runCurrent()
             assertFalse(vm.state.value.barsVisible)
@@ -349,10 +360,10 @@ class ReaderViewModelTest {
             // A single tap keeps its zone, after the wait; beside the text there is none.
             vm.onTap(0.9f, 0.5f, 360, 300)
             runCurrent()
-            assertTrue(read.session.turnCalls.isEmpty())
+            assertTrue(session.turnCalls.isEmpty())
             advanceTimeBy(301)
             runCurrent()
-            assertEquals(listOf(true), read.session.turnCalls)
+            assertEquals(listOf(true), session.turnCalls)
             vm.onTap(0.5f, 0.5f, 200, 500)
             runCurrent()
             assertTrue(vm.state.value.barsVisible)
@@ -587,7 +598,7 @@ class ReaderViewModelTest {
     fun playWaitsForTheNarrationWhicheverPartOfItIsMissing() = readaloudTest {
         // Play tapped before the clips came, and between them and the page's sentences.
         for (early in listOf(true, false)) {
-            val read = openReadaloud()
+            val read = openReadaloud { it.copy(readaloudDoubleTap = false) }
             val vm = read.vm
             val session = reopenBare(read)
             val narrated = vm.readaloud.state.value != null

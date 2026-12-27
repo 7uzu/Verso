@@ -163,7 +163,7 @@ interface ReaderSession {
     fun goToPage(page: Int)
 
     /**
-     * The player has this book, or is about to: its clips are wanted. [narration] gets them once they are
+     * Request clips for playback or double-tap to play. [narration] gets them once they are
      * read, then [ReaderEvent.PageCues] come for the pages drawn without them. Asking again brings only those.
      */
     fun attachNarration()
