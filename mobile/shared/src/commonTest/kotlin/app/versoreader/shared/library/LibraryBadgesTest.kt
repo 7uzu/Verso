@@ -4,6 +4,7 @@ import app.versoreader.shared.core.AudioKind
 import app.versoreader.shared.core.BookAudio
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.BookStatus
+import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.SyncOffer
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -75,5 +76,17 @@ class LibraryBadgesTest {
         assertEquals(0.42f, bookCoverProgress(BookStatus.Reading, 4_200))
         assertEquals(0.25f, bookCoverProgress(BookStatus.Unread, 2_500))
         assertEquals(1f, bookCoverProgress(BookStatus.Reading, 25_000))
+    }
+
+    @Test
+    fun emptyLibrarySearchShowsSearchPromptInsteadOfNoBooks() {
+        val searchEmpty = LibraryUiState(browse = LibraryBrowse.Authors, searchActive = true, query = "")
+        assertEquals(EmptyLibrarySpec("library-search-placeholder"), emptyLibrarySpec(searchEmpty))
+        val searchGenres = LibraryUiState(browse = LibraryBrowse.Genres, searchActive = true, query = "  ")
+        assertEquals(EmptyLibrarySpec("library-search-placeholder"), emptyLibrarySpec(searchGenres))
+        val searchMiss = LibraryUiState(browse = LibraryBrowse.AllBooks, searchActive = true, query = "dune")
+        assertEquals(EmptyLibrarySpec("library-no-results"), emptyLibrarySpec(searchMiss))
+        val emptyAll = LibraryUiState(browse = LibraryBrowse.AllBooks, searchActive = false)
+        assertEquals(EmptyLibrarySpec("library-empty", showImport = true), emptyLibrarySpec(emptyAll))
     }
 }

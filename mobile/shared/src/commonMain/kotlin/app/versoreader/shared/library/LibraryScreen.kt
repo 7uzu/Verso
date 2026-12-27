@@ -1123,69 +1123,36 @@ private fun ResetScrollAfterSort(
     }
 }
 
+internal data class EmptyLibrarySpec(
+    val titleId: String,
+    val bodyId: String? = null,
+    val showImport: Boolean = false,
+)
+
+internal fun emptyLibrarySpec(state: LibraryUiState): EmptyLibrarySpec = when {
+    state.searchActive && state.query.isNotBlank() -> EmptyLibrarySpec("library-no-results")
+    state.media != LibraryMediaFilter.All -> EmptyLibrarySpec(emptyMediaMessageId(state.media))
+    state.searchActive -> EmptyLibrarySpec("library-search-placeholder")
+    state.browse == LibraryBrowse.Folders && state.path.isNotEmpty() ->
+        EmptyLibrarySpec("library-empty-folder", showImport = true)
+    state.browse == LibraryBrowse.Genres && state.path.isEmpty() ->
+        EmptyLibrarySpec("library-empty-genres-title", "library-empty-genres-body", showImport = true)
+    state.browse == LibraryBrowse.Collections && state.path.isEmpty() ->
+        EmptyLibrarySpec("library-empty-collections-title", "library-empty-collections-body")
+    state.path.isNotEmpty() -> EmptyLibrarySpec("library-empty-group", showImport = true)
+    state.browse == LibraryBrowse.AllBooks -> EmptyLibrarySpec("library-empty", showImport = true)
+    state.browse == LibraryBrowse.Authors -> EmptyLibrarySpec("library-empty-authors")
+    state.browse == LibraryBrowse.Series -> EmptyLibrarySpec("library-empty-series")
+    else -> EmptyLibrarySpec("library-empty-group")
+}
+
 @Composable
 private fun EmptyLibrary(state: LibraryUiState, onImport: () -> Unit, onShowAll: () -> Unit) {
-    val title: String
-    val body: String?
-    val showImport: Boolean
     val filtered = state.media != LibraryMediaFilter.All
-    when {
-        state.searchActive && state.query.isNotBlank() -> {
-            title = tr("library-no-results")
-            body = null
-            showImport = false
-        }
-        filtered -> {
-            title = tr(emptyMediaMessageId(state.media))
-            body = null
-            showImport = false
-        }
-        state.browse == LibraryBrowse.Folders && state.path.isNotEmpty() -> {
-            title = tr("library-empty-folder")
-            body = null
-            showImport = true
-        }
-        state.browse == LibraryBrowse.Genres && state.path.isEmpty() -> {
-            title = tr("library-empty-genres-title")
-            body = tr("library-empty-genres-body")
-            showImport = true
-        }
-        state.browse == LibraryBrowse.Collections && state.path.isEmpty() -> {
-            title = tr("library-empty-collections-title")
-            body = tr("library-empty-collections-body")
-            showImport = false
-        }
-        state.searchActive -> {
-            title = tr("library-empty")
-            body = null
-            showImport = false
-        }
-        state.path.isNotEmpty() -> {
-            title = tr("library-empty-group")
-            body = null
-            showImport = true
-        }
-        state.browse == LibraryBrowse.AllBooks -> {
-            title = tr("library-empty")
-            body = null
-            showImport = true
-        }
-        state.browse == LibraryBrowse.Authors -> {
-            title = tr("library-empty-authors")
-            body = null
-            showImport = false
-        }
-        state.browse == LibraryBrowse.Series -> {
-            title = tr("library-empty-series")
-            body = null
-            showImport = false
-        }
-        else -> {
-            title = tr("library-empty-group")
-            body = null
-            showImport = false
-        }
-    }
+    val spec = emptyLibrarySpec(state)
+    val title = tr(spec.titleId)
+    val body = spec.bodyId?.let { tr(it) }
+    val showImport = spec.showImport
     Box(
         modifier = Modifier.fillMaxSize().padding(Space.l),
         contentAlignment = Alignment.Center,
@@ -1195,7 +1162,11 @@ private fun EmptyLibrary(state: LibraryUiState, onImport: () -> Unit, onShowAll:
             verticalArrangement = Arrangement.spacedBy(Space.s),
         ) {
             Icon(
-                imageVector = if (state.browse == LibraryBrowse.Folders) DesignIcons.Folder else UiIcons.Library,
+                imageVector = when {
+                    state.searchActive -> UiIcons.Search
+                    state.browse == LibraryBrowse.Folders -> DesignIcons.Folder
+                    else -> UiIcons.Library
+                },
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(40.dp),

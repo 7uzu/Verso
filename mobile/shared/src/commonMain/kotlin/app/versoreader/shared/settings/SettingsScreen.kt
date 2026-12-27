@@ -498,6 +498,37 @@ private fun ReadestSignInSheet(readest: ReadestSignIn, actions: SettingsActions)
     }
 }
 
+/**
+ * Tracks local text edits for a non-secret field backed by an asynchronous
+ * StateFlow so rapid input doesn't lose characters to stale echoes, while
+ * genuine external changes (saved setup load, server switch, sign-out) apply.
+ */
+internal class FieldTextSync(initial: String) {
+    var text: String = initial
+        private set
+    private var lastExternal: String = initial
+    private val pending = ArrayDeque<String>()
+
+    fun onLocalEdit(newValue: String): String {
+        text = newValue
+        pending.addLast(newValue)
+        return newValue
+    }
+
+    fun onExternalValue(external: String): String {
+        if (external == lastExternal) return text
+        lastExternal = external
+        val index = pending.indexOf(external)
+        if (index >= 0) {
+            repeat(index + 1) { pending.removeFirst() }
+            return text
+        }
+        pending.clear()
+        text = external
+        return text
+    }
+}
+
 /** The typed fields of the Server and Storyteller pages; secrets live in the screen's own state. */
 @Composable
 private fun SyncFieldRow(
@@ -517,6 +548,12 @@ private fun SyncFieldRow(
         row.id == SettingIds.StorytellerUsername ||
         row.id == SettingIds.StorytellerToken ||
         row.id == SettingIds.StorytellerPassword
+    val fieldSync = if (!row.secret) remember(row.id) { FieldTextSync(row.value) } else null
+    var localValue by remember(row.id) { mutableStateOf(row.value) }
+    if (fieldSync != null) {
+        val synced = fieldSync.onExternalValue(row.value)
+        if (synced != localValue) localValue = synced
+    }
     val requester = remember { FocusRequester() }
     if (isStoryteller) {
         val field = when (row.id) {
@@ -548,13 +585,16 @@ private fun SyncFieldRow(
     }
     OutlinedTextField(
         value = when {
-            !row.secret -> row.value
+            !row.secret -> localValue
             isStoryteller -> storytellerSecret
             else -> password
         },
         onValueChange = {
             when {
-                !row.secret -> actions.onField(row.id, it)
+                !row.secret -> {
+                    localValue = fieldSync!!.onLocalEdit(it)
+                    actions.onField(row.id, it)
+                }
                 isStoryteller -> onStorytellerSecret(row.id, it)
                 else -> onPassword(it)
             }

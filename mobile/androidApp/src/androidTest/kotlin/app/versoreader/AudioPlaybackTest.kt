@@ -57,7 +57,7 @@ class AudioPlaybackTest {
         withContext(Dispatchers.Main) { while (player.position()!!.positionMs < 1_000) delay(50) }
         val playing = notification { it.flags and Notification.FLAG_FOREGROUND_SERVICE != 0 && it.actions?.size == 3 }
         assertEquals("Tone", playing.extras.getString(Notification.EXTRA_TITLE))
-        assertEquals("Skip back 15 seconds", playing.actions.first().title)
+        assertEquals("Skip back 10 seconds", playing.actions.first().title)
 
         press(KeyEvent.KEYCODE_MEDIA_PAUSE)
         player.reaches(PlaybackStatus.Paused)

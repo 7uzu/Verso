@@ -552,6 +552,21 @@ class SyncSettingsTest {
         assertFalse(serverRow.alert)
     }
 
+    @Test
+    fun fieldTextSyncIgnoresStaleEchoesAndAppliesExternalResets() {
+        val sync = FieldTextSync("")
+        assertEquals("h", sync.onLocalEdit("h"))
+        assertEquals("ht", sync.onLocalEdit("ht"))
+        assertEquals("htt", sync.onLocalEdit("htt"))
+        assertEquals("http", sync.onLocalEdit("http"))
+        // Stale and conflated echoes from an async StateFlow must not rewind local input.
+        assertEquals("http", sync.onExternalValue("h"))
+        assertEquals("http", sync.onExternalValue("http"))
+        // Genuine external changes (e.g. server switch or sign-out) still apply.
+        assertEquals("", sync.onExternalValue(""))
+        assertEquals("https://saved.example", sync.onExternalValue("https://saved.example"))
+    }
+
     /** Only the messages these tests read, with Fluent-like substitution. */
     private class SyncStrings : Strings {
         override val code = "en"
