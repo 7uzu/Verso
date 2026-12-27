@@ -197,6 +197,10 @@ class SettingsViewModel(
     fun openAudio() =
         show(SettingsPage.Audio, SettingsOrigin())
 
+    /** Opens Audio directly, used by the reader's Readaloud sheet: Back returns to the book. */
+    fun openAudioFromReader(fixed: Boolean = false) =
+        show(SettingsPage.Audio, SettingsOrigin(fromReader = true, fixedPage = fixed))
+
     /** Opens Storyteller directly, used when Library or a prompt sends the reader there. */
     fun openStoryteller() =
         show(SettingsPage.Storyteller, SettingsOrigin())

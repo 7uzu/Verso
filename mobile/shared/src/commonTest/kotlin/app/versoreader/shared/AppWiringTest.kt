@@ -23,6 +23,7 @@ import app.versoreader.shared.playback.AudioPlayerViewModel
 import app.versoreader.shared.playback.SessionAudioPlayer
 import app.versoreader.shared.reader.ReaderDisplay
 import app.versoreader.shared.reader.ReaderPageImage
+import app.versoreader.shared.reader.ReaderSheet
 import app.versoreader.shared.reader.ReaderTextPreview
 import app.versoreader.shared.reader.ReaderUiState
 import app.versoreader.shared.reader.ReaderViewport
@@ -47,6 +48,7 @@ import app.versoreader.shared.reader.ReaderActions
 import app.versoreader.shared.reader.ReaderViewModel
 import app.versoreader.shared.reader.testSelection
 import app.versoreader.shared.settings.SettingIds
+import app.versoreader.shared.settings.SettingsPage
 import app.versoreader.shared.settings.SettingsViewModel
 import app.versoreader.shared.settings.StorytellerSettingsViewModel
 import app.versoreader.shared.settings.SyncSettingsViewModel
@@ -63,6 +65,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.test.assertSame
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -416,6 +419,49 @@ class AppWiringTest {
         for (closed in listOf(ReaderUiState(), open.copy(visible = false))) {
             assertNull(closed.layoutPreview())
             assertNull(closed.textPagePreview())
+        }
+    }
+
+    @Test
+    fun audioSettingsFromTheReadaloudSheetReturnToTheBook() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val settingsVm = SettingsViewModel(core)
+        val dictionariesVm = DictionariesViewModel(core) { BatteryReading(percent = 80, charging = false) }
+        val notesVm = NotesViewModel(core, FakeSharing(), FakeFileSaver())
+        val readerVm = ReaderViewModel(core, FakePageDecoder(), FakeSharing(), settingsStore = settingsVm.store)
+        var actions: ReaderActions? = null
+        try {
+            runHeadless(
+                content = {
+                    actions = rememberReaderActions(
+                        readerViewModel = readerVm,
+                        dictionariesViewModel = dictionariesVm,
+                        settingsViewModel = settingsVm,
+                        notesViewModel = notesVm,
+                        rotates = false,
+                        onListen = {},
+                        onListenOnly = {},
+                    )
+                },
+            ) {
+                readerVm.open("book", ReaderScreen(400, 600, 160))
+                advanceUntilIdle()
+                val readaloud = requireNotNull(actions).readaloud
+                readaloud.onSheet(ReaderSheet.Readaloud)
+                assertEquals(ReaderSheet.Readaloud, readerVm.state.value.sheet)
+                readaloud.onAudioSettings()
+                assertNull(readerVm.state.value.sheet)
+                assertEquals(SettingsPage.Audio, settingsVm.state.value.page)
+                assertTrue(settingsVm.state.value.origin.fromReader)
+                settingsVm.back()
+                assertNull(settingsVm.state.value.page)
+                assertTrue(readerVm.state.value.visible)
+            }
+        } finally {
+            settingsVm.viewModelScope.cancel()
+            dictionariesVm.viewModelScope.cancel()
+            notesVm.viewModelScope.cancel()
+            readerVm.viewModelScope.cancel()
         }
     }
 

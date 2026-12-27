@@ -78,6 +78,7 @@ import app.versoreader.shared.core.AudioPoint
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.Library
 import app.versoreader.shared.core.PlaybackProblem
+import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.PlaybackState
 import app.versoreader.shared.core.PlaybackStatus
 import app.versoreader.shared.core.SleepTimer
@@ -258,6 +259,17 @@ internal data class PlayerOptions(
     val skipSilence: Boolean = false,
     val volumeBoost: Boolean = false,
     val shakeExtend: Boolean = false,
+)
+
+/** What the phone's settings say of them; the defaults until those are read. */
+internal fun playerOptions(settings: PhoneSettings?) = PlayerOptions(
+    skipBackSecs = settings?.skipBackSecs ?: 10,
+    skipForwardSecs = settings?.skipForwardSecs ?: 10,
+    coverColors = settings?.playerCoverColor == true,
+    playbackSpeed = settings?.playbackSpeed ?: 1f,
+    skipSilence = settings?.skipSilence == true,
+    volumeBoost = settings?.volumeBoost == true,
+    shakeExtend = settings?.sleepShakeExtend == true,
 )
 
 /** The open audiobook, whole screen. */

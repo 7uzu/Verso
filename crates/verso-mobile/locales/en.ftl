@@ -758,6 +758,13 @@ reader-switch-audiobook = Switch to audiobook
 reader-narration = Narration
 # Shows the player in place of the pages, at the same sentence.
 reader-listen-only = Listen only
+# Opens the speed, the sleep timer and how the spoken sentence is marked.
+reader-readaloud-options = Readaloud options
+# Under Speed and Sleep timer while the book isn't open in the player.
+reader-readaloud-play-first = Play the book first
+reader-readaloud-speed = Speed
+# Under Sleep timer, the time until the pause: "12:05 left".
+reader-readaloud-sleep-left = { $time } left
 # Goes back to the page with the sentence that plays, and follows the narration again.
 reader-sync-audio = Sync to audio
 reader-saved-passages = Saved passages

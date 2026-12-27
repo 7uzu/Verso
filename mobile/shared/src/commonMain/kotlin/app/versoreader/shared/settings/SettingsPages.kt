@@ -1174,7 +1174,23 @@ private val readaloudMotions = listOf(
     ReadaloudMotion.Slow to "settings-readaloud-motion-slow",
 )
 
-/** How the spoken sentence is marked, for Settings and the reader's Aa sheet. Dimming the rest has no colour. */
+/** A readaloud's own settings, for Settings and the reader's Readaloud sheet. */
+internal fun readaloudRows(settings: PhoneSettings): List<SettingRow> = readaloudMarkRows(settings) + SettingChoice(
+    id = SettingIds.ReadaloudMotion,
+    name = key("settings-readaloud-motion"),
+    options = readaloudMotions.map { (motion, name) -> SettingChoiceOption(motion.name, key(name)) },
+    selected = settings.readaloudMotion.name,
+    hint = key("settings-readaloud-motion-hint"),
+    words = "settings-words-readaloud-motion",
+) + SettingSwitch(
+    id = SettingIds.ReadaloudDoubleTap,
+    name = key("settings-readaloud-double-tap"),
+    checked = settings.readaloudDoubleTap,
+    hint = key("settings-readaloud-double-tap-hint"),
+    words = "settings-words-readaloud-double-tap",
+)
+
+/** How the spoken sentence is marked. Dimming the rest has no colour. */
 internal fun readaloudMarkRows(settings: PhoneSettings): List<SettingChoice> = listOfNotNull(
     SettingChoice(
         id = SettingIds.ReadaloudHighlight,
@@ -1280,20 +1296,7 @@ private fun audioRows(settings: PhoneSettings): List<SettingRow> {
             words = "settings-words-audio-colors",
         ),
         SettingHeading("audio-readaloud-heading", key("settings-readaloud")),
-    ) + readaloudMarkRows(settings) + SettingChoice(
-        id = SettingIds.ReadaloudMotion,
-        name = key("settings-readaloud-motion"),
-        options = readaloudMotions.map { (motion, name) -> SettingChoiceOption(motion.name, key(name)) },
-        selected = settings.readaloudMotion.name,
-        hint = key("settings-readaloud-motion-hint"),
-        words = "settings-words-readaloud-motion",
-    ) + SettingSwitch(
-        id = SettingIds.ReadaloudDoubleTap,
-        name = key("settings-readaloud-double-tap"),
-        checked = settings.readaloudDoubleTap,
-        hint = key("settings-readaloud-double-tap-hint"),
-        words = "settings-words-readaloud-double-tap",
-    )
+    ) + readaloudRows(settings)
 }
 
 /** What the Settings root shows for Sync. */

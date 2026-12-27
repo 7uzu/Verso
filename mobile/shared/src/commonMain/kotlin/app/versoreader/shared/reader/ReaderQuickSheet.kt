@@ -51,25 +51,18 @@ import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.PressSurface
 import app.versoreader.shared.design.Space
-import app.versoreader.shared.design.VersoChoices
-import app.versoreader.shared.design.VersoControlLabel
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoRange
 import app.versoreader.shared.design.VersoStepper
 import app.versoreader.shared.design.paperPreviewColors
 import app.versoreader.shared.design.paperRows
 import app.versoreader.shared.design.rememberBookFontFamily
-import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.tr
-import app.versoreader.shared.settings.ChoiceLook
-import app.versoreader.shared.settings.ColorChoiceDots
 import app.versoreader.shared.settings.MARGIN_RANGE_MM
 import app.versoreader.shared.settings.PUBLISHER_FONT
 import app.versoreader.shared.settings.effectiveTypeface
 import app.versoreader.shared.settings.nameKey
-import app.versoreader.shared.settings.readaloudMarkRows
 import app.versoreader.shared.settings.readingTheme
-import app.versoreader.shared.settings.resolve
 import app.versoreader.shared.settings.typefaceChoices
 import app.versoreader.shared.settings.typefaceName
 import kotlin.math.roundToInt
@@ -95,6 +88,11 @@ internal class QuickSheetActions(
 @Composable
 internal fun quickSheetMaxHeight() = max(LocalWindowInfo.current.containerDpSize.height / 2 - 44.dp, 232.dp)
 
+/** A short, wide screen puts a quick sheet's halves side by side, so the page stays in view. */
+@Composable
+internal fun quickSheetColumns(): Boolean =
+    LocalWindowInfo.current.containerDpSize.let { it.width > it.height && it.height < 480.dp }
+
 @Composable
 internal fun QuickSheet(
     settings: PhoneSettings?,
@@ -104,8 +102,6 @@ internal fun QuickSheet(
     fonts: List<BookFont>,
     publisherFonts: Boolean,
     actions: QuickSheetActions,
-    /** Marks a readaloud's spoken sentence; null for other books. */
-    onReadaloudMark: ((row: String, value: String) -> Unit)? = null,
 ) {
     val title = tr("settings-text")
     Column(
@@ -136,9 +132,7 @@ internal fun QuickSheet(
                     ThemeRows(settings.readingTheme(appDark), actions)
                     QuickBrightness(settings, limits, actions.onBrightnessChange, actions.onBrightnessPreview)
                 }
-                val screen = LocalWindowInfo.current.containerDpSize
-                // A short, wide screen puts them side by side, so the page stays in view.
-                if (screen.width > screen.height && screen.height < 480.dp) {
+                if (quickSheetColumns()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(Space.l)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) { text() }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) { look() }
@@ -147,7 +141,6 @@ internal fun QuickSheet(
                     text()
                     look()
                 }
-                if (onReadaloudMark != null) ReadaloudMark(settings, onReadaloudMark)
             }
         }
     }
@@ -263,25 +256,6 @@ private fun TypefaceChoice(font: BookFont, selected: Boolean, onFont: (String) -
                 fontFamily = if (publisher) null else rememberBookFontFamily(font),
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
-            )
-        }
-    }
-}
-
-/** How the spoken sentence is marked: the rows Settings → Audio has. */
-@Composable
-private fun ReadaloudMark(settings: PhoneSettings, onMark: (row: String, value: String) -> Unit) {
-    val strings = LocalStrings.current
-    readaloudMarkRows(settings).forEach { row ->
-        VersoControlLabel(row.name.resolve(strings), Modifier.padding(top = Space.xs))
-        if (row.look == ChoiceLook.HighlightColors) {
-            ColorChoiceDots(row, { onMark(row.id, it) })
-        } else {
-            VersoChoices(
-                options = row.options,
-                selected = row.options.firstOrNull { it.value == row.selected } ?: row.options.first(),
-                label = { it.name.resolve(strings) },
-                onSelect = { onMark(row.id, it.value) },
             )
         }
     }

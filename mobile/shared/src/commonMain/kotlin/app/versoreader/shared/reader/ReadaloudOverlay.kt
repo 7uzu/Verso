@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -48,10 +49,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.CueGeometry
 import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.PlaybackProblem
 import app.versoreader.shared.core.ReadaloudHighlight
+import app.versoreader.shared.core.SleepTimer
 import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Space
@@ -61,6 +64,7 @@ import app.versoreader.shared.design.inkMatrix
 import app.versoreader.shared.design.narrationFill
 import app.versoreader.shared.design.narrationInk
 import app.versoreader.shared.i18n.tr
+import app.versoreader.shared.playback.SoundActions
 import kotlin.math.roundToInt
 
 /** The narration's controls in the reader. */
@@ -74,9 +78,18 @@ class ReadaloudActions(
     val onSync: () -> Unit = {},
     /** Plays from the selected text. */
     val onPlaySelection: () -> Unit = {},
-    /** Marks the spoken sentence as picked in a row of `readaloudMarkRows`. */
-    val onMark: (row: String, value: String) -> Unit = { _, _ -> },
+    /** Opens the Readaloud sheet, or one of its pages. */
+    val onSheet: (ReaderSheet) -> Unit = {},
+    /** The player, for that sheet's speed and sleep timer. */
+    val player: NarrationPlayer? = null,
+    /** Changes a row of `readaloudRows`. */
+    val onChoice: (row: String, value: String) -> Unit = { _, _ -> },
+    val onToggle: (row: String, on: Boolean) -> Unit = { _, _ -> },
+    val onAudioSettings: () -> Unit = {},
 )
+
+/** The app's player and its sleep timer, and what changes how it sounds. */
+class NarrationPlayer(val player: AudioPlayer, val timer: SleepTimer, val sound: SoundActions)
 
 /**
  * What the sentence spoken now, of these [cues], is marked with: these areas, in page pixels, in or around
@@ -207,6 +220,8 @@ internal fun NarrationControls(
         }
     }
     val label = tr("reader-narration")
+    // Seven buttons and the skips' gaps; a narrow phone has room for the six there are.
+    val centered = LocalWindowInfo.current.containerDpSize.width * 0.9f >= Layout.touchTarget * 7 + Space.m * 2
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(
             modifier.fillMaxWidth().semantics {
@@ -217,6 +232,12 @@ internal fun NarrationControls(
         ) {
             IconButton(onClick = actions.onListenOnly, modifier = Modifier.size(Layout.touchTarget)) {
                 Icon(VersoIcons.Headphones, contentDescription = tr("reader-listen-only"))
+            }
+            IconButton(
+                onClick = { actions.onSheet(ReaderSheet.Readaloud) },
+                modifier = Modifier.size(Layout.touchTarget),
+            ) {
+                Icon(VersoIcons.Sliders, contentDescription = tr("reader-readaloud-options"))
             }
             Row(
                 Modifier.weight(1f),
@@ -230,7 +251,7 @@ internal fun NarrationControls(
                         modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
-                        maxLines = 2,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
                 } else {
@@ -262,6 +283,8 @@ internal fun NarrationControls(
                     }
                 }
             }
+            // Weighs as much as the two buttons at the start, so Play stays in the middle.
+            if (centered && view.problem == null) Box(Modifier.size(Layout.touchTarget))
             if (view.open) {
                 IconButton(onClick = actions.onClose, modifier = Modifier.size(Layout.touchTarget)) {
                     Icon(

@@ -119,6 +119,11 @@ class PlayerSheetActions(
     val onSetNote: (String) -> Unit,
     val onRemoveBookmark: (String) -> Unit,
     val capNote: (String) -> String,
+    val sound: SoundActions,
+)
+
+/** What [SpeedControls] and [SleepControls] change, in the player's sheets and in the reader's. */
+class SoundActions(
     val onSpeed: (Float) -> Unit,
     val onOwnSpeed: (Boolean) -> Unit,
     val onSkipSilence: (Boolean) -> Unit,
@@ -145,8 +150,12 @@ internal fun PlayerSheetHost(
     when (ui.sheet) {
         null -> Unit
         PlayerSheet.Chapters, PlayerSheet.Bookmarks -> ListsSheet(player, ui, ui.sheet, actions, notice)
-        PlayerSheet.Speed -> SpeedSheet(player, options, actions, footer)
-        PlayerSheet.SleepTimer -> SleepSheet(player, options, timer, actions, footer)
+        PlayerSheet.Speed -> VersoSheet(tr("player-speed-title"), tr("common-close"), actions.onDismiss, footer = footer) {
+            SpeedControls(player, options, actions.sound)
+        }
+        PlayerSheet.SleepTimer -> VersoSheet(tr("player-sleep-timer"), tr("common-close"), actions.onDismiss, footer = footer) {
+            SleepControls(player, options, timer, actions.sound)
+        }
     }
 }
 
@@ -363,79 +372,73 @@ private data class Speed(val value: Float, val own: Boolean, val canSetOwn: Bool
 private fun speedOf(state: PlaybackState?) =
     Speed(state?.speed ?: 1f, state?.ownSpeed == true, state?.canSetOwnSpeed == true)
 
+/** The open book's speed, and what else changes how it sounds. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SpeedSheet(
-    player: AudioPlayer,
-    options: PlayerOptions,
-    actions: PlayerSheetActions,
-    footer: (@Composable ColumnScope.() -> Unit)?,
-) {
+internal fun ColumnScope.SpeedControls(player: AudioPlayer, options: PlayerOptions, actions: SoundActions) {
     val speed by remember(player) { player.state.map(::speedOf).distinctUntilChanged() }
         .collectAsState(speedOf(player.state.value))
     // The book's own speed waits until it is loaded; the phone's doesn't.
     val settable = !speed.own || speed.canSetOwn
-    VersoSheet(tr("player-speed-title"), tr("common-close"), actions.onDismiss, footer = footer) {
-        VersoRange(
-            label = tr("settings-audio-speed"),
-            value = speed.value,
-            valueRange = SLOWEST..FASTEST,
-            step = 0,
-            valueText = { tr("player-speed-value", mapOf("speed" to speedText(snapSpeed(it)))) },
-            onChange = { actions.onSpeed(snapSpeed(it)) },
-            enabled = settable,
+    VersoRange(
+        label = tr("settings-audio-speed"),
+        value = speed.value,
+        valueRange = SLOWEST..FASTEST,
+        step = 0,
+        valueText = { tr("player-speed-value", mapOf("speed" to speedText(snapSpeed(it)))) },
+        onChange = { actions.onSpeed(snapSpeed(it)) },
+        enabled = settable,
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        SPEED_PRESETS.forEach { preset ->
+            VersoChip(
+                tr("player-speed-value", mapOf("speed" to speedText(preset))),
+                selected = snapSpeed(speed.value) == preset,
+                enabled = settable,
+            ) { actions.onSpeed(preset) }
+        }
+    }
+    Column {
+        val thisBook = tr("player-speed-this-book")
+        val allBooks = tr("player-speed-all")
+        VersoChoices(
+            options = listOf(true, false),
+            selected = speed.own,
+            label = { if (it) thisBook else allBooks },
+            onSelect = actions.onOwnSpeed,
+            enabled = speed.canSetOwn,
         )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-            SPEED_PRESETS.forEach { preset ->
-                VersoChip(
-                    tr("player-speed-value", mapOf("speed" to speedText(preset))),
-                    selected = snapSpeed(speed.value) == preset,
-                    enabled = settable,
-                ) { actions.onSpeed(preset) }
-            }
-        }
-        Column {
-            val thisBook = tr("player-speed-this-book")
-            val allBooks = tr("player-speed-all")
-            VersoChoices(
-                options = listOf(true, false),
-                selected = speed.own,
-                label = { if (it) thisBook else allBooks },
-                onSelect = actions.onOwnSpeed,
-                enabled = speed.canSetOwn,
-            )
-            Text(
-                if (speed.own) {
-                    tr("player-speed-own-hint", mapOf("speed" to speedText(options.playbackSpeed)))
-                } else {
-                    tr("player-speed-all-hint")
-                },
-                Modifier.padding(top = Space.xs),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        Column {
-            VersoToggle(
-                tr("settings-audio-skip-silence"), options.skipSilence,
-                hint = tr("settings-audio-skip-silence-hint"), onChange = actions.onSkipSilence,
-            )
-            VersoToggle(
-                tr("settings-audio-volume-boost"), options.volumeBoost,
-                hint = tr("settings-audio-volume-boost-hint"), onChange = actions.onVolumeBoost,
-            )
-        }
+        Text(
+            if (speed.own) {
+                tr("player-speed-own-hint", mapOf("speed" to speedText(options.playbackSpeed)))
+            } else {
+                tr("player-speed-all-hint")
+            },
+            Modifier.padding(top = Space.xs),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    Column {
+        VersoToggle(
+            tr("settings-audio-skip-silence"), options.skipSilence,
+            hint = tr("settings-audio-skip-silence-hint"), onChange = actions.onSkipSilence,
+        )
+        VersoToggle(
+            tr("settings-audio-volume-boost"), options.volumeBoost,
+            hint = tr("settings-audio-volume-boost-hint"), onChange = actions.onVolumeBoost,
+        )
     }
 }
 
+/** The sleep timer: what runs, and the times to start it with. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SleepSheet(
+internal fun ColumnScope.SleepControls(
     player: AudioPlayer,
     options: PlayerOptions,
     timer: SleepTimer,
-    actions: PlayerSheetActions,
-    footer: (@Composable ColumnScope.() -> Unit)?,
+    actions: SoundActions,
 ) {
     val state by timer.state.collectAsState()
     val ended by remember(player) {
@@ -444,76 +447,74 @@ private fun SleepSheet(
     val chapters by remember(player) {
         player.state.map { it?.chapters?.isNotEmpty() == true }.distinctUntilChanged()
     }.collectAsState(player.state.value?.chapters?.isNotEmpty() == true)
-    VersoSheet(tr("player-sleep-timer"), tr("common-close"), actions.onDismiss, footer = footer) {
-        when (val now = state) {
-            SleepTimerState.Off -> Unit
-            is SleepTimerState.Running -> {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    now.leftSecs?.let {
-                        Text(
-                            clock(it * 1_000L),
-                            style = MaterialTheme.typography.displaySmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
+    when (val now = state) {
+        SleepTimerState.Off -> Unit
+        is SleepTimerState.Running -> {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                now.leftSecs?.let {
                     Text(
-                        tr(
-                            when {
-                                now.fading -> "player-sleep-fading"
-                                now.chapterEnd -> if (chapters) "player-sleep-until-chapter" else "player-sleep-until-track"
-                                else -> "player-sleep-left"
-                            },
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
+                        clock(it * 1_000L),
+                        style = MaterialTheme.typography.displaySmall,
+                        fontWeight = FontWeight.Bold,
                     )
                 }
-                if (now.canExtend) VersoButton(tr("player-sleep-extend"), onClick = timer::extend)
-                VersoButton(tr("player-sleep-off"), secondary = true, onClick = timer::cancel)
-            }
-            SleepTimerState.JustPaused -> {
-                Text(tr("player-sleep-paused"), Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-                VersoButton(tr("player-sleep-keep-playing"), onClick = timer::extend)
-            }
-        }
-        Column {
-            Text(
-                tr(if (state == SleepTimerState.Off) "player-sleep-after" else "player-sleep-instead"),
-                Modifier.padding(bottom = Space.xs).semantics { heading() },
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            if (ended) {
                 Text(
-                    tr("player-sleep-ended"),
-                    Modifier.padding(bottom = Space.xs),
+                    tr(
+                        when {
+                            now.fading -> "player-sleep-fading"
+                            now.chapterEnd -> if (chapters) "player-sleep-until-chapter" else "player-sleep-until-track"
+                            else -> "player-sleep-left"
+                        },
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
                 )
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                SLEEP_PRESETS.forEach { minutes ->
-                    VersoChip(
-                        tr("player-sleep-minutes", mapOf("minutes" to minutes.toString())),
-                        selected = false,
-                        enabled = !ended,
-                    ) {
-                        timer.start(minutes)
-                    }
-                }
-                VersoChip(
-                    tr(if (chapters) "player-sleep-end-chapter" else "player-sleep-end-track"),
-                    selected = (state as? SleepTimerState.Running)?.chapterEnd == true,
-                    enabled = !ended,
-                ) { timer.startAtChapterEnd() }
-            }
+            if (now.canExtend) VersoButton(tr("player-sleep-extend"), onClick = timer::extend)
+            VersoButton(tr("player-sleep-off"), secondary = true, onClick = timer::cancel)
         }
-        CustomTime(timer, enabled = !ended)
-        VersoToggle(
-            tr("settings-audio-shake"), options.shakeExtend,
-            hint = tr("settings-audio-shake-hint"), onChange = actions.onShakeExtend,
-        )
+        SleepTimerState.JustPaused -> {
+            Text(tr("player-sleep-paused"), Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            VersoButton(tr("player-sleep-keep-playing"), onClick = timer::extend)
+        }
     }
+    Column {
+        Text(
+            tr(if (state == SleepTimerState.Off) "player-sleep-after" else "player-sleep-instead"),
+            Modifier.padding(bottom = Space.xs).semantics { heading() },
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        if (ended) {
+            Text(
+                tr("player-sleep-ended"),
+                Modifier.padding(bottom = Space.xs),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            SLEEP_PRESETS.forEach { minutes ->
+                VersoChip(
+                    tr("player-sleep-minutes", mapOf("minutes" to minutes.toString())),
+                    selected = false,
+                    enabled = !ended,
+                ) {
+                    timer.start(minutes)
+                }
+            }
+            VersoChip(
+                tr(if (chapters) "player-sleep-end-chapter" else "player-sleep-end-track"),
+                selected = (state as? SleepTimerState.Running)?.chapterEnd == true,
+                enabled = !ended,
+            ) { timer.startAtChapterEnd() }
+        }
+    }
+    CustomTime(timer, enabled = !ended)
+    VersoToggle(
+        tr("settings-audio-shake"), options.shakeExtend,
+        hint = tr("settings-audio-shake-hint"), onChange = actions.onShakeExtend,
+    )
 }
 
 @Composable

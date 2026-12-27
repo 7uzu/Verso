@@ -56,7 +56,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
@@ -117,7 +119,7 @@ import app.versoreader.shared.settings.resolve
 import app.versoreader.shared.ui.VersoIcons
 
 /** The contents, go-to and reading settings sheets over the reader page. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
 internal fun ReaderSheetsHost(
     sheet: ReaderSheet,
@@ -126,8 +128,8 @@ internal fun ReaderSheetsHost(
     /** The engine's ranges, steps and defaults for the quick sheet's size stepper. */
     limits: TextSettingsLimits?,
     quick: QuickSheetActions,
-    /** Marks a readaloud's spoken sentence; null for other books. */
-    onReadaloudMark: ((row: String, value: String) -> Unit)? = null,
+    readaloud: () -> ReadaloudState?,
+    readaloudActions: ReadaloudActions,
     onDismiss: () -> Unit,
     onGoTo: () -> Unit,
     onContentsEntry: (ContentsEntry) -> Unit,
@@ -159,14 +161,16 @@ internal fun ReaderSheetsHost(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // The quick sheets leave the page above them readable, so a change can be judged.
-    val quickSheet = sheet == ReaderSheet.Settings || sheet == ReaderSheet.View
+    val readaloudSheet = sheet == ReaderSheet.Readaloud || sheetParent(sheet) == ReaderSheet.Readaloud
+    val quickSheet = sheet == ReaderSheet.Settings || sheet == ReaderSheet.View || readaloudSheet
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        scrimColor = if (quickSheet) {
-            MaterialTheme.colorScheme.scrim.copy(alpha = .12f)
-        } else {
-            BottomSheetDefaults.ScrimColor
+        scrimColor = when {
+            // Its colors are judged on the page itself.
+            readaloudSheet -> Color.Transparent
+            quickSheet -> MaterialTheme.colorScheme.scrim.copy(alpha = .12f)
+            else -> BottomSheetDefaults.ScrimColor
         },
         dragHandle = {
             if (quickSheet) {
@@ -182,10 +186,13 @@ internal fun ReaderSheetsHost(
         // A sheet's page opening from another (Go to, a reading setting) slides in
         // from the end, the sheet's height following it instead of stepping; the
         // same page again — state settling — never replays. Back takes the whole
-        // sheet away the other way, as it did.
+        // sheet away the other way, except from a page with a [sheetParent].
         val previous = remember { Previous(sheet) }
         val direction = remember(sheet) { sheetPageStep(previous.value, sheet) }
         SideEffect { previous.value = sheet }
+        val back = sheetParent(sheet)?.let { parent -> { readaloudActions.onSheet(parent) } }
+        // Composed only on a deeper page, after the sheet's own handler, so it goes first.
+        if (back != null) BackHandler(onBack = back)
         VersoSwap(
             target = sheet,
             modifier = Modifier.fillMaxWidth(),
@@ -246,8 +253,10 @@ internal fun ReaderSheetsHost(
                     fonts = state.fonts,
                     publisherFonts = state.layout?.publisherFonts == true,
                     actions = quick,
-                    onReadaloudMark = onReadaloudMark,
                 )
+                ReaderSheet.Readaloud -> ReadaloudSheet(state.settings, readaloud, readaloudActions)
+                ReaderSheet.ReadaloudSpeed -> ReadaloudSpeedPage(state.settings, readaloud, readaloudActions)
+                ReaderSheet.ReadaloudSleep -> ReadaloudSleepPage(state.settings, readaloud, readaloudActions)
                 ReaderSheet.View -> ViewSheet(
                     view = state.layout?.fixedView ?: state.settings?.fixedView ?: FixedPageView(),
                     customized = state.layout?.fixedCustomized == true,
@@ -310,10 +319,16 @@ internal fun ReaderSheetsHost(
     }
 }
 
+/** The page that Back returns to from [sheet]; null where it closes the sheet. */
+internal fun sheetParent(sheet: ReaderSheet): ReaderSheet? = when (sheet) {
+    ReaderSheet.ReadaloudSpeed, ReaderSheet.ReadaloudSleep -> ReaderSheet.Readaloud
+    else -> null
+}
+
 /** The sheet's page as it sits in the stack: a page opened from another is one deeper. */
 private fun sheetPageDepth(sheet: ReaderSheet): Int = when (sheet) {
     ReaderSheet.GoTo, ReaderSheet.Direction, ReaderSheet.PageText,
-    ReaderSheet.SelectText -> 1
+    ReaderSheet.SelectText, ReaderSheet.ReadaloudSpeed, ReaderSheet.ReadaloudSleep -> 1
     else -> 0
 }
 

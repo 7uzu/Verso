@@ -64,7 +64,6 @@ import app.versoreader.shared.settings.withBrightness
 import app.versoreader.shared.settings.withCycledFooter
 import app.versoreader.shared.settings.withFont
 import app.versoreader.shared.settings.withFontSize
-import app.versoreader.shared.settings.withReadaloudMark
 import app.versoreader.shared.settings.withReadingTheme
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.coroutineContext
@@ -153,7 +152,7 @@ enum class ReaderExclusionError { RefusedLast, Unavailable }
 /** A bottom sheet over the reader page. Annotations opens Contents on its highlights tab. */
 enum class ReaderSheet {
     Contents, Annotations, GoTo, Settings, View, More, Direction, PageText,
-    SelectText, HighlightPalette,
+    SelectText, HighlightPalette, Readaloud, ReadaloudSpeed, ReadaloudSleep,
 }
 
 /** A book footnote over its page, with the tapped marker point in page pixels. */
@@ -2010,6 +2009,9 @@ class ReaderViewModel(
         }
     }
 
+    /** Opens the Readaloud sheet, or [page] of it. */
+    fun openReadaloudSheet(page: ReaderSheet = ReaderSheet.Readaloud) = openSheet(page)
+
     fun openMore() = openSheet(ReaderSheet.More)
 
     fun openDirection() = openSheet(ReaderSheet.Direction)
@@ -2335,9 +2337,6 @@ class ReaderViewModel(
         val dark = sessionAppDark ?: latestAppDark ?: false
         editSettings { it.withReadingTheme(theme, dark) }
     }
-
-    /** Marks the spoken sentence as [value] in the row [id] of `readaloudMarkRows`. */
-    fun setReadaloudMark(id: String, value: String) = editSettings { it.withReadaloudMark(id, value) }
 
     fun setFont(font: String) = editSettings { it.withFont(font) }
 

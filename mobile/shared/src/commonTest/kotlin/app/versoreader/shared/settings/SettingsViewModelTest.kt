@@ -231,7 +231,7 @@ class SettingsViewModelTest {
         assertEquals(HighlightColor.Pink, narration.readaloudColor)
         assertEquals(ReadaloudMotion.Slow, narration.readaloudMotion)
         assertEquals(false, narration.readaloudDoubleTap)
-        reader.setReadaloudMark(SettingIds.ReadaloudColor, "accent")
+        settings.onChoice(SettingIds.ReadaloudColor, "accent")
         advanceUntilIdle()
         assertNull(core.settings.phoneSettings.readaloudColor)
 

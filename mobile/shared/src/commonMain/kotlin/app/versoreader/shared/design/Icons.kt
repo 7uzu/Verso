@@ -332,6 +332,9 @@ object VersoIcons {
     val NextChapter = outline("NextChapter", "m5 4 10 8-10 8z", "M19 5v14")
     val ChevronDown = outline("ChevronDown", "m6 9 6 6 6-6")
     val Speed = outline("Speed", "m12 14 4-4", "M3.34 19a10 10 0 1 1 17.32 0")
+    val Sliders = outline(
+        "Sliders", "M10 5H3", "M12 19H3", "M14 3v4", "M16 17v4", "M21 12h-9", "M21 19h-5", "M21 5h-7", "M8 10v4", "M8 12H3",
+    )
     val BookmarkAdd = outline(
         "BookmarkAdd",
         "M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z",

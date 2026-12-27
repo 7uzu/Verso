@@ -106,12 +106,14 @@ import app.versoreader.shared.notes.plainText
 import app.versoreader.shared.playback.AudioPlayerActions
 import app.versoreader.shared.playback.AudioPlayerScreen
 import app.versoreader.shared.playback.AudioPlayerViewModel
-import app.versoreader.shared.playback.PlayerOptions
 import app.versoreader.shared.playback.PlayerSheetActions
+import app.versoreader.shared.playback.SoundActions
 import app.versoreader.shared.playback.listedBook
+import app.versoreader.shared.playback.playerOptions
 import app.versoreader.shared.reader.FooterTarget
 import app.versoreader.shared.reader.LinkOpener
 import app.versoreader.shared.reader.LookupActions
+import app.versoreader.shared.reader.NarrationPlayer
 import app.versoreader.shared.reader.ReadaloudActions
 import app.versoreader.shared.reader.TranslationActions
 import app.versoreader.shared.reader.WikipediaActions
@@ -425,6 +427,7 @@ private fun AppContent(
         onListen = switchToAudiobook,
         // The reader closes once the player is on top.
         onListenOnly = playerViewModel::show,
+        narration = rememberNarrationPlayer(audioPlayer, sleepTimer, playerViewModel),
     )
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     val playBookmark: (String, AudioPoint) -> Unit = remember(playerViewModel) {
@@ -952,7 +955,30 @@ private fun rememberStatsActions(
     )
 }
 
-private fun readaloudActions(readerViewModel: ReaderViewModel, onListenOnly: () -> Unit): ReadaloudActions {
+private fun soundActions(playerViewModel: AudioPlayerViewModel) = SoundActions(
+    onSpeed = playerViewModel::setSpeed,
+    onOwnSpeed = playerViewModel::setOwnSpeed,
+    onSkipSilence = playerViewModel::setSkipSilence,
+    onVolumeBoost = playerViewModel::setVolumeBoost,
+    onShakeExtend = playerViewModel::setShakeExtend,
+)
+
+@Composable
+private fun rememberNarrationPlayer(
+    audioPlayer: AudioPlayer,
+    sleepTimer: SleepTimer,
+    playerViewModel: AudioPlayerViewModel,
+): NarrationPlayer = remember(audioPlayer, sleepTimer, playerViewModel) {
+    NarrationPlayer(audioPlayer, sleepTimer, soundActions(playerViewModel))
+}
+
+private fun readaloudActions(
+    readerViewModel: ReaderViewModel,
+    settingsViewModel: SettingsViewModel,
+    narration: NarrationPlayer?,
+    onListenOnly: () -> Unit,
+    onAudioSettings: () -> Unit,
+): ReadaloudActions {
     val readaloud = readerViewModel.readaloud
     return ReadaloudActions(
         onPlayOrPause = readaloud::playOrPause,
@@ -962,7 +988,11 @@ private fun readaloudActions(readerViewModel: ReaderViewModel, onListenOnly: () 
         onClose = readaloud::stop,
         onSync = readaloud::syncToAudio,
         onPlaySelection = readerViewModel::playSelection,
-        onMark = readerViewModel::setReadaloudMark,
+        onSheet = readerViewModel::openReadaloudSheet,
+        player = narration,
+        onChoice = settingsViewModel::onChoice,
+        onToggle = settingsViewModel::onToggle,
+        onAudioSettings = onAudioSettings,
     )
 }
 
@@ -976,8 +1006,10 @@ internal fun rememberReaderActions(
     onListen: (audiobook: String) -> Unit,
     /** Shows the player, which has the open readaloud. */
     onListenOnly: () -> Unit,
+    /** The player as the Readaloud sheet has it. */
+    narration: NarrationPlayer? = null,
 ): ReaderActions = remember(
-    readerViewModel, dictionariesViewModel, settingsViewModel, notesViewModel, rotates, onListen, onListenOnly,
+    readerViewModel, dictionariesViewModel, settingsViewModel, notesViewModel, rotates, onListen, onListenOnly, narration,
 ) {
     // A held header or footer field opens Page layout with its row marked.
     val openFieldLayout: (String) -> Unit = { row ->
@@ -1010,7 +1042,10 @@ internal fun rememberReaderActions(
         onHandoffGo = readerViewModel::goToHandoff,
         onHandoffStay = readerViewModel::dismissHandoff,
         onSwitch = { readerViewModel.state.value.audiobook?.let(onListen) },
-        readaloud = readaloudActions(readerViewModel, onListenOnly),
+        readaloud = readaloudActions(
+            readerViewModel, settingsViewModel, narration, onListenOnly,
+            onAudioSettings = { fromReader(settingsViewModel::openAudioFromReader) },
+        ),
         onProgress = readerViewModel::goToProgress,
         onNoticeShown = readerViewModel::noticeShown,
         onContents = readerViewModel::openContents,
@@ -1822,11 +1857,7 @@ private fun PlayerDestination(
                 onSetNote = playerViewModel::setBookmarkNote,
                 onRemoveBookmark = playerViewModel::removeBookmark,
                 capNote = notesViewModel::capNote,
-                onSpeed = playerViewModel::setSpeed,
-                onOwnSpeed = playerViewModel::setOwnSpeed,
-                onSkipSilence = playerViewModel::setSkipSilence,
-                onVolumeBoost = playerViewModel::setVolumeBoost,
-                onShakeExtend = playerViewModel::setShakeExtend,
+                sound = soundActions(playerViewModel),
             ),
         )
     }
@@ -1840,15 +1871,7 @@ private fun PlayerDestination(
                     player = audioPlayer,
                     state = state,
                     library = core.library,
-                    options = PlayerOptions(
-                        skipBackSecs = phoneSettings?.skipBackSecs ?: 10,
-                        skipForwardSecs = phoneSettings?.skipForwardSecs ?: 10,
-                        coverColors = phoneSettings?.playerCoverColor == true,
-                        playbackSpeed = phoneSettings?.playbackSpeed ?: 1f,
-                        skipSilence = phoneSettings?.skipSilence == true,
-                        volumeBoost = phoneSettings?.volumeBoost == true,
-                        shakeExtend = phoneSettings?.sleepShakeExtend == true,
-                    ),
+                    options = playerOptions(phoneSettings),
                     imageLoader = imageLoader,
                     timer = sleepTimer,
                     actions = actions,
