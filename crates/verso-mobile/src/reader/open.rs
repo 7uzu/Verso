@@ -16,7 +16,7 @@ use verso_core::document::{CreEngine, FontFace, Layout, Metadata, PageMap, Paths
 use verso_core::gfx::ColorMode;
 use verso_core::library::format::BookFormat;
 use verso_core::library::source::{self, Held, Staging};
-use verso_core::library::{Book, epub};
+use verso_core::library::{Book, Metadata as LibraryMetadata, Stamp, epub};
 use verso_core::lock::MutexExt;
 use verso_core::paths::CorePaths;
 use verso_core::reader::PageCache;
@@ -265,6 +265,8 @@ pub(super) struct Loaded {
     saved: BookState,
     seed: Option<ReadingSpeed>,
     source: Option<Held>,
+    /// See `Command::Open`.
+    drm_verified: Option<Stamp>,
 }
 
 /// What the session's threads tell it.
@@ -320,6 +322,25 @@ fn verify_link(store: &Store, library: &Library, book: &Book, stop: &AtomicBool)
         .ok_or_else(|| Note::LoadFailed(ReaderFailure::LinkedChanged, "linked book changed during open".into()))
 }
 
+/// The stamp of the file that `book`'s record says has no DRM, if the record
+/// can say so: its metadata read looks for DRM as the opening does, and marks
+/// the book rather than refusing it. `just_read`: the record comes from the
+/// file a linked book is held on now.
+fn drm_verified(book: &Book, just_read: bool) -> Option<Stamp> {
+    let read = !book.metadata_pending && book.error.is_none() && book.metadata.version >= LibraryMetadata::VERSION;
+    if book.format() != Some(BookFormat::Epub) || !read || book.drm_protected {
+        return None;
+    }
+    if !source::is_linked(&book.path) {
+        return Some(book.stamp.clone());
+    }
+    let file = source::file_stamp(&book.path).ok()?;
+    // Providers list whole milliseconds, and 0 for a date they don't know.
+    let ms = |stamp: &Stamp| (stamp.modified_secs, stamp.modified_nanos / 1_000_000);
+    let listed = file.size == book.stamp.size && ms(&file) == ms(&book.stamp) && ms(&file) != (0, 0);
+    (just_read || listed).then_some(file)
+}
+
 fn load(store: &Store, library: &Library, book: &Book, stop: &AtomicBool) -> Note {
     if book.format() == Some(BookFormat::Audio) {
         return Note::LoadFailed(ReaderFailure::Audiobook, "an audiobook has no pages".into());
@@ -347,6 +368,7 @@ fn load(store: &Store, library: &Library, book: &Book, stop: &AtomicBool) -> Not
     // aside and the book opens fresh, as on the Kindle.
     match store.book_state_to_edit(&book.id) {
         Ok(saved) => Note::Loaded(Box::new(Loaded {
+            drm_verified: drm_verified(verified.as_ref().unwrap_or(book), verified.is_some()),
             verified,
             saved: saved.unwrap_or_default(),
             seed: store.reading_speed(),
@@ -504,6 +526,7 @@ impl ReaderSession {
             bridge: bridge.clone(),
             jobs,
             hold: Some(hold),
+            drm_verified: None,
             stop,
             dictionary,
             dictionary_set: None,
@@ -616,12 +639,13 @@ impl Session {
     }
 
     /// Gives the book to the book thread, at its saved place.
-    fn open(&mut self, Loaded { verified, saved, seed, source }: Loaded) {
+    fn open(&mut self, Loaded { verified, saved, seed, source, drm_verified }: Loaded) {
         if let Some(book) = verified {
             self.language = BookLanguage::new(book.metadata.language.clone(), book.metadata.title.clone());
             self.book = book;
         }
         self.phase = Phase::Open;
+        self.drm_verified = drm_verified;
         if let Some(hold) = &mut self.hold {
             hold.source = source;
         }
@@ -707,6 +731,7 @@ impl Session {
             position: self.anchor.clone(),
             progress: self.anchor_progress,
             pdf: self.pdf.clone(),
+            drm_verified: self.drm_verified.clone(),
         });
     }
 

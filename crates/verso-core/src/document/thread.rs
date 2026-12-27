@@ -77,6 +77,7 @@ use crate::geom::{Point, Rect};
 use crate::gfx::ColorMode;
 use crate::gfx::highlight_gray;
 use crate::library::format::BookFormat;
+use crate::library::{Stamp, source};
 use crate::lock::MutexExt;
 use crate::page_layout::PageLayout;
 use anyhow::Result;
@@ -239,6 +240,9 @@ pub enum Command {
         progress: u32,
         /// How a PDF is shown (the defaults when None); ignored for books.
         pdf: Option<PdfView>,
+        /// The `source::file_stamp` of the EPUB when it was found free of DRM.
+        /// While the file still has it, it isn't checked again. None checks.
+        drm_verified: Option<Stamp>,
     },
     /// Lays the book out again at `position` (its current place when
     /// empty) and replies with `Reply::Opened` and `Reply::Page`.
@@ -1288,9 +1292,21 @@ impl EngineLoop {
                 position,
                 progress,
                 pdf,
+                drm_verified,
             } => {
                 self.generation = generation;
-                let lost = self.open(path, &language, layout, &typography, &page, colors, &position, progress, pdf)?;
+                let lost = self.open(
+                    path,
+                    &language,
+                    layout,
+                    &typography,
+                    &page,
+                    colors,
+                    &position,
+                    progress,
+                    pdf,
+                    drm_verified,
+                )?;
                 #[cfg(feature = "audio")]
                 if let Some(Book::Cre(doc)) = self.doc.as_mut() {
                     doc.readaloud = readaloud;
@@ -1603,6 +1619,7 @@ impl EngineLoop {
         position: &Position,
         progress: u32,
         pdf: Option<PdfView>,
+        drm_verified: Option<Stamp>,
     ) -> Result<bool> {
         self.close_book();
         self.prelayout.before_open(&self.engine);
@@ -1612,7 +1629,9 @@ impl EngineLoop {
             let near = pdf::parse_position(position).map_or(0, |(page, _)| page);
             Book::Pdf(Box::new(PdfDocument::open(&path, self.dimensions, self.dpi, page, pdf, near)?))
         } else {
-            if format == Some(BookFormat::Epub) {
+            // Compared only here, so a file replaced since is checked.
+            let verified = || drm_verified.is_some_and(|v| source::file_stamp(&path).is_ok_and(|now| now == v));
+            if format == Some(BookFormat::Epub) && !verified() {
                 crate::library::epub::refuse_drm(&path)?;
             }
             let colors = colors.filter(|_| self.color == ColorMode::Color32);

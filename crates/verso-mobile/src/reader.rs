@@ -91,7 +91,7 @@ use crate::turns::Writer;
 use verso_core::audio::handoff::Spot;
 use verso_core::document::thread::{Command, Page};
 use verso_core::document::{Metadata, PageMap, Position, TocEntry, pdf::PdfView};
-use verso_core::library::{Book, PageProgression};
+use verso_core::library::{Book, PageProgression, Stamp};
 use verso_core::lock::MutexExt;
 use verso_core::reader::annotations::Annotations;
 use verso_core::reader::hidden::Hidden;
@@ -160,6 +160,8 @@ struct Session {
     jobs: JobWorker<Job>,
     /// Releases the one-book-at-a-time slot when the book is closed.
     hold: Option<OpenBook>,
+    /// See `Command::Open`.
+    drm_verified: Option<Stamp>,
     /// Set at the end: a slow provider isn't waited for.
     stop: Arc<AtomicBool>,
     /// The app's lazy dictionary slot, if the app created a dictionary.

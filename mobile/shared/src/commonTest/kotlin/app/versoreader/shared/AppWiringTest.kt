@@ -240,6 +240,8 @@ class AppWiringTest {
     private class RecordingDisplay : ReaderDisplay {
         var lightBackground: Boolean? = null
         var immersive: Boolean? = null
+        /** Whether the system bars were already to hide in the frame that showed the reader. */
+        var immersiveAtOnce: Boolean? = null
         var active: Boolean? = null
         var rotation: Rotation? = null
         var volumeButtons: Boolean? = null
@@ -266,6 +268,7 @@ class AppWiringTest {
             volumeButtons: Boolean,
             onTurn: (forward: Boolean) -> Unit,
         ) {
+            if (active && this.active != true) immersiveAtOnce = immersive
             this.active = active
             this.rotation = rotation
             this.volumeButtons = volumeButtons
@@ -337,6 +340,7 @@ class AppWiringTest {
                 val session = core.reader.value as FakeReaderSession
                 assertEquals(Destination.Reader, route?.target?.destination)
                 assertEquals(listOf(true, true, true), listOf(display.lightBackground, display.immersive, display.active))
+                assertEquals(false, display.immersiveAtOnce, "the reader's first frame doesn't wait for the system")
                 assertEquals(true, display.volumeButtons)
 
                 val before = compositions

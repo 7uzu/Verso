@@ -195,11 +195,9 @@ class AndroidVersoCore(
     private fun openReaderNow(bookId: String, screen: ReaderScreen, appDark: Boolean): OpenReaderResult {
         val app = app ?: return OpenReaderResult.NotReady
         return try {
-            // The reader prepares the book's language only once the dictionary exists.
-            androidDictionaries.start()
             val session = AndroidReaderSession(bookId, app.openReader(bookId, screen.toRust(), appDark), dispatcher, {
                 books.linkedFolders.scanAgain(bookId)
-            }) { ended ->
+            }, androidDictionaries::start) { ended ->
                 leavingReaders.remove(ended)
                 readerOpenings.ended(ended)
                 if (activeReader.value === ended) activeReader.value = null

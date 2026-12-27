@@ -740,11 +740,19 @@ lUInt32 lStr_crc32( lUInt32 prevValue, const void * buf, int size )
     // the size, the first 1 MiB and the last 4 MiB: plain text books are never
     // that large, and an EPUB ends with its ZIP directory, which has every
     // entry's own CRC32. Only 64-bit builds: an e-reader keeps its cached books.
+    // Android does so past 16 MiB, but there only for a ZIP: a large FB2 or MOBI
+    // has no such directory, and an edit in its middle must still be noticed.
     (
         "crengine/src/lvstream.cpp",
         "        for ( lvpos_t pos = 0; pos<size; pos+=CRC_BUF_SIZE ) {\n            lvsize_t sz = size - pos;",
         r#"#if LVLONG_FILE_SUPPORT == 1
-        const bool sampled = size > ((lvsize_t)256 << 20);
+        bool sampled = size > ((lvsize_t)256 << 20);
+#if defined(__ANDROID__)
+        if ( !sampled && size > ((lvsize_t)16 << 20) ) {
+            sampled = Read( buf, 4, &bytesRead ) == LVERR_OK && bytesRead == 4 && memcmp( buf, "PK\x03\x04", 4 ) == 0;
+            SetPos( 0 );
+        }
+#endif
         if ( sampled )
             dst = lStr_crc32( dst, &size, sizeof(size) );
 #endif

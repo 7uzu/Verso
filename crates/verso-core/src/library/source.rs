@@ -479,6 +479,17 @@ pub fn stamp(path: &Path) -> io::Result<Stamp> {
     super::worker::stamp(&meta).map_err(io::Error::other)
 }
 
+/// The stamp of the very file the book at `path` is read from now. Unlike
+/// [`stamp`] of a linked book, which is the listed one, this is the held
+/// file's own; a linked book nobody holds has none.
+pub fn file_stamp(path: &Path) -> io::Result<Stamp> {
+    if !is_linked(path) {
+        return stamp(path);
+    }
+    let file = SOURCES.held(path)?.ok_or(io::ErrorKind::NotFound)?;
+    super::worker::stamp(&file.metadata()?).map_err(io::Error::other)
+}
+
 /// Opens the linked book at `path` for as long as the result lives. Ends
 /// early with `Interrupted` once `stop` is set, however slow the provider is.
 pub fn hold(path: &Path, staging: &Staging, stop: &AtomicBool) -> io::Result<Held> {

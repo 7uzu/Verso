@@ -1120,10 +1120,10 @@ fn every_reading_theme_keeps_readable_contrast_and_polarity() {
 #[test]
 fn presented_prepares_dictionaries_for_the_book_language() {
     let shelf = Shelf::new(&["reader.epub"]);
-    let dictionary = shelf.app.dictionary().unwrap();
-    assert_eq!(dictionary.prepared_language_for_test(), None);
     let session = shelf.open("reader.epub");
     let (_layout, page) = laid_out(&session);
+    // The app makes it only now, right before it presents the first page.
+    let dictionary = shelf.app.dictionary().unwrap();
     assert_eq!(dictionary.prepared_language_for_test(), None);
     present(&session, &page);
     assert!(dictionary.prepared_language_for_test().is_some());

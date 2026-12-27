@@ -149,7 +149,8 @@ fn list_dated(library: &crate::Library, folder: &Folder, date: u64, background: 
     } else {
         wait_event(library, |e| matches!(e, LibraryEvent::Linked { request_id, .. } if *request_id == request));
     }
-    library.worker().current().books.iter().find(|b| b.available).unwrap().clone()
+    let linked = |b: &&Book| b.available && verso_core::library::source::is_linked(&b.path);
+    library.worker().current().books.iter().find(linked).unwrap().clone()
 }
 
 #[test]
@@ -210,6 +211,83 @@ fn a_first_open_before_background_reading_saves_identity_before_a_date_change() 
     let late = Book { path: first.path.clone(), ..touched };
     assert!(library.confirm_link(&first, late).unwrap().is_none());
     assert_eq!(library.worker().current().books.len(), 1);
+}
+
+/// The fixture book with an `encryption.xml` for DRM, or for obfuscated fonts
+/// alone, which is no DRM. Both have the same size.
+fn encrypted_epub(path: &std::path::Path, drm: bool, modified: std::time::SystemTime) {
+    use std::io::Write;
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures");
+    let mut from = zip::ZipArchive::new(File::open(fixtures.join("reader.epub")).unwrap()).unwrap();
+    let mut to = zip::ZipWriter::new(File::create(path).unwrap());
+    for i in 0..from.len() {
+        to.raw_copy_file(from.by_index_raw(i).unwrap()).unwrap();
+    }
+    let algorithm = if drm { "http://www.example.org/2008/locking" } else { "http://www.idpf.org/2008/embedding " };
+    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    to.start_file("META-INF/encryption.xml", stored).unwrap();
+    write!(
+        to,
+        r#"<encryption><EncryptedData><EncryptionMethod Algorithm="{algorithm}"/></EncryptedData></encryption>"#
+    )
+    .unwrap();
+    to.finish().unwrap().set_modified(modified).unwrap();
+}
+
+fn date(ms: u64) -> std::time::SystemTime {
+    std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms)
+}
+
+/// Opens the book and closes it again; why it didn't open, or None.
+fn open_failure(shelf: &Shelf, id: &str) -> Option<ReaderFailure> {
+    let session = shelf.app.open_reader(id.into(), tests::SCREEN, false).unwrap();
+    let failed = |event: &ReaderEvent| match event {
+        ReaderEvent::OpenFailed { reason, .. } => Some(*reason),
+        _ => None,
+    };
+    let events = wait(&session, |event| failed(event).is_some() || matches!(event, ReaderEvent::Page { .. }));
+    let failure = events.iter().find_map(failed);
+    if failure.is_none() {
+        session.close_book().unwrap();
+    }
+    closed(&session);
+    failure
+}
+
+#[test]
+fn only_the_very_file_the_library_read_opens_without_a_drm_check() {
+    let shelf = Shelf::with_books(1, |books| encrypted_epub(&books.join("local.epub"), false, date(100)));
+    let dir = tempfile::tempdir().unwrap();
+    let folder = Arc::new(Folder { dir: dir.path().to_owned(), ..Default::default() });
+    shelf.app.set_book_source(Some(folder.clone())).unwrap();
+    let library = shelf.app.library().unwrap();
+    let original = folder.original("reader.epub");
+    let local = shelf.id("local.epub");
+    encrypted_epub(&original, false, date(100));
+    let linked = list_dated(&library, &folder, 100, false);
+    assert!(!linked.metadata_pending);
+    for (id, path) in [(&local, shelf.dir.path().join("files/books/local.epub")), (&linked.id, original.clone())] {
+        assert_eq!(open_failure(&shelf, id), None, "{}", path.display());
+        // What the library read is trusted, which shows that nothing looks again.
+        encrypted_epub(&path, true, date(100));
+        assert_eq!(open_failure(&shelf, id), None, "{}: the same size and date", path.display());
+        encrypted_epub(&path, true, date(200));
+        assert_eq!(open_failure(&shelf, id), Some(ReaderFailure::Drm), "{}: changed", path.display());
+    }
+}
+
+#[test]
+fn a_linked_book_listed_but_not_read_yet_is_checked_for_drm() {
+    let shelf = Shelf::new(&[]);
+    let dir = tempfile::tempdir().unwrap();
+    let folder = Arc::new(Folder { dir: dir.path().to_owned(), ..Default::default() });
+    encrypted_epub(&folder.original("reader.epub"), true, date(100));
+    shelf.app.set_book_source(Some(folder.clone())).unwrap();
+    folder.revoked.store(true, Ordering::SeqCst);
+    let unread = list_dated(&shelf.app.library().unwrap(), &folder, 100, true);
+    folder.revoked.store(false, Ordering::SeqCst);
+    assert!(unread.metadata_pending);
+    assert_eq!(open_failure(&shelf, &unread.id), Some(ReaderFailure::Drm));
 }
 
 #[test]

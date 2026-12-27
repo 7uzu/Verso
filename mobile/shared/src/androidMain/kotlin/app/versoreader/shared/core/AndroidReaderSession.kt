@@ -47,18 +47,22 @@ import uniffi.verso_mobile.SyncOfferForm as RustSyncOfferForm
  * [ReaderSession] over the UniFFI object, which only the bridge dispatcher
  * touches. [onEnded] runs there once the Rust session is gone, and
  * [onChanged] when the book's file isn't the one that was listed.
+ * [startDictionaries] runs there once, right before a text book's first page is
+ * presented: presenting it prepares them for the book.
  */
 internal class AndroidReaderSession(
     override val bookId: String,
     handle: RustReaderSession,
     private val dispatcher: BridgeDispatcher,
     private val onChanged: () -> Unit,
+    private val startDictionaries: () -> Unit = {},
     private val onEnded: (AndroidReaderSession) -> Unit,
 ) : ReaderSession {
     private var handle: RustReaderSession? = handle
 
     /** The live session for another bridge object's call, on the dispatcher; null once it ended. */
     val rustSession: RustReaderSession? get() = handle
+    private var dictionariesStarted = false
     private val layoutFlow = MutableStateFlow<ReaderLayout?>(null)
     private val contentsFlow = MutableStateFlow<ReaderContents?>(null)
     private val narrationFlow = MutableStateFlow<ReaderNarration?>(null)
@@ -193,8 +197,14 @@ internal class AndroidReaderSession(
     override suspend fun clearReturnHistory(): Boolean =
         ask("clear_return_history", false) { it.clearReturnHistory() }
 
-    override fun presented(page: ReaderPage) =
-        run("presented") { it.presented(page.generation.toULong(), page.page.toUInt(), page.part.toUInt()) }
+    override fun presented(page: ReaderPage) = run("presented") {
+        // Only now, so that starting them doesn't hold up the opening. A lookup starts them too.
+        if (!dictionariesStarted && layoutFlow.value?.fixed != true) {
+            dictionariesStarted = true
+            attempt("starting the dictionaries", Unit, startDictionaries)
+        }
+        it.presented(page.generation.toULong(), page.page.toUInt(), page.part.toUInt())
+    }
 
     override fun setCovered(covered: Boolean) = run("set_covered") { it.setCovered(covered) }
 

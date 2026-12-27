@@ -136,6 +136,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
             position,
             progress: 0,
             pdf: None,
+            drm_verified: None,
         });
     };
     let relayout = |generation, typography: &Typography, position: &Position, preview| {
@@ -263,6 +264,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         position: anchor.clone(),
         progress: 0,
         pdf: None,
+        drm_verified: None,
     });
     let replies = until(&is_page);
     assert!(matches!(replies.first(), Some(Reply::Opened { columns: 2, .. })), "the layout reports its columns");
@@ -465,6 +467,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
                 position: Position::default(),
                 progress: 0,
                 pdf: None,
+                drm_verified: None,
             });
         };
         open_spoken(13, Some(timeline.clone()));

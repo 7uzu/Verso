@@ -289,6 +289,7 @@ impl Books {
             position: saved.position,
             progress: raw_progress,
             pdf: saved.pdf,
+            drm_verified: None,
         });
         Ok(())
     }

@@ -1,11 +1,15 @@
 package app.versoreader.shared
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import app.versoreader.shared.core.FirstLaunchStep
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.dictionaries.DictionariesViewModel
@@ -149,7 +153,16 @@ internal fun ReaderWindowEffects(
             else -> !dark
         },
     )
-    display.immersive(reading && !barsVisible)
+    // Hiding the bars waits for the system, so the frame that shows the reader goes first. That needs
+    // no page, and the page's size doesn't depend on the bars.
+    var shown by remember(reading) { mutableStateOf(false) }
+    LaunchedEffect(reading) {
+        if (reading) {
+            withFrameNanos {}
+            shown = true
+        }
+    }
+    display.immersive(reading && shown && !barsVisible)
     val (rotation, keepScreenOn, volumeButtons) = settingsViewModel.settings.collectPart {
         Triple(it?.rotation ?: Rotation.FollowPhone, it?.keepScreenOn ?: true, it?.volumeButtons == true)
     }.value

@@ -208,7 +208,7 @@ internal class AndroidDictionaries(
     override suspend fun resetDictionarySetOrder(setId: String): DictionaryEditResult? =
         operations.request("reset_dictionary_set_order") { it.resetDictionarySetOrder(setId) }
 
-    /** Makes the object if there is none, as opening a book needs it; on the dispatcher. */
+    /** Makes the object if there is none, as an open book's first page needs it; on the dispatcher. */
     fun start() {
         try {
             handle.use {}

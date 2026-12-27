@@ -23,7 +23,9 @@ import uniffi.verso_mobile.LentPixels as RustLentPixels
 import uniffi.verso_mobile.NoHandle
 import uniffi.verso_mobile.ReaderEvent as RustReaderEvent
 import uniffi.verso_mobile.ReaderHandoff as RustReaderHandoff
+import uniffi.verso_mobile.ReaderLayout as RustReaderLayout
 import uniffi.verso_mobile.ReaderSession as RustReaderSession
+import uniffi.verso_mobile.ReadingDirection as RustReadingDirection
 
 class AndroidReaderSessionTest {
     private class FakeSession : RustReaderSession(NoHandle) {
@@ -33,6 +35,11 @@ class AndroidReaderSessionTest {
         override fun requestHandoff(switching: Boolean): ULong = ++handoffs
         var closing: () -> Unit = {}
         override fun closeBook() = closing()
+        var presenting: () -> Unit = {}
+        override fun presented(generation: ULong, page: UInt, part: UInt): Boolean {
+            presenting()
+            return true
+        }
         override fun drain(): List<RustReaderEvent> = next().also { next = { emptyList() } }
         override fun close() = throw IllegalStateException("letting it go panicked too")
 
@@ -177,6 +184,45 @@ class AndroidReaderSessionTest {
             }
         }
     }
+
+    @Test
+    fun aTextBooksFirstPresentedPageStartsTheDictionariesBeforeItCounts() {
+        val page = ReaderPage(
+            generation = 1, revision = 1, page = 0, part = 0, parts = 1, progress = 0, percent = 0, label = "1",
+            excluded = false, atEnd = false,
+        )
+        fun steps(fixed: Boolean, act: (AndroidReaderSession) -> Unit): List<String> {
+            val steps = Collections.synchronizedList(mutableListOf<String>())
+            val rust = FakeSession()
+            rust.presenting = { steps += "presented" }
+            val start = {
+                steps += "dictionaries"
+                error("a page counts also when they don't start")
+            }
+            val session = AndroidReaderSession("book", rust, dispatcher, {}, start) {}
+            dispatcher.post {
+                rust.next = { listOf(RustReaderEvent.Layout(layout(fixed))) }
+                session.drain()
+            }
+            act(session)
+            bridgeRan()
+            return steps
+        }
+        val twice = { session: AndroidReaderSession -> repeat(2) { session.presented(page) } }
+        assertEquals(listOf("dictionaries", "presented", "presented"), steps(fixed = false, twice))
+        assertEquals(listOf("presented", "presented"), steps(fixed = true, twice), "a comic has no words")
+        val ended = steps(fixed = false) { session ->
+            dispatcher.post { session.end(saved = true) }
+            session.presented(page)
+        }
+        assertEquals(emptyList(), ended, "a page of a closed book")
+    }
+
+    private fun layout(fixed: Boolean) = RustReaderLayout(
+        generation = 1u, title = "Book", authors = "", pages = 1u, mainPages = 1u, numberedPages = 1u, columns = 1u,
+        fixed = fixed, fixedView = null, fixedCustomized = false, rtl = false, direction = RustReadingDirection.AUTOMATIC,
+        autoRtl = false, language = "", publisherFonts = false, textColor = 0u, backgroundColor = 0u,
+    )
 
     @Test
     fun aHandoffGetsItsOwnAnswerAndNoneOnceTheBookClosed() = runBlocking {
