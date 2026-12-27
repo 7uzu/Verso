@@ -44,7 +44,6 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::turns::Writer;
-use verso_core::audio::smil::SmilTimeline;
 use verso_core::library::Book;
 use verso_core::library::audio::BookChapter;
 use verso_core::lock::MutexExt;
@@ -53,7 +52,6 @@ use verso_core::stats::tracker::Moment;
 use verso_core::stats::tracker::listening::ListeningTracker;
 use verso_core::store::Store;
 use verso_core::store::audio::AudioPosition;
-use verso_core::storyteller::sync::SpineMap;
 
 use crate::bridge::{self, Bridge};
 use crate::error::MobileError;
@@ -158,7 +156,7 @@ struct Session {
     storyteller: storyteller::StorytellerState,
     storyteller_sync: Arc<StorytellerSyncHub>,
     /// Loaded for Storyteller Readalouds so Listen-Only maps `(track, ms) ↔ (spine_href, #id)`.
-    readaloud_map: Option<Box<(SmilTimeline, SpineMap)>>,
+    readaloud_map: Option<Box<storyteller::ReadaloudMap>>,
     /// When a place was last queued (`Moment::with_sleep`), and its track.
     last_save: Option<(Instant, u32)>,
     /// The book has a place, saved or from this session.

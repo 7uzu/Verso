@@ -3,6 +3,7 @@ package app.versoreader.shared.reader
 import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.AudioPoint
 import app.versoreader.shared.core.CueGeometry
+import app.versoreader.shared.core.PlaybackProblem
 import app.versoreader.shared.core.PlaybackState
 import app.versoreader.shared.core.PlaybackStatus
 import app.versoreader.shared.core.ReaderCue
@@ -16,10 +17,28 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
+import kotlin.math.ceil
 
 /** The longest silence between two clips in which the first one's sentence stays marked. */
 private const val HELD_GAP_MS = 1_000L
+
+/** The sleep between looks at a playing readaloud, bounded as its place may drift or be told late. */
+private val LOOK_MS = 50L..1_000L
+
+/** What of the player's state wakes the loop: not its place, which the loop asks for itself. */
+private data class Wake(
+    val bookId: String,
+    val status: PlaybackStatus,
+    val jumps: Int,
+    val speed: Float,
+    val track: Int,
+    val problem: PlaybackProblem?,
+)
+
+/** What the reader shows of the player, without the place that changes all the time. */
+data class NarrationPlayback(val active: Boolean, val problem: PlaybackProblem?)
 
 /** A readaloud open in the reader. */
 data class ReadaloudState(
@@ -30,7 +49,7 @@ data class ReadaloudState(
     val generation: Long?,
     val page: Int?,
     /** The player's, while it has this book; null with no narration to control. */
-    val playback: PlaybackState? = null,
+    val playback: NarrationPlayback? = null,
 ) {
     /** Whether to offer the way back to the audio's place. */
     val offersSync: Boolean get() = freeRoam && playback != null
@@ -40,7 +59,8 @@ data class ReadaloudState(
 }
 
 /**
- * Follows the application player while this reader is bound. The clip index stays stable
+ * Follows the application player while this reader is bound, sleeping until the next clip begins or
+ * ends; a jump, a new speed or track and a change of status wake it at once. The clip index stays stable
  * across layouts. Only a missing shape on a new cue or layout needs the book thread.
  * The clips come after the book is open, and only once they are wanted: when the player has the
  * book, or something here needs a place. What asked for one waits in [waiting].
@@ -148,19 +168,22 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         val session = reader ?: return
         ticks?.cancel()
         ticks = scope.launch {
-            player.state.collectLatest { playback ->
-                if (!loaded && playback?.bookId == session.bookId) session.attachNarration()
-                if (playback?.bookId != session.bookId || playback.status == PlaybackStatus.Loading) {
-                    update()
-                    return@collectLatest
+            player.state
+                .distinctUntilChangedBy { it?.run { Wake(bookId, status, jumps, speed, at.track, problem) } }
+                .collectLatest { playback ->
+                    if (!loaded && playback?.bookId == session.bookId) session.attachNarration()
+                    if (playback?.bookId != session.bookId || playback.status == PlaybackStatus.Loading) {
+                        update()
+                        return@collectLatest
+                    }
+                    do {
+                        val now = player.position() ?: playback.at
+                        at = now
+                        update()
+                        if (playback.status != PlaybackStatus.Playing) break
+                        delay(untilChange(now, playback.speed))
+                    } while (true)
                 }
-                do {
-                    at = player.position() ?: playback.at
-                    update()
-                    if (playback.status != PlaybackStatus.Playing) break
-                    delay(100)
-                } while (true)
-            }
         }
     }
 
@@ -360,21 +383,32 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         active(point)?.let { return it }
         val before = nearest(point) ?: return null
         val end = cues[before].endMs?.takeIf { point.positionMs >= it } ?: return null
-        val indices = tracks.getValue(point.track)
-        val next = indices.getOrNull(indices.indexOf(before) + 1) ?: return null
+        val next = after(point) ?: return null
         return before.takeIf { cues[next].beginMs - end <= HELD_GAP_MS }
     }
 
+    /** How long the player takes from [point] to where another clip begins, or the one heard ends. */
+    private fun untilChange(point: AudioPoint, speed: Float): Long {
+        val heard = nearest(point)?.let(cues::get)
+        val change = listOfNotNull(heard?.beginMs, heard?.endMs, after(point)?.let { cues[it].beginMs })
+            .filter { it > point.positionMs }.minOrNull() ?: return LOOK_MS.last
+        return ceil((change - point.positionMs) / speed.toDouble()).toLong().coerceIn(LOOK_MS)
+    }
+
     /** The clip whose page [point] belongs to: the last one begun, or the track's first before that. */
-    private fun nearest(point: AudioPoint): Int? {
-        val indices = tracks[point.track] ?: return null
+    private fun nearest(point: AudioPoint): Int? = tracks[point.track]?.let { it[slot(it, point)] }
+
+    /** The clip that follows [nearest] in its track. */
+    private fun after(point: AudioPoint): Int? = tracks[point.track]?.let { it.getOrNull(slot(it, point) + 1) }
+
+    private fun slot(indices: List<Int>, point: AudioPoint): Int {
         var low = 0
         var high = indices.size
         while (low < high) {
             val mid = (low + high) / 2
             if (cues[indices[mid]].beginMs <= point.positionMs) low = mid + 1 else high = mid
         }
-        return indices[(low - 1).coerceAtLeast(0)]
+        return (low - 1).coerceAtLeast(0)
     }
 
     private fun update() {
@@ -395,7 +429,8 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         val marked = at?.let(::markedAt)
         val geometry = if (previewing || marked == null) null else page?.sentences()?.firstOrNull { marked in it.cues }
         mutable.value = ReadaloudState(
-            cue, geometry, browsing && at != null, page?.generation, page?.page, playback(),
+            cue, geometry, browsing && at != null, page?.generation, page?.page,
+            playback()?.let { NarrationPlayback(it.active, it.problem) },
         )
         if (!foreground || previewing || !told || page == null) return
         waiting?.let { action ->

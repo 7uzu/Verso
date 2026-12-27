@@ -101,6 +101,16 @@ impl SmilTimeline {
     }
 }
 
+/// The tracks of [`SmilTimeline::load`] without reading the cues, from the first
+/// line of its cache where that holds.
+pub fn load_tracks(cache: &Path, book: &Book, stop: &AtomicBool) -> Result<Vec<ZipTrack>> {
+    let stamp = source::stamp(&book.path)?;
+    match cache::Cache::new(cache, &book.id).header(&stamp) {
+        Some((tracks, _)) => Ok(tracks),
+        None => Ok(SmilTimeline::load(cache, book, stop)?.tracks),
+    }
+}
+
 fn compile(reader: impl Read + Seek, size: u64, stop: &AtomicBool) -> Result<SmilTimeline> {
     let mut zip = epub::open_reader(reader)?;
     let (chapters, files) = epub::overlay_spine(&mut zip)?;

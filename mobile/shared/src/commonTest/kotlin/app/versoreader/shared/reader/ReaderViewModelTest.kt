@@ -150,7 +150,7 @@ class ReaderViewModelTest {
         assertEquals(shape, vm.readaloud.state.value?.geometry)
         assertNull(first.cueLookup, "visible cues need no engine request")
         backend.playTo(23_000)
-        advanceTimeBy(101)
+        advanceTimeBy(501)
         val ask = assertNotNull(first.cueLookup)
         assertEquals(1, ask.cue)
         first.emit(ask.copy(page = 2))
@@ -159,7 +159,7 @@ class ReaderViewModelTest {
 
         vm.previewTypography(core.settings.phoneSettings.typography)
         backend.playTo(41_000)
-        advanceTimeBy(101)
+        advanceTimeBy(1_001)
         assertEquals(ask, first.cueLookup)
         vm.endPreview()
         runCurrent()
@@ -291,7 +291,7 @@ class ReaderViewModelTest {
 
         // The page stays under the open menu, and goes on once it closes.
         read.backend.playTo(21_000)
-        advanceTimeBy(101)
+        advanceTimeBy(1_001)
         assertNull(read.session.cueLookup)
         vm.dismissHighlightMenu()
         runCurrent()
@@ -464,9 +464,65 @@ class ReaderViewModelTest {
             read.vm.readaloud.play()
             runCurrent()
             read.backend.playTo(10_400)
-            advanceTimeBy(101)
+            advanceTimeBy(1_001)
             assertEquals(held, read.vm.readaloud.state.value?.marked?.cues, "next at $next")
         }
+    }
+
+    @Test
+    fun aPlayingReadaloudIsLookedAtWhereAClipChangesAndAtOnceAfterAChange() = readaloudTest {
+        val read = openReadaloud()
+        read.session.narration.value = ReaderNarration(
+            listOf(ReaderCue(0, 0, 10_000), ReaderCue(0, 10_800, 20_000)), AudioPoint(0, 500), listened = true,
+        )
+        read.vm.readaloud.play()
+        runCurrent()
+        fun marked() = read.vm.readaloud.state.value?.marked?.cues
+        fun cue() = read.vm.readaloud.state.value?.cue
+
+        // A jump is seen at once, and the next look is where the clip ends: the short gap keeps its mark.
+        read.player.seekTo(AudioPoint(0, 9_700))
+        runCurrent()
+        read.backend.playTo(10_000)
+        advanceTimeBy(299)
+        assertEquals(0, cue())
+        advanceTimeBy(2)
+        assertNull(cue())
+        assertEquals(listOf(0), marked())
+        // Then where the next one begins.
+        read.backend.playTo(10_800)
+        advanceTimeBy(800)
+        assertEquals(1, cue())
+
+        // The player's reports, twice a second, don't wake it.
+        read.player.seekTo(AudioPoint(0, 1_000))
+        runCurrent()
+        read.backend.playTo(12_000)
+        advanceTimeBy(600)
+        assertEquals(12_000, read.player.state.value?.at?.positionMs)
+        assertEquals(0, cue())
+        advanceTimeBy(401)
+        assertEquals(1, cue())
+
+        // A new speed does, and shortens the sleep with it.
+        read.player.seekTo(AudioPoint(0, 9_600))
+        runCurrent()
+        read.player.setSpeed(2f)
+        runCurrent()
+        read.backend.playTo(10_000)
+        advanceTimeBy(201)
+        assertNull(cue())
+
+        // As do a pause and the next track.
+        read.backend.playTo(12_000)
+        read.player.pause()
+        runCurrent()
+        assertEquals(1, cue())
+        read.player.play()
+        runCurrent()
+        read.backend.nextTrack()
+        runCurrent()
+        assertNull(cue())
     }
 
     @Test

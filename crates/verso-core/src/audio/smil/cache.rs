@@ -18,7 +18,7 @@ impl Cache {
         Self(root.join("smil").join(format!("{}.v1", crate::annotations::digest(id.as_bytes()))))
     }
 
-    fn header(&self, stamp: &Stamp) -> Option<(Vec<ZipTrack>, BufReader<File>)> {
+    pub(super) fn header(&self, stamp: &Stamp) -> Option<(Vec<ZipTrack>, BufReader<File>)> {
         let file = File::open(&self.0).ok()?;
         if file.metadata().ok()?.len() > LIMIT {
             return None;

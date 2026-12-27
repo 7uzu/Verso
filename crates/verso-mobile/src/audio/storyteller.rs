@@ -6,10 +6,11 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use verso_core::audio::smil::{Cue, SmilTimeline};
 use verso_core::stats::tracker::Moment;
 use verso_core::storyteller::StorytellerSource;
 use verso_core::storyteller::sync::{
-    OpenBookSync, ReadiumLocations, ReadiumLocator, StorytellerPosition, SyncEvent as CoreSyncEvent,
+    OpenBookSync, ReadiumLocations, ReadiumLocator, SpineMap, StorytellerPosition, SyncEvent as CoreSyncEvent,
     SyncJob as CoreSyncJob,
 };
 
@@ -21,6 +22,65 @@ use super::{Phase, Session};
 const SAME_PLACE_MS: u64 = 5_000;
 
 static NEXT_AUDIO_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// A readaloud's clips and spine, between places in the audio and in the text.
+pub(super) struct ReadaloudMap {
+    timeline: SmilTimeline,
+    spine: SpineMap,
+    tracks: Vec<TrackCues>,
+}
+
+/// One track's clips, as the timeline lists them.
+#[derive(Default)]
+struct TrackCues {
+    cues: Vec<usize>,
+    /// Each ends before the next begins, so a place is found by halving.
+    ordered: bool,
+}
+
+impl ReadaloudMap {
+    pub(super) fn new(timeline: SmilTimeline, spine: SpineMap) -> Self {
+        let tracks = by_track(&timeline);
+        Self { timeline, spine, tracks }
+    }
+}
+
+fn by_track(timeline: &SmilTimeline) -> Vec<TrackCues> {
+    let mut tracks: Vec<TrackCues> = (0..timeline.tracks.len()).map(|_| TrackCues::default()).collect();
+    for (index, cue) in timeline.cues.iter().enumerate() {
+        if cue.track >= tracks.len() {
+            tracks.resize_with(cue.track + 1, TrackCues::default);
+        }
+        tracks[cue.track].cues.push(index);
+    }
+    let cues = &timeline.cues;
+    for track in &mut tracks {
+        track.ordered = track.cues.windows(2).all(|w| cues[w[0]].end_ms.is_some_and(|end| end <= cues[w[1]].begin_ms));
+    }
+    tracks
+}
+
+/// The clip of `track` that `position_ms` belongs to: the first listed that plays
+/// there, else the last listed that has begun, or the first one before any has.
+fn cue_at<'a>(timeline: &'a SmilTimeline, track: &TrackCues, position_ms: u64) -> Option<&'a Cue> {
+    let cue = |&index: &usize| &timeline.cues[index];
+    if track.ordered {
+        let begun = track.cues.partition_point(|index| cue(index).begin_ms <= position_ms);
+        return track.cues.get(begun.saturating_sub(1)).map(cue);
+    }
+    let mut best = None;
+    for cue in track.cues.iter().map(cue) {
+        if cue.begin_ms <= position_ms {
+            best = Some(cue);
+            if cue.end_ms.is_none_or(|end| position_ms < end) {
+                break;
+            }
+        } else if best.is_none() {
+            return Some(cue);
+        }
+    }
+    best
+}
 
 #[derive(Default)]
 pub(super) struct StorytellerState {
@@ -103,8 +163,7 @@ impl Session {
         // For Readalouds in Listen-Only mode, map `(track, position_ms)` through
         // the SMIL timeline + spine map so Storyteller receives a real XHTML locator.
         if let Some(readaloud_map) = self.readaloud_map.as_deref()
-            && let Some(locator) =
-                smil_locator_at(&readaloud_map.0, &readaloud_map.1, track_idx, position_ms, total_progression)
+            && let Some(locator) = smil_locator_at(readaloud_map, track_idx, position_ms, total_progression)
         {
             return Some(StorytellerPosition { locator, timestamp: timestamp_ms });
         }
@@ -265,7 +324,7 @@ impl Session {
         // 0. For Readalouds in Listen-Only mode, resolve XHTML (spine_href, #element_id)
         //    through the SMIL timeline so incoming reader locators land on the exact sentence.
         if let Some(readaloud_map) = self.readaloud_map.as_deref()
-            && let Some((track_idx, position_ms)) = resolve_smil_locator(&readaloud_map.0, &readaloud_map.1, locator)
+            && let Some((track_idx, position_ms)) = resolve_smil_locator(readaloud_map, locator)
             && track_idx < self.tracks.len()
         {
             let track_len =
@@ -364,29 +423,13 @@ impl Session {
 }
 
 fn smil_locator_at(
-    timeline: &verso_core::audio::smil::SmilTimeline,
-    spine: &verso_core::storyteller::sync::SpineMap,
+    map: &ReadaloudMap,
     track_idx: usize,
     position_ms: u64,
     total_progression: Option<f64>,
 ) -> Option<ReadiumLocator> {
-    let mut best: Option<&verso_core::audio::smil::Cue> = None;
-    for cue in &timeline.cues {
-        if cue.track != track_idx {
-            continue;
-        }
-        if cue.begin_ms <= position_ms && cue.end_ms.is_none_or(|end| position_ms < end) {
-            best = Some(cue);
-            break;
-        }
-        if cue.begin_ms <= position_ms {
-            best = Some(cue);
-        } else if best.is_none() {
-            best = Some(cue);
-            break;
-        }
-    }
-    let cue = best?;
+    let cue = cue_at(&map.timeline, map.tracks.get(track_idx)?, position_ms)?;
+    let spine = &map.spine;
     let href = spine.href_for_spine(cue.spine)?;
     if href.is_empty() {
         return None;
@@ -406,11 +449,8 @@ fn smil_locator_at(
     })
 }
 
-fn resolve_smil_locator(
-    timeline: &verso_core::audio::smil::SmilTimeline,
-    spine: &verso_core::storyteller::sync::SpineMap,
-    locator: &ReadiumLocator,
-) -> Option<(usize, u64)> {
+fn resolve_smil_locator(map: &ReadaloudMap, locator: &ReadiumLocator) -> Option<(usize, u64)> {
+    let ReadaloudMap { timeline, spine, .. } = map;
     let spine_idx = spine.spine_for_href(locator.clean_href())?;
     if let Some(id) = locator.element_id()
         && let Some(&cue_idx) = timeline.indices(spine_idx, &id).first()
@@ -456,5 +496,50 @@ fn audio_media_type(href: &str) -> &'static str {
         "flac" => "audio/flac",
         "wav" => "audio/wav",
         _ => "audio/mpeg",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_clip_of_a_place_is_the_one_a_scan_of_the_list_finds() {
+        let scan = |cues: &[Cue], track: usize, at: u64| {
+            let mut best = None;
+            for (index, cue) in cues.iter().enumerate().filter(|(_, c)| c.track == track) {
+                if cue.begin_ms <= at && cue.end_ms.is_none_or(|end| at < end) {
+                    return Some(index);
+                }
+                if cue.begin_ms <= at {
+                    best = Some(index);
+                } else if best.is_none() {
+                    return Some(index);
+                }
+            }
+            best
+        };
+        // Clips of two tracks: in order with a gap and an open end, then out of
+        // order, overlapping, equal and open in the middle.
+        for clips in [
+            &[(0, 10, Some(20)), (0, 20, Some(30)), (1, 0, Some(5)), (0, 45, Some(50)), (0, 60, None)][..],
+            &[(0, 40, Some(50)), (0, 10, Some(20)), (1, 0, None), (0, 30, Some(35))],
+            &[(0, 10, Some(40)), (0, 20, Some(30)), (0, 25, Some(60))],
+            &[(0, 10, Some(20)), (0, 10, Some(30)), (0, 5, None), (0, 50, Some(60))],
+        ] {
+            let mut timeline = SmilTimeline::default();
+            timeline.cues = clips
+                .iter()
+                .map(|&(track, begin_ms, end_ms)| Cue { spine: 0, id: String::new(), track, begin_ms, end_ms })
+                .collect();
+            let tracks = by_track(&timeline);
+            for (track, at) in (0..2).flat_map(|track| (0..70).map(move |at| (track, at))) {
+                let found = tracks
+                    .get(track)
+                    .and_then(|cues| cue_at(&timeline, cues, at))
+                    .map(|cue| timeline.cues.iter().position(|c| std::ptr::eq(c, cue)).unwrap());
+                assert_eq!(found, scan(&timeline.cues, track, at), "{clips:?} track {track} at {at}");
+            }
+        }
     }
 }

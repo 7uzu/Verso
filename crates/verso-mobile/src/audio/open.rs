@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use crate::turns::Writer;
 use verso_core::annotations::audio::Words;
-use verso_core::audio::smil::SmilTimeline;
+use verso_core::audio::smil::{self, SmilTimeline};
 use verso_core::library::Book;
 use verso_core::library::audio::{
     BookChapter, Chapter, MAX_CHAPTERS, TrackInfo, book_chapters, bookmark_chapter, read_track, read_track_from_reader,
@@ -23,6 +23,7 @@ use verso_core::store::{BookState, Store};
 use verso_core::storyteller::sync::SpineMap;
 
 use super::bookmarks::{Reply, Work};
+use super::storyteller::ReadaloudMap;
 use super::{
     AudioChapter, AudioEvent, AudioFailure, AudioOpened, AudioPoint, AudioSession, AudioSource, AudioTrack, Phase,
     ReadaloudMode, Session,
@@ -60,7 +61,7 @@ pub(super) enum Job {
 pub(super) enum Note {
     /// The saved state, tracks as the player finds them, optional EPUB source,
     /// and optional Readaloud SMIL+spine map for Storyteller Listen-Only sync.
-    Loaded(Box<BookState>, Vec<AudioTrack>, Option<AudioSource>, Option<Box<(SmilTimeline, SpineMap)>>),
+    Loaded(Box<BookState>, Vec<AudioTrack>, Option<AudioSource>, Option<Box<ReadaloudMap>>),
     LoadFailed(AudioFailure, String),
     Chapters {
         chapters: Vec<BookChapter>,
@@ -110,14 +111,23 @@ impl Seek for Stoppable<'_> {
     }
 }
 
-type LoadedTracks = (Vec<AudioTrack>, Option<Box<(SmilTimeline, SpineMap)>>);
+type LoadedTracks = (Vec<AudioTrack>, Option<Box<ReadaloudMap>>);
 
 fn tracks(book: &Book, store: &Store, stop: &AtomicBool) -> anyhow::Result<LoadedTracks> {
     let source = |path: PathBuf| AudioSource::File { path: path.display().to_string() };
     if book.metadata.has_readaloud {
-        let timeline = SmilTimeline::load(&store.paths().cache, book, stop)?;
-        let list = timeline
-            .tracks
+        // Only Storyteller's places need the cues.
+        let cache = &store.paths().cache;
+        let timeline = book.storyteller.is_some().then(|| SmilTimeline::load(cache, book, stop)).transpose()?;
+        let own;
+        let zipped = match &timeline {
+            Some(timeline) => &timeline.tracks,
+            None => {
+                own = smil::load_tracks(cache, book, stop)?;
+                &own
+            }
+        };
+        let list = zipped
             .iter()
             .map(|t| AudioTrack {
                 source: AudioSource::Zip {
@@ -132,11 +142,9 @@ fn tracks(book: &Book, store: &Store, stop: &AtomicBool) -> anyhow::Result<Loade
                 duration_ms: t.duration_ms,
             })
             .collect();
-        let readaloud_map = if book.storyteller.is_some() {
-            SpineMap::from_epub(&book.path).ok().map(|spine| Box::new((timeline, spine)))
-        } else {
-            None
-        };
+        let readaloud_map = timeline.and_then(|timeline| {
+            SpineMap::from_epub(&book.path).ok().map(|spine| Box::new(ReadaloudMap::new(timeline, spine)))
+        });
         return Ok((list, readaloud_map));
     }
     let list = match &book.audio {

@@ -144,3 +144,37 @@ fn invalid_cached_ranges_and_clip_times_are_recompiled() {
         assert_eq!(serde_json::to_value(&damaged).unwrap(), serde_json::to_value(&original).unwrap());
     }
 }
+
+#[test]
+fn the_tracks_alone_are_a_full_loads_whatever_the_cache_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.epub");
+    let original = fixture(&path);
+    let stamp = source::stamp(&path).unwrap();
+    let book = Book { path, id: "a".into(), ..crate::library::selection_tests::book(1) };
+    let cache = cache::Cache::new(dir.path(), &book.id);
+    let file = dir.path().join("smil").join(format!("{}.v1", crate::annotations::digest(book.id.as_bytes())));
+    cache.write(&stamp, &original).unwrap();
+    let whole = std::fs::read(&file).unwrap();
+    let line = whole.iter().position(|&b| b == b'\n').unwrap() + 1;
+    let mut outside = fixture(&dir.path().join("b.epub"));
+    outside.tracks[0].offset = u64::MAX;
+    cache.write(&stamp, &outside).unwrap();
+    let outside = std::fs::read(&file).unwrap();
+    let tracks = |tracks: &[ZipTrack]| serde_json::to_value(tracks).unwrap();
+    let load = || load_tracks(dir.path(), &book, &AtomicBool::new(false)).unwrap();
+    // None, whole, cut inside and after the first line, another version, and a range past the file.
+    for bytes in
+        [None, Some(&whole[..]), Some(&whole[..line / 2]), Some(&whole[..line]), Some(b"[1]\n"), Some(&outside)]
+    {
+        let _ = std::fs::remove_file(&file);
+        if let Some(bytes) = bytes {
+            std::fs::write(&file, bytes).unwrap();
+        }
+        assert_eq!(tracks(&load()), tracks(&original.tracks));
+    }
+    // The first line alone answers: the cues after it aren't read.
+    std::fs::write(&file, &whole[..line]).unwrap();
+    load();
+    assert_eq!(std::fs::read(&file).unwrap(), whole[..line]);
+}
