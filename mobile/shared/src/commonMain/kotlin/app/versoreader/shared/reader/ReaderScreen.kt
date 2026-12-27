@@ -50,7 +50,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDown
@@ -441,6 +440,11 @@ private fun ReaderScreenBody(
     val searchHitFill = MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)
     val selectionAccent = MaterialTheme.colorScheme.primary
     val selectionRing = MaterialTheme.colorScheme.surface
+    val pageInk = state.layout?.let { Color(it.textColor) } ?: MaterialTheme.colorScheme.onBackground
+    val narrationColor = state.settings?.readaloudColor
+    val narrationPaint = remember(narrationColor, selectionAccent, background, pageInk) {
+        NarrationPaint(narrationColor, selectionAccent, background, pageInk)
+    }
     val spreadRule = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.14f)
     val twoPagesShown = (state.layout?.columns ?: 1) >= 2
     val spreadTopInsetPx = with(density) {
@@ -1104,12 +1108,7 @@ private fun ReaderScreenBody(
             }
             val mark = if (atRest && place == null) narrationMotion.shown else null
             if (mark != null) {
-                drawNarration(
-                    mark, viewport,
-                    color = state.settings?.readaloudColor, accent = selectionAccent,
-                    paper = background, light = background.luminance() > 0.5f,
-                    path = narrationPath,
-                )
+                drawNarration(mark, viewport, narrationPaint, state.page?.bitmap, narrationPath)
             }
             val selection = annotations.selection
             val shownPage = state.page?.page

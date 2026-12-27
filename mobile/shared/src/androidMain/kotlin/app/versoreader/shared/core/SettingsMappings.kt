@@ -452,12 +452,14 @@ private fun Animations.toRust(): RustAnimations = when (this) {
 
 private fun RustReadaloudHighlight.toModel(): ReadaloudHighlight = when (this) {
     RustReadaloudHighlight.TINT -> ReadaloudHighlight.Tint
+    RustReadaloudHighlight.TEXT -> ReadaloudHighlight.Text
     RustReadaloudHighlight.UNDERLINE -> ReadaloudHighlight.Underline
     RustReadaloudHighlight.DIM -> ReadaloudHighlight.Dim
 }
 
 private fun ReadaloudHighlight.toRust(): RustReadaloudHighlight = when (this) {
     ReadaloudHighlight.Tint -> RustReadaloudHighlight.TINT
+    ReadaloudHighlight.Text -> RustReadaloudHighlight.TEXT
     ReadaloudHighlight.Underline -> RustReadaloudHighlight.UNDERLINE
     ReadaloudHighlight.Dim -> RustReadaloudHighlight.DIM
 }

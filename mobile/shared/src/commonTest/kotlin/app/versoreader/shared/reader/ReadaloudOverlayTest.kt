@@ -17,7 +17,7 @@ class ReadaloudOverlayTest {
             listOf(CueLine(baseline = 40, xHeight = 10, underline = 3), null),
         )
         val areas = listOf(Rect(10f, 20f, 110f, 50f), Rect(10f, 60f, 60f, 90f))
-        for (style in listOf(ReadaloudHighlight.Tint, ReadaloudHighlight.Dim)) {
+        for (style in listOf(ReadaloudHighlight.Tint, ReadaloudHighlight.Text, ReadaloudHighlight.Dim)) {
             assertEquals(areas, narrationMark(shape, style, 2f).areas)
         }
         assertEquals(

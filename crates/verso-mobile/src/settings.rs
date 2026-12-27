@@ -136,6 +136,8 @@ pub enum Animations {
 pub enum ReadaloudHighlight {
     #[default]
     Tint,
+    /// Its letters change color.
+    Text,
     Underline,
     /// The rest of the page fades instead.
     Dim,

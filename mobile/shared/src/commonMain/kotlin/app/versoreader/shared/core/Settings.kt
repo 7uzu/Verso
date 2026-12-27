@@ -62,8 +62,8 @@ enum class Animations { FollowPhone, Off }
 /** How the page is divided into tap zones. Book direction is separate. */
 enum class TapZone { Standard, Mirrored, Halves, SwipeOnly }
 
-/** How a readaloud marks the sentence being spoken; `Dim` fades the rest of the page. */
-enum class ReadaloudHighlight { Tint, Underline, Dim }
+/** How a readaloud marks the sentence being spoken; `Text` colors its letters, `Dim` fades the rest of the page. */
+enum class ReadaloudHighlight { Tint, Text, Underline, Dim }
 
 /** How fast that mark slides to the next sentence; `Off` shows it there at once. */
 enum class ReadaloudMotion { Off, Fast, Normal, Slow }

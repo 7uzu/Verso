@@ -29,9 +29,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -40,6 +44,8 @@ import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.core.CueGeometry
@@ -51,8 +57,11 @@ import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.highlightLine
-import app.versoreader.shared.design.highlightSwatch
+import app.versoreader.shared.design.inkMatrix
+import app.versoreader.shared.design.narrationFill
+import app.versoreader.shared.design.narrationInk
 import app.versoreader.shared.i18n.tr
+import kotlin.math.roundToInt
 
 /** The narration's controls in the reader. */
 class ReadaloudActions(
@@ -93,17 +102,20 @@ internal fun narrationMark(shape: CueGeometry, style: ReadaloudHighlight, thickn
         },
     )
 
-/**
- * Paints [mark] over the page, whose saved highlights show through. Its colour is [color], or the [accent];
- * [paper] is what the rest of the page fades into.
- */
+/** What a mark is painted with, made once for its [color], or the [accent], and the page's [paper] and [ink]. */
+internal class NarrationPaint(color: HighlightColor?, accent: Color, val paper: Color, ink: Color) {
+    val light = paper.luminance() > 0.5f
+    val fill = narrationFill(color, accent, dark = !light)
+    val line = color?.let { highlightLine(it, dark = !light) } ?: accent
+    val letters = ColorFilter.colorMatrix(inkMatrix(ink, paper, narrationInk(color, accent, paper)))
+}
+
+/** Paints [mark] over the page, whose saved highlights show through. [page] is that page's own picture. */
 internal fun DrawScope.drawNarration(
     mark: NarrationMark,
     viewport: ReaderViewport,
-    color: HighlightColor?,
-    accent: Color,
-    paper: Color,
-    light: Boolean,
+    paint: NarrationPaint,
+    page: ImageBitmap?,
     /** Rebuilt here; kept by the caller so a slide makes no path each frame. */
     path: Path,
 ) {
@@ -129,22 +141,41 @@ internal fun DrawScope.drawNarration(
     when (mark.style) {
         // Under the ink on light paper and over dark paper: the letters keep their contrast.
         ReadaloudHighlight.Tint -> {
-            // The swatches are lighter than an accent.
-            val tint = color?.let { highlightSwatch(it).copy(alpha = 0.4f) } ?: accent.copy(alpha = 0.24f)
-            val blend = if (light) BlendMode.Multiply else BlendMode.Screen
-            drawPath(merged(0f), tint, blendMode = blend)
+            val blend = if (paint.light) BlendMode.Multiply else BlendMode.Screen
+            drawPath(merged(0f), paint.fill, blendMode = blend)
         }
-        ReadaloudHighlight.Underline -> {
-            val line = color?.let { highlightLine(it, dark = !light) } ?: accent
+        // The same pixels again in another color. Where areas cross they are only drawn twice.
+        ReadaloudHighlight.Text -> if (page != null) {
             for (index in mark.areas.indices) {
                 val area = mark.areas[index]
-                drawRoundRect(line, Offset(area.left + left, area.top + top), area.size, CornerRadius(area.height / 2))
+                val x = area.left.roundToInt().coerceIn(0, page.width)
+                val y = area.top.roundToInt().coerceIn(0, page.height)
+                val size = IntSize(
+                    area.right.roundToInt().coerceIn(x, page.width) - x,
+                    area.bottom.roundToInt().coerceIn(y, page.height) - y,
+                )
+                if (size.width == 0 || size.height == 0) continue
+                drawImage(
+                    image = page,
+                    srcOffset = IntOffset(x, y),
+                    srcSize = size,
+                    dstOffset = IntOffset(viewport.left + x, viewport.top + y),
+                    dstSize = size,
+                    colorFilter = paint.letters,
+                    filterQuality = FilterQuality.None,
+                )
+            }
+        }
+        ReadaloudHighlight.Underline -> {
+            for (index in mark.areas.indices) {
+                val area = mark.areas[index]
+                drawRoundRect(paint.line, Offset(area.left + left, area.top + top), area.size, CornerRadius(area.height / 2))
             }
         }
         ReadaloudHighlight.Dim -> {
             clipPath(merged(2.dp.toPx()), ClipOp.Difference) {
-                val page = Size(viewport.screen.width.toFloat(), viewport.screen.height.toFloat())
-                drawRect(paper.copy(alpha = 0.6f), origin, page)
+                val screen = Size(viewport.screen.width.toFloat(), viewport.screen.height.toFloat())
+                drawRect(paint.paper.copy(alpha = 0.6f), origin, screen)
             }
         }
     }

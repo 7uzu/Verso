@@ -502,8 +502,10 @@ fn audio_settings_default_clamp_and_fall_back_alone() {
     assert_eq!(loaded.library_media, LibraryMediaFilter::Audiobooks);
     assert!(loaded.volume_boost && !loaded.extra.contains_key("library_media"));
 
-    SavedSettings::load(paths.clone()).update(|file| file.readaloud_highlight = ReadaloudHighlight::Dim).unwrap();
-    assert_eq!(SavedSettings::load(paths).get().readaloud_highlight, ReadaloudHighlight::Dim);
+    for style in [ReadaloudHighlight::Text, ReadaloudHighlight::Dim] {
+        SavedSettings::load(paths.clone()).update(|file| file.readaloud_highlight = style).unwrap();
+        assert_eq!(SavedSettings::load(paths.clone()).get().readaloud_highlight, style);
+    }
 }
 
 #[test]

@@ -1160,6 +1160,7 @@ private val PAGE_REWINDS = listOf(0, 5, 10, 15)
 
 private val readaloudHighlights = listOf(
     ReadaloudHighlight.Tint to "settings-readaloud-highlight-tint",
+    ReadaloudHighlight.Text to "settings-readaloud-highlight-text",
     ReadaloudHighlight.Underline to "settings-readaloud-highlight-underline",
     ReadaloudHighlight.Dim to "settings-readaloud-highlight-dim",
 )

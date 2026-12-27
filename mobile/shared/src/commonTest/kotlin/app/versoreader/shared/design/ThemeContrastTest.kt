@@ -2,9 +2,13 @@ package app.versoreader.shared.design
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import app.versoreader.shared.core.CollectionPreviews
 import app.versoreader.shared.core.CoverColors
+import app.versoreader.shared.core.HighlightColor
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.covers.titleCoverColors
 import app.versoreader.shared.home.heroColors
@@ -16,6 +20,7 @@ import app.versoreader.shared.reader.readerColorScheme
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -139,6 +144,74 @@ class ThemeContrastTest {
                 assertContrast(hero.accent, hero.track, 3.0, "$label progress bar")
             }
         }
+    }
+
+    private fun ColorMatrix.applied(color: Color): Color {
+        fun row(row: Int): Float {
+            val sum = this[row, 0] * color.red + this[row, 1] * color.green + this[row, 2] * color.blue
+            return (sum + this[row, 4] / 255f).coerceIn(0f, 1f)
+        }
+        return Color(row(0), row(1), row(2))
+    }
+
+    private fun apart(one: Color, other: Color): Float {
+        val (a, b) = listOf(one, other).map { it.convert(ColorSpaces.Oklab) }
+        return sqrt((a.red - b.red).pow(2) + (a.green - b.green).pow(2) + (a.blue - b.blue).pow(2))
+    }
+
+    private fun forEverySpokenColor(check: (Theme, HighlightColor?, Color) -> Unit) {
+        val accents = Palette.entries.flatMap { palette ->
+            listOf(InterfaceMode.Light, InterfaceMode.Dark).map { interfaceScheme(palette, it, systemDark = false).primary }
+        }
+        for (theme in Theme.entries) {
+            for (color in HighlightColor.entries) check(theme, color, Color.Red)
+            for (accent in accents) check(theme, null, accent)
+        }
+    }
+
+    /** The accent too, which can come from an app mode opposite to the paper. */
+    @Test
+    fun spokenLettersReadAndDifferFromTheInkOnEveryPaper() = forEverySpokenColor { theme, color, accent ->
+        val paper = paperPreviewColors(theme)
+        val dark = paper.background.luminance() < 0.5f
+        val label = "$theme ${color ?: accent}"
+        val target = narrationInk(color, accent, paper.background)
+        assertContrast(target, paper.background, 4.5, "$label letters")
+        assertTrue(apart(target, paper.text) >= 0.1f, "$label is ${apart(target, paper.text)} from the ink")
+        val matrix = inkMatrix(paper.text, paper.background, target)
+        assertTrue(apart(matrix.applied(paper.text), target) < 0.01f, "$label ink takes the color")
+        assertTrue(apart(matrix.applied(paper.background), paper.background) < 0.01f, "$label paper stays")
+        for (saved in HighlightColor.entries) {
+            val (page, ink) = listOf(paper.background, paper.text).map { savedOver(it, highlightFill(saved, dark), dark) }
+            // On dark papers a saved highlight leaves the ink itself little contrast.
+            val minimum = if (dark) min(2.1, contrast(ink, page) * 0.85) else 3.2
+            assertContrast(matrix.applied(ink), matrix.applied(page), minimum, "$label letters on saved $saved")
+        }
+    }
+
+    /** Both the paper and the ink take the fill, as they do on the page. */
+    @Test
+    fun spokenFillsKeepTheTextReadableAndShowOverASavedHighlight() = forEverySpokenColor { theme, color, accent ->
+        val paper = paperPreviewColors(theme)
+        val dark = paper.background.luminance() < 0.5f
+        val fill = narrationFill(color, accent, dark)
+        fun filled(under: Color) = if (dark) {
+            Color(1 - (1 - under.red) * (1 - fill.red), 1 - (1 - under.green) * (1 - fill.green), 1 - (1 - under.blue) * (1 - fill.blue))
+        } else {
+            Color(under.red * fill.red, under.green * fill.green, under.blue * fill.blue)
+        }
+        val label = "$theme ${color ?: accent} fill"
+        assertContrast(filled(paper.text), filled(paper.background), if (dark) 3.7 else 5.0, label)
+        if (color != null) {
+            val saved = savedOver(paper.background, highlightFill(color, dark), dark)
+            assertTrue(apart(filled(saved), saved) >= 0.07f, "$label is ${apart(filled(saved), saved)} from a saved one")
+        }
+    }
+
+    /** A saved highlight's fill, as `verso-core` paints it. */
+    private fun savedOver(under: Color, fill: Color, dark: Boolean): Color {
+        fun pick(a: Float, b: Float) = if (dark) max(a, b) else min(a, b)
+        return Color(pick(under.red, fill.red), pick(under.green, fill.green), pick(under.blue, fill.blue))
     }
 
     private fun assertReadable(scheme: ColorScheme, label: String) {
