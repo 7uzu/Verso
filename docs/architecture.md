@@ -410,10 +410,16 @@ presentation, sleep, scrolling and gestures differ.
 
 - **One bridge thread.** Feature objects are used only on `BridgeDispatcher`'s
   thread, except to hand over a linked folder's listing (`LinkReplies`). Rust
-  threads only call `Waker::wake`, which queues one drain there. Never block it:
+  threads only call `Waker::wake` with the subsystems that have something, and
+  one drain is queued there for just those. A worker that several read from wakes
+  them all, and whoever changes what a drain only finds by looking wakes for it
+  (`bridge.rs`); a missed wake leaves a screen waiting. Never block the thread:
   it also turns pages. Its queue has no bound, because it carries deletions,
   cancellations and close.
 - **A snapshot** is a `StateFlow` with the latest state.
+- **A page's pixels** are handed over once (`reader/pages.rs`). Null from `pixels()`
+  is no failure: a page still wanted is drawn again and comes with a higher
+  revision, or `PageFailed` follows. So keep a bitmap that may be needed again.
 - **A replaceable query** goes through `Slots`: the newest per key wins and the
   older caller gets null, as does one that was refused.
 - **An accepted operation** goes through `Operations` (or `LinkReplies`): one
