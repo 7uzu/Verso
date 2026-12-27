@@ -452,6 +452,7 @@ fn every_linked_format_reopens_at_its_place_after_a_restart_without_a_listing() 
 
     drop(library);
     let config = crate::AppConfig {
+        default_crash_reports: false,
         files_dir: shelf.dir.path().join("files").display().to_string(),
         cache_dir: shelf.dir.path().join("cache").display().to_string(),
     };

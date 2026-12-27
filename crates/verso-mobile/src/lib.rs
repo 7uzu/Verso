@@ -21,6 +21,7 @@ mod mp4_index;
 mod notes;
 mod online;
 mod reader;
+mod reports;
 mod settings;
 #[cfg(test)]
 mod settings_tests;

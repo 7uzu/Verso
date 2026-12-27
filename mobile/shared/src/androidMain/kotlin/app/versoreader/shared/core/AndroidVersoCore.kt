@@ -326,7 +326,7 @@ class AndroidVersoCore(
                 "EngineFiles",
                 if (extracted) "extracted engine files in ${elapsedMs}ms" else "engine files up to date in ${elapsedMs}ms",
             )
-            val app = App(AppConfig(filesDir = filesDir, cacheDir = cacheDir), waker)
+            val app = App(AppConfig(filesDir = filesDir, cacheDir = cacheDir, defaultCrashReports = false), waker)
             this.app = app
             app.setBookSource(bookSource)
             app.setLowRam(lowRam)

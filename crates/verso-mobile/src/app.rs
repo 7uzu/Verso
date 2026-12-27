@@ -37,13 +37,15 @@ use crate::strings::Strings;
 use crate::sync::ProgressSync;
 use crate::turns::Turns;
 
-/// The folders the Android app hands over on first open.
+/// Folders and defaults the Android app hands over on first open.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct AppConfig {
     /// The app's `filesDir`.
     pub files_dir: String,
     /// The app's `cacheDir`.
     pub cache_dir: String,
+    /// Applies only to a fresh install.
+    pub default_crash_reports: bool,
 }
 
 /// Android connectivity as the core's network sees it.
@@ -587,7 +589,7 @@ impl App {
         let paths = phone_paths(&config)?;
         create_dirs(&paths)?;
         crate::logging::init(&paths.data);
-        let settings = Arc::new(SavedSettings::load(paths.clone()));
+        let settings = Arc::new(SavedSettings::load_with_defaults(paths.clone(), config.default_crash_reports));
         let network = Arc::new(PhoneNetwork::new());
         let secrets = Arc::new(OnceLock::new());
         let host = Arc::new(AppHost { network: network.clone(), settings: settings.clone(), secrets: secrets.clone() });

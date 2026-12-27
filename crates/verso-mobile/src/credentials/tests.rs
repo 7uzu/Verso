@@ -86,6 +86,7 @@ impl Phone {
     }
     fn start(&self) -> (Arc<SavedSettings>, SecretStore) {
         let paths = phone_paths(&AppConfig {
+            default_crash_reports: false,
             files_dir: self.dir.path().join("files").display().to_string(),
             cache_dir: self.dir.path().join("cache").display().to_string(),
         })

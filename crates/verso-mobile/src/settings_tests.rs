@@ -15,6 +15,7 @@ use crate::settings::{
 
 fn phone_test_paths(root: &std::path::Path) -> Arc<CorePaths> {
     let config = crate::app::AppConfig {
+        default_crash_reports: false,
         files_dir: root.join("files").display().to_string(),
         cache_dir: root.join("cache").display().to_string(),
     };
@@ -299,6 +300,7 @@ fn appearance_settings_round_trip_and_language_choices_normalize() {
             file.app_mode = AppearanceMode::Black;
             file.animations = Animations::Off;
             file.language = "PHONE".into();
+            file.crash_reports = true;
             file.first_launch_done = true;
         })
         .unwrap();
@@ -317,6 +319,7 @@ fn appearance_settings_round_trip_and_language_choices_normalize() {
     assert_eq!(raw["theme"], "light");
     assert_eq!(raw["theme_dark"], "dark");
     assert_eq!(raw["first_launch_done"], true);
+    assert_eq!(raw["crash_reports"], true);
     let reloaded = SavedSettings::load(paths.clone()).get();
     assert_eq!(reloaded, updated);
 
@@ -849,6 +852,7 @@ fn a_reading_reset_restores_the_fresh_defaults_and_undo_keeps_later_changes() {
             file.series_badges = false;
             file.format_badges = false;
             file.page_chars = 2_400;
+            file.crash_reports = true;
             file.first_launch_done = true;
             file.daily_goal_kind = GoalKind::Time;
             file.daily_reading_goal_mins = 30;
@@ -866,7 +870,7 @@ fn a_reading_reset_restores_the_fresh_defaults_and_undo_keeps_later_changes() {
     let reset = saved.reset_reading().unwrap();
     assert_eq!(saved.saves(), saves + 1, "the reset is one atomic save");
     let after = saved.get();
-    let fresh = SettingsFile::new_install();
+    let fresh = SettingsFile::new_install(false);
     let mut expected = fresh.typography.clone();
     expected.contrast = before.typography.contrast;
     assert_eq!(after.typography, expected, "text settings are the fresh install's, contrast kept");
@@ -894,6 +898,7 @@ fn a_reading_reset_restores_the_fresh_defaults_and_undo_keeps_later_changes() {
     assert!(!after.series_badges && !after.format_badges);
     assert_eq!(after.page_chars, 2_400);
     assert!(after.first_launch_done);
+    assert!(after.crash_reports);
     assert_eq!(after.daily_goal_kind, GoalKind::Time);
     assert_eq!(after.daily_reading_goal_mins, 30);
     assert_eq!(std::fs::read(&state).unwrap(), bytes, "the book's own state is untouched");
@@ -1053,6 +1058,7 @@ fn a_saved_file_reads_missing_and_invalid_keys_as_the_older_defaults() {
 fn an_unreadable_file_is_an_error_and_a_later_edit_keeps_its_values() {
     let dir = tempfile::tempdir().unwrap();
     let config = crate::app::AppConfig {
+        default_crash_reports: false,
         files_dir: dir.path().join("files").display().to_string(),
         cache_dir: dir.path().join("cache").display().to_string(),
     };
@@ -1067,4 +1073,26 @@ fn an_unreadable_file_is_an_error_and_a_later_edit_keeps_its_values() {
     settings.first_launch_done = true;
     let saved = app.update_settings(settings).unwrap();
     assert_eq!((saved.brightness, saved.theme), (40, Theme::Sepia));
+}
+
+#[test]
+fn only_a_new_install_uses_the_builds_crash_reporting_default_even_on_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = phone_test_paths(dir.path());
+    let path = paths.data.join("settings.json");
+    std::fs::create_dir_all(&path).unwrap();
+    let saved = SavedSettings::load_with_defaults(paths.clone(), true);
+    assert!(saved.read().is_err());
+    std::fs::remove_dir(&path).unwrap();
+    saved.retry_unread();
+    assert!(SavedSettings::load(paths.clone()).get().crash_reports);
+    assert!(!SettingsFile::new_install(false).crash_reports);
+    for (json, expected) in
+        [(r#"{}"#, false), (r#"{"crash_reports":42}"#, false), (r#"{"crash_reports":true,"brightness":"bad"}"#, true)]
+    {
+        std::fs::write(&path, json).unwrap();
+        let loaded = SavedSettings::load_with_defaults(paths.clone(), true).get();
+        assert_eq!(loaded.crash_reports, expected);
+        assert!(!loaded.extra.contains_key("crash_reports"));
+    }
 }

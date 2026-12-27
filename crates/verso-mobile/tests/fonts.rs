@@ -18,8 +18,11 @@ impl Waker for Wakes {
 fn available_fonts_loads_the_configured_fonts_before_any_book_opens() {
     let dir = tempfile::tempdir().unwrap();
     let files = dir.path().join("files");
-    let config =
-        AppConfig { files_dir: files.display().to_string(), cache_dir: dir.path().join("cache").display().to_string() };
+    let config = AppConfig {
+        default_crash_reports: false,
+        files_dir: files.display().to_string(),
+        cache_dir: dir.path().join("cache").display().to_string(),
+    };
     let (tx, wakes) = channel();
     let app = App::new(config, Arc::new(Wakes(tx))).unwrap();
     // Android extracts the bundled CSS and fonts before opening the host; do

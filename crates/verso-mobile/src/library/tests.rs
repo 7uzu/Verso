@@ -70,6 +70,7 @@ pub(crate) fn wait_event(library: &Library, mut found: impl FnMut(&LibraryEvent)
 pub(crate) fn test_app(waker: Arc<TestWaker>) -> (tempfile::TempDir, Arc<crate::app::App>) {
     let dir = tempfile::tempdir().unwrap();
     let config = crate::app::AppConfig {
+        default_crash_reports: false,
         files_dir: dir.path().join("files").display().to_string(),
         cache_dir: dir.path().join("cache").display().to_string(),
     };

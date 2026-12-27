@@ -259,6 +259,7 @@ data class PhoneSettings(
     /** Turns the app's movement off, page turns included, or leaves it to the phone. */
     val animations: Animations = Animations.FollowPhone,
     val language: String,
+    val crashReports: Boolean = false,
     /** Whether the first-launch screen was completed or skipped. */
     val firstLaunchDone: Boolean = false,
     /** Where a new install stopped; null outside first launch and on installs from before the steps. */
