@@ -314,6 +314,8 @@ data class PhoneSettings(
     val skipSilence: Boolean = false,
     /** Play louder than the phone's volume allows. */
     val volumeBoost: Boolean = false,
+    /** Let the phone's audio chip decode audiobooks while the screen is off. */
+    val audioOffload: Boolean = false,
     /** The most a resume after a pause rewinds, 2 to 15 seconds; 0 is off. */
     val autoRewindSecs: Int = 15,
     /** The skip buttons' steps, 5 to 60 seconds. */

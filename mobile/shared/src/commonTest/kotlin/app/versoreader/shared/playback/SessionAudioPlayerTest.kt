@@ -358,9 +358,15 @@ class SessionAudioPlayerTest {
         val player = player()
         player.play("linked")
         fun offload() = backend.sound?.offload
-        assertEquals(true, offload(), "from the start")
-        val settings = assertNotNull(core.settings.current.value)
+        assertEquals(false, offload(), "off by default")
+        val settings = assertNotNull(core.settings.current.value).copy(audioOffload = true)
+        core.settings.update(settings)
+        assertEquals(false, offload(), "enabling mid-play waits for silence")
+        player.pause()
+        player.play()
+        assertEquals(true, offload(), "enabled once opted in")
         val needs = listOf<Pair<String, suspend (Boolean) -> Unit>>(
+            "offload turned off" to { on -> core.settings.update(settings.copy(audioOffload = !on)) },
             "skipped silence" to { on -> core.settings.update(settings.copy(skipSilence = on)) },
             "a boost" to { on -> core.settings.update(settings.copy(volumeBoost = on)) },
             "a sleep timer" to { on -> player.timed = on },
@@ -540,7 +546,7 @@ class SessionAudioPlayerTest {
         player.play("linked")
         assertEquals(true, player.state.value?.canSetOwnSpeed)
         assertEquals(0.5f, backend.volume)
-        assertEquals(Sound(1.5f, offload = true), backend.sound)
+        assertEquals(Sound(1.5f), backend.sound)
         val settings = assertNotNull(core.settings.current.value)
         core.settings.update(settings.copy(playbackSpeed = 2f, skipSilence = true, volumeBoost = true, skipBackSecs = 5))
         assertEquals(Sound(1.5f, skipSilence = true, boost = true), backend.sound)

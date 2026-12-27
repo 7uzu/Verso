@@ -76,6 +76,7 @@ enum class SettingsPage(val id: String) {
     SyncServer("sync-server"),
     Storyteller("storyteller"),
     Audio("audio"),
+    Advanced("advanced"),
 }
 
 enum class SettingKind { Page, Switch, Choice, Select, Preview, Range, Stepper, Heading, Note, Paragraph, Info, Link, Action, Folder, Field }
@@ -86,7 +87,7 @@ enum class ChoiceLook { Chips, List, ThemeCards, PaperPreviews, TapZones, Highli
 enum class SettingIcon {
     BookOpen, Typeface, BookText, BookA, Palette, Languages, HelpCircle, Info, ScrollText, Heart,
     Sun, Moon, Smartphone, Monitor, ExternalLink, Library, Folder, File, Refresh, Trash, Close, Chart,
-    ArrowRight, ArrowDownUp, Highlighter, Goal, Cloud, Globe, CircleCheck, Headphones,
+    ArrowRight, ArrowDownUp, Highlighter, Goal, Cloud, Globe, CircleCheck, Headphones, Settings,
 }
 
 /** A localized message, or a proper name such as a font family that is not translated. */
@@ -463,6 +464,7 @@ internal object SettingIds {
     const val PlaybackSpeed = "playback-speed"
     const val SkipSilence = "skip-silence"
     const val VolumeBoost = "volume-boost"
+    const val AudioOffload = "audio-offload"
     const val AutoRewind = "auto-rewind"
     const val SkipBack = "skip-back"
     const val SkipForward = "skip-forward"
@@ -1073,6 +1075,7 @@ fun settingsPage(
         SettingsPage.SyncServer -> SettingsPageData(page, key("sync-server"), syncServerRows(sync))
         SettingsPage.Storyteller -> SettingsPageData(page, key("storyteller-title"), storytellerRows(storyteller))
         SettingsPage.Audio -> SettingsPageData(page, key("settings-audio"), settings?.let(::audioRows).orEmpty())
+        SettingsPage.Advanced -> SettingsPageData(page, key("settings-advanced"), settings?.let(::advancedRows).orEmpty())
     }
 
 private fun rootRows(
@@ -1147,6 +1150,14 @@ private fun rootRows(
         alert = storyteller.setup?.signedIn == true && storyteller.status.authPaused,
         words = "settings-words-storyteller",
         target = SettingsTarget.Page(SettingsPage.Storyteller),
+    ),
+    SettingPageRow(
+        id = SettingsPage.Advanced.id,
+        name = key("settings-advanced"),
+        hint = key("settings-advanced-hint"),
+        icon = SettingIcon.Settings,
+        words = "settings-words-advanced",
+        target = SettingsTarget.Page(SettingsPage.Advanced),
     ),
     SettingPageRow(
         id = SettingsPage.HelpAndAbout.id,
@@ -1317,6 +1328,16 @@ private fun audioRows(settings: PhoneSettings): List<SettingRow> {
         SettingHeading("audio-readaloud-heading", key("settings-readaloud")),
     ) + readaloudRows(settings)
 }
+
+private fun advancedRows(settings: PhoneSettings): List<SettingRow> = listOf(
+    SettingSwitch(
+        id = SettingIds.AudioOffload,
+        name = key("settings-advanced-audio-offload"),
+        checked = settings.audioOffload,
+        hint = key("settings-advanced-audio-offload-hint"),
+        words = "settings-words-audio-offload",
+    ),
+)
 
 /** What the Settings root shows for Sync. */
 private fun syncRootValue(sync: SyncPageData): SettingText {

@@ -49,10 +49,12 @@ class PlayerSleepTimerTest {
     }
 
     /** Plays a book of three tracks, the last of unknown length, with two chapters in the first. */
-    private suspend fun TestScope.open(speed: Float? = null, shake: Boolean = false) {
+    private suspend fun TestScope.open(speed: Float? = null, shake: Boolean = false, offload: Boolean = false) {
         backend.clock = { currentTime }
         core.settings.load()
-        core.settings.update(core.settings.phoneSettings.copy(sleepShakeExtend = shake, autoRewindSecs = 0))
+        core.settings.update(
+            core.settings.phoneSettings.copy(sleepShakeExtend = shake, autoRewindSecs = 0, audioOffload = offload),
+        )
         fun scope() = CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler))
         player = SessionAudioPlayer(core, backend, EnglishLanguagePlatform, scope()) { currentTime }
         timer = PlayerSleepTimer(player, core.settings.current, shakes, scope(), { currentTime }) { player.timed = it }
@@ -207,7 +209,7 @@ class PlayerSleepTimerTest {
 
     @Test
     fun thePhoneStaysAwakeUntilTheTimerIsOver() = runTest {
-        open()
+        open(offload = true)
         assertEquals(true, backend.sound?.offload)
         timer.startAtChapterEnd()
         assertEquals(false, backend.sound?.offload)

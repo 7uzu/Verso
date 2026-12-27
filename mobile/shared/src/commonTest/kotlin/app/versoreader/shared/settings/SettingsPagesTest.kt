@@ -648,4 +648,19 @@ class SettingsPagesTest {
         assertTrue(manualRows.none { it.id in forbidden })
         assertTrue(offRows.none { it.id in forbidden })
     }
+
+    @Test
+    fun advancedPageExposesAudioOffloadOffByDefault() {
+        val settings = FakeVersoCore().settings.phoneSettings
+        val root = settingsPage(SettingsPage.Root, settings).rows
+        val advancedIndex = root.indexOfFirst { it.id == SettingsPage.Advanced.id }
+        val aboutIndex = root.indexOfFirst { it.id == SettingsPage.HelpAndAbout.id }
+        assertTrue(advancedIndex >= 0 && advancedIndex < aboutIndex)
+
+        val advanced = settingsPage(SettingsPage.Advanced, settings)
+        assertEquals("settings-advanced", (advanced.title as SettingText.Key).id)
+        val offload = advanced.rows.filterIsInstance<SettingSwitch>().single { it.id == SettingIds.AudioOffload }
+        assertFalse(offload.checked)
+        assertEquals("settings-advanced-audio-offload-hint", (offload.hint as SettingText.Key).id)
+    }
 }

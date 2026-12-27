@@ -778,6 +778,8 @@ pub struct PhoneSettings {
     pub skip_silence: bool,
     /// Play louder than the phone's volume allows.
     pub volume_boost: bool,
+    /// Let the phone's audio chip decode audiobooks while the screen is off.
+    pub audio_offload: bool,
     /// The most a resume after a pause rewinds, 2–15 seconds; 0 is off.
     pub auto_rewind_secs: u32,
     /// The skip-back button's step, 5–60 seconds.
@@ -1086,6 +1088,7 @@ pub(crate) struct SettingsFile {
     pub playback_speed: f32,
     pub skip_silence: bool,
     pub volume_boost: bool,
+    pub audio_offload: bool,
     pub auto_rewind_secs: u32,
     pub skip_back_secs: u32,
     pub skip_forward_secs: u32,
@@ -1194,6 +1197,7 @@ impl Default for SettingsFile {
             playback_speed: 1.0,
             skip_silence: false,
             volume_boost: false,
+            audio_offload: false,
             auto_rewind_secs: 15,
             skip_back_secs: 10,
             skip_forward_secs: 10,
@@ -1320,6 +1324,7 @@ impl From<&SettingsFile> for PhoneSettings {
             playback_speed: settings.playback_speed,
             skip_silence: settings.skip_silence,
             volume_boost: settings.volume_boost,
+            audio_offload: settings.audio_offload,
             auto_rewind_secs: settings.auto_rewind_secs,
             skip_back_secs: settings.skip_back_secs,
             skip_forward_secs: settings.skip_forward_secs,
@@ -1380,6 +1385,7 @@ impl SettingsFile {
         self.playback_speed = settings.playback_speed;
         self.skip_silence = settings.skip_silence;
         self.volume_boost = settings.volume_boost;
+        self.audio_offload = settings.audio_offload;
         self.auto_rewind_secs = settings.auto_rewind_secs;
         self.skip_back_secs = settings.skip_back_secs;
         self.skip_forward_secs = settings.skip_forward_secs;
@@ -1401,7 +1407,7 @@ const MAX_PAGE_CHARS: u32 = 5_000;
 const BRIGHTNESS: Steps = Steps::new(25, 100, 1);
 const MAX_BRIGHTNESS: u32 = BRIGHTNESS.max as u32;
 
-const KNOWN_KEYS: [&str; 54] = [
+const KNOWN_KEYS: [&str; 55] = [
     "typography",
     "page_layout",
     "brightness",
@@ -1446,6 +1452,7 @@ const KNOWN_KEYS: [&str; 54] = [
     "playback_speed",
     "skip_silence",
     "volume_boost",
+    "audio_offload",
     "auto_rewind_secs",
     "skip_back_secs",
     "skip_forward_secs",
@@ -1581,6 +1588,9 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     }
                     "skip_silence" => serde_json::from_value(value.clone()).map(|v| settings.skip_silence = v).is_ok(),
                     "volume_boost" => serde_json::from_value(value.clone()).map(|v| settings.volume_boost = v).is_ok(),
+                    "audio_offload" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.audio_offload = v).is_ok()
+                    }
                     "auto_rewind_secs" => {
                         serde_json::from_value(value.clone()).map(|v| settings.auto_rewind_secs = v).is_ok()
                     }

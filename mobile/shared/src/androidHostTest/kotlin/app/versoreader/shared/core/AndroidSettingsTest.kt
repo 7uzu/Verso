@@ -113,6 +113,7 @@ class AndroidSettingsTest {
             playbackSpeed = number() / 4f,
             skipSilence = flag(),
             volumeBoost = flag(),
+            audioOffload = flag(),
             autoRewindSecs = number(),
             skipBackSecs = number(),
             skipForwardSecs = number(),

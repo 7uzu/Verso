@@ -235,6 +235,12 @@ class SettingsSearchTest {
             "settings-words-app-theme" to "style, colors, look, modern, warm",
             "settings-words-mode" to "night, day, oled, dark mode, light, dark, black, follow system",
             "settings-words-language" to "interface, menus, phone, translation, english, spanish, russian",
+            "settings-advanced" to "Advanced",
+            "settings-advanced-hint" to "Experimental hardware options",
+            "settings-words-advanced" to "advanced, experimental, hardware, audio, offload, dsp, battery",
+            "settings-advanced-audio-offload" to "Hardware audio offload",
+            "settings-advanced-audio-offload-hint" to "Lets the phone’s audio chip decode audiobooks while the screen is off to save battery (when skip silence, volume boost and the sleep timer are off). Some phones advertise offload but go silent, stutter or lose your place; turn this off if playback misbehaves.",
+            "settings-words-audio-offload" to "offload, dsp, hardware, battery, screen off, audio, playback, silent, experimental",
             "settings-help-about" to "Help and About",
             "settings-help-about-hint" to "User guide, version, licenses and credits",
             "settings-words-help-about" to "version, support, credits, licenses, guide, help, about",
@@ -386,6 +392,7 @@ class SettingsSearchTest {
                 "storage|discovery-originals", "storage|discovery-copies",
                 "dictionaries|", "sync|", "sync-server|", "sync-server|sync-service",
                 "storyteller|",
+                "advanced|", "advanced|audio-offload",
                 "about|", "guide|", "about|version", "license|", "license|source",
                 "credits|", "credits|source",
             ),
@@ -453,6 +460,7 @@ class SettingsSearchTest {
                 "storage|discovery-copies",
                 "dictionaries|", "sync|", "sync-server|", "sync-server|sync-service",
                 "storyteller|",
+                "advanced|",
                 "about|", "guide|", "about|version",
                 "license|", "license|source", "credits|", "credits|source",
             ),
@@ -693,5 +701,17 @@ class SettingsSearchTest {
             "50 pages",
             valueOf("goal", "home-library|daily-goal", goal = StatsGoal(StatsGoalKind.Pages, 30, 50)),
         )
+
+        val offloadEntries = settingsSearchEntries(
+            TestStrings(),
+            viewModel.settings.value,
+            viewModel.fonts.value,
+            limits = core.settings.textLimits,
+        )
+        val offloadHit = searchSettings(offloadEntries, "offload").first { it.rowId == SettingIds.AudioOffload }
+        assertEquals(SettingsTarget.Page(SettingsPage.Advanced), offloadHit.target)
+        viewModel.onToggle(SettingIds.AudioOffload, true)
+        advanceUntilIdle()
+        assertTrue(viewModel.settings.value?.audioOffload == true)
     }
 }

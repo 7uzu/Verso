@@ -687,7 +687,7 @@ class SessionAudioPlayer(
 
     private fun mayOffload(book: Book): Boolean {
         val settings = core.settings.current.value ?: return false
-        return !timed && !(visible && book.narrated) && !settings.skipSilence && !settings.volumeBoost
+        return settings.audioOffload && !timed && !(visible && book.narrated) && !settings.skipSilence && !settings.volumeBoost
     }
 
     /** Forbids [Sound.offload] at once, but allows it again only when the change isn't heard. */

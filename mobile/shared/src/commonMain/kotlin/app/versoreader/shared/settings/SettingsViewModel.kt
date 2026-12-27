@@ -507,6 +507,7 @@ class SettingsViewModel(
             SettingIds.SyncAuto -> setSyncAuto(value)
             SettingIds.SkipSilence -> edit { it.copy(skipSilence = value) }
             SettingIds.VolumeBoost -> edit { it.copy(volumeBoost = value) }
+            SettingIds.AudioOffload -> edit { it.copy(audioOffload = value) }
             SettingIds.ShakeExtend -> edit { it.copy(sleepShakeExtend = value) }
             SettingIds.PlayerCoverColor -> setPlayerCoverColor(value)
             SettingIds.ReadaloudDoubleTap -> edit { it.copy(readaloudDoubleTap = value) }

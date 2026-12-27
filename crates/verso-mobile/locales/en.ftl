@@ -1464,6 +1464,13 @@ settings-words-mode = night, day, oled, dark mode, light, dark, black, follow sy
 settings-words-animations = motion, movement, transitions, effects, reduce motion, remove animations
 settings-words-language = interface, menus, phone, translation, english, spanish, russian
 
+settings-advanced = Advanced
+settings-advanced-hint = Experimental hardware options
+settings-words-advanced = advanced, experimental, hardware, audio, offload, dsp, battery
+settings-advanced-audio-offload = Hardware audio offload
+settings-advanced-audio-offload-hint = Lets the phone’s audio chip decode audiobooks while the screen is off to save battery (when skip silence, volume boost and the sleep timer are off). Some phones advertise offload but go silent, stutter or lose your place; turn this off if playback misbehaves.
+settings-words-audio-offload = offload, dsp, hardware, battery, screen off, audio, playback, silent, experimental
+
 settings-help-about = Help and About
 settings-help-about-hint = User guide, version, licenses and credits
 settings-words-help-about = version, support, credits, licenses, guide, help, about
