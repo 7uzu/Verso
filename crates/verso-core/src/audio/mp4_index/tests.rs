@@ -937,6 +937,28 @@ fn gapless_itunsmpb_and_simple_elst() {
     );
     let idx_bad = Mp4AudioIndex::parse_moov(&moov_bad_smpb).unwrap();
     assert_eq!((idx_bad.info().encoder_delay, idx_bad.info().encoder_padding), (0, 0));
+
+    // 8. Explicit hierarchical HE-AAC v1 (`aot == 5`, core 22050 Hz -> ext 44100 Hz, stereo, core AOT 2):
+    // must use the 44100 Hz extension rate for both `sample_rate` and `elst` gapless scaling.
+    // Bits: 00101 (5) 0111 (22050) 0010 (2 ch) 0100 (44100) 00010 (AAC-LC) 00 = 0x2B, 0x92, 0x08.
+    let he_esds = esds_box(0x40, Some(&[0x2B, 0x92, 0x08]), 0, 0);
+    let he_stbl = vec![
+        stsd_entries(&[sound_entry_v0(b"mp4a", 2, 16, 22050, &he_esds)]),
+        stts_box(&[(20, 2048)]),
+        stsc_box(&[(1, 20, 1)]),
+        stsz_uniform(256, 20),
+        stco_box(&[1000]),
+    ];
+    let he_moov = box32(
+        b"moov",
+        &[mvhd_v0(44100, 38_000), audio_trak(mdhd_v0(44100, 40_960), &he_stbl, Some(elst_v0(&[(38_000, 2048, 1, 0)])))]
+            .concat(),
+    );
+    let idx_he = Mp4AudioIndex::parse_moov(&he_moov).unwrap();
+    assert_eq!(idx_he.info().sample_rate, 44_100);
+    assert_eq!(idx_he.info().channels, 2);
+    assert_eq!(idx_he.info().encoder_delay, 2048);
+    assert_eq!(idx_he.info().encoder_padding, 912);
 }
 
 // ---------------------------------------------------------------------------
@@ -946,11 +968,13 @@ fn gapless_itunsmpb_and_simple_elst() {
 #[test]
 fn m4b_with_chapter_text_and_cover_video_tracks_is_accepted() {
     let esds = esds_box(0x40, Some(&[0x12, 0x10]), 0, 0);
+    let stss_all = full_box(b"stss", 0, [0; 3], &[2u32.to_be_bytes(), 1u32.to_be_bytes(), 2u32.to_be_bytes()].concat());
     let soun = audio_trak(
         mdhd_v0(44100, 2048),
         &[
             stsd_entries(&[sound_entry_v0(b"mp4a", 2, 16, 44100, &esds)]),
             stts_box(&[(2, 1024)]),
+            stss_all,
             stsc_box(&[(1, 2, 1)]),
             stsz_var(&[300, 320]),
             stco_box(&[1000]),
@@ -958,11 +982,12 @@ fn m4b_with_chapter_text_and_cover_video_tracks_is_accepted() {
         None,
     );
     // Chapter text track (`text`), subtitle track (`sbtl`), and MJPEG cover track (`vide`)
-    // — even with unsupported sample entries / `stz2` on those non-audio tracks.
+    // — even with unsupported sample entries, `stz2`, or weird `mdhd` on those non-audio tracks.
     let make_non_audio = |handler: &[u8; 4], sample_kind: &[u8; 4]| {
         let entry = box32(sample_kind, &[0u8; 32]);
         let stbl = box32(b"stbl", &[stsd_entries(&[entry]), full_box(b"stz2", 0, [0; 3], &[0; 8])].concat());
-        box32(b"trak", &box32(b"mdia", &[mdhd_v0(1000, 100), hdlr(handler), box32(b"minf", &stbl)].concat()))
+        let odd_mdhd = full_box(b"mdhd", 2, [0; 3], &[0; 16]);
+        box32(b"trak", &box32(b"mdia", &[odd_mdhd, hdlr(handler), box32(b"minf", &stbl)].concat()))
     };
     let moov = box32(
         b"moov",
@@ -1031,6 +1056,12 @@ fn unsupported_cases_return_typed_reasons() {
             "{label}"
         );
     }
+    let senc_moov = box32(b"moov", &make_soun(valid_stsd.clone(), full_box(b"senc", 0, [0; 3], &[0; 4]), None));
+    assert_eq!(
+        Mp4AudioIndex::parse_moov(&senc_moov).unwrap_err(),
+        Mp4IndexError::Unsupported(UnsupportedReason::Encrypted),
+        "stbl senc"
+    );
 
     // 3. Zero or multiple `soun` tracks
     let empty_moov = box32(b"moov", &mvhd_v0(1000, 0));
@@ -1108,11 +1139,24 @@ fn unsupported_cases_return_typed_reasons() {
     );
 
     let ctts = full_box(b"ctts", 0, [0; 3], &[1u32.to_be_bytes(), 1u32.to_be_bytes(), 512u32.to_be_bytes()].concat());
-    let ctts_moov = box32(b"moov", &make_soun(valid_stsd, ctts, None));
+    let ctts_moov = box32(b"moov", &make_soun(valid_stsd.clone(), ctts, None));
     assert_eq!(
         Mp4AudioIndex::parse_moov(&ctts_moov).unwrap_err(),
         Mp4IndexError::Unsupported(UnsupportedReason::SampleTable)
     );
+
+    for (label, stss_payload) in [
+        ("empty stss", 0u32.to_be_bytes().to_vec()),
+        ("sparse stss", [2u32.to_be_bytes(), 1u32.to_be_bytes(), 5u32.to_be_bytes()].concat()),
+    ] {
+        let stss = full_box(b"stss", 0, [0; 3], &stss_payload);
+        let moov = box32(b"moov", &make_soun(valid_stsd.clone(), stss, None));
+        assert_eq!(
+            Mp4AudioIndex::parse_moov(&moov).unwrap_err(),
+            Mp4IndexError::Unsupported(UnsupportedReason::SampleTable),
+            "{label}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1240,6 +1284,27 @@ fn oversized_moov_too_deep_too_many_atoms_and_overflows() {
         (
             "stts shorter than stsz",
             vec![stsd.clone(), stts_box(&[(2, 1024)]), stsc_box(&[(1, 4, 1)]), stsz_uniform(100, 4), stco_box(&[100])],
+        ),
+        (
+            "stss u32::MAX entries",
+            vec![
+                stsd.clone(),
+                stts_box(&[(1, 1024)]),
+                full_box(b"stss", 0, [0; 3], &u32::MAX.to_be_bytes()),
+                stsc_box(&[(1, 1, 1)]),
+                stsz_uniform(100, 1),
+                stco_box(&[100]),
+            ],
+        ),
+        (
+            "alac cookie non-zero flags",
+            vec![
+                stsd_entries(&[sound_entry_v0(b"alac", 2, 16, 44100, &full_box(b"alac", 0, [0, 0, 36], &[0; 24]))]),
+                stts_box(&[(1, 4096)]),
+                stsc_box(&[(1, 1, 1)]),
+                stsz_uniform(100, 1),
+                stco_box(&[100]),
+            ],
         ),
     ] {
         let moov = box32(b"moov", &audio_trak(mdhd_v0(44100, 4096), &bad_stbl, None));

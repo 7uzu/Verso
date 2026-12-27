@@ -72,8 +72,8 @@ impl std::error::Error for Mp4IndexError {}
 pub enum UnsupportedReason {
     /// Contains a `mvex` box (fragmented MP4 / fMP4).
     Fragmented,
-    /// Encrypted sample entry (`enca`, `aavd`, `drms`, `drmi`) or protection
-    /// child box (`sinf`, `adrm`).
+    /// Encrypted sample entry (`enca`, `aavd`, `drms`, `drmi`), protection
+    /// child box (`sinf`, `adrm`), or sample encryption box (`senc`).
     Encrypted,
     /// Zero or more than one `soun` audio track.
     AudioTrackCount,
@@ -84,7 +84,7 @@ pub enum UnsupportedReason {
     /// Sample entry codec is not AAC, Opus, FLAC, ALAC, or MP3.
     Codec,
     /// Unsupported sample table variant (`stz2`, multiple `stsd` entries,
-    /// non-unit `sample_description_index`, or non-zero `ctts`).
+    /// non-unit `sample_description_index`, non-zero `ctts`, or non-all-sync `stss`).
     SampleTable,
 }
 
@@ -337,8 +337,15 @@ impl Mp4AudioIndex {
         }
         let trak = audio_trak.ok_or(Mp4IndexError::Unsupported(UnsupportedReason::AudioTrackCount))?;
 
-        let timescale =
-            trak.timescale.filter(|&ts| ts > 0).ok_or(Mp4IndexError::Malformed("missing or zero mdhd timescale"))?;
+        if trak.has_senc {
+            return Err(Mp4IndexError::Unsupported(UnsupportedReason::Encrypted));
+        }
+
+        let mdhd_body = trak.mdhd.ok_or(Mp4IndexError::Malformed("missing or zero mdhd timescale"))?;
+        let timescale = match parse_mdhd_timescale(mdhd_body)? {
+            0 => return Err(Mp4IndexError::Malformed("missing or zero mdhd timescale")),
+            ts => ts,
+        };
         let stsd_body = trak.stsd.ok_or(Mp4IndexError::Malformed("missing stsd"))?;
         let stsd = parse_stsd(stsd_body, budget, 5)?;
 
@@ -353,6 +360,12 @@ impl Mp4AudioIndex {
 
         let stsz_body = trak.stsz.ok_or(Mp4IndexError::Malformed("missing stsz"))?;
         let (sizes, sample_count, max_sample_size) = parse_stsz(stsz_body)?;
+
+        if let Some(stss_body) = trak.stss
+            && has_non_sync_stss(stss_body, sample_count)?
+        {
+            return Err(Mp4IndexError::Unsupported(UnsupportedReason::SampleTable));
+        }
 
         let stts_body = trak.stts.ok_or(Mp4IndexError::Malformed("missing stts"))?;
         let (stts, total_media_ticks) = parse_stts(stts_body, sample_count)?;
@@ -703,14 +716,16 @@ impl AtomBudget {
 #[derive(Default)]
 struct RawAudioTrak<'a> {
     handler: [u8; 4],
-    timescale: Option<u32>,
+    mdhd: Option<&'a [u8]>,
     elst: Option<&'a [u8]>,
     stsd: Option<&'a [u8]>,
     stts: Option<&'a [u8]>,
     ctts: Option<&'a [u8]>,
+    stss: Option<&'a [u8]>,
     stsc: Option<&'a [u8]>,
     stsz: Option<&'a [u8]>,
     has_stz2: bool,
+    has_senc: bool,
     stco: Option<&'a [u8]>,
     co64: Option<&'a [u8]>,
 }
@@ -791,14 +806,16 @@ fn walk_container<'a>(
                 }
                 trak.handler.copy_from_slice(&child[8..12]);
             }
-            (b"mdia", b"mdhd") => trak.timescale = Some(parse_mdhd_timescale(child)?),
+            (b"mdia", b"mdhd") => trak.mdhd = Some(child),
             (b"edts", b"elst") => trak.elst = Some(child),
             (b"stbl", b"stsd") => trak.stsd = Some(child),
             (b"stbl", b"stts") => trak.stts = Some(child),
             (b"stbl", b"ctts") => trak.ctts = Some(child),
+            (b"stbl", b"stss") => trak.stss = Some(child),
             (b"stbl", b"stsc") => trak.stsc = Some(child),
             (b"stbl", b"stsz") => trak.stsz = Some(child),
             (b"stbl", b"stz2") => trak.has_stz2 = true,
+            (b"stbl", b"senc") => trak.has_senc = true,
             (b"stbl", b"stco") => trak.stco = Some(child),
             (b"stbl", b"co64") => trak.co64 = Some(child),
             _ => {}
@@ -1132,22 +1149,40 @@ fn read_descriptor_len(bytes: &[u8]) -> Result<(usize, &[u8]), Mp4IndexError> {
     Err(Mp4IndexError::Malformed("invalid esds descriptor length"))
 }
 
-/// Best-effort core sample rate & channel count from `AudioSpecificConfig`.
+/// Best-effort sample rate & channel count from `AudioSpecificConfig`
+/// (including explicit hierarchical HE-AAC v1/v2 SBR/PS extension rates).
 fn parse_aac_asc(asc: &[u8]) -> (Option<u32>, Option<u16>) {
-    const FREQS: [u32; 13] = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
-    let mut bits = BitReader::new(asc);
-    let Some(aot) = bits.read(5) else { return (None, None) };
-    if aot == 31 && bits.read(6).is_none() {
-        return (None, None);
+    fn read_aot(bits: &mut BitReader<'_>) -> Option<u32> {
+        let aot = bits.read(5)?;
+        if aot == 31 { Some(32 + bits.read(6)?) } else { Some(aot) }
     }
-    let Some(freq_idx) = bits.read(4) else { return (None, None) };
-    let sample_rate =
-        if freq_idx == 15 { bits.read(24).filter(|&r| r > 0) } else { FREQS.get(freq_idx as usize).copied() };
-    let channels = bits.read(4).and_then(|c| match c {
-        1..=6 => Some(c as u16),
-        7 => Some(8),
-        _ => None,
-    });
+    fn read_freq(bits: &mut BitReader<'_>) -> Option<u32> {
+        const FREQS: [u32; 13] =
+            [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+        let idx = bits.read(4)?;
+        if idx == 15 { bits.read(24).filter(|&r| r > 0) } else { FREQS.get(idx as usize).copied() }
+    }
+    fn map_channels(c: u32) -> Option<u16> {
+        match c {
+            1..=6 => Some(c as u16),
+            7 | 12 | 14 => Some(8),
+            11 => Some(7),
+            _ => None,
+        }
+    }
+
+    let mut bits = BitReader::new(asc);
+    let Some(aot) = read_aot(&mut bits) else { return (None, None) };
+    let mut sample_rate = read_freq(&mut bits);
+    let mut channels = bits.read(4).and_then(map_channels);
+    if aot == 5 || aot == 29 {
+        if let Some(ext_rate) = read_freq(&mut bits) {
+            sample_rate = Some(ext_rate);
+        }
+        if read_aot(&mut bits) == Some(22) {
+            channels = bits.read(4).and_then(map_channels);
+        }
+    }
     (sample_rate, channels)
 }
 
@@ -1267,8 +1302,8 @@ fn parse_alac_cookie(body: &[u8]) -> Result<ParsedAlac, Mp4IndexError> {
     if body.len() < 28 || body.len() - 4 > MAX_CODEC_CONFIG_BYTES {
         return Err(Mp4IndexError::Malformed("invalid alac cookie size"));
     }
-    if body[0] != 0 {
-        return Err(Mp4IndexError::Malformed("unsupported alac cookie version"));
+    if body[0] != 0 || body[1..4] != [0, 0, 0] {
+        return Err(Mp4IndexError::Malformed("unsupported alac cookie version/flags"));
     }
     let cookie = &body[4..];
     let bits_per_sample = u16::from(cookie[5]);
@@ -1380,6 +1415,26 @@ fn has_nonzero_ctts(body: &[u8]) -> Result<bool, Mp4IndexError> {
         let count = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
         let offset = u32::from_be_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
         if count > 0 && offset != 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn has_non_sync_stss(body: &[u8], sample_count: u32) -> Result<bool, Mp4IndexError> {
+    if body.len() < 8 {
+        return Err(Mp4IndexError::Malformed("truncated stss"));
+    }
+    let entry_count = read_u32(body, 4);
+    let needed = u64::from(entry_count).checked_mul(4).ok_or(Mp4IndexError::Malformed("stss byte length overflow"))?;
+    if needed > (body.len() - 8) as u64 {
+        return Err(Mp4IndexError::Malformed("stss entry count out of bounds"));
+    }
+    if entry_count < sample_count {
+        return Ok(true);
+    }
+    for (i, chunk) in body[8..8 + needed as usize].as_chunks::<4>().0.iter().take(sample_count as usize).enumerate() {
+        if u32::from_be_bytes(*chunk) != (i as u32) + 1 {
             return Ok(true);
         }
     }
