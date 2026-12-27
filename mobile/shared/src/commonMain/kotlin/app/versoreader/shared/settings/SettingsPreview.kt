@@ -435,6 +435,8 @@ internal fun TextPreview(
     appDark: Boolean,
     modifier: Modifier = Modifier,
     paper: Theme = settings.readingTheme(appDark),
+    // When the whole card scrolls away, let a swipe on the sample move the list.
+    scrollSample: Boolean = true,
 ) {
     val typography = draft?.typography ?: settings.typography
     val brightness = draft?.brightness ?: settings.brightness
@@ -463,6 +465,7 @@ internal fun TextPreview(
                         ink = colors.text,
                         fonts = fonts,
                         modifier = Modifier.fillMaxSize(),
+                        scrolls = scrollSample,
                     )
                 }
             }

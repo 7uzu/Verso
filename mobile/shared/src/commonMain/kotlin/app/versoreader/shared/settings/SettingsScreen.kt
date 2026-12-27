@@ -248,6 +248,7 @@ fun SettingsScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
         val gutter = Layout.gutter(maxWidth.coerceAtMost(640.dp))
+        val pinPaperPreview = maxHeight >= 360.dp
         Column(Modifier.widthIn(max = 640.dp).fillMaxSize()) {
             VersoHeader(data.title.resolve(strings), tr("library-back"), actions.onBack) {
                 if (page != SettingsPage.Root) {
@@ -321,7 +322,7 @@ fun SettingsScreen(
                         if (row is SettingPreview) {
                             if (settings != null) {
                                 val fields = listOf(settings.headerField, settings.footerLeftField, settings.footerRightField)
-                                stickyHeader(key = row.id, contentType = row::class) {
+                                val previewContent: @Composable () -> Unit = {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -345,6 +346,7 @@ fun SettingsScreen(
                                                     fonts = fonts,
                                                     appDark = appDark,
                                                     paper = paper,
+                                                    scrollSample = pinPaperPreview,
                                                 )
                                                 Text(
                                                     text = tr("settings-paper-preview", mapOf("name" to tr(paper.nameKey()))),
@@ -368,6 +370,12 @@ fun SettingsScreen(
                                             )
                                         }
                                     }
+                                }
+                                // Leave room below the header and sample for a row of papers in split screen.
+                                if (row.id == SettingIds.PaperPreview && !pinPaperPreview) {
+                                    item(key = row.id, contentType = row::class) { previewContent() }
+                                } else {
+                                    stickyHeader(key = row.id, contentType = row::class) { previewContent() }
                                 }
                             }
                         } else {
