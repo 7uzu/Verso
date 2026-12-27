@@ -17,7 +17,8 @@ use verso_core::store::Store;
 use verso_core::store::audio::{AudioPlace, AudioState, ReadaloudMode, Track};
 
 use super::open::Job;
-use super::types::{CueGeometry, CueLine, ReaderCue, ReaderEvent, SelectionRect};
+use super::selection::evened;
+use super::types::{CueGeometry, CueLine, ReaderCue, ReaderEvent};
 use super::{Phase, Session};
 
 #[derive(Default)]
@@ -59,7 +60,9 @@ pub(super) fn load(store: &Store, book: &Book, stop: &AtomicBool) -> Option<Arc<
     }
 }
 
-pub(super) fn shapes(cue_rects: &[ReadaloudCueGeometry]) -> Vec<CueGeometry> {
+/// The sentences for Kotlin, the edges of each one's lines evened within
+/// `tolerance`.
+pub(super) fn shapes(cue_rects: &[ReadaloudCueGeometry], tolerance: i32) -> Vec<CueGeometry> {
     let line = |l: &verso_core::document::TextLine| CueLine {
         baseline: l.baseline,
         x_height: l.x_height,
@@ -67,7 +70,7 @@ pub(super) fn shapes(cue_rects: &[ReadaloudCueGeometry]) -> Vec<CueGeometry> {
     };
     let shape = |shape: &ReadaloudCueGeometry| CueGeometry {
         cues: shape.cues.iter().map(|&i| i as u32).collect(),
-        rects: shape.rects.iter().map(|r| SelectionRect { x: r.x, y: r.y, width: r.w, height: r.h }).collect(),
+        rects: evened(&shape.rects, tolerance),
         lines: shape.lines.iter().map(|l| l.as_ref().map(line)).collect(),
     };
     cue_rects.iter().map(shape).collect()

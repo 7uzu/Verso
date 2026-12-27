@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use unicode_script::{Script, UnicodeScript};
 use verso_core::document::thread::{Command, PageWordsRequest, SelectionRequest};
 use verso_core::document::{Position, Selection, SelectionQuery, TextRange};
-use verso_core::geom::{Point, Rect};
+use verso_core::geom::{Point, Rect, even_edges};
 use verso_core::reader::selection::{Received, Selecting};
 
 use super::types::{
@@ -126,6 +126,14 @@ impl SelectionState {
     }
 }
 
+/// `rects` for Kotlin, the edges of lines above each other evened within
+/// `tolerance`.
+pub(super) fn evened(rects: &[Rect], tolerance: i32) -> Vec<SelectionRect> {
+    let mut rects = rects.to_vec();
+    even_edges(&mut rects, tolerance);
+    rects.into_iter().map(|r| SelectionRect { x: r.x, y: r.y, width: r.w, height: r.h }).collect()
+}
+
 fn handle_geometry(selection: &Selection, handle: SelectionHandle) -> SelectionHandleGeometry {
     let start = handle == SelectionHandle::Start;
     let rtl = if start { selection.start_rtl } else { selection.end_rtl };
@@ -217,7 +225,8 @@ impl Session {
         let selection = self.selection.selected()?;
         let page = self.selection.page.unwrap_or(selection.start_page) as u32;
         let generation = self.selection.generation.unwrap_or(self.cache.generation);
-        let rects = selection.rects.iter().map(|r| SelectionRect { x: r.x, y: r.y, width: r.w, height: r.h }).collect();
+        // The handles keep to the exact ones.
+        let rects = evened(&selection.rects, self.edge_tolerance());
         let can_save = self.phase == Phase::Open
             && self.annotations.can_save()
             && !self.selection.unsettled()

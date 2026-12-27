@@ -126,7 +126,7 @@ impl Session {
                 });
             }
             Reply::PageCues { generation, number, cue_rects } if generation == current => {
-                let cue_rects = super::narration::shapes(&cue_rects);
+                let cue_rects = super::narration::shapes(&cue_rects, self.edge_tolerance());
                 self.events.push(ReaderEvent::PageCues { generation, page: number as u32, cue_rects });
             }
             Reply::StorytellerLocator { generation, request_id, locator } if generation == current => {

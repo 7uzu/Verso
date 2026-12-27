@@ -205,9 +205,93 @@ fn span(start: i32, len: i32, n: usize, gap: i32, i: usize) -> (i32, i32) {
     (start + i * (base + gap) + i.min(extra), base + i32::from(i < extra))
 }
 
+/// Lines up the left edges, and the right ones, that differ by at most
+/// `tolerance` between lines above each other: crengine widens a line's
+/// rectangle by what its first or last glyph overhangs. An edge only moves
+/// outward, to the widest of a run of lines, and never further than
+/// `tolerance`: where a ragged margin drifts on, a new run starts. The order
+/// and number of `rects` stay.
+pub fn even_edges(rects: &mut [Rect], tolerance: i32) {
+    if tolerance <= 0 {
+        return;
+    }
+    let mut order: Vec<usize> = (0..rects.len()).filter(|&i| !rects[i].is_empty()).collect();
+    order.sort_by_key(|&i| (rects[i].y, rects[i].x));
+    // How far out each edge reaches: both sides grow outward.
+    let sides: [fn(&Rect) -> i32; 2] = [|r| -r.x, |r| r.right()];
+    let evened = sides.map(|reach| {
+        // The innermost and outermost edge of each run.
+        let mut runs: Vec<(i32, i32)> = Vec::new();
+        let mut run_of = vec![0; rects.len()];
+        let mut above: Vec<usize> = Vec::new();
+        for &i in &order {
+            let (line, edge) = (rects[i], reach(&rects[i]));
+            above.retain(|&a| rects[a].bottom() + tolerance >= line.y);
+            let joined = above
+                .iter()
+                .filter(|&&a| {
+                    let a = rects[a];
+                    a.y < line.y && a.bottom() < line.bottom() && a.x < line.right() && line.x < a.right()
+                })
+                .filter(|&&a| {
+                    let (inner, outer) = runs[run_of[a]];
+                    outer.max(edge) - inner.min(edge) <= tolerance
+                })
+                .min_by_key(|&&a| (reach(&rects[a]) - edge).abs());
+            run_of[i] = match joined {
+                Some(&a) => {
+                    let (inner, outer) = &mut runs[run_of[a]];
+                    (*inner, *outer) = ((*inner).min(edge), (*outer).max(edge));
+                    run_of[a]
+                }
+                None => {
+                    runs.push((edge, edge));
+                    runs.len() - 1
+                }
+            };
+            above.push(i);
+        }
+        (runs, run_of)
+    });
+    let [(left_runs, left), (right_runs, right)] = evened;
+    for i in order {
+        let (x, end) = (-left_runs[left[i]].1, right_runs[right[i]].1);
+        rects[i] = Rect::new(x, rects[i].y, end - x, rects[i].h);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn near_equal_edges_of_lines_above_each_other_line_up_outward() {
+        // Lines 20 high as (left, right), the first at the top.
+        let evened = |lines: &[(i32, i32)], pitch: i32| {
+            let mut rects: Vec<Rect> =
+                lines.iter().zip(0..).map(|(&(x, end), i)| Rect::new(x, i * pitch, end - x, 20)).collect();
+            even_edges(&mut rects, 2);
+            assert!(rects.iter().zip(0..).all(|(r, i)| (r.y, r.h) == (i * pitch, 20)));
+            rects.iter().map(|r| (r.x, r.right())).collect::<Vec<_>>()
+        };
+        // An indent, jitter on both sides and a short last line, whether the
+        // line boxes touch, overlap or leave a pixel between them.
+        for pitch in [20, 18, 21] {
+            let jitter = evened(&[(30, 201), (10, 200), (9, 202), (11, 200), (10, 80)], pitch);
+            assert_eq!(jitter, [(30, 202), (9, 202), (9, 202), (9, 202), (9, 80)], "{pitch}");
+        }
+        // Paragraphs apart keep their edges.
+        assert_eq!(evened(&[(10, 200), (9, 201)], 30), [(10, 200), (9, 201)]);
+        // A margin drifting on isn't dragged along.
+        assert_eq!(
+            evened(&[(0, 100), (0, 102), (0, 104), (0, 106), (0, 109)], 20),
+            [(0, 102), (0, 102), (0, 106), (0, 106), (0, 109)]
+        );
+        // The pages of a spread, their lines at the same heights.
+        let mut spread = [(0, 0), (102, 0), (0, 20), (101, 20)].map(|(x, y)| Rect::new(x, y, 100, 20));
+        even_edges(&mut spread, 2);
+        assert_eq!(spread.map(|r| (r.x, r.right())), [(0, 100), (101, 202), (0, 100), (101, 202)]);
+    }
 
     #[test]
     fn contains_is_half_open() {

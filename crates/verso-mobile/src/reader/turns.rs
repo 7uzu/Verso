@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use verso_core::document::Position;
 use verso_core::document::pdf::{self, View};
-use verso_core::document::thread::{Command, Page, Paint};
+use verso_core::document::thread::{Command, MarkLook, Page, Paint};
 use verso_core::reader::hidden::PageNumber;
 use verso_core::reader::offer::page_by_progress;
 use verso_core::reader::{Turning, book_percent, main_progress, shows};
@@ -420,10 +420,20 @@ impl Session {
         if !page.painted.is_empty() {
             let line = ((0.2 * self.screen.dpi as f32 / 25.4).round() as i32).max(1) * 3 / 2;
             let on_dark = !self.fixed && self.applied.theme.is_dark();
-            let paint = if on_dark { Paint::draw_on_dark_rgba_in_place } else { Paint::draw_rgba_in_place };
-            paint(&page.painted, &mut pixels, (width, height), line.max(1));
+            let look = MarkLook {
+                thickness: line.max(1),
+                radius: (3 * self.screen.dpi) as f32 / 160.0,
+                tolerance: self.edge_tolerance(),
+                on_dark,
+            };
+            Paint::draw_in_place(&page.painted, &mut pixels, (width, height), look);
         }
         LentPixels::new(width, height, pixels)
+    }
+
+    /// How far apart the edges of lines may be to be lined up (`even_edges`): 2 dp.
+    pub(super) fn edge_tolerance(&self) -> i32 {
+        (2 * self.screen.dpi / 160).max(1) as i32
     }
 
     /// Draws a page whose pixels are gone once more, as one the cache forgot:
@@ -451,7 +461,7 @@ impl Session {
             numbering.position_label(page.number, offset, self.pages).unwrap_or_default()
         };
         ReaderPage {
-            cue_rects: page.cue_rects.as_deref().map(super::narration::shapes),
+            cue_rects: page.cue_rects.as_deref().map(|cues| super::narration::shapes(cues, self.edge_tolerance())),
             revision: self.revisions.get(&(page.generation, page.number, page.part)).copied().unwrap_or(0),
             generation: page.generation,
             page: page.number as u32,

@@ -82,7 +82,7 @@ use crate::lock::MutexExt;
 use crate::page_layout::PageLayout;
 use anyhow::Result;
 pub use paint::{
-    ImageRequest, LinkRequest, LocateRequest, OpeningRequest, Page, PageTextRequest, PageWordsRequest, Paint,
+    ImageRequest, LinkRequest, LocateRequest, MarkLook, OpeningRequest, Page, PageTextRequest, PageWordsRequest, Paint,
     PanelRequest, Resolved, SearchRequest, SelectionRequest, SharedFonts,
 };
 use placement::{Painted, resolve_pdf, restyle, same_checks};

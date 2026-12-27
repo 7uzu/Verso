@@ -1,5 +1,5 @@
 //! What `verso-book` hands the reader: `Page`, the highlight bands
-//! `Paint` (`prepare`, `draw`), the requests that name a displayed page
+//! `Paint` (`prepare`, `draw`, `draw_in_place`), the requests that name a displayed page
 //! (`SelectionRequest`, `LinkRequest`, `ImageRequest`, `OpeningRequest`,
 //! `LocateRequest`, `SearchRequest`), `Resolved` and `SharedFonts`.
 use super::pool::PixelBuf;
@@ -148,27 +148,43 @@ impl Paint {
             }
         }
     }
-    /// Draws a page's `marks` on a dark-background canvas (rendered dark
-    /// directly, without a panel flip): lightens fills and lines with each
-    /// tint's dark shades so light text stays bright.
-    pub fn draw_on_dark(marks: &[Self], canvas: &mut crate::gfx::Canvas, thickness: i32) {
-        for mark in marks.iter().filter(|m| m.style == Style::Highlight) {
-            canvas.highlight_rect_on_dark(mark.rect, crate::gfx::Tint::of(mark.color));
-        }
-        for mark in marks {
-            if let Some(line) = mark.style.line(mark.rect, thickness, mark.text, mark.whole) {
-                canvas.mark_line_on_dark(line, crate::gfx::Tint::of(mark.color));
+    /// Draws a page's `marks` into an RGBA page's own buffer, without a copy of
+    /// it, in the phone's `look`.
+    pub fn draw_in_place(marks: &[Self], pixels: &mut PixelBuf, size: (u32, u32), look: MarkLook) {
+        pixels.draw_rgba(size, |canvas| {
+            // `prepare` leaves the bands of each style and colour together, fills first.
+            for marks in marks.chunk_by(|a, b| (a.style, a.color) == (b.style, b.color)) {
+                let (style, tint) = (marks[0].style, crate::gfx::Tint::of(marks[0].color));
+                let mut rects: Vec<Rect> = marks.iter().map(|m| m.rect).collect();
+                crate::geom::even_edges(&mut rects, look.tolerance);
+                if style == Style::Highlight {
+                    canvas.highlight_shape(rects.into_iter(), look.radius, tint, look.on_dark);
+                    continue;
+                }
+                for (mark, rect) in marks.iter().zip(rects) {
+                    match style.line(rect, look.thickness, mark.text, mark.whole) {
+                        Some(line) if look.on_dark => canvas.mark_line_on_dark(line, tint),
+                        Some(line) => canvas.mark_line(line, tint),
+                        None => {}
+                    }
+                }
             }
-        }
+        });
     }
-    /// `draw` into an RGBA page's own buffer, without a copy of it.
-    pub fn draw_rgba_in_place(marks: &[Self], pixels: &mut PixelBuf, size: (u32, u32), thickness: i32) {
-        pixels.draw_rgba(size, |canvas| Self::draw(marks, canvas, thickness));
-    }
-    /// `draw_on_dark` into an RGBA page's own buffer, without a copy of it.
-    pub fn draw_on_dark_rgba_in_place(marks: &[Self], pixels: &mut PixelBuf, size: (u32, u32), thickness: i32) {
-        pixels.draw_rgba(size, |canvas| Self::draw_on_dark(marks, canvas, thickness));
-    }
+}
+/// How the phone draws saved highlights (`Paint::draw_in_place`), in pixels.
+#[derive(Clone, Copy, Debug)]
+pub struct MarkLook {
+    /// Of underlines and strikethroughs.
+    pub thickness: i32,
+    /// Of a fill's corners.
+    pub radius: f32,
+    /// How far apart the edges of lines may be to be lined up (`geom::even_edges`).
+    pub tolerance: i32,
+    /// The page was drawn with light text on a dark background, without a panel
+    /// flip: marks lighten it with each tint's dark shades, so the text stays
+    /// bright.
+    pub on_dark: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SelectionRequest {

@@ -10,7 +10,8 @@
 //! `Tint` (the one highlight gray on a gray canvas), and `mark_line` draws an
 //! underline or strikethrough in ink, or in the tint's line shade in colour.
 //! Both take the smaller of each channel, so overlaps don't depend on order
-//! and drawing twice changes nothing.
+//! and drawing twice changes nothing. The phone's fills have rounded corners:
+//! `highlight_shape`.
 
 use tiny_skia::{FillRule, Paint, Path, PathBuilder, PixmapMut, Stroke, Transform};
 
@@ -1514,5 +1515,6 @@ fn rounded_path(r: tiny_skia::Rect, radius: f32) -> Option<tiny_skia::Path> {
     pb.finish()
 }
 
+mod shape;
 #[cfg(test)]
 mod tests;

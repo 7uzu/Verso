@@ -75,6 +75,23 @@ fn marks_merge_only_with_their_own_style_and_colour() {
     }
 }
 #[test]
+fn the_phone_evens_the_edges_of_every_style() {
+    let line = |style, y, w| ((style, MarkColor::Blue), Rect::new(0, y, w, 10), None);
+    let tint = crate::gfx::Tint::of(MarkColor::Blue).shades(false);
+    for (style, color) in [(Style::Highlight, tint.0), (Style::Underline, tint.1)] {
+        let size = (40, 30);
+        let mut pixels = PixelBuf::from(vec![255; 40 * 30 * 4]);
+        let rects = [line(style, 0, 29), line(style, 10, 30), line(style, 20, 15)];
+        let bands = Paint::prepare(rects.into_iter(), &pixels, size, ColorMode::Color32, false);
+        let look = MarkLook { thickness: 10, radius: 0.0, tolerance: 2, on_dark: false };
+        Paint::draw_in_place(&bands, &mut pixels, size, look);
+        let marked =
+            |row: &[u8]| row.as_chunks::<4>().0.iter().filter(|p| p[..3] == [color.r, color.g, color.b]).count();
+        let widths: Vec<_> = pixels.chunks(160).step_by(10).map(marked).collect();
+        assert_eq!(widths, [30, 30, 15], "{style:?}");
+    }
+}
+#[test]
 fn lines_sit_on_the_text_line_or_else_the_rectangle_on_every_canvas() {
     let mark = |style, y, h, baseline: Option<i32>, whole| Paint {
         rect: Rect::new(0, y, 20, h),
@@ -110,10 +127,12 @@ fn lines_sit_on_the_text_line_or_else_the_rectangle_on_every_canvas() {
                 let pool = PixelPool::new(first.len(), 1 << 20);
                 let mut pixels = pool.take();
                 let at = pixels.as_ptr();
-                Paint::draw_rgba_in_place(&marks, &mut pixels, (20, 55), 2);
+                let mut look = MarkLook { thickness: 2, radius: 3.0, tolerance: 2, on_dark: false };
+                Paint::draw_in_place(&marks, &mut pixels, (20, 55), look);
                 assert_eq!((pixels.as_ptr(), &pixels[..]), (at, &first[..]));
                 pixels.as_mut_slice().fill(0);
-                Paint::draw_on_dark_rgba_in_place(&marks, &mut pixels, (20, 55), 2);
+                look.on_dark = true;
+                Paint::draw_in_place(&marks, &mut pixels, (20, 55), look);
                 assert_ne!(&pixels[..], &first[..]);
                 assert_eq!((pixels.as_ptr(), pixels.iter().any(|v| *v != 0)), (at, true));
                 drop(pixels);
