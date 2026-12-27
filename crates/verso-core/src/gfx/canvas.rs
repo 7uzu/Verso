@@ -99,33 +99,33 @@ const fn flipped(c: Color) -> Color {
     Color::rgb(c.r ^ 0xff, c.g ^ 0xff, c.b ^ 0xff)
 }
 pub const YELLOW: Tint = Tint {
-    fill: Color::rgb(255, 222, 110),
+    fill: Color::rgb(255, 216, 48),
     line: Color::rgb(200, 150, 0),
     fill_dark: Color::rgb(145, 112, 0),
     line_dark: Color::rgb(240, 200, 40),
 };
 pub const ORANGE: Tint = Tint {
-    fill: Color::rgb(255, 182, 135),
+    fill: Color::rgb(255, 184, 122),
     line: Color::rgb(230, 110, 0),
-    fill_dark: Color::rgb(160, 85, 20),
+    fill_dark: Color::rgb(172, 76, 0),
     line_dark: Color::rgb(255, 150, 50),
 };
 pub const BLUE: Tint = Tint {
-    fill: Color::rgb(170, 210, 255),
+    fill: Color::rgb(160, 208, 255),
     line: Color::rgb(30, 100, 220),
-    fill_dark: Color::rgb(50, 100, 165),
+    fill_dark: Color::rgb(20, 88, 208),
     line_dark: Color::rgb(110, 170, 255),
 };
 pub const PINK: Tint = Tint {
-    fill: Color::rgb(255, 180, 210),
+    fill: Color::rgb(255, 170, 213),
     line: Color::rgb(210, 50, 130),
-    fill_dark: Color::rgb(150, 70, 110),
+    fill_dark: Color::rgb(160, 32, 112),
     line_dark: Color::rgb(255, 120, 190),
 };
 pub const GREEN: Tint = Tint {
-    fill: Color::rgb(175, 225, 150),
+    fill: Color::rgb(160, 235, 110),
     line: Color::rgb(40, 150, 60),
-    fill_dark: Color::rgb(70, 120, 55),
+    fill_dark: Color::rgb(24, 122, 20),
     line_dark: Color::rgb(120, 210, 110),
 };
 

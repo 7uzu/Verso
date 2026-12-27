@@ -36,11 +36,11 @@ internal fun highlightSwatch(color: HighlightColor): Color = when (color) {
  * shows what the page will.
  */
 internal fun highlightFill(color: HighlightColor, dark: Boolean): Color = when (color) {
-    HighlightColor.Yellow -> if (dark) Color(0xFF916F00) else Color(0xFFFFDE6E)
-    HighlightColor.Orange -> if (dark) Color(0xFFA05514) else Color(0xFFFFB687)
-    HighlightColor.Blue -> if (dark) Color(0xFF3264A5) else Color(0xFFAAD2FF)
-    HighlightColor.Pink -> if (dark) Color(0xFF96466E) else Color(0xFFFFB4D2)
-    HighlightColor.Green -> if (dark) Color(0xFF467837) else Color(0xFFAFE196)
+    HighlightColor.Yellow -> if (dark) Color(0xFF917000) else Color(0xFFFFD830)
+    HighlightColor.Orange -> if (dark) Color(0xFFAC4C00) else Color(0xFFFFB87A)
+    HighlightColor.Blue -> if (dark) Color(0xFF1458D0) else Color(0xFFA0D0FF)
+    HighlightColor.Pink -> if (dark) Color(0xFFA02070) else Color(0xFFFFAAD5)
+    HighlightColor.Green -> if (dark) Color(0xFF187A14) else Color(0xFFA0EB6E)
 }
 
 /** The line an underline or strikethrough paints; the same `Tint` values as [highlightFill]. */
