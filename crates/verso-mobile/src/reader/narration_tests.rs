@@ -84,6 +84,31 @@ fn narration_joins_the_open_book_whether_it_is_wanted_before_or_after_it_is_read
 }
 
 #[test]
+fn a_sentence_has_free_ends_where_no_other_is_beside_it_on_the_line() {
+    use verso_core::document::readaloud::ReadaloudCueGeometry;
+    use verso_core::geom::Rect;
+    let shape = |cue, rects: &[Rect]| ReadaloudCueGeometry {
+        cues: vec![cue],
+        rects: rects.to_vec(),
+        lines: vec![None; rects.len()],
+    };
+    let shapes = narration::shapes(
+        &[
+            // The paragraph around the first two sentences.
+            shape(0, &[Rect::new(40, 0, 400, 30), Rect::new(40, 30, 400, 30)]),
+            shape(1, &[Rect::new(40, 0, 300, 30)]),
+            shape(2, &[Rect::new(345, 0, 95, 30), Rect::new(40, 30, 400, 30)]),
+            // The next column.
+            shape(3, &[Rect::new(500, 0, 400, 30)]),
+        ],
+        1,
+    );
+    let ends: Vec<Vec<_>> = shapes.iter().map(|s| s.ends.iter().map(|e| (e.left, e.right)).collect()).collect();
+    let free = (true, true);
+    assert_eq!(ends, [vec![free, free], vec![(true, false)], vec![(false, true), free], vec![free]]);
+}
+
+#[test]
 fn a_failed_save_its_recovery_and_the_readers_end_wake_the_player_too() {
     use crate::AudioEvent;
     let shelf = Shelf::with_books(1, readaloud);

@@ -536,7 +536,15 @@ data class ReaderNarration(val cues: List<ReaderCue>?, val place: AudioPoint?, v
 data class ReaderCue(val track: Int, val beginMs: Long, val endMs: Long?)
 /** The [baseline] in page pixels; the font's [xHeight] and its [underline]'s offset below the baseline. */
 data class CueLine(val baseline: Int, val xHeight: Int, val underline: Int)
-data class CueGeometry(val cues: List<Int>, val rects: List<SelectionRect>, val lines: List<CueLine?>)
+/** The sides of a sentence's part of a line with no other narrated text beside them. */
+data class CueEnds(val left: Boolean, val right: Boolean)
+/** [lines] and [ends] are those of each of the [rects]. */
+data class CueGeometry(
+    val cues: List<Int>,
+    val rects: List<SelectionRect>,
+    val lines: List<CueLine?>,
+    val ends: List<CueEnds> = emptyList(),
+)
 
 /** A drawn page, without its pixels. */
 data class ReaderPage(

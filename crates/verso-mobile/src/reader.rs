@@ -120,7 +120,7 @@ pub(crate) use open::{BookThread, OpenBook};
 use open::{Job, Note};
 pub(crate) use sync::active_login;
 pub use types::{
-    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, CueGeometry, CueLine,
+    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, CueEnds, CueGeometry, CueLine,
     ExclusionChange, FinishUndo, FixedArea, FixedAreaPage, FixedViewport, HighlightColor, HighlightStyle, PagePixels,
     ReaderChrome, ReaderContents, ReaderCue, ReaderEvent, ReaderFailure, ReaderFootnote, ReaderHandoff, ReaderImage,
     ReaderJump, ReaderLayout, ReaderPage, ReaderPageText, ReaderPageWords, ReaderScreen, ReaderSelection,

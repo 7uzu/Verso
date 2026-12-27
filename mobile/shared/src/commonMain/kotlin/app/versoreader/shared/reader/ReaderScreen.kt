@@ -344,14 +344,15 @@ private fun ReaderScreenBody(
         markSnapshot.bookmarkedPages.contains(shownPageForMark.page)
     val showBookmarkMark = !state.barsVisible && bookmarked
     val narrationLine = with(LocalDensity.current) { 2.5.dp.toPx() }
+    val narrationPadding = with(LocalDensity.current) { 3.dp.toPx() }
     val markStyle = state.settings?.readaloudHighlight ?: ReadaloudHighlight.Tint
-    val spoken = remember(readaloud, state.page?.page, markStyle, narrationLine) {
+    val spoken = remember(readaloud, state.page?.page, markStyle, narrationLine, narrationPadding) {
         // Not from `state` in there: that would keep this frame's slide, with pages of 9 MB each, until the next page.
         val page = state.page?.page
         derivedStateOf {
             val now = readaloud()
             now?.marked?.takeIf { page != null && now.generation == page.generation && now.page == page.page }
-                ?.let { narrationMark(it, markStyle, narrationLine) }
+                ?.let { narrationMark(it, markStyle, narrationLine, narrationPadding) }
         }
     }
     val narrationMotion = remember(state.page?.page?.let { Triple(it.generation, it.page, it.part) }) { NarrationMotion() }

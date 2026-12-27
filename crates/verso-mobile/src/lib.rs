@@ -68,7 +68,7 @@ pub use online::{
     wikipedia_editions,
 };
 pub use reader::{
-    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, CueGeometry, CueLine,
+    AnnotationItem, AnnotationKind, AnnotationsSnapshot, BookmarkToggle, ContentsEntry, CueEnds, CueGeometry, CueLine,
     ExclusionChange, FinishUndo, FixedArea, FixedAreaPage, FixedViewport, HighlightColor, HighlightStyle, LentPixels,
     PagePixels, ReaderChrome, ReaderContents, ReaderCue, ReaderEvent, ReaderFailure, ReaderFootnote, ReaderHandoff,
     ReaderImage, ReaderJump, ReaderLayout, ReaderOnlineLanguages, ReaderPage, ReaderPageText, ReaderPageWords,

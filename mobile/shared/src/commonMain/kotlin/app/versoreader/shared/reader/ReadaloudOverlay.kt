@@ -100,9 +100,15 @@ internal data class NarrationMark(val cues: List<Int>, val style: ReadaloudHighl
 
 /**
  * The mark for [shape]. An underline runs below the letters' own, where a saved
- * underline is drawn, so both stay visible on one sentence.
+ * underline is drawn, so both stay visible on one sentence. A tint reaches [padding] past the text where a line
+ * starts or ends, but not into the sentence beside it.
  */
-internal fun narrationMark(shape: CueGeometry, style: ReadaloudHighlight, thickness: Float): NarrationMark =
+internal fun narrationMark(
+    shape: CueGeometry,
+    style: ReadaloudHighlight,
+    thickness: Float,
+    padding: Float,
+): NarrationMark =
     NarrationMark(
         shape.cues,
         style,
@@ -110,6 +116,13 @@ internal fun narrationMark(shape: CueGeometry, style: ReadaloudHighlight, thickn
             val area = Rect(
                 rect.x.toFloat(), rect.y.toFloat(), (rect.x + rect.width).toFloat(), (rect.y + rect.height).toFloat(),
             )
+            if (style == ReadaloudHighlight.Tint) {
+                val ends = shape.ends.getOrNull(index) ?: return@mapIndexed area
+                return@mapIndexed area.copy(
+                    left = if (ends.left) area.left - padding else area.left,
+                    right = if (ends.right) area.right + padding else area.right,
+                )
+            }
             if (style != ReadaloudHighlight.Underline) return@mapIndexed area
             val top = shape.lines.getOrNull(index)?.let { it.baseline + it.underline + thickness } ?: (area.bottom - thickness)
             area.copy(top = top, bottom = top + thickness)

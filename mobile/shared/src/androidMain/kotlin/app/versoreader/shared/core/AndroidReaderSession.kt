@@ -770,6 +770,7 @@ private fun RustCueGeometry.toModel() = CueGeometry(
     cues.map { it.toInt() },
     rects.map { SelectionRect(it.x, it.y, it.width, it.height) },
     lines.map { line -> line?.let { CueLine(it.baseline, it.xHeight, it.underline) } },
+    ends.map { CueEnds(it.left, it.right) },
 )
 
 internal fun RustFinishUndo.toModel() = FinishUndo(

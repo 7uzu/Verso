@@ -430,6 +430,16 @@ pub struct CueGeometry {
     pub cues: Vec<u32>,
     pub rects: Vec<SelectionRect>,
     pub lines: Vec<Option<CueLine>>,
+    /// For each of `rects`.
+    pub ends: Vec<CueEnds>,
+}
+
+/// The sides of a sentence's part of a line with no other narrated text
+/// beside them, where its mark has room to reach past the letters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct CueEnds {
+    pub left: bool,
+    pub right: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]

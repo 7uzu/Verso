@@ -12,13 +12,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use verso_core::audio::smil::SmilTimeline;
 use verso_core::document::readaloud::ReadaloudCueGeometry;
 use verso_core::document::thread::{Command, Page};
+use verso_core::geom::Rect;
 use verso_core::library::Book;
 use verso_core::store::Store;
 use verso_core::store::audio::{AudioPlace, AudioState, ReadaloudMode, Track};
 
 use super::open::Job;
 use super::selection::evened;
-use super::types::{CueGeometry, CueLine, ReaderCue, ReaderEvent};
+use super::types::{CueEnds, CueGeometry, CueLine, ReaderCue, ReaderEvent};
 use super::{Phase, Session};
 
 #[derive(Default)]
@@ -72,8 +73,29 @@ pub(super) fn shapes(cue_rects: &[ReadaloudCueGeometry], tolerance: i32) -> Vec<
         cues: shape.cues.iter().map(|&i| i as u32).collect(),
         rects: evened(&shape.rects, tolerance),
         lines: shape.lines.iter().map(|l| l.as_ref().map(line)).collect(),
+        ends: shape.rects.iter().map(|rect| ends(rect, cue_rects)).collect(),
     };
     cue_rects.iter().map(shape).collect()
+}
+
+/// Which sides of `rect` are free of narrated text on the same line. An
+/// element around it, such as its paragraph, isn't beside it.
+fn ends(rect: &Rect, cue_rects: &[ReadaloudCueGeometry]) -> CueEnds {
+    let (middle, near) = (rect.center(), rect.h);
+    let mut ends = CueEnds { left: true, right: true };
+    for other in cue_rects.iter().flat_map(|shape| &shape.rects) {
+        if other.y > middle.y || other.bottom() <= middle.y {
+            continue;
+        }
+        // Farther away is another column.
+        if other.x < rect.x && other.right() < middle.x && rect.x - other.right() < near {
+            ends.left = false;
+        }
+        if other.right() > rect.right() && other.x > middle.x && other.x - rect.right() < near {
+            ends.right = false;
+        }
+    }
+    ends
 }
 
 impl Session {
