@@ -23,6 +23,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
@@ -32,6 +33,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink.AudioTrackBufferSizeProv
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
 import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.extractor.flac.FlacExtractor
@@ -248,15 +250,7 @@ class Media3Backend(private val context: Context, private val player: () -> Audi
 
     private fun exo(): ExoPlayer = exo ?: ExoPlayer.Builder(context, audioOnly())
         .setLooper(Looper.getMainLooper())
-        .setLoadControl(
-            // ExoPlayer would take the made-up addresses of the tracks for a network's. By size, as the
-            // sleep needs more read ahead than the sound chip's buffer holds, at any bitrate.
-            DefaultLoadControl.Builder()
-                .setBufferDurationsMs(LOAD_MS, LOAD_MS, PLAY_AFTER_MS, PLAY_AFTER_MS)
-                .setTargetBufferBytes(LOAD_BYTES)
-                .setPrioritizeTimeOverSizeThresholds(false)
-                .build(),
-        )
+        .setLoadControl(ReadAhead())
         .setAudioAttributes(
             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(),
             /* handleAudioFocus = */ true,
@@ -336,11 +330,6 @@ class Media3Backend(private val context: Context, private val player: () -> Audi
         /** About a minute at 64 kbit/s: a place saved only on waking is late by no more than this buffer. */
         const val OFFLOAD_BYTES = 512 * 1024
 
-        /** More than [OFFLOAD_BYTES], or that buffer never fills and ExoPlayer never sleeps. */
-        const val LOAD_BYTES = 2 * 1024 * 1024
-        const val LOAD_MS = 10 * 60_000
-        const val PLAY_AFTER_MS = 1_000
-
         /**
          * Media3's own offload buffer is sized for 50 s at the format's highest bitrate and at 8x speed,
          * 40 MB for AAC: the bitrate of speech would never fill it.
@@ -371,6 +360,32 @@ class Media3Backend(private val context: Context, private val player: () -> Audi
             )
         }
     }
+}
+
+/** More than [Media3Backend] gives the sound chip, or its buffer never fills and ExoPlayer never sleeps. */
+private const val READ_AHEAD_BYTES = 2 * 1024 * 1024
+private const val MOST_AHEAD_US = 10 * 60_000_000L
+
+/** Read whatever its size: a lossless file's seconds are large, and pictures may lie between the sound. */
+private const val LEAST_AHEAD_US = 20_000_000L
+
+/** Whether to read on with [aheadUs] of sound and [bytes] of the file, pictures included, in memory. */
+internal fun readsOn(aheadUs: Long, bytes: Int): Boolean =
+    aheadUs < LEAST_AHEAD_US || aheadUs < MOST_AHEAD_US && bytes < READ_AHEAD_BYTES
+
+/**
+ * Reads ahead by size, which suits the sleep at any bitrate. ExoPlayer's own rule would take the made-up
+ * addresses of the tracks for a network's, and read by time.
+ */
+@OptIn(UnstableApi::class)
+private class ReadAhead : DefaultLoadControl() {
+    override fun calculateTargetBufferBytes(
+        parameters: LoadControl.Parameters,
+        trackSelectionArray: Array<out ExoTrackSelection?>,
+    ): Int = READ_AHEAD_BYTES
+
+    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean =
+        readsOn(parameters.bufferedDurationUs, getAllocator(parameters.playerId).totalBytesAllocated)
 }
 
 /** Without support for the speed it is decoded here, as a sound chip may play the wrong speed. */
