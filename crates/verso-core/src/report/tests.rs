@@ -1,0 +1,236 @@
+use super::*;
+use crate::net::test_server::{Reply, Server};
+use flate2::read::GzDecoder;
+use serde_json::json;
+
+fn report() -> ReportEnvelope {
+    ReportEnvelope {
+        schema: 1,
+        platform: Platform::Android,
+        kind: ReportKind::Crash,
+        app_version: "0.6.8".into(),
+        build_id: "680:a1b2c3d".into(),
+        created_at_unix: 1798400000,
+        device: DeviceInfo { model: "Pixel".into(), os: "15".into(), abi: "arm64".into(), low_ram: Some(false) },
+        feedback: None,
+        files: vec![Attachment::text("crash.txt", "oops".into())],
+    }
+}
+
+fn decode(bytes: &[u8]) -> ReportEnvelope {
+    assert!(bytes.len() <= MAX_GZIP);
+    let mut json = Vec::new();
+    GzDecoder::new(bytes).read_to_end(&mut json).unwrap();
+    assert!(json.len() <= MAX_JSON);
+    serde_json::from_slice(&json).unwrap()
+}
+
+#[test]
+fn wire_format_redacts_only_text_attachments() {
+    let mut r = report();
+    r.files.push(Attachment::tombstone(&[251, 255]).unwrap());
+    let bytes = r.encode(&Redactor::new(&["oops", "+/8="], &[])).unwrap();
+    assert_eq!(
+        serde_json::to_value(decode(&bytes)).unwrap(),
+        json!({
+            "schema":1, "platform":"android","kind":"crash","created_at_unix":1798400000,
+            "app_version":"0.6.8","build_id":"680:a1b2c3d",
+            "device":{"model":"Pixel","os":"15","abi":"arm64","low_ram":false},
+            "files":[{"name":"crash.txt","encoding":"utf8","content":"<redacted>"},
+                     {"name":"tombstone.pb","encoding":"base64","content":"+/8="}]
+        })
+    );
+}
+
+#[test]
+fn rejects_invalid_files() {
+    assert!(Attachment::tombstone(&vec![1; 256 * 1024 + 1]).is_err());
+    for file in [
+        Attachment::text("other", String::new()),
+        Attachment::text("crash.txt", String::new()),
+        Attachment::text("tombstone.pb", "oops".into()),
+        Attachment::text("panic.txt", "a".repeat(512 * 1024 + 1)),
+    ] {
+        let mut r = report();
+        r.files.push(file);
+        assert!(r.encode(&Redactor::default()).is_err());
+    }
+}
+
+#[test]
+fn sanitizes_by_unicode_scalar_and_requires_nonblank_feedback_even_after_cleaning() {
+    let mut r = report();
+    r.kind = ReportKind::Feedback;
+    r.files.clear();
+    for message in [None, Some(" \n\t\u{7}"), Some("")] {
+        r.feedback = message.map(|m| Feedback { message: m.into(), contact: None });
+        assert!(r.sanitize().is_err());
+    }
+    r.app_version = "\n🚀".repeat(40);
+    r.build_id = "\0🛠".repeat(80);
+    r.device.model = "\u{85}é".repeat(150);
+    r.feedback = Some(Feedback { message: "a\r\n\t\0".repeat(1100), contact: Some("\t📞".repeat(250)) });
+    let r = decode(&r.encode(&Redactor::default()).unwrap());
+    assert_eq!(r.app_version, "🚀".repeat(32));
+    assert_eq!(r.build_id, "🛠".repeat(64));
+    assert_eq!(r.device.model, "é".repeat(128));
+    let f = r.feedback.unwrap();
+    assert_eq!(f.message, "a\r\n\t".repeat(1000));
+    assert_eq!(f.contact.unwrap(), "📞".repeat(200));
+}
+
+#[test]
+fn tails_both_logs_at_line_or_utf8_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("verso.log"), format!("{}🚀{}\n", "a".repeat(99), "b".repeat(LOG_LIMIT - 3)))
+        .unwrap();
+    let mut old = vec![b'x'; LOG_LIMIT + 10];
+    old.extend_from_slice(b"\nlatest\xff\n");
+    std::fs::write(dir.path().join("verso.log.old"), old).unwrap();
+    let mut r = report();
+    r.attach_logs(dir.path()).unwrap();
+    assert_eq!(r.files[1].content, format!("{}\n", "b".repeat(LOG_LIMIT - 3)));
+    assert_eq!(r.files[2].content, "latest�\n");
+    assert_eq!(tail("abc\nok\n", 3), "ok\n");
+    let bytes = r.encode(&Redactor::new(&["b"], &[])).unwrap();
+    let decoded = decode(&bytes);
+    assert!(decoded.files[1].content.len() <= LOG_LIMIT);
+    assert!(decoded.files[1].content.ends_with("<redacted>\n"));
+}
+
+#[test]
+fn sheds_old_log_then_halves_current_log_down_to_the_floor() {
+    for (room, expected) in [(130, Some(128)), (80, Some(64)), (18, Some(16)), (10, None)] {
+        let mut r = report();
+        for name in ["verso.log", "verso.log.old"] {
+            r.files.push(Attachment::text(name, "x".repeat(LOG_LIMIT)));
+        }
+        // Each NUL costs six bytes of escaped JSON.
+        r.files[0].content = "\0".repeat((MAX_JSON - room * 1024) / 6);
+        let bytes = r.encode(&Redactor::default());
+        if let Some(kib) = expected {
+            let r = decode(&bytes.unwrap());
+            assert_eq!(r.files.len(), 2);
+            assert_eq!(r.files[1].name, "verso.log");
+            assert_eq!(r.files[1].content.len(), kib * 1024);
+        } else {
+            assert!(bytes.is_err());
+        }
+    }
+}
+
+#[test]
+fn compressed_size_also_triggers_shedding() {
+    let mut seed = 7u32;
+    let mut noise = |n| {
+        STANDARD.encode(
+            (0..n)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    (seed >> 24) as u8
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    let mut r = report();
+    r.files[0].content = noise(350 * 1024);
+    r.files.push(Attachment::text("anr.txt", noise(100 * 1024)));
+    r.files.push(Attachment::text("verso.log", noise(96 * 1024)));
+    let r = decode(&r.encode(&Redactor::default()).unwrap());
+    assert_eq!(r.files[2].content.len(), 64 * 1024);
+}
+
+#[test]
+fn covers_overlapping_secrets_escaped_spellings_and_short_folder_names() {
+    assert_eq!(Redactor::new(&["aba"], &[]).redact("ababa"), "<redacted>");
+    let secret = "a\"\\\n\0";
+    let redactor = Redactor::new(&["abc", "abcdef", "defgh", "red", "x", secret], &["SF", "日本語", "日本語版"]);
+    assert_eq!(redactor.redact("abcdefgh x SF 日本語 日本語版"), "<redacted> <redacted> SF 日本語 <redacted>");
+    assert_eq!(
+        redactor.redact(&format!("{secret} {secret:?} {}", json!(secret))),
+        r#"<redacted> "<redacted>" "<redacted>""#
+    );
+}
+
+#[test]
+fn scrubs_json_values_and_headers_without_known_secrets() {
+    let redactor = Redactor::default();
+    let text = r#"info {"api_key":"one\"two","auth_key":23,"userkey":["hidden"],"token":{"nested":true},
+"authorization":"Bearer token","cookie":"abc","secr\u0065t":"secret","PASSWORD":"secret","code":7}"#;
+    let clean = redactor.redact(text);
+    let json: serde_json::Value = serde_json::from_str(&clean[5..]).unwrap();
+    for (key, value) in json.as_object().unwrap() {
+        if key == "code" {
+            assert_eq!(value, 7);
+        } else {
+            assert_eq!(value, "<redacted>");
+        }
+    }
+    assert_eq!(
+        redactor.redact("Authorization: Basic abc\r\n\nbearer secret\nDeepL-Auth-Key: XYZ"),
+        "Authorization: <redacted>\r\n\nbearer <redacted>\nDeepL-Auth-Key: <redacted>"
+    );
+}
+
+#[test]
+fn paths_keep_only_known_book_extensions() {
+    for (path, expected) in [
+        ("content://provider/Private%20Title.epub", "<path>.epub"),
+        ("/storage/emulated/0/My Book.PDF", "<path>.PDF"),
+        (r#"/storage/A\"Private.epub"#, "<path>.epub"),
+        ("/sdcard/Secret.folder", "<path>"),
+        ("/data/user/0/app/files/books/Private Book.fb2.zip", "<path>.fb2.zip"),
+        ("/verso-linked/store/id/Secret/Book.epub", "<path>.epub"),
+    ] {
+        assert_eq!(
+            Redactor::default().redact(&format!("open \"{path}\" failed")),
+            format!("open \"{expected}\" failed")
+        );
+    }
+}
+
+#[test]
+fn upload_posts_gzip_and_only_accepts_202() {
+    let server = Server::start(vec![
+        ("/ok", Reply::Status(202)),
+        ("/move", Reply::Redirect("/ok".into())),
+        ("/bad", Reply::Status(400)),
+        ("/large", Reply::Status(413)),
+        ("/encoding", Reply::Status(415)),
+        ("/busy", Reply::Answer(429, "Retry-After: 12\r\n".into(), vec![])),
+        ("/full", Reply::Status(507)),
+        ("/slow", Reply::Silent),
+        ("/big", Reply::Ok(vec![0; 4097])),
+        ("/other", Reply::Status(200)),
+    ]);
+    let bytes = report().encode(&Redactor::default()).unwrap();
+    let timeout = Duration::from_secs(2);
+    let client = Client::new(timeout, timeout, false);
+    let send = |path| upload_to(&client, &server.url(path), &bytes);
+    assert_eq!(send("/ok"), Ok(()));
+    let req = server.request(0);
+    assert_eq!(req.method, "POST");
+    assert_eq!(req.content_type, "application/json");
+    assert_eq!(req.header("content-encoding"), Some("gzip"));
+    assert_eq!(req.body_bytes, bytes);
+    for (path, status) in [("/bad", 400), ("/large", 413), ("/encoding", 415)] {
+        assert_eq!(send(path), Err(UploadError::Rejected(status)));
+    }
+    for (path, status, delay) in
+        [("/move", 302, None), ("/busy", 429, Some(12)), ("/full", 507, None), ("/other", 200, None)]
+    {
+        assert_eq!(send(path), Err(UploadError::Retry { error: FetchError::Status(status), retry_after: delay }));
+    }
+    assert_eq!(send("/big"), Err(UploadError::Retry { error: FetchError::TooLarge(4096), retry_after: None }));
+    let fast = Client::new(timeout, Duration::from_millis(100), false);
+    assert_eq!(
+        upload_to(&fast, &server.url("/slow"), &bytes),
+        Err(UploadError::Retry { error: FetchError::Timeout, retry_after: None })
+    );
+    let secure = Client::new(timeout, timeout, true);
+    assert!(matches!(
+        upload_to(&secure, &server.url("/ok"), &bytes),
+        Err(UploadError::Retry { error: FetchError::Insecure(_), .. })
+    ));
+    assert_eq!(server.paths().iter().filter(|p| *p == "/ok").count(), 1);
+}

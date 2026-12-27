@@ -72,6 +72,7 @@ pub struct Request {
     /// Every header, its name in lowercase.
     pub headers: Vec<(String, String)>,
     pub body: String,
+    pub body_bytes: Vec<u8>,
 }
 
 impl Request {
@@ -200,7 +201,8 @@ fn serve(mut stream: TcpStream, handler: &Handler, log: &Mutex<Vec<Request>>, ra
     if reader.read_exact(&mut body).is_err() {
         return;
     }
-    request.body = String::from_utf8(body).unwrap();
+    request.body = String::from_utf8_lossy(&body).into_owned();
+    request.body_bytes = body;
     ranges.lock().unwrap().push((request.path.clone(), range.clone()));
     log.lock().unwrap().push(request.clone());
     // The offset a `bytes=N-` range asks for.

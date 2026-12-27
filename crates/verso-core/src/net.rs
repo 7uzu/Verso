@@ -475,6 +475,11 @@ impl Client {
         answer(request.header("Content-Type", "application/json").send(json), limit)
     }
 
+    /// POSTs pre-compressed JSON without following redirects.
+    pub fn post_gzip(&self, url: &str, gzip: &[u8], limit: u64) -> Result<Answer, FetchError> {
+        self.post_json(url, &[("Content-Encoding", "gzip")], gzip, limit)
+    }
+
     /// DELETEs `url`, otherwise like `get_answer` (no redirects).
     pub fn delete(&self, url: &str, headers: &[(&str, &str)], limit: u64) -> Result<Answer, FetchError> {
         let mut request = self.configure(self.agent.delete(url), false);
