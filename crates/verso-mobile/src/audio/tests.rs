@@ -51,7 +51,7 @@ fn dune(books: &Path) {
 }
 
 /// `reader.epub` with a Media Overlay in its package.
-fn readaloud(books: &Path) {
+pub(crate) fn readaloud(books: &Path) {
     let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures/reader.epub");
     let mut from = zip::ZipArchive::new(std::fs::File::open(from).unwrap()).unwrap();
     let mut to = zip::ZipWriter::new(std::fs::File::create(books.join("aloud.epub")).unwrap());
@@ -465,7 +465,8 @@ fn a_readaloud_goes_between_the_reader_and_the_player_with_one_writer() {
     let id = shelf.id("aloud.epub");
     let session = shelf.open("aloud.epub");
     let (_, page) = reader::laid_out(&session);
-    assert!(page.cue_rects.iter().any(|shape| shape.cues == [0] && !shape.rects.is_empty()));
+    assert!(session.attach_narration().unwrap());
+    reader::wait(&session, |event| matches!(event, crate::ReaderEvent::Narration { .. }));
     assert!(session.locate_cue(page.generation, 10, None, None).unwrap());
     let answer = reader::wait(&session, |event| matches!(event, crate::ReaderEvent::CueLocated { .. }));
     assert!(

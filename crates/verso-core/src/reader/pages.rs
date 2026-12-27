@@ -67,6 +67,10 @@ impl PageCache {
         let part = self.resolve(number, part);
         self.pages.get(&(number, part)).cloned()
     }
+    /// The pages kept, in book order.
+    pub fn pages(&self) -> impl Iterator<Item = &Arc<Page>> {
+        self.pages.values()
+    }
     /// How many parts page `number` has, once one of them arrived.
     pub fn parts(&self, number: usize) -> Option<usize> {
         self.parts.get(&number).copied()

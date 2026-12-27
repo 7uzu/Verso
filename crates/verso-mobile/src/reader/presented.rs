@@ -133,6 +133,9 @@ impl Session {
             if self.shown.is_none() && self.language.needs_detection() {
                 self.language.start(self.book.path.clone(), bridge_waker(&self.bridge));
             }
+            if self.shown.is_some() {
+                self.narration.awaiting_heard = false;
+            }
             self.shown = Some(page);
             self.save_pending = true;
             self.history_presented(stepped);
@@ -240,7 +243,7 @@ impl Session {
     fn save(&mut self, at: Moment) {
         let (Some(page), Some(writer)) = (&self.shown, &self.writer) else { return };
         // Its progress can only be worked out in its own layout.
-        if !self.save_pending || page.generation != self.cache.generation {
+        if !self.save_pending || self.narration.awaiting_heard || page.generation != self.cache.generation {
             return;
         }
         let pruned = self.sections_pruned.then(|| self.hidden_sections.clone());
@@ -249,7 +252,7 @@ impl Session {
         let saved_offset = self.is_fixed_continuous().then(|| self.continuous.presented_offset()).flatten();
         place.fixed_offset = saved_offset;
         // Right before the page, whose save then takes the progress back.
-        if self.readaloud.is_some() {
+        if self.narration.available {
             writer.mode(ReadaloudMode::Read);
         }
         match writer.save(place) {

@@ -1,0 +1,165 @@
+//! A readaloud's narration over the real engine: it follows the open book.
+
+use super::open::Note;
+use super::tests::{Shelf, closed, laid_out, page_shown, present, wait};
+use super::*;
+use crate::audio::tests::readaloud;
+
+fn narration(event: &ReaderEvent) -> bool {
+    matches!(event, ReaderEvent::Narration { .. })
+}
+
+/// The sentences `PageCues` brought for `page`.
+fn sentences(events: &[ReaderEvent], page: &ReaderPage) -> Option<Vec<CueGeometry>> {
+    events.iter().find_map(|event| match event {
+        ReaderEvent::PageCues { generation, page: number, cue_rects }
+            if (*generation, *number) == (page.generation, page.page) =>
+        {
+            Some(cue_rects.clone())
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn narration_joins_the_open_book_whether_it_is_wanted_before_or_after_it_is_read() {
+    let shelf = Shelf::with_books(1, readaloud);
+    for early in [false, true] {
+        let session = shelf.open("aloud.epub");
+        // Before the first layout, so the volume buttons and Play are right
+        // from the first page on.
+        let mut events = wait(&session, |event| matches!(event, ReaderEvent::NarrationAvailable { listened: false }));
+        assert!(!events.iter().any(|event| matches!(event, ReaderEvent::Layout { .. })));
+        if early {
+            assert!(session.attach_narration().unwrap());
+        }
+        // The page announced may be drawn with the timeline when it was wanted early.
+        events.extend(wait(&session, |event| matches!(event, ReaderEvent::Page { .. })));
+        let page = events.iter().find_map(|event| match event {
+            ReaderEvent::Page { page } => Some(page.clone()),
+            _ => None,
+        });
+        let page = page.unwrap();
+        if !early {
+            // Read, and kept until it is wanted.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while session.state.lock_unpoisoned().narration.timeline.is_none() {
+                assert!(std::time::Instant::now() < deadline, "the timeline was never read");
+                events.extend(session.drain().unwrap());
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(page.cue_rects.is_none(), "who only reads doesn't wait for the sentences");
+            assert!(!session.locate_cue(page.generation, 1, Some(0), None).unwrap());
+            assert!(!events.iter().any(narration));
+            assert!(session.attach_narration().unwrap());
+        }
+        if !events.iter().any(narration) {
+            events.extend(wait(&session, narration));
+        }
+        if page.cue_rects.is_none() && sentences(&events, &page).is_none() {
+            events.extend(wait(
+                &session,
+                |event| matches!(event, ReaderEvent::PageCues { page: number, .. } if *number == page.page),
+            ));
+        }
+        let shapes = page.cue_rects.clone().or_else(|| sentences(&events, &page)).unwrap();
+        assert!(shapes.iter().any(|shape| shape.cues == [0] && !shape.rects.is_empty()), "{early}");
+        let redrawn =
+            events.iter().filter(|event| matches!(event, ReaderEvent::Page { page: p } if p.revision > page.revision));
+        assert_eq!(redrawn.count(), 0, "the page isn't drawn again");
+        // Announced once, however often it is wanted.
+        assert!(session.attach_narration().unwrap());
+        assert!(session.locate_cue(page.generation, 2, Some(0), None).unwrap());
+        let events = wait(&session, |event| matches!(event, ReaderEvent::CueLocated { request_id: 2, .. }));
+        assert!(!events.iter().any(narration));
+        // Pages drawn from now on carry their sentences, in this layout and the next.
+        assert!(session.go_to_page(6).unwrap());
+        assert!(page_shown(&session, 6).cue_rects.is_some());
+        session.resize(ReaderScreen { width: 420, ..super::tests::SCREEN }).unwrap();
+        assert!(laid_out(&session).1.cue_rects.is_some());
+        session.close_book().unwrap();
+        closed(&session);
+    }
+}
+
+#[test]
+fn a_reader_opened_after_listening_gets_the_place_heard_without_asking() {
+    let shelf = Shelf::with_books(1, readaloud);
+    let (audio, _) = crate::audio::tests::play(&shelf.app, &shelf.id("aloud.epub"));
+    audio.playing(0, 100, 0).unwrap();
+    audio.playing(0, 45_000, 0).unwrap();
+    let request = audio.flush().unwrap();
+    crate::audio::tests::wait(
+        &audio,
+        |event| matches!(event, crate::AudioEvent::Flushed { request_id, .. } if *request_id == request),
+    );
+    let session = shelf.open("aloud.epub");
+    let events = wait(&session, narration);
+    assert!(events.contains(&ReaderEvent::NarrationAvailable { listened: true }));
+    let heard = Some(crate::AudioPoint { track: 0, position_ms: 45_000 });
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, ReaderEvent::Narration { place, listened: true, .. } if *place == heard)),
+        "{events:?}"
+    );
+    session.close_book().unwrap();
+    closed(&session);
+
+    // Closed before its timeline was read, it still opens there next time,
+    // unless the reader turned a page meanwhile.
+    for turned in [false, true] {
+        let session = shelf.open("aloud.epub");
+        let events = wait(&session, |event| matches!(event, ReaderEvent::Page { .. }));
+        let page = events.iter().find_map(|event| match event {
+            ReaderEvent::Page { page } => Some(page.clone()),
+            _ => None,
+        });
+        session.with("unread", |s| s.narration.awaiting_heard = true).unwrap();
+        assert!(present(&session, &page.unwrap()));
+        if turned {
+            assert!(session.go_to_page(6).unwrap());
+            let page = page_shown(&session, 6);
+            assert!(present(&session, &page));
+        }
+        session.close_book().unwrap();
+        closed(&session);
+        let session = shelf.open("aloud.epub");
+        let still = !turned;
+        wait(&session, |event| matches!(event, ReaderEvent::NarrationAvailable { listened } if *listened == still));
+        session.close_book().unwrap();
+        closed(&session);
+    }
+}
+
+#[test]
+fn a_timeline_read_after_the_close_is_dropped_and_one_that_cant_be_read_ends_the_narration() {
+    let shelf = Shelf::with_books(1, readaloud);
+    let session = shelf.open("aloud.epub");
+    let (_, page) = laid_out(&session);
+    session.with("failed", |s| s.note(Note::Timeline(None))).unwrap();
+    assert!(session.drain().unwrap().contains(&ReaderEvent::NarrationFailed));
+    assert!(!session.attach_narration().unwrap());
+    assert!(present(&session, &page), "reading goes on");
+    session.close_book().unwrap();
+    closed(&session);
+    drop(session);
+
+    let session = shelf.open("aloud.epub");
+    laid_out(&session);
+    assert!(session.attach_narration().unwrap());
+    session.close_book().unwrap();
+    closed(&session);
+    let timeline = timeline(&shelf);
+    let late = Arc::downgrade(&timeline);
+    session.with("late", |s| s.note(Note::Timeline(Some(timeline)))).unwrap();
+    assert!(session.drain().unwrap().is_empty());
+    assert!(late.upgrade().is_none(), "nobody keeps it");
+}
+
+/// The book's timeline, as the session's thread reads it.
+fn timeline(shelf: &Shelf) -> Arc<verso_core::audio::smil::SmilTimeline> {
+    let library = shelf.app.library().unwrap();
+    let index = library.worker().current_nowait().unwrap();
+    narration::load(&shelf.app.store, &index.books[0], &AtomicBool::new(false)).unwrap()
+}

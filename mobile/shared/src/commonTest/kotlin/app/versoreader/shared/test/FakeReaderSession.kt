@@ -707,6 +707,12 @@ class FakeReaderSession(
 
     var cueLookup: ReaderEvent.CueLocated? = null
     var cuePosition: String? = null
+    var narrationWanted = false
+
+    override fun attachNarration() {
+        narrationWanted = true
+    }
+
     override fun locateCue(generation: Long, requestId: Long, cue: Int?, position: String?) {
         cueLookup = ReaderEvent.CueLocated(generation, requestId, cue, null)
         cuePosition = position

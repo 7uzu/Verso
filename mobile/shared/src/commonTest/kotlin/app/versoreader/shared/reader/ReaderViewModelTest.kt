@@ -498,6 +498,95 @@ class ReaderViewModelTest {
         }
     }
 
+    private val sentences = listOf(
+        CueGeometry(listOf(0), listOf(SelectionRect(0, 0, 400, 100)), listOf(null)),
+        CueGeometry(listOf(1), listOf(SelectionRect(0, 200, 400, 200)), listOf(null)),
+    )
+
+    /** Closes the reader of [read] and opens it again as Rust does: the page is there before its narration. */
+    private fun TestScope.reopenBare(read: Narrated): FakeReaderSession {
+        read.vm.leave()
+        runCurrent()
+        read.vm.open("book", screen)
+        runCurrent()
+        val session = read.core.reader.value as FakeReaderSession
+        session.page.value = session.page.value!!.copy(revision = 1, cueRects = null)
+        session.narration.value = ReaderNarration(cues = null, place = null)
+        runCurrent()
+        return session
+    }
+
+    @Test
+    fun playWaitsForTheNarrationWhicheverPartOfItIsMissing() = readaloudTest {
+        // Play tapped before the clips came, and between them and the page's sentences.
+        for (early in listOf(true, false)) {
+            val read = openReadaloud()
+            val vm = read.vm
+            val session = reopenBare(read)
+            val narrated = vm.readaloud.state.value != null
+            assertTrue(narrated)
+            assertFalse(volumeButtonsTurn(vm.state.value, vm.annotations.value, narrated))
+            assertFalse(session.narrationWanted, "who only reads needs no clips")
+
+            if (early) vm.readaloud.play()
+            runCurrent()
+            assertEquals(early, session.narrationWanted)
+            session.narration.value = narration(listened = false).copy(place = AudioPoint(0, 12_000))
+            runCurrent()
+            if (!early) vm.readaloud.play()
+            runCurrent()
+            assertNull(read.player.state.value, "the page may show the sentence heard last")
+            assertNull(session.cueLookup)
+            session.emit(ReaderEvent.PageCues(session.page.value!!.generation, 0, sentences))
+            runCurrent()
+            assertTrue(read.backend.sounding, "early $early")
+            assertEquals(AudioPoint(0, 12_000), read.backend.at)
+            assertEquals(listOf(1), vm.readaloud.state.value?.marked?.cues)
+        }
+    }
+
+    @Test
+    fun aPausedPlayersBookGetsItsSentencesAsItOpens() = readaloudTest {
+        // The place paused at, on the page and after it.
+        for ((at, onPage) in listOf(12_000L to true, 21_000L to false)) {
+            val read = openReadaloud { it.copy(readaloudDoubleTap = true) }
+            val vm = read.vm
+            vm.readaloud.play()
+            runCurrent()
+            read.backend.playTo(at)
+            read.player.pause()
+            val session = reopenBare(read)
+            assertTrue(session.narrationWanted, "the player has the book")
+            session.narration.value = narration(listened = false)
+            runCurrent()
+            assertFalse(vm.readaloud.state.value!!.offersSync, "not told yet")
+            // Another layout's page is not this one.
+            session.emit(ReaderEvent.PageCues(session.page.value!!.generation - 1, 0, emptyList()))
+            session.emit(ReaderEvent.PageCues(session.page.value!!.generation, 0, sentences))
+            runCurrent()
+            assertEquals(!onPage, vm.readaloud.state.value!!.offersSync)
+            assertEquals(if (onPage) listOf(1) else null, vm.readaloud.state.value?.marked?.cues)
+            assertNull(session.cueLookup, "the page stays")
+            repeat(2) {
+                vm.onTap(0.5f, 0.1f, 200, 50)
+                runCurrent()
+            }
+            assertTrue(read.backend.sounding)
+            assertEquals(AudioPoint(0, 0), read.backend.at)
+        }
+    }
+
+    @Test
+    fun narrationThatCantBeReadGoesWithItsControls() = readaloudTest {
+        val read = openReadaloud()
+        val session = reopenBare(read)
+        read.vm.readaloud.play()
+        session.narration.value = null
+        runCurrent()
+        assertNull(read.vm.readaloud.state.value)
+        assertFalse(read.backend.sounding)
+    }
+
     @Test
     fun aReopenedPageKeepsTheSentenceHeardLast() = runTest(dispatcher) {
         // Read, not listened to, since: the place counts only while its sentence is on the page.

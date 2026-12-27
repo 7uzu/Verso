@@ -235,12 +235,21 @@ fn prefetches_yield_to_turns_and_to_commands_behind_them() {
     };
     let link = Command::Link(LinkRequest { generation: 5, page: 3, link: 0, id: 2 });
     type GoesFirst = fn(&Command) -> bool;
-    let rows: [(Vec<Command>, GoesFirst); 4] = [
+    #[cfg_attr(not(feature = "audio"), expect(unused_mut))]
+    let mut rows: Vec<(Vec<Command>, GoesFirst)> = vec![
         (vec![Command::Close], |c| matches!(c, Command::Close)),
         (vec![layout(6), layout(7)], |c| matches!(c, Command::Layout { generation: 7, .. })),
         (vec![select], |c| matches!(c, Command::Select { request: SelectionRequest { id: 1, .. }, .. })),
         (vec![link], |c| matches!(c, Command::Link(LinkRequest { id: 2, .. }))),
     ];
+    // A readaloud's timeline and the shown page's sentences.
+    #[cfg(feature = "audio")]
+    {
+        let attach = Command::AttachReadaloud { path: PathBuf::new(), timeline: Arc::default() };
+        rows.push((vec![attach], |c| matches!(c, Command::AttachReadaloud { .. })));
+        let cues = Command::PageCues { generation: 5, number: 3 };
+        rows.push((vec![cues], |c| matches!(c, Command::PageCues { number: 3, .. })));
+    }
     for (behind, first) in rows {
         tx.send(page(4, true)).unwrap();
         for c in behind {

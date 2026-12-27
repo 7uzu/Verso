@@ -26,7 +26,7 @@
 //! (temporary selection with handles and highlight hit-test), `search`,
 //! `links` (links, footnotes and the way back), `history` (the return
 //! history), `sync` (progress sync's part), `handoff` (the place its audiobook
-//! is at), `images`, and `lent` (a picture Kotlin copies from Rust's memory).
+//! is at), `narration` (a readaloud's clips), `images`, and `lent` (a picture Kotlin copies from Rust's memory).
 
 #[cfg(test)]
 mod accessibility_tests;
@@ -57,6 +57,9 @@ mod lent;
 #[cfg(test)]
 mod linked_tests;
 mod links;
+mod narration;
+#[cfg(test)]
+mod narration_tests;
 mod online;
 mod open;
 mod presented;
@@ -144,7 +147,7 @@ enum Phase {
 
 struct Session {
     book: Book,
-    readaloud: verso_core::document::thread::Readaloud,
+    narration: narration::Narration,
     /// A PDF or comic: pages of their own, so text settings and theme
     /// colours don't apply.
     fixed: bool,
@@ -418,6 +421,14 @@ impl ReaderSession {
         self.with("ReaderSession::pixels", |s| s.pixels(generation, page as usize, part as usize))
     }
 
+    /// The player has this book, or is about to: its clips are wanted.
+    /// `Narration` follows once they are read, then `PageCues` for the pages
+    /// drawn without them. Asking again brings only those `PageCues`; false in
+    /// a book without narration.
+    pub fn attach_narration(&self) -> Result<bool, MobileError> {
+        self.with("ReaderSession::attach_narration", |s| s.attach_narration())
+    }
+
     /// A replaceable query. With no cue, look up the selection or visible page.
     pub fn locate_cue(
         &self,
@@ -427,7 +438,7 @@ impl ReaderSession {
         position: Option<String>,
     ) -> Result<bool, MobileError> {
         self.with("ReaderSession::locate_cue", |s| {
-            if !s.laid_out() || s.previewing() || generation != s.cache.generation || s.readaloud.is_none() {
+            if !s.laid_out() || s.previewing() || generation != s.cache.generation || s.narration.attached().is_none() {
                 return false;
             }
             let position = position
@@ -441,7 +452,7 @@ impl ReaderSession {
     /// Following narration leaves the reader's manual return history alone.
     pub fn follow_cue(&self, generation: u64, page: u32) -> Result<bool, MobileError> {
         self.with("ReaderSession::follow_cue", |s| {
-            s.readaloud.is_some()
+            s.narration.attached().is_some()
                 && !s.previewing()
                 && generation == s.cache.generation
                 && s.laid_out()

@@ -125,6 +125,10 @@ impl Session {
                     page: page.map(|i| i as u32),
                 });
             }
+            Reply::PageCues { generation, number, cue_rects } if generation == current => {
+                let cue_rects = super::narration::shapes(&cue_rects);
+                self.events.push(ReaderEvent::PageCues { generation, page: number as u32, cue_rects });
+            }
             Reply::StorytellerLocator { generation, request_id, locator } if generation == current => {
                 self.receive_storyteller_locator(generation, request_id, locator);
             }
@@ -303,6 +307,7 @@ impl Session {
         self.next_revision += 1;
         self.revisions.insert((page.generation, page.number, page.part), self.next_revision);
         self.cache.insert(page.clone(), self.target);
+        self.request_cues(page);
         self.offer_drawn(page);
     }
 

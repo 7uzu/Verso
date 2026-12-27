@@ -134,7 +134,7 @@ pub(super) fn render(
     };
     let page = Page {
         #[cfg(feature = "audio")]
-        cue_rects: d.cre().filter(|_| at.is_some()).map(|doc| doc.cue_rects(info.page)).unwrap_or_default(),
+        cue_rects: d.cre().filter(|_| at.is_some()).and_then(|doc| doc.cue_rects(info.page)),
         #[cfg(not(feature = "audio"))]
         cue_rects: CueRects,
         generation,

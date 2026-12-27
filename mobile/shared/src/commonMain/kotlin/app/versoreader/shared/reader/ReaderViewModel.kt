@@ -2862,7 +2862,8 @@ class ReaderViewModel(
         applyPendingOrLatestAppDark(session)
         sessionJobs += viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             session.narration.collect { narration ->
-                if (narration != null && bound === session) readaloud.open(session, narration)
+                if (bound !== session) return@collect
+                if (narration != null) readaloud.open(session, narration) else readaloud.withdraw(session)
             }
         }
         sessionJobs += viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -3030,6 +3031,7 @@ class ReaderViewModel(
                 if (event.page.generation == target.generation) requestNeighbours(session, target, drawnLater = true)
             }
             is ReaderEvent.CueLocated -> readaloud.located(event)
+            is ReaderEvent.PageCues -> readaloud.pageCues(event)
             is ReaderEvent.PageTextReady -> _state.update {
                 if (event.text.matches(it.page?.page)) {
                     it.copy(pageText = event.text)

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import uniffi.verso_mobile.BookmarkToggle as RustBookmarkToggle
+import uniffi.verso_mobile.CueGeometry as RustCueGeometry
 import uniffi.verso_mobile.ExclusionChange as RustExclusionChange
 import uniffi.verso_mobile.FinishUndo as RustFinishUndo
 import uniffi.verso_mobile.FixedArea as RustFixedArea
@@ -164,6 +165,8 @@ internal class AndroidReaderSession(
             it.pixels(page.generation.toULong(), page.page.toUInt(), page.part.toUInt())
         }
     }
+
+    override fun attachNarration() = run("attach_narration") { it.attachNarration() }
 
     override fun locateCue(generation: Long, requestId: Long, cue: Int?, position: String?) =
         run("locate_cue") { it.locateCue(generation.toULong(), requestId.toULong(), cue?.toUInt(), position) }
@@ -361,6 +364,12 @@ internal class AndroidReaderSession(
             is RustReaderEvent.Flushed -> flushes.answer(event.requestId, event.saved)
             is RustReaderEvent.Handoff -> handoffs.answer(event.requestId, event.offer?.toModel())
             is RustReaderEvent.NeighbourReady -> emit(ReaderEvent.NeighbourReady(event.page.toModel()))
+            is RustReaderEvent.NarrationAvailable ->
+                narrationFlow.value = ReaderNarration(cues = null, place = null, listened = event.listened)
+            is RustReaderEvent.NarrationFailed -> narrationFlow.value = null
+            is RustReaderEvent.PageCues -> emit(
+                ReaderEvent.PageCues(event.generation.toLong(), event.page.toInt(), event.cueRects.map { it.toModel() }),
+            )
             is RustReaderEvent.Narration -> narrationFlow.value = ReaderNarration(
                 event.cues.map { ReaderCue(it.track.toInt(), it.beginMs.toLong(), it.endMs?.toLong()) },
                 event.place?.let { AudioPoint(it.track.toInt(), it.positionMs.toLong()) },
@@ -727,13 +736,13 @@ private fun RustReaderPage.toModel() = ReaderPage(
     label = label,
     excluded = excluded,
     atEnd = atEnd,
-    cueRects = cueRects.map { shape ->
-        CueGeometry(
-            shape.cues.map { it.toInt() },
-            shape.rects.map { SelectionRect(it.x, it.y, it.width, it.height) },
-            shape.lines.map { line -> line?.let { CueLine(it.baseline, it.xHeight, it.underline) } },
-        )
-    },
+    cueRects = cueRects?.map { it.toModel() },
+)
+
+private fun RustCueGeometry.toModel() = CueGeometry(
+    cues.map { it.toInt() },
+    rects.map { SelectionRect(it.x, it.y, it.width, it.height) },
+    lines.map { line -> line?.let { CueLine(it.baseline, it.xHeight, it.underline) } },
 )
 
 internal fun RustFinishUndo.toModel() = FinishUndo(

@@ -59,12 +59,14 @@ impl CreDocument {
         Some((self.selection_rects().ok()?, self.selection_lines()))
     }
 
-    pub(super) fn cue_rects(&mut self, page: usize) -> Vec<ReadaloudCueGeometry> {
-        let Some(timeline) = self.readaloud.clone() else { return Vec::new() };
+    /// The narrated elements on `page`; None before the book has its timeline.
+    pub(super) fn cue_rects(&mut self, page: usize) -> Option<Vec<ReadaloudCueGeometry>> {
+        let timeline = self.readaloud.clone()?;
         // Duplicate IDs resolve to the same node. Each target has a unique
         // first cue, so even a long cue list is copied only once per page.
         let mut seen = std::collections::HashSet::new();
-        self.epub()
+        let shapes = self
+            .epub()
             .page_ids(page)
             .into_iter()
             .filter_map(|(spine, id)| {
@@ -75,7 +77,8 @@ impl CreDocument {
                 let (rects, lines) = self.id_geometry(page, spine, &id)?;
                 Some(ReadaloudCueGeometry { cues: cues.to_vec(), rects, lines })
             })
-            .collect()
+            .collect();
+        Some(shapes)
     }
 }
 
@@ -107,7 +110,7 @@ pub(super) fn checks(engine: &super::CreEngine, layout: &super::Layout) {
         assert!(whole.first_page <= b.first_page && whole.last_page >= b.last_page);
         doc.go_to_page(b.first_page);
         doc.draw(&mut vec![255; (layout.width * layout.height) as usize], layout.width as usize, false).unwrap();
-        let cues = doc.cue_rects(b.first_page);
+        let cues = doc.cue_rects(b.first_page).unwrap();
         for index in [1, 2] {
             let mut shapes = cues.iter().filter(|g| g.cues.contains(&index));
             let shape = shapes.next().unwrap();

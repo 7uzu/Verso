@@ -19,7 +19,10 @@ interface ReaderSession {
     /** The latest layout; null until the book is laid out. */
     val layout: StateFlow<ReaderLayout?>
 
-    /** A loaded Media Overlay, retained across activity recreation. */
+    /**
+     * The book's Media Overlay, retained across activity recreation; null in a book without one, or
+     * whose overlay can't be read. Its clips follow once they are read and wanted ([attachNarration]).
+     */
     val narration: StateFlow<ReaderNarration?>
 
     /** The latest table of contents. */
@@ -155,6 +158,12 @@ interface ReaderSession {
     suspend fun pixels(page: ReaderPage): LentPixels?
 
     fun goToPage(page: Int)
+
+    /**
+     * The player has this book, or is about to: its clips are wanted. [narration] gets them once they are
+     * read, then [ReaderEvent.PageCues] come for the pages drawn without them. Asking again brings only those.
+     */
+    fun attachNarration()
 
     /** Replaceable lookup for a clip, or the nearest clip to a selection or the page start. */
     fun locateCue(generation: Long, requestId: Long, cue: Int?, position: String?)
@@ -516,8 +525,11 @@ enum class ExclusionChange {
     Unavailable,
 }
 
-/** [place] is what was heard last; [listened] when that was after the last page read, so the reader goes there. */
-data class ReaderNarration(val cues: List<ReaderCue>, val place: AudioPoint?, val listened: Boolean = false)
+/**
+ * [cues] and [place], what was heard last, are null until they are read and wanted; [listened] when it was
+ * heard after the last page read, so the reader goes there.
+ */
+data class ReaderNarration(val cues: List<ReaderCue>?, val place: AudioPoint?, val listened: Boolean = false)
 data class ReaderCue(val track: Int, val beginMs: Long, val endMs: Long?)
 /** The [baseline] in page pixels; the font's [xHeight] and its [underline]'s offset below the baseline. */
 data class CueLine(val baseline: Int, val xHeight: Int, val underline: Int)
@@ -542,7 +554,8 @@ data class ReaderPage(
     val excluded: Boolean = false,
     /** The last page that counts, or the book's last: a forward turn brings [ReaderEvent.EndReached], not a page. */
     val atEnd: Boolean = false,
-    val cueRects: List<CueGeometry> = emptyList(),
+    /** The sentences on it; null while they aren't known, until [ReaderEvent.PageCues] brings them. */
+    val cueRects: List<CueGeometry>? = emptyList(),
 )
 
 /** One finish made while reading, enough to take back just that one. */
@@ -896,6 +909,9 @@ sealed interface ReaderEvent {
 
     /** A page beside the shown one is drawn. */
     data class NeighbourReady(val page: ReaderPage) : ReaderEvent
+
+    /** The sentences of a page drawn before the narration was attached. */
+    data class PageCues(val generation: Long, val page: Int, val cueRects: List<CueGeometry>) : ReaderEvent
 
     data class CueLocated(val generation: Long, val requestId: Long, val cue: Int?, val page: Int?) : ReaderEvent
 

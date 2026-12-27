@@ -451,32 +451,60 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     #[cfg(feature = "audio")]
     {
         let spoken = dir.path().join("spoken.epub");
-        let timeline = crate::audio::smil::tests::fixture(&spoken);
-        worker.send(Command::Open {
-            readaloud: Some(std::sync::Arc::new(timeline)),
-            generation: 13,
-            path: spoken,
-            language: String::new(),
-            layout: layout.clone(),
-            typography: base.clone(),
-            page: page.clone(),
-            colors: None,
-            position: Position::default(),
-            progress: 0,
-            pdf: None,
-        });
+        let timeline = std::sync::Arc::new(crate::audio::smil::tests::fixture(&spoken));
+        let open_spoken = |generation, readaloud| {
+            worker.send(Command::Open {
+                readaloud,
+                generation,
+                path: spoken.clone(),
+                language: String::new(),
+                layout: layout.clone(),
+                typography: base.clone(),
+                page: page.clone(),
+                colors: None,
+                position: Position::default(),
+                progress: 0,
+                pdf: None,
+            });
+        };
+        open_spoken(13, Some(timeline.clone()));
         let drawn = |generation| {
             let replies = until(&is_page);
             let Some(Reply::Page(page)) = replies.last() else { panic!("no page") };
             assert_eq!(page.generation, generation);
-            assert_eq!(page.cue_rects[0].cues, [0]);
-            page.cue_rects[0].rects.clone()
+            let shapes = page.cue_rects.as_ref().expect("the book has its timeline");
+            assert_eq!(shapes[0].cues, [0]);
+            shapes[0].rects.clone()
         };
         let initial = drawn(13);
         relayout(14, &bigger, &Position::default(), false);
         worker.send(Command::Page { generation: 13, number: 1, part: 0, dark: false, prefetch: false });
         assert_ne!(initial, drawn(14));
         assert_eq!(turn(14).generation, 14);
+
+        // Read after the book opened, the timeline gives a page already drawn
+        // its sentences without drawing it again. Another book's changes nothing.
+        open_spoken(15, None);
+        let Some(Reply::Page(bare)) = until(&is_page).pop() else { panic!("no page") };
+        assert!(bare.cue_rects.is_none());
+        let number = bare.number;
+        worker.send(Command::AttachReadaloud { path: book.to_owned(), timeline: timeline.clone() });
+        worker.send(Command::PageCues { generation: 15, number });
+        worker.send(Command::AttachReadaloud { path: spoken.clone(), timeline: timeline.clone() });
+        worker.send(Command::PageCues { generation: 14, number });
+        worker.send(Command::PageCues { generation: 15, number });
+        worker.send(Command::Position { generation: 15, position: bare.position.clone(), jump: 9 });
+        let mut replies = until(&|r| matches!(r, Reply::Jumped { .. }));
+        replies.retain(|r| !matches!(r, Reply::TextMap { .. }));
+        let [Reply::PageCues { generation: 15, number: n, cue_rects }, Reply::Jumped { page, .. }] = replies.as_slice()
+        else {
+            panic!("{} replies, not PageCues and Jumped", replies.len())
+        };
+        let rects = |shapes: &[crate::document::readaloud::ReadaloudCueGeometry]| {
+            shapes.iter().map(|s| (s.cues.clone(), s.rects.clone())).collect::<Vec<_>>()
+        };
+        assert!(!cue_rects.is_empty());
+        assert_eq!((*n, rects(cue_rects)), (number, rects(page.cue_rects.as_ref().unwrap())));
     }
 }
 

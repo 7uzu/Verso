@@ -32,9 +32,10 @@
 //! yields to a turn queued behind it (dropped; the reader asks again) and
 //! to a `Close`, `Layout`, `Contrast`, `Hinting`, `Hide`, `Position` or `Panel` (a
 //! long-press's panel query) waiting behind the prefetches, and to what
-//! answers about the shown page: `Select`, `Link`, `Image`, `Opening` and
-//! the start of a `Search` (see `schedule`). A `Position` drops the
-//! prefetches it overtook; the others leave them queued.
+//! answers about the shown page: `Select`, `Link`, `Image`, `Opening`, a
+//! readaloud's timeline and `PageCues`, and the start of a `Search` (see
+//! `schedule`). A `Position` drops the prefetches it overtook; the others
+//! leave them queued.
 //!
 //! This file holds `Worker`, `Command`, `Reply` and the command loop
 //! (`EngineLoop`, with `schedule` picking what runs next);
@@ -51,7 +52,9 @@ mod render;
 #[cfg(feature = "audio")]
 pub type Readaloud = Option<Arc<crate::audio::smil::SmilTimeline>>;
 #[cfg(feature = "audio")]
-pub type CueRects = Vec<super::readaloud::ReadaloudCueGeometry>;
+/// None on a page drawn before the book had its timeline (`Command::PageCues`
+/// gives them), or in a book without one.
+pub type CueRects = Option<Vec<super::readaloud::ReadaloudCueGeometry>>;
 #[cfg(not(feature = "audio"))]
 #[derive(Default)]
 pub struct Readaloud;
@@ -204,6 +207,21 @@ pub enum Command {
         query: String,
     },
     CancelSearch,
+    /// Gives the open book its narration, read after it opened. Its pages drawn
+    /// from now on carry `Page::cue_rects`; the book at another `path` is left
+    /// alone.
+    #[cfg(feature = "audio")]
+    AttachReadaloud {
+        path: PathBuf,
+        timeline: Arc<crate::audio::smil::SmilTimeline>,
+    },
+    /// What a page drawn before the timeline came would carry as its
+    /// `cue_rects`, without drawing it again; replies with `Reply::PageCues`.
+    #[cfg(feature = "audio")]
+    PageCues {
+        generation: u64,
+        number: usize,
+    },
     Open {
         readaloud: Readaloud,
         generation: u64,
@@ -344,6 +362,12 @@ pub enum Reply {
         request_id: u64,
         cue: Option<usize>,
         page: Option<usize>,
+    },
+    #[cfg(feature = "audio")]
+    PageCues {
+        generation: u64,
+        number: usize,
+        cue_rects: Vec<super::readaloud::ReadaloudCueGeometry>,
     },
     #[cfg(feature = "audio")]
     StorytellerLocator {
@@ -1153,6 +1177,28 @@ impl EngineLoop {
                 }
             }
             #[cfg(feature = "audio")]
+            Command::AttachReadaloud { path, timeline } => {
+                if self.open_book.as_ref().is_some_and(|(open, ..)| *open == path)
+                    && let Some(Book::Cre(doc)) = &mut self.doc
+                {
+                    doc.readaloud = Some(timeline);
+                }
+            }
+            #[cfg(feature = "audio")]
+            Command::PageCues { generation, number } => {
+                if generation == self.generation
+                    && let Some(Book::Cre(doc)) = &mut self.doc
+                    && number < doc.page_count()
+                {
+                    // Renders always go to their page, so the engine's place
+                    // can move here.
+                    doc.go_to_page(number);
+                    if let Some(cue_rects) = doc.cue_rects(number) {
+                        self.out.send(Reply::PageCues { generation, number, cue_rects });
+                    }
+                }
+            }
+            #[cfg(feature = "audio")]
             Command::StorytellerLocator { generation, request_id, position, total_progression, title } => {
                 if generation == self.generation {
                     let locator = if let Some(Book::Cre(doc)) = &mut self.doc {
@@ -1889,6 +1935,10 @@ fn schedule(
             return None;
         }
         let yields_to = pending.iter().position(|p| !matches!(p, Command::Page { prefetch: true, .. })).filter(|&i| {
+            #[cfg(feature = "audio")]
+            if matches!(pending[i], Command::AttachReadaloud { .. } | Command::PageCues { .. }) {
+                return true;
+            }
             matches!(
                 pending[i],
                 Command::Close
@@ -2047,6 +2097,7 @@ fn needs_full_layout(c: &Command, generation: u64) -> bool {
         Command::Opening(r) => r.generation,
         #[cfg(feature = "audio")]
         Command::Narration { generation, .. }
+        | Command::PageCues { generation, .. }
         | Command::StorytellerLocator { generation, .. }
         | Command::ResolveStorytellerLocator { generation, .. } => *generation,
         Command::PageText(r) => r.generation,

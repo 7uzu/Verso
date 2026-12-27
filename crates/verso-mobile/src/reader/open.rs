@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, mpsc};
 
 use crate::turns::Writer;
 use verso_core::annotations::worker::Worker as AnnotationWorker;
+use verso_core::audio::smil::SmilTimeline;
 use verso_core::device;
 use verso_core::document::background::{BackgroundLayout, Event, Job as LayoutJob};
 use verso_core::document::thread::{Command, Reply, Worker};
@@ -24,11 +25,11 @@ use verso_core::reader::language::BookLanguage;
 use verso_core::reader::speed::{ReadingSpeed, Turn};
 use verso_core::reader::status::ReadStatus;
 use verso_core::stats::Title;
-use verso_core::store::audio::{ReadaloudMode, Track};
 use verso_core::store::{BookState, Store};
 use verso_core::sync::service::{Job as SyncJob, Trigger};
 
 use super::layout::TextSettings;
+use super::narration;
 use super::presented::FlushAck;
 use super::selection::SelectionState;
 use super::types::{ReaderEvent, ReaderFailure, ReaderScreen, theme_colors};
@@ -234,6 +235,9 @@ impl Drop for OpenBook {
 pub(super) enum Job {
     /// Reads what the book opens with, once it is this session's turn.
     Load(Ticket),
+    /// Reads the readaloud's timeline, once the book is on its way to the book
+    /// thread. `Close` waits behind it, so the session's `stop` ends it.
+    Timeline(Box<Book>),
     /// Waits for a background annotation flush and notifies sync if needed.
     FlushAnnotations {
         rx: mpsc::Receiver<Result<(), String>>,
@@ -257,7 +261,6 @@ pub(super) enum Job {
 
 /// What the book opens with, read from disk.
 pub(super) struct Loaded {
-    readaloud: verso_core::document::thread::Readaloud,
     verified: Option<Book>,
     saved: BookState,
     seed: Option<ReadingSpeed>,
@@ -268,9 +271,19 @@ pub(super) struct Loaded {
 pub(super) enum Note {
     Loaded(Box<Loaded>),
     LoadFailed(ReaderFailure, String),
-    Flushed { request_id: u64, saved: bool },
-    Handoff { request_id: u64, found: Option<Found> },
-    Closed { saved: bool },
+    /// None when it can't be read.
+    Timeline(Option<Arc<SmilTimeline>>),
+    Flushed {
+        request_id: u64,
+        saved: bool,
+    },
+    Handoff {
+        request_id: u64,
+        found: Option<Found>,
+    },
+    Closed {
+        saved: bool,
+    },
     WorkerGone,
 }
 
@@ -330,20 +343,11 @@ fn load(store: &Store, library: &Library, book: &Book, stop: &AtomicBool) -> Not
     } else if !book.path.is_file() {
         return Note::LoadFailed(ReaderFailure::Missing, format!("{} isn't there", book.path.display()));
     }
-    let current = verified.as_ref().unwrap_or(book);
-    let mut readaloud = None;
-    if current.metadata.has_readaloud {
-        match verso_core::audio::smil::SmilTimeline::load(&store.paths().cache, current, stop) {
-            Ok(timeline) => readaloud = Some(Arc::new(timeline)),
-            Err(error) => log::warn!("reading without narration: {error:#}"),
-        }
-    }
     // Only an unreadable record is an error; one that doesn't parse is set
     // aside and the book opens fresh, as on the Kindle.
     match store.book_state_to_edit(&book.id) {
         Ok(saved) => Note::Loaded(Box::new(Loaded {
             verified,
-            readaloud,
             saved: saved.unwrap_or_default(),
             seed: store.reading_speed(),
             source: held,
@@ -469,6 +473,7 @@ impl ReaderSession {
                         look_for_readaloud(library.clone(), book.clone(), held);
                     }
                 }
+                Job::Timeline(book) => bridge.post_always(Note::Timeline(narration::load(&store, &book, &stop))),
                 Job::FlushAnnotations { rx, ack, changed } => flush_annotations(&store, &book.id, rx, ack, changed),
                 Job::Handoff { request_id, ask, used, chapters } => {
                     let found = ask.look(&store, &book.id, used, || {
@@ -488,7 +493,7 @@ impl ReaderSession {
         let language = BookLanguage::new(book.metadata.language.clone(), book.metadata.title.clone());
         let lease = thread.lease();
         let session = Session {
-            readaloud: None,
+            narration: Default::default(),
             lease,
             fixed,
             store,
@@ -600,6 +605,7 @@ impl Session {
             Note::LoadFailed(reason, detail) if self.phase == Phase::Loading => self.open_failed(reason, detail),
             // Closed before the state was read.
             Note::Loaded(_) | Note::LoadFailed(..) => {}
+            Note::Timeline(timeline) => self.timeline_read(timeline),
             Note::Flushed { request_id, saved } => self.events.push(ReaderEvent::Flushed { request_id, saved }),
             Note::Handoff { request_id, found } => self.handoff_found(request_id, found),
             Note::Closed { saved } => self.closed(saved),
@@ -610,8 +616,7 @@ impl Session {
     }
 
     /// Gives the book to the book thread, at its saved place.
-    fn open(&mut self, Loaded { verified, saved, seed, source, readaloud }: Loaded) {
-        self.readaloud = readaloud;
+    fn open(&mut self, Loaded { verified, saved, seed, source }: Loaded) {
         if let Some(book) = verified {
             self.language = BookLanguage::new(book.metadata.language.clone(), book.metadata.title.clone());
             self.book = book;
@@ -630,20 +635,6 @@ impl Session {
         self.annotations.service =
             Some(AnnotationWorker::new(self.store.clone(), self.book.clone(), bridge_waker(&self.bridge), None));
         self.status = ReadStatus::opened(&saved);
-        if let Some(timeline) = &self.readaloud {
-            let audio = saved.audio.as_ref();
-            let listened = audio.is_some_and(|a| a.last_mode == Some(ReadaloudMode::Listen));
-            let tracks = timeline.tracks.iter().map(|t| Track { name: &t.path, duration_ms: t.duration_ms });
-            let place = audio
-                .and_then(|a| a.place.as_ref()?.find(&tracks.collect::<Vec<_>>()))
-                .map(|(track, position_ms)| crate::AudioPoint { track: track as u32, position_ms });
-            let cues = timeline
-                .cues
-                .iter()
-                .map(|c| super::types::ReaderCue { track: c.track as u32, begin_ms: c.begin_ms, end_ms: c.end_ms })
-                .collect();
-            self.events.push(ReaderEvent::Narration { cues, place, listened });
-        }
         let (seen, last_read) = (saved.sync_seen.clone(), saved.text_at());
         self.last_used = saved.last_opened;
         self.speed = ReadingSpeed::start(saved.reading_speed, seed);
@@ -683,6 +674,7 @@ impl Session {
             self.pdf = saved.pdf;
         }
         self.send_open();
+        self.open_narration(saved.audio);
         self.opened = self.cache.generation;
         self.start_sync(seen, last_read);
     }
@@ -696,7 +688,7 @@ impl Session {
         let page = self.effective_page_layout();
         self.layout_two_pages = page.two_pages;
         self.send(Command::Open {
-            readaloud: self.readaloud.clone(),
+            readaloud: self.narration.attached().cloned(),
             generation: self.cache.generation,
             path: self.book.path.clone(),
             language: self.language.resolve(),

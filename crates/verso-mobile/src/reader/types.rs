@@ -188,7 +188,9 @@ pub enum ExclusionChange {
 /// A drawn page, without its pixels.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ReaderPage {
-    pub cue_rects: Vec<CueGeometry>,
+    /// The sentences on it. None while they aren't known: the page was drawn
+    /// before the narration was attached, and `PageCues` follows once it is.
+    pub cue_rects: Option<Vec<CueGeometry>>,
 
     pub generation: u64,
     /// Grows whenever this page's pixels are drawn again (a new contrast or
@@ -748,12 +750,26 @@ pub enum ReaderEvent {
     NeighbourReady {
         page: ReaderPage,
     },
-    /// Once per book, before its first layout. `place` is what was heard last;
-    /// `listened`: more recently than a page was read, so the reader goes there.
+    /// The book narrates its text. Once per book, before its first layout;
+    /// `Narration` or `NarrationFailed` follows. `listened`: it was heard more
+    /// recently than read, so the reader goes to that place.
+    NarrationAvailable {
+        listened: bool,
+    },
+    /// The book's clips, once they are read and wanted (`attach_narration`).
+    /// `place` is what was heard last.
     Narration {
         cues: Vec<ReaderCue>,
         place: Option<crate::AudioPoint>,
         listened: bool,
+    },
+    /// The narration can't be read: the book has none after all.
+    NarrationFailed,
+    /// The sentences of a page drawn before the narration was attached.
+    PageCues {
+        generation: u64,
+        page: u32,
+        cue_rects: Vec<CueGeometry>,
     },
     CueLocated {
         generation: u64,
