@@ -64,7 +64,7 @@ import kotlinx.coroutines.withContext
  * makes it a foreground service while it plays.
  *
  * With [Sound.offload] the sound chip decodes a buffer of [OFFLOAD_BYTES] by itself, where the phone can do
- * that for the format and speed. ExoPlayer then sleeps and lets its wake lock go until the buffer needs more
+ * that for the format and speed (switched off for now: [OFFLOAD]). ExoPlayer then sleeps and lets its wake lock go until the buffer needs more
  * ([Listener.onWoke][AudioBackend.Listener.onWoke]); meanwhile it reckons its position from the clock.
  *
  * [player] hears what the media controls ask for.
@@ -389,15 +389,24 @@ private class ReadAhead : DefaultLoadControl() {
         readsOn(parameters.bufferedDurationUs, getAllocator(parameters.playerId).totalBytesAllocated)
 }
 
+/**
+ * Off until the silence is understood: on a Xiaomi 11T over Bluetooth (AAC, Dolby off) the offload track took
+ * one buffer, about 2 s of sound, and no more, while the position went on. Android said it could offload.
+ */
+private const val OFFLOAD = false
+
 /** Without support for the speed it is decoded here, as a sound chip may play the wrong speed. */
 @OptIn(UnstableApi::class)
-internal fun offloadPreferences(sound: Sound): AudioOffloadPreferences = AudioOffloadPreferences.Builder()
-    .setAudioOffloadMode(
-        if (sound.offload) AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
-        else AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED,
-    )
-    .setIsSpeedChangeSupportRequired(sound.offload && sound.speed != 1f)
-    .build()
+internal fun offloadPreferences(sound: Sound, enabled: Boolean = OFFLOAD): AudioOffloadPreferences {
+    val offload = enabled && sound.offload
+    return AudioOffloadPreferences.Builder()
+        .setAudioOffloadMode(
+            if (offload) AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+            else AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED,
+        )
+        .setIsSpeedChangeSupportRequired(offload && sound.speed != 1f)
+        .build()
+}
 
 private fun PlaybackException.toProblem() = when (errorCode) {
     PlaybackException.ERROR_CODE_IO_NO_PERMISSION -> PlaybackProblem.Access

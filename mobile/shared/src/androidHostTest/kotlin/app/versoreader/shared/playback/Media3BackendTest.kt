@@ -10,10 +10,15 @@ import kotlin.test.assertEquals
 class Media3BackendTest {
     @Test
     fun aSpeedNeedsAChipThatCanPlayIt() {
-        fun asked(sound: Sound) = offloadPreferences(sound).run { audioOffloadMode to isSpeedChangeSupportRequired }
+        fun asked(sound: Sound, enabled: Boolean = true) = offloadPreferences(sound, enabled).run { audioOffloadMode to isSpeedChangeSupportRequired }
         assertEquals(AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED to false, asked(Sound(offload = true)))
         assertEquals(AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED to true, asked(Sound(1.5f, offload = true)))
         assertEquals(AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED to false, asked(Sound(1.5f)))
+        // Switched off for now, whatever the player allows.
+        assertEquals(
+            AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED to false,
+            offloadPreferences(Sound(1.5f, offload = true)).run { audioOffloadMode to isSpeedChangeSupportRequired },
+        )
     }
 
     @Test
