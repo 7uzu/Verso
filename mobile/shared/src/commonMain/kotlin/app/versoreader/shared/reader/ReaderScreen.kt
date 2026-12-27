@@ -817,13 +817,14 @@ private fun ReaderScreenBody(
                                             val inCorner = st.settings?.bookmarkCorner != false &&
                                                 (1f - fractionX) * pageWidth <= with(density) { 48.dp.toPx() } &&
                                                 fractionY * pageHeight <= with(density) { 48.dp.toPx() }
-                                            if (bareFixed && !inCorner) {
-                                                val now = change.uptimeMillis
-                                                val delta = change.position - lastFixedTapPos
-                                                if (pendingFixedTapJob?.isActive == true &&
-                                                    now - lastFixedTapTime <= doubleTapTimeout &&
-                                                    delta.getDistance() <= doubleTapRadiusPx
-                                                ) {
+                                            val now = change.uptimeMillis
+                                            val secondTap = pendingFixedTapJob?.isActive == true &&
+                                                now - lastFixedTapTime <= doubleTapTimeout &&
+                                                (change.position - lastFixedTapPos).getDistance() <= doubleTapRadiusPx
+                                            if (bareFixed && !inCorner &&
+                                                (secondTap || fixedTapWaits(st, viewport.screen, fractionX, fractionY))
+                                            ) {
+                                                if (secondTap) {
                                                     pendingFixedTapJob?.cancel()
                                                     pendingFixedTapJob = null
                                                     lastFixedTapTime = 0L

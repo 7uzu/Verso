@@ -244,6 +244,7 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
             panels: false,
             grid: false,
             part_at: None,
+            fixed_frame: None,
             annotation_revision: 0,
             cue_rects: Default::default(),
             contrast: 0,

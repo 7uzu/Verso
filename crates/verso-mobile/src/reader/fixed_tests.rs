@@ -234,7 +234,7 @@ fn zoom_steps_reverse_rtl_rotation_and_double_tap() {
     let session = shelf.open("text.pdf");
     let (layout, first) = laid_out(&session);
     assert_eq!(layout.fixed_view.unwrap().zoom, 180);
-    let initial_vp = wait_viewport(&session);
+    let initial_vp = session.fixed_viewport().unwrap().expect("it comes with the page");
     assert_eq!(initial_vp.cols * initial_vp.rows, 1);
 
     // Double-tap on Page fit switches to Width (when wider slack exists) or Zoom ×2.
@@ -892,6 +892,52 @@ fn a_zoomed_last_page_finishes_at_its_last_step() {
 }
 
 #[test]
+fn a_whole_page_is_drawn_once_and_brings_its_place() {
+    let shelf = Shelf::new(&["text.pdf"]);
+    let session = shelf.open("text.pdf");
+    let (_, first) = laid_out(&session);
+    assert!(present(&session, &first));
+    let regions = || session.state.lock_unpoisoned().fixed_state.requests();
+    let own = |page: u32| {
+        let s = session.state.lock_unpoisoned();
+        assert!(s.fixed_state.region_pixels(s.cache.generation, page as usize).is_none(), "no second copy");
+        s.cache.get(page as usize, 0).unwrap().pixels.to_vec()
+    };
+    let whole = session.fixed_viewport().unwrap().expect("the first page's place");
+    assert_eq!((whole.page, whole.scale, whole.view_count), (0, whole.base_scale, 1));
+    for (forward, page) in [(true, 1), (false, 0)] {
+        settle(&session, "the page ahead", |s| s.cache.get(page as usize, 0).is_some());
+        assert!(session.turn(forward).unwrap());
+        let events = session.drain().unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, super::ReaderEvent::FixedViewport { viewport } if viewport.page == page)),
+            "the place comes with the page: {events:?}"
+        );
+        own(page);
+    }
+    assert_eq!(regions(), 0, "nothing was drawn twice, or ahead of the next page");
+
+    // Zoomed in and out again, a region stands in for the page until the next turn.
+    let page0 = own(0);
+    assert!(session.double_tap_fixed(150.0, 200.0).unwrap());
+    settle(&session, "the page zoomed", |s| s.fixed_state.drawn());
+    assert!(session.fixed_viewport().unwrap().unwrap().scale > whole.scale);
+    assert!(session.double_tap_fixed(150.0, 200.0).unwrap());
+    settle(&session, "the page whole again", |s| s.fixed_state.drawn() && s.cache.get(1, 0).is_some());
+    assert_eq!(session.fixed_viewport().unwrap().unwrap().scale, whole.scale);
+    assert!(session.pixels(whole.generation, 0, 0).unwrap().unwrap().rgba() == page0);
+    assert_eq!(regions(), 2);
+    assert!(session.turn(true).unwrap());
+    settle(&session, "the next page", |s| s.announced.is_some_and(|(_, page, _)| page == 1));
+    own(1);
+    assert_eq!((regions(), session.fixed_viewport().unwrap().unwrap().page), (2, 1));
+    session.close_book().unwrap();
+    closed(&session);
+}
+
+#[test]
 fn a_gesture_changing_the_fit_redraws_the_pages_drawn_ahead() {
     let shelf = Shelf::new(&["text.pdf"]);
     let session = shelf.open("text.pdf");
@@ -913,10 +959,28 @@ fn a_gesture_changing_the_fit_redraws_the_pages_drawn_ahead() {
     assert!(session.neighbour(true).unwrap().is_none_or(|next| (next.page, next.part) == (1, 0)));
     assert!(session.set_fixed_zoom_pan(FixedFit::Page, 180, 0.0, 0.0).unwrap());
     settle(&session, "the next page at Page fit again", |s| drawn(s, 1).is_some_and(|p| p == page1));
+    // Its own cached page still has the old fit, so its region goes on standing in.
+    assert!(session.go_to_page(0).unwrap());
+    settle(&session, "the page itself at Page fit", |s| s.fixed_state.drawn());
+    let vp = session.fixed_viewport().unwrap().unwrap();
+    assert_eq!((vp.page, vp.scale), (0, vp.base_scale));
+    let pixels = session.pixels(vp.generation, 0, 0).unwrap().unwrap();
+    assert!(pixels.rgba() == page0, "the page at Page fit");
+    drop(pixels);
 
     // The page left behind had the old fit too.
     assert!(session.turn(true).unwrap());
     settle(&session, "the page before at Page fit again", |s| drawn(s, 0).is_some_and(|p| p == page0));
+
+    // A turn right behind the gesture draws at its fit too, without a region of its own.
+    assert!(session.set_fixed_zoom_pan(FixedFit::Zoom, 200, 0.0, 0.0).unwrap());
+    settle(&session, "the page zoomed", |s| s.fixed_state.drawn());
+    assert!(session.set_fixed_zoom_pan(FixedFit::Page, 200, 0.0, 0.0).unwrap());
+    assert!(session.turn(false).unwrap());
+    settle(&session, "the page before", |s| s.announced.is_some_and(|(_, page, _)| page == 0));
+    assert!(drawn(&session.state.lock_unpoisoned(), 0).is_some_and(|p| p == page0));
+    let vp = session.fixed_viewport().unwrap().unwrap();
+    assert_eq!((vp.page, vp.scale), (0, vp.base_scale));
     session.close_book().unwrap();
     closed(&session);
 }
@@ -930,7 +994,7 @@ fn a_pinch_keeps_the_point_under_the_fingers_below_a_top_bar() {
     shelf.app.update_settings(settings).unwrap();
     let session = shelf.open("text.pdf");
     laid_out(&session);
-    let before = wait_viewport(&session);
+    let before = session.fixed_viewport().unwrap().unwrap();
     let top = {
         let s = session.state.lock_unpoisoned();
         let layout = s.effective_page_layout();

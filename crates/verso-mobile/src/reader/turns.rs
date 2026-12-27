@@ -258,7 +258,7 @@ impl Session {
         self.drop_outdated_page(page.number);
         let described = self.describe(page);
         self.events.push(ReaderEvent::Page { page: described });
-        self.fixed_page_announced();
+        self.fixed_page_announced(page);
         let numbering_pending = std::mem::take(&mut self.numbering_pending);
         if numbering_pending {
             self.announce_layout();

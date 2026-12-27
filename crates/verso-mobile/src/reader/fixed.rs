@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use verso_core::document::pdf::{self, FixedFrame, FixedPageMetrics, PdfView, View};
-use verso_core::document::thread::{Command, PixelBuf};
+use verso_core::document::thread::{Command, Page, PixelBuf};
 use verso_core::store::FixedOffset;
 use verso_core::store::position::Status;
 
@@ -43,12 +43,13 @@ pub(super) struct FixedState {
     pub(super) saved_offset: Option<FixedOffset>,
     /// Monotonic counter for `Command::FixedRegion`.
     next_request: u64,
-    /// Latest in-flight request: `(generation, request_id, page, emit_page)`.
-    active_request: Option<(u64, u64, usize, bool)>,
+    /// Latest in-flight request: `(generation, request_id, page)`.
+    active_request: Option<(u64, u64, usize)>,
     /// Latest viewport geometry: `(generation, page, frame)`.
     frame: Option<(u64, usize, FixedFrame)>,
     /// Latest crisp rendered viewport pixels, shared with whoever copies them:
-    /// `(generation, page, pixels)`.
+    /// `(generation, page, pixels)`. They stand in for the page's own; a page
+    /// drawn whole needs none.
     region: Option<(u64, usize, Arc<PixelBuf>)>,
     /// The last move, if it was forward and hasn't finished the book yet.
     pub(super) advance: Option<Advance>,
@@ -123,9 +124,31 @@ impl FixedState {
         }
     }
 
+    /// Takes a page drawn whole, whose own pixels are what the screen shows.
+    /// False when a region stands in for that page's pixels, or will: the page
+    /// was drawn before the fit changed, or its revision names the region's.
+    fn show_whole(&mut self, generation: u64, page: usize, frame: FixedFrame) -> bool {
+        let here = (generation, page);
+        if self.region.as_ref().is_some_and(|(g, p, _)| (*g, *p) == here)
+            || self.active_request.is_some_and(|(g, _, p)| (g, p) == here)
+        {
+            return false;
+        }
+        self.active_request = None;
+        self.region = None;
+        self.frame = Some((generation, page, frame));
+        true
+    }
+
     #[cfg(test)]
     pub(super) fn drawn(&self) -> bool {
         self.active_request.is_none()
+    }
+
+    /// How many regions were asked for.
+    #[cfg(test)]
+    pub(super) fn requests(&self) -> u64 {
+        self.next_request
     }
 
     pub(super) fn region_pixels(&self, generation: u64, page: usize) -> Option<Arc<PixelBuf>> {
@@ -159,7 +182,7 @@ impl Session {
     }
 
     /// Called after a fixed page is announced in `Session::announce`.
-    pub(super) fn fixed_page_announced(&mut self) {
+    pub(super) fn fixed_page_announced(&mut self, page: &Page) {
         if !self.fixed {
             return;
         }
@@ -169,21 +192,26 @@ impl Session {
             self.fixed_state.pan_set = true;
         }
         if self.is_fixed_continuous() {
-            self.show_continuous(true);
-        } else {
-            let (view, _) = self.active_fixed_mode();
-            let emit_page = view != View::Page;
-            self.request_fixed_region(emit_page);
+            return self.show_continuous(true);
         }
+        // A page drawn at another fit has no frame: its region then also moves
+        // `verso-book` to this one.
+        if self.active_fixed_mode().0 == View::Page
+            && let Some(frame) = page.fixed_frame
+            && self.fixed_state.show_whole(page.generation, page.number, frame)
+        {
+            return self.announce_fixed_viewport();
+        }
+        self.request_fixed_region();
     }
 
     /// Sends a bounded viewport-sized render request for the current page.
-    pub(super) fn request_fixed_region(&mut self, emit_page: bool) {
+    pub(super) fn request_fixed_region(&mut self) {
         if !self.fixed || self.phase != Phase::Open || self.pages == 0 {
             return;
         }
         if self.is_fixed_continuous() {
-            return self.show_continuous(emit_page);
+            return self.show_continuous(true);
         }
         let (view, zoom_percent) = self.active_fixed_mode();
         self.fixed_state.next_request += 1;
@@ -191,7 +219,7 @@ impl Session {
         let generation = self.cache.generation;
         let page = self.target.0.min(self.pages - 1);
         let (pan_x, pan_y) = self.fixed_state.pan;
-        self.fixed_state.active_request = Some((generation, request_id, page, emit_page));
+        self.fixed_state.active_request = Some((generation, request_id, page));
         self.send(Command::FixedRegion {
             generation,
             request_id,
@@ -235,25 +263,20 @@ impl Session {
         if !self.fixed || self.is_fixed_continuous() || generation != self.cache.generation || page != self.target.0 {
             return;
         }
-        let Some((req_g, req_id, req_p, emit_page)) = self.fixed_state.active_request else {
-            return;
-        };
-        if req_g != generation || req_id != request_id || req_p != page {
+        if self.fixed_state.active_request != Some((generation, request_id, page)) {
             return;
         }
         self.fixed_state.active_request = None;
         self.fixed_state.frame = Some((generation, page, frame));
         self.fixed_state.region = Some((generation, page, Arc::new(pixels)));
         self.announce_fixed_viewport();
-        if emit_page {
-            self.next_revision += 1;
-            self.revisions.insert((generation, page, 0), self.next_revision);
-            let described = self.cache.get(page, 0).map(|cached| self.describe(&cached)).or_else(|| {
-                self.shown.as_ref().filter(|s| s.generation == generation && s.number == page).map(|s| self.describe(s))
-            });
-            if let Some(page_desc) = described {
-                self.events.push(ReaderEvent::Page { page: page_desc });
-            }
+        self.next_revision += 1;
+        self.revisions.insert((generation, page, 0), self.next_revision);
+        let described = self.cache.get(page, 0).map(|cached| self.describe(&cached)).or_else(|| {
+            self.shown.as_ref().filter(|s| s.generation == generation && s.number == page).map(|s| self.describe(s))
+        });
+        if let Some(page_desc) = described {
+            self.events.push(ReaderEvent::Page { page: page_desc });
         }
     }
 
@@ -317,7 +340,7 @@ impl Session {
                 && (state.advance == Some(Advance::Scroll)
                     || self.continuous_shown_pan().is_some_and(|pan| self.in_last_column(pan)));
         }
-        // A whole page has one step, and its region brings no new `Page` event.
+        // A whole page has one step, and is drawn when it is announced.
         self.active_fixed_mode().0 == View::Page
             || state.active_request.is_none() && self.current_fixed_frame().is_some() && !self.steps_within_page(true)
     }
@@ -390,7 +413,7 @@ impl Session {
                 } else {
                     self.announce_fixed_viewport();
                 }
-                self.request_fixed_region(true);
+                self.request_fixed_region();
                 if total > 1 {
                     self.events.push(ReaderEvent::FixedViewStep {
                         page: self.target.0 as u32 + 1,
@@ -454,7 +477,7 @@ impl Session {
         self.fixed_state.pan_set = true;
         self.not_forward();
         self.announce_fixed_viewport();
-        self.request_fixed_region(true);
+        self.request_fixed_region();
         true
     }
 
@@ -494,7 +517,7 @@ impl Session {
             self.zoom_continuous();
             return true;
         }
-        self.request_fixed_region(true);
+        self.request_fixed_region();
         if self.active_fixed_mode() != before {
             // The pages drawn ahead have the old fit.
             let shown = self.target.0;

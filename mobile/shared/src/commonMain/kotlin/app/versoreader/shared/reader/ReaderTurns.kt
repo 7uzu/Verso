@@ -1,6 +1,7 @@
 package app.versoreader.shared.reader
 
 import app.versoreader.shared.core.ContentsEntry
+import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.TapZone
 
 /** What a tap on the page decides. */
@@ -23,6 +24,22 @@ internal fun readerTapAction(x: Float, y: Float, rtl: Boolean, tapZone: TapZone)
         TapZone.SwipeOnly -> false
     }
     return if (back) ReaderTapAction.Back else ReaderTapAction.Forward
+}
+
+/**
+ * Whether a tap at [x] and [y] on a bare fixed page waits for a second one, which zooms: where it
+ * would show the controls, and anywhere while zoomed in, so that a double tap zooms out again. A
+ * tap that turns the page or changes the footer acts at once.
+ */
+internal fun fixedTapWaits(state: ReaderUiState, screen: ReaderScreen, x: Float, y: Float): Boolean {
+    val settings = state.settings
+    if (settings != null && screen.dpi > 0) {
+        val heightDp = screen.height * 160f / screen.dpi
+        if (footerTargetAt(settings, fixed = true, heightDp, x, y, hold = false) != null) return false
+    }
+    val zoomed = state.fixedViewport?.let { it.scale > it.baseScale * 1.01f } == true
+    val tapZone = settings?.tapZones ?: TapZone.Standard
+    return zoomed || readerTapAction(x, y, state.layout?.rtl == true, tapZone) == ReaderTapAction.Menu
 }
 
 /** Whether a horizontal swipe of [totalDx] turns forward in this book's direction. */

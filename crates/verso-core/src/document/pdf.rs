@@ -704,8 +704,8 @@ pub fn fixed_zoom_around(
     let new_tall = before.tall * scale_ratio;
     let new_dx = (new_wide - vw).max(0.0);
     let new_dy = (new_tall - vh).max(0.0);
-    let content_x = pan.0.clamp(0.0, 1.0) * before.dx + from.0 - ((vw - before.wide) / 2.0).max(0.0);
-    let content_y = pan.1.clamp(0.0, 1.0) * before.dy + from.1 - ((vh - before.tall) / 2.0).max(0.0);
+    let content_x = pan.0.clamp(0.0, 1.0) * before.dx + from.0 - before.at.x as f32;
+    let content_y = pan.1.clamp(0.0, 1.0) * before.dy + from.1 - before.at.y as f32;
     let next_x = if new_dx > 0.0 { ((content_x * scale_ratio - to.0) / new_dx).clamp(0.0, 1.0) } else { 0.0 };
     let next_y = if new_dy > 0.0 { ((content_y * scale_ratio - to.1) / new_dy).clamp(0.0, 1.0) } else { 0.0 };
     (next_zoom, next_x, next_y)
@@ -2255,6 +2255,15 @@ impl PdfDocument {
         Some((self.viewport.x + part.at.x, self.viewport.y + part.at.y, part.src, part.scale))
     }
 
+    /// The geometry of the current page when it is drawn whole, at Page fit;
+    /// None in the other views and Panels, where a part shows only some of it.
+    pub fn drawn_whole(&mut self) -> Option<FixedFrame> {
+        if self.view.view != View::Page || self.view.panels && self.comic {
+            return None;
+        }
+        self.fixed_geometry(self.page, View::Page, self.view.effective_zoom_percent(), (0.0, 0.0)).ok()
+    }
+
     /// Where a long-press at screen point `at` zooms, on part `part` of
     /// page `page` as shown: mapped back through the viewport offset and
     /// the part's `at`, `src` and scale (the inverse of `hit_rects`). The
@@ -2291,7 +2300,9 @@ impl PdfDocument {
     }
 
     /// Computes the viewport region geometry for `page` at `view`,
-    /// `zoom_percent` and fractional `pan` (`0..=1`).
+    /// `zoom_percent` and fractional `pan` (`0..=1`). At Page fit it lies where
+    /// `draw` puts the page, which `fixed_frame` can round a pixel away: a
+    /// region and the page's own pixels stand in for each other.
     pub fn fixed_geometry(
         &mut self,
         page: usize,
@@ -2302,7 +2313,14 @@ impl PdfDocument {
         ensure!(page < self.pages, "The page is no longer in the book.");
         let size = self.size(page)?;
         let crop = self.crop(page);
-        Ok(fixed_frame(size, crop, view, zoom_percent, pan, (self.viewport.w, self.viewport.h)))
+        let viewport = (self.viewport.w, self.viewport.h);
+        let mut frame = fixed_frame(size, crop, view, zoom_percent, pan, viewport);
+        if view == View::Page
+            && let [whole] = page_parts(size, crop, view, &[], false, viewport)[..]
+        {
+            (frame.src, frame.at) = (whole.src, whole.at);
+        }
+        Ok(frame)
     }
 
     /// Renders a viewport-sized region of `page` at `view`, `zoom_percent` and
@@ -3118,6 +3136,7 @@ mod tests {
         d.go_to(0, 3);
         d.set_view(PdfView { view: View::Page, ..d.view().clone() });
         assert_eq!(d.here(), (0, 3), "a view change with Panels on keeps the panel");
+        assert_eq!(d.drawn_whole(), None, "a panel isn't the page");
     }
 
     #[test]
@@ -3206,6 +3225,9 @@ mod tests {
         let part = page.parts(0).unwrap()[0];
         assert!(part.src.w < w as i32, "Page view leaves room at the sides");
         assert!(white_around(&mut page, &sides, 1));
+        // Only a page drawn whole says how it lies; a part shows some of it.
+        assert_eq!(page.drawn_whole().map(FixedFrame::part), Some(part));
+        assert_eq!(d.drawn_whole(), None);
         assert!(!d.page_info().unwrap().has_images);
         assert!(gray.iter().any(|v| v % 17 != 0), "text keeps its smoothing grays");
 

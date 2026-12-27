@@ -31,6 +31,9 @@ pub struct Page {
     /// pixels (at `scale` per point) it holds; a long-press maps back
     /// through it. None for books.
     pub part_at: Option<(Point, Rect, f32)>,
+    /// The geometry of a PDF page drawn whole, at Page fit; None in any other
+    /// view and for books.
+    pub fixed_frame: Option<pdf::FixedFrame>,
     pub annotation_revision: u64,
     /// The `Typography::contrast` it was drawn with.
     pub contrast: i32,

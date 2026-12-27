@@ -199,6 +199,7 @@ impl Session {
             panels: false,
             grid: false,
             part_at: None,
+            fixed_frame: None,
             annotation_revision: 0,
             cue_rects: Default::default(),
             contrast: 0,

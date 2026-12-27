@@ -1,7 +1,10 @@
 package app.versoreader.shared.reader
 
 import app.versoreader.shared.core.ContentsEntry
+import app.versoreader.shared.core.FixedViewport
 import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.ReaderLayout
+import app.versoreader.shared.core.ReaderScreen
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.settings.ProgressBarStyle
 import app.versoreader.shared.settings.ReaderBarField
@@ -13,6 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ReaderTurnsTest {
     @Test
@@ -60,6 +64,43 @@ class ReaderTurnsTest {
                     ReaderTapAction.Menu,
                     readerTapAction(point.first, point.second, rtl, TapZone.SwipeOnly),
                 )
+            }
+        }
+    }
+
+    @Test
+    fun onlyAFixedPageTapThatCouldZoomWaitsForASecondOne() {
+        val core = FakeVersoCore()
+        val screen = ReaderScreen(400, 800, 160)
+        val layout = ReaderLayout(
+            generation = 1, title = "", authors = "", pages = 9, columns = 1, fixed = true, rtl = false,
+            textColor = 0, backgroundColor = 0,
+        )
+        val whole = FixedViewport(
+            generation = 1, page = 0, baseScale = 1f, scale = 1f, pageWidth = 400f, pageHeight = 800f,
+            travelX = 0f, travelY = 0f, panX = 0f, panY = 0f, cols = 1, rows = 1, viewIndex = 0, viewCount = 1,
+            zoom = 100, canFitWidth = false, drawX = 0, drawY = 0, drawWidth = 400, drawHeight = 800,
+        )
+        fun waits(zone: TapZone, rtl: Boolean, x: Float, y: Float = 0.5f, scale: Float = 1f): Boolean {
+            val state = ReaderUiState(
+                layout = layout.copy(rtl = rtl),
+                settings = core.settings.phoneSettings.copy(tapZones = zone),
+                fixedViewport = whole.copy(scale = scale),
+            )
+            return fixedTapWaits(state, screen, x, y)
+        }
+        for (zone in TapZone.entries) {
+            for (rtl in listOf(false, true)) {
+                val case = "$zone rtl=$rtl"
+                for (x in listOf(0.1f, 0.9f)) {
+                    // Swipe only has no zones to turn, so a double tap zooms anywhere.
+                    assertEquals(zone == TapZone.SwipeOnly, waits(zone, rtl, x), "$case x=$x")
+                    assertTrue(waits(zone, rtl, x, scale = 2f), "$case x=$x zoomed in")
+                }
+                assertTrue(waits(zone, rtl, 0.5f), "$case middle")
+                for (scale in listOf(1f, 2f)) {
+                    assertFalse(waits(zone, rtl, 0.2f, y = 0.999f, scale = scale), "$case footer at $scale")
+                }
             }
         }
     }
