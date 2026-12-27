@@ -137,12 +137,15 @@ private class CoverFetcher(
     }
 }
 
+/** Keep the ten percent budget on small heaps and cap larger ones at 24 MiB. */
+internal fun coverCacheBytes(heapMiB: Int): Long = minOf(heapMiB * 1024L * 1024 / 10, 24L * 1024 * 1024)
+
 /**
  * One ImageLoader with the active store’s cover folder and a bounded memory cache.
  * Covers already live in the core's cache, so there is no second disk cache.
  * Create once in app scope and shut the old one down when the core reopens.
  */
-fun versoImageLoader(context: PlatformContext, loader: CoverLoader, filesDir: String): ImageLoader =
+fun versoImageLoader(context: PlatformContext, loader: CoverLoader, filesDir: String, heapMiB: Int): ImageLoader =
     ImageLoader.Builder(context)
         .components {
             add(CoverKeyer())
@@ -153,7 +156,7 @@ fun versoImageLoader(context: PlatformContext, loader: CoverLoader, filesDir: St
             add(StorytellerCoverFetcherFactory(loader))
         }
         .memoryCache {
-            MemoryCache.Builder().maxSizeBytes(24L * 1024 * 1024).build()
+            MemoryCache.Builder().maxSizeBytes(coverCacheBytes(heapMiB)).build()
         }
         .diskCachePolicy(CachePolicy.DISABLED)
         .build()

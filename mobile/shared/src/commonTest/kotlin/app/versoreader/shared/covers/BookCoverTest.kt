@@ -13,6 +13,13 @@ import okio.Path.Companion.toPath
 
 class BookCoverTest {
     @Test
+    fun coverCacheUsesTenPercentOfTheHeapUpTo24MiB() {
+        val mib = 1024L * 1024
+        assertEquals(128 * mib / 10, coverCacheBytes(128))
+        assertEquals(24 * mib, coverCacheBytes(256))
+    }
+
+    @Test
     fun missingOrBlankTitleUsesTheFirstLetterOrQuestionMark() {
         assertEquals("D", coverPlaceholderInitial("Dune"))
         assertEquals("D", coverPlaceholderInitial("  dune"))

@@ -191,6 +191,7 @@ class VersoApplication : Application(), AudioPlaybackHost {
             } catch (_: Exception) {
             }
         }
+        val activityManager = getSystemService(ActivityManager::class.java)
         val opened = AndroidVersoCore(
             filesDir = desired.filesDir.absolutePath,
             cacheDir = desired.cacheDir.absolutePath,
@@ -199,7 +200,7 @@ class VersoApplication : Application(), AudioPlaybackHost {
             network = AndroidNetworkMonitor(this),
             bookSource = AndroidBookSource(contentResolver),
             secretsDir = desired.secretsDir.absolutePath,
-            lowRam = getSystemService(ActivityManager::class.java)?.isLowRamDevice == true,
+            lowRam = activityManager?.isLowRamDevice == true,
         )
         androidCore = opened
         activeStorage = desired
@@ -216,7 +217,10 @@ class VersoApplication : Application(), AudioPlaybackHost {
         ) { player.timed = it }
         // A headset starts the app without a screen, and then no onStop comes.
         showPlayer(ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
-        imageLoader = versoImageLoader(this, CoverLoader(opened), desired.filesDir.absolutePath)
+        imageLoader = versoImageLoader(
+            this, CoverLoader(opened), desired.filesDir.absolutePath,
+            heapMiB = activityManager?.memoryClass ?: 256,
+        )
         _coreGeneration.value += 1
         opened
     }

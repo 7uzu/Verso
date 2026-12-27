@@ -3,6 +3,7 @@ package app.versoreader.shared.covers
 import app.versoreader.shared.test.FakeVersoCore
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlinx.coroutines.test.runTest
@@ -30,6 +31,12 @@ class ThumbnailTest {
             assertEquals(0L, core.library.nextCoverRequest)
             assertNull(loader.thumbnail(CoverKey("0abc", false), root, fs))
             assertEquals(1L, core.library.nextCoverRequest)
+            val bytes = "small thumbnail".encodeToByteArray()
+            core.library.covers["aB" to true] = bytes
+            loader.thumbnail(CoverKey("aB", true), root, fs).use {
+                assertContentEquals(bytes, it?.source()?.readByteArray())
+            }
+            assertEquals(2L, core.library.nextCoverRequest)
         } finally {
             dir.deleteRecursively()
         }

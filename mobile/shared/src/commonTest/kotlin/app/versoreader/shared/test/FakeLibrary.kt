@@ -36,6 +36,7 @@ class FakeLibrary : Library {
 
     val rescans = MutableStateFlow(0)
     var nextCoverRequest = 0L
+    val covers = mutableMapOf<Pair<String, Boolean>, ByteArray>()
     /** The books whose player cover was asked for, and the PNGs to answer with. */
     val playerCoverRequests = mutableListOf<String>()
     val playerCovers = mutableMapOf<String, ByteArray>()
@@ -85,7 +86,7 @@ class FakeLibrary : Library {
 
     override suspend fun requestCover(key: String, small: Boolean): ByteArray? {
         nextCoverRequest += 1
-        return null
+        return covers[key to small]
     }
 
     override suspend fun requestPlayerCover(bookId: String): ByteArray? {
