@@ -196,6 +196,12 @@ fn paths_keep_only_known_book_extensions() {
         (r#"content:\/\/provider\/Private.epub"#, "<path>.epub"),
         (r#"\/storage\/emulated\/0\/Private.pdf"#, "<path>.pdf"),
         (r#"\/data\/app\/files\/books\/Private.fb2"#, "<path>.fb2"),
+        ("/data/user/0/app/files/dictionaries/Private/private.ifo", "<path>"),
+        ("/data/user/0/app/files/verso/dictionaries/Private.ifo", "<path>"),
+        ("/data/user/0/app/files/fonts/Private.ttf", "<path>"),
+        (r#"\/data\/app\/files\/fonts\/Private.ttf"#, "<path>"),
+        ("/data/user/0/app/files/verso/fonts/Literata.ttf", "/data/user/0/app/files/verso/fonts/Literata.ttf"),
+        ("/mnt/media_rw/1A2B-3C4D/Private Book.epub", "<path>.epub"),
         ("primary:Books/Private.epub", "<path>.epub"),
         ("1A2B-3C4D:Private", "<path>"),
         ("primary: 3", "primary: 3"),
@@ -220,6 +226,27 @@ fn paths_keep_only_known_book_extensions() {
         Redactor::default().redact("WARN Sharing: sharing Private Book.md failed: error\nnext"),
         "WARN Sharing: sharing <path>\nnext"
     );
+}
+
+/// Made by the Rust that builds this, so that a new wording is noticed.
+#[test]
+fn slicing_panics_keep_nothing_of_their_text() {
+    let text = "Private `words`\nof 'a' bo\u{f6}k (bytes 1..2 of string)";
+    let inside = text.find('\u{f6}').unwrap() + 1;
+    let past = text.len() + 1;
+    for (start, end) in [(inside, past - 1), (0, inside), (past, past), (0, past), (2, 1)] {
+        let (start, end) = std::hint::black_box((start, end));
+        let panic = std::panic::catch_unwind(|| text[start..end].len()).unwrap_err();
+        let message = panic.downcast_ref::<String>().unwrap();
+        let clean = Redactor::default()
+            .redact(&format!("thread main panicked at a.rs:1:2:\n{message}\nBacktrace:\n   0: main"));
+        for word in ["Private", "words", "'a'", "\u{f6}"] {
+            assert!(!clean.contains(word), "{clean}");
+        }
+        assert!(clean.starts_with("thread main panicked at a.rs:1:2:\n"), "{clean}");
+        assert!(clean.ends_with("\nBacktrace:\n   0: main"), "{clean}");
+        assert_eq!(clean.contains("it is inside <redacted> (bytes "), message.contains('\u{f6}'), "{clean}");
+    }
 }
 
 #[test]

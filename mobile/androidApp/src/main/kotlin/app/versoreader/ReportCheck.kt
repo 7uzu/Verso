@@ -45,7 +45,7 @@ internal class ReportCheck(
     /** Whether [dir] is a debug scenario's; those exits and the real library's are kept apart. */
     private val isolated: Boolean,
     private val running: CapturedBuild,
-    /** When this build was installed. */
+    /** When this build was installed. An older exit counts only if it names its build. */
     private val installedAtMs: Long,
     private val exits: () -> List<ProcessExit>,
     private val log: (String) -> Unit,
@@ -99,6 +99,8 @@ internal class ReportCheck(
 
     private fun wanted(exit: ProcessExit, time: Long): Boolean =
         exit.timeMs > state.watermark && exit.timeMs <= time && time - exit.timeMs < MAX_AGE_MS &&
+            // Without one it may be from before Verso reported crashes, which nobody should be asked about.
+            (exit.summary != null || exit.timeMs > installedAtMs) &&
             (exit.summary?.isolated == true) == isolated &&
             when (exit.reason) {
                 ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE,

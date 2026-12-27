@@ -122,19 +122,21 @@ class ReportCheckTest {
             exit(ApplicationExitInfo.REASON_CRASH, -4_000, pid = 6),
             exit(ApplicationExitInfo.REASON_CRASH, -59_000, pid = 5, summary = kept),
             exit(ApplicationExitInfo.REASON_CRASH_NATIVE, -5_000, summary = kept) { limit -> ByteArray(limit) },
-            exit(ApplicationExitInfo.REASON_ANR, -2 * DAY) { throw IOException() },
+            exit(ApplicationExitInfo.REASON_ANR, -2 * DAY, summary = kept) { throw IOException() },
+            // From before this build, and it names none.
+            exit(ApplicationExitInfo.REASON_CRASH, -DAY - 1),
         )
         // Process 5 left its own stack, up to a crash dialog earlier.
         marker(JVM_MARKER, "verso-build 1.0 8:old\nPID: 5\nstack", -60_000)
-        marker("pending-panic.txt", "a panic", -3_000)
+        marker("pending-panic.txt", "a panic", -DAY - 1)
         assertEquals(
             listOf(
-                "anr ${-2 * DAY} null", "crash -5000 $TOMBSTONE_LIMIT", "crash -4000 null", "panic a panic", "jvm stack",
+                "anr ${-2 * DAY} null", "panic a panic", "crash -5000 $TOMBSTONE_LIMIT", "crash -4000 null", "jvm stack",
                 "oom -1000", "flush",
             ),
             launch(),
         )
-        assertEquals(listOf(CapturedBuild("unknown", "unknown"), old, running, running, old, running), reports.builds)
+        assertEquals(listOf(old, CapturedBuild("unknown", "unknown"), old, running, old, running), reports.builds)
         assertEquals(listOf("last-exit-ts"), dir.list()!!.toList())
         assertEquals(emptyList<String>(), launch())
     }

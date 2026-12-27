@@ -19,7 +19,7 @@ class FakeReports : Reports {
 
     override val pendingPrompt = MutableStateFlow<PendingPrompt?>(null)
 
-    /** When set, sending and dismissing answer only once it completes. */
+    /** When set, a preview, sending and dismissing answer only once it completes. */
     var gate: CompletableDeferred<Unit>? = null
 
     /** The outcome of everything but a preview; null refuses. */
@@ -72,6 +72,7 @@ class FakeReports : Reports {
 
     override suspend fun previewFeedback(): FeedbackPreviewResult {
         previews++
+        gate?.await()
         previewResult?.let { return it }
         preview = previews
         return FeedbackPreviewResult.Ready(FeedbackPreview(previews, previewFiles))

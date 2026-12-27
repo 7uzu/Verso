@@ -6,6 +6,8 @@ import app.versoreader.shared.core.FeedbackPreview
 import app.versoreader.shared.core.FeedbackPreviewResult
 import app.versoreader.shared.core.ReportResult
 import app.versoreader.shared.core.Reports
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,13 +49,27 @@ data class FeedbackState(
 /**
  * The feedback draft. It lives as long as the app's screens do, not the Feedback screen, and is
  * never written to disk. The reports worker starts only with [preview] or [send].
+ *
+ * [open] says whether the Feedback page is the open one, which a rotation doesn't change.
  */
-class FeedbackViewModel(private val reports: Reports) : ViewModel() {
+class FeedbackViewModel(private val reports: Reports, open: Flow<Boolean>) : ViewModel() {
     private val _state = MutableStateFlow(FeedbackState())
     val state: StateFlow<FeedbackState> = _state.asStateFlow()
 
     /** The preview the reader last saw, to send exactly those logs. */
     private var seen: Long? = null
+    private var previewJob: Job? = null
+
+    init {
+        viewModelScope.launch { open.collect { if (!it) forgetPreview() } }
+    }
+
+    /** Whoever left to make a problem happen again wants to send the logs of that, not those seen before. */
+    private fun forgetPreview() {
+        previewJob?.cancel()
+        seen = null
+        _state.update { it.copy(previewing = false, preview = null) }
+    }
 
     fun setMessage(text: String) = edit { it.copy(message = text.takeCodePoints(FEEDBACK_MESSAGE_LIMIT)) }
 
@@ -67,7 +83,7 @@ class FeedbackViewModel(private val reports: Reports) : ViewModel() {
     fun preview() {
         if (_state.value.busy) return
         _state.update { it.copy(previewing = true, note = null) }
-        viewModelScope.launch {
+        previewJob = viewModelScope.launch {
             val result = reports.previewFeedback()
             val shown = (result as? FeedbackPreviewResult.Ready)?.preview
             // No id from before a lost worker can be sent.

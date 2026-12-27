@@ -55,8 +55,12 @@ fn load_credentials(app: &App) {
 }
 
 fn enable(app: &App) {
+    set_enabled(app, true);
+}
+
+fn set_enabled(app: &App, on: bool) {
     let mut settings = app.settings().unwrap();
-    settings.crash_reports = true;
+    settings.crash_reports = on;
     app.update_settings(settings).unwrap();
 }
 
@@ -231,11 +235,17 @@ fn queue_bounds_corruption_prompt_identity_and_durable_receipts() {
     assert!(matches!(events(&reports, 1).as_slice(), [ReportsEvent::Ingested { saved: false, .. }]));
     fs::remove_file(&queue.0).unwrap();
     fs::write(app.paths.data.join("verso.log"), "private log").unwrap();
-    reports.ingest_exit(ExitReport::Oom { exit_json: "oom".into() }, None).unwrap();
-    assert!(matches!(events(&reports, 1).as_slice(), [ReportsEvent::Ingested { saved: true, .. }]));
+    // Low memory is queued only while reports are on, and never offered.
+    for on in [false, true] {
+        set_enabled(&app, on);
+        reports.ingest_exit(ExitReport::Oom { exit_json: "oom".into() }, None).unwrap();
+        assert!(matches!(events(&reports, 1).as_slice(), [ReportsEvent::Ingested { saved: true, .. }]));
+        assert_eq!(queue.list(queue::now()).unwrap().len(), usize::from(on));
+    }
+    set_enabled(&app, false);
     barrier(&reports);
     assert!(reports.pending_prompt().unwrap().is_none());
-    let mut oom = queue.list(queue::now()).unwrap().pop().unwrap().report;
+    let queue::Entry { report: mut oom, gzip: oom_gzip, .. } = queue.list(queue::now()).unwrap().pop().unwrap();
     assert_eq!(oom.files.len(), 1);
     assert_eq!(oom.files[0].name, "exit.json");
     oom.files.push(Attachment::text("verso.log", "private log".into()));
@@ -264,16 +274,12 @@ fn queue_bounds_corruption_prompt_identity_and_durable_receipts() {
     assert_eq!(reports.pending_prompt_id().unwrap().as_ref(), Some(&prompt.id));
 
     // Dismissing clears every crash, and no other is offered in this run.
-    reports.ingest_exit(ExitReport::Oom { exit_json: "oom".into() }, None).unwrap();
+    queue.push(&oom_gzip, queue::now()).unwrap();
     reports.dismiss_pending(prompt.id.clone()).unwrap();
     reports.send_pending(prompt.id).unwrap();
     assert!(matches!(
-        events(&reports, 3).as_slice(),
-        [
-            ReportsEvent::Ingested { saved: true, .. },
-            ReportsEvent::Dismissed { failure: None, .. },
-            ReportsEvent::Sent { failure: Some(ReportFailure::Stale), .. }
-        ]
+        events(&reports, 2).as_slice(),
+        [ReportsEvent::Dismissed { failure: None, .. }, ReportsEvent::Sent { failure: Some(ReportFailure::Stale), .. }]
     ));
     let kinds = || queue.list(queue::now()).unwrap().iter().map(|i| i.report.kind).collect::<Vec<_>>();
     assert_eq!(kinds(), [ReportKind::Oom]);

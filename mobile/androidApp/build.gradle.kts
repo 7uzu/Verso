@@ -29,7 +29,7 @@ val minifyEnabled = providers.gradleProperty("verso.minify").map { raw ->
 val checkApp = providers.gradleProperty("verso.checkApp").map { it.toBooleanStrict() }.getOrElse(false)
 
 // Whether a fresh install sends crash reports until the reader chooses; F-Droid builds with `false`.
-// A debug build doesn't unless asked to: its crashes are a developer's.
+// A debug build or a check app doesn't unless asked to: its crashes are a developer's.
 val defaultCrashReports = providers.gradleProperty("verso.defaultCrashReports").map { it.toBooleanStrict() }.orNull
 
 // Where a debug build's scenarios send their reports. A release build has no such field.
@@ -139,7 +139,7 @@ android {
         if (checkApp) applicationIdSuffix = ".check"
         manifestPlaceholders["appLabel"] = if (checkApp) "Verso check" else "@string/app_name"
         versionName = appVersion
-        buildConfigField("boolean", "DEFAULT_CRASH_REPORTS", "${defaultCrashReports ?: true}")
+        buildConfigField("boolean", "DEFAULT_CRASH_REPORTS", "${defaultCrashReports ?: !checkApp}")
         minSdk = 26
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

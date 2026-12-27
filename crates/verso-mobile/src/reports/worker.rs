@@ -173,6 +173,11 @@ impl Worker {
     }
 
     fn ingest(&self, exit: ExitReport, build: Option<CapturedBuild>) -> Result<()> {
+        // Never offered, it would only push out crashes and start this
+        // worker on every launch. So it counts as handled.
+        if matches!(exit, ExitReport::Oom { .. }) && !self.inputs.settings.read()?.crash_reports {
+            return Ok(());
+        }
         let redactor = self.redactor()?;
         let mut files = Vec::new();
         let mut marked = None;

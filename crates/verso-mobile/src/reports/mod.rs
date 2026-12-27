@@ -1,7 +1,8 @@
 //! The phone's report bridge. Only verso-reports reads logs and queue files
 //! or talks to the server. Every operation gets its own event, including an
 //! exit's durable ingestion receipt. Kotlin may advance its exit watermark
-//! (or remove a pending marker) only after that receipt says saved.
+//! (or remove a pending marker) only after that receipt says saved. A low
+//! memory exit counts as saved, but isn't queued, while crash reports are off.
 //!
 //! While the linked folders or secrets are unknown, background work waits
 //! for a wake from their loaders. Interactive diagnostics fail promptly.

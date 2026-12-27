@@ -47,7 +47,6 @@ import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.AudioKind
 import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.AudioPoint
-import app.versoreader.shared.core.Reports
 import app.versoreader.shared.core.BatteryMonitor
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.EnglishLanguagePlatform
@@ -58,6 +57,7 @@ import app.versoreader.shared.core.NotesBook
 import app.versoreader.shared.core.NotesJump
 import app.versoreader.shared.core.NotesScope
 import app.versoreader.shared.core.notesJump
+import app.versoreader.shared.core.Reports
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.SleepTimer
 import app.versoreader.shared.core.Strings
@@ -126,9 +126,9 @@ import app.versoreader.shared.reader.ReaderFinishHost
 import app.versoreader.shared.reader.ReaderViewModel
 import app.versoreader.shared.reader.ReaderViewport
 import app.versoreader.shared.reader.readerFailureSpec
-import app.versoreader.shared.settings.SettingIds
 import app.versoreader.shared.reports.FeedbackScreen
 import app.versoreader.shared.reports.FeedbackViewModel
+import app.versoreader.shared.settings.SettingIds
 import app.versoreader.shared.settings.SettingsActions
 import app.versoreader.shared.settings.SettingsPage
 import app.versoreader.shared.settings.SettingsScreen
@@ -814,6 +814,7 @@ private fun AppContent(
                         linkOpener = linkOpener,
                         onLinkFailed = { linkFailed = true },
                         reports = core.reports,
+                        coreKey = coreKey,
                     )
                     else -> TabsHost(
                         tab = tab,
@@ -1455,6 +1456,7 @@ private fun AppSettingsDestination(
     linkOpener: LinkOpener,
     onLinkFailed: () -> Unit,
     reports: Reports,
+    coreKey: Int,
 ) {
     val settingsState by settingsViewModel.state.collectAsState()
     val phoneSettings by settingsViewModel.settings.collectAsState()
@@ -1557,8 +1559,15 @@ private fun AppSettingsDestination(
             SettingsPage.Feedback -> FeedbackScreen(
                 // The activity keeps it, so the draft waits here when the page is left.
                 viewModel(
-                    key = "feedback:${reports.hashCode()}",
-                    factory = viewModelFactory { initializer { FeedbackViewModel(reports) } },
+                    key = "feedback:$coreKey",
+                    factory = viewModelFactory {
+                        initializer {
+                            FeedbackViewModel(
+                                reports,
+                                settingsViewModel.state.map { it.page == SettingsPage.Feedback }.distinctUntilChanged(),
+                            )
+                        }
+                    },
                 ),
                 onBack = settingsViewModel::back,
             )

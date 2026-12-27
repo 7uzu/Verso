@@ -67,6 +67,9 @@ impl Redactor {
                     }
                 }
             }
+            if let Some(at) = sliced_char(line) {
+                spans.push((offset + at.start, offset + at.end, "<redacted>"));
+            }
             paths(&lower, offset, &mut spans);
             offset += raw.len();
         }
@@ -127,6 +130,16 @@ fn json_values(text: &str, spans: &mut Vec<Span>) {
             };
         spans.push((start, skip, "\"<redacted>\""));
     }
+}
+
+/// The character that a string slicing panic quotes from its text, such as
+/// `start byte index 7 is not a char boundary; it is inside 'é' (bytes 6..8
+/// of string)`. Before 1.96 Rust quoted the text itself too; the test of real
+/// messages fails if a later one does so again.
+fn sliced_char(line: &str) -> Option<std::ops::Range<usize>> {
+    let quoted = " is not a char boundary; it is inside ";
+    let start = line.find(quoted)? + quoted.len();
+    Some(start..start + line[start..].find(" (bytes ")?)
 }
 
 /// A header or path inside a JSON or Debug string ends at its closing
@@ -190,7 +203,11 @@ fn paths(line: &str, offset: usize, spans: &mut Vec<Span>) {
             "" if before.ends_with("content:") => before.len() - "content:".len(),
             "storage" | "sdcard" | "verso-linked" => before.len(),
             "share" if !before.ends_with("/cache") => continue,
-            "books" | "exports" | "share" => before.rfind([' ', '\t', '"', '(', '=', ':', '[']).map_or(0, |i| i + 1),
+            // Verso's own fonts and the system's name nothing private.
+            "fonts" if !before.ends_with("/files") => continue,
+            "books" | "exports" | "share" | "dictionaries" | "fonts" | "media_rw" => {
+                before.rfind([' ', '\t', '"', '(', '=', ':', '[']).map_or(0, |i| i + 1)
+            }
             _ => continue,
         };
         // Spaces and punctuation can belong to a title. Prefer dropping

@@ -19,6 +19,7 @@ interface Reports {
      * Queues what an earlier run left. Only [ReportResult.Done] means it is on disk: until then
      * keep the marker and the exit watermark. Waits for the linked folders and for logins that can
      * be read, which may take the whole run. Leaving the call doesn't take the report back.
+     * An [ExitReport.Oom] is also done, without being queued, while crash reports are off.
      *
      * [build] is the one that crashed; without it the report names the running one. A marker goes
      * in whole: the build in its first line is taken off, and counts before [build].

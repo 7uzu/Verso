@@ -6,6 +6,7 @@ import app.versoreader.shared.test.FakeReports
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -30,7 +31,9 @@ class FeedbackViewModelTest {
     fun tearDown() = Dispatchers.resetMain()
 
     private val reports = FakeReports()
-    private val model = FeedbackViewModel(reports)
+    private val open = MutableStateFlow(true)
+    // Not before setUp: it starts a coroutine.
+    private val model by lazy { FeedbackViewModel(reports, open) }
     private val state get() = model.state.value
 
     private fun written() {
@@ -120,6 +123,35 @@ class FeedbackViewModelTest {
         model.send()
         runCurrent()
         assertEquals(FeedbackNote.Sent, state.note)
+    }
+
+    @Test
+    fun leavingThePageForgetsThePreviewAndKeepsTheDraft() = runTest(dispatcher) {
+        written()
+        model.preview()
+        runCurrent()
+        // The second time the logs are still being read.
+        for (previews in 1L..2L) {
+            open.value = false
+            runCurrent()
+            assertNull(state.preview)
+            assertFalse(state.busy)
+            assertEquals("Pages skip", state.message)
+            open.value = true
+            runCurrent()
+            assertNull(state.preview)
+            assertEquals(previews, reports.previews)
+            if (previews == 1L) {
+                reports.gate = CompletableDeferred()
+                model.preview()
+                runCurrent()
+                assertTrue(state.previewing)
+            }
+        }
+        reports.gate = null
+        model.send()
+        runCurrent()
+        assertNull(reports.feedback.single().previewId)
     }
 
     @Test
