@@ -158,11 +158,13 @@ fn read_logs(dir: &Path) -> std::io::Result<Vec<Attachment>> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(e),
         };
-        let count = LOG_LIMIT as u64 + 1;
-        let start = file.metadata()?.len().saturating_sub(count);
+        // Stop at the observed end. A concurrent append could otherwise
+        // leave a partial secret at the read limit of a shorter log.
+        let end = file.metadata()?.len();
+        let start = end.saturating_sub(LOG_LIMIT as u64 + 1);
         file.seek(SeekFrom::Start(start))?;
         let mut bytes = Vec::new();
-        file.take(count).read_to_end(&mut bytes)?;
+        file.take(end - start).read_to_end(&mut bytes)?;
         files.push(Attachment::text(name, complete_tail(&String::from_utf8_lossy(&bytes), LOG_LIMIT).into()));
     }
     Ok(files)
