@@ -1107,9 +1107,8 @@ private fun ReaderScreenBody(
                 drawShownPage(0f)
                 if (rests) state.page?.let(restedPages::trySend)
             }
-            val mark = if (atRest && place == null) narrationMotion.shown else null
-            if (mark != null) {
-                drawNarration(mark, viewport, narrationPaint, state.page?.bitmap, narrationShape)
+            if (atRest && place == null) {
+                drawNarration(narrationMotion, viewport, narrationPaint, state.page?.bitmap, narrationShape)
             }
             val selection = annotations.selection
             val shownPage = state.page?.page

@@ -130,46 +130,45 @@ internal class NarrationPaint(color: HighlightColor?, accent: Color, val paper: 
     val letters = ColorFilter.colorMatrix(inkMatrix(ink, paper, narrationInk(color, accent, paper)))
 }
 
-/** Paints [mark] over the page, whose saved highlights show through. [page] is that page's own picture. */
+/** Paints [motion]'s current mark over the page, whose saved highlights show through. [page] is that page's own picture. */
 internal fun DrawScope.drawNarration(
-    mark: NarrationMark,
+    motion: NarrationMotion,
     viewport: ReaderViewport,
     paint: NarrationPaint,
     page: ImageBitmap?,
     /** Rebuilt here; kept by the caller so a slide makes no path each frame. */
     shape: LineShapePath,
 ) {
+    val style = motion.style ?: return
     val left = viewport.left.toFloat()
     val top = viewport.top.toFloat()
     val origin = Offset(left, top)
     // One shape: where areas cross on their way to the next sentence, a tint must not double.
     fun merged(grow: Float): Path {
         shape.lines.clear()
-        for (index in mark.areas.indices) {
-            val area = mark.areas[index]
+        motion.forEachArea { areaLeft, areaTop, areaRight, areaBottom ->
             shape.lines.add(
-                area.left + left - grow, area.top + top - grow,
-                area.right + left + grow, area.bottom + top + grow,
+                areaLeft + left - grow, areaTop + top - grow,
+                areaRight + left + grow, areaBottom + top + grow,
             )
         }
         return shape.build(LINE_CORNER_DP.dp.toPx())
     }
-    when (mark.style) {
+    when (style) {
         // Under the ink on light paper and over dark paper: the letters keep their contrast.
         ReadaloudHighlight.Tint -> {
             drawPath(merged(0f), paint.fill, blendMode = paint.fillBlend)
         }
         // The same pixels again in another color. Where areas cross they are only drawn twice.
         ReadaloudHighlight.Text -> if (page != null) {
-            for (index in mark.areas.indices) {
-                val area = mark.areas[index]
-                val x = area.left.roundToInt().coerceIn(0, page.width)
-                val y = area.top.roundToInt().coerceIn(0, page.height)
+            motion.forEachArea { areaLeft, areaTop, areaRight, areaBottom ->
+                val x = areaLeft.roundToInt().coerceIn(0, page.width)
+                val y = areaTop.roundToInt().coerceIn(0, page.height)
                 val size = IntSize(
-                    area.right.roundToInt().coerceIn(x, page.width) - x,
-                    area.bottom.roundToInt().coerceIn(y, page.height) - y,
+                    areaRight.roundToInt().coerceIn(x, page.width) - x,
+                    areaBottom.roundToInt().coerceIn(y, page.height) - y,
                 )
-                if (size.width == 0 || size.height == 0) continue
+                if (size.width == 0 || size.height == 0) return@forEachArea
                 drawImage(
                     image = page,
                     srcOffset = IntOffset(x, y),
@@ -182,9 +181,14 @@ internal fun DrawScope.drawNarration(
             }
         }
         ReadaloudHighlight.Underline -> {
-            for (index in mark.areas.indices) {
-                val area = mark.areas[index]
-                drawRoundRect(paint.line, Offset(area.left + left, area.top + top), area.size, CornerRadius(area.height / 2))
+            motion.forEachArea { areaLeft, areaTop, areaRight, areaBottom ->
+                val height = areaBottom - areaTop
+                drawRoundRect(
+                    paint.line,
+                    Offset(areaLeft + left, areaTop + top),
+                    Size(areaRight - areaLeft, height),
+                    CornerRadius(height / 2),
+                )
             }
         }
         ReadaloudHighlight.Dim -> {

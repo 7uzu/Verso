@@ -8,6 +8,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.util.lerp
+import app.versoreader.shared.core.ReadaloudHighlight
 
 /** How long the mark slides, in milliseconds; 0 for not at all. Slower, it would trail behind the voice. */
 internal fun markSlideMillis(chosenMs: Int?, reducedMotion: Boolean): Int = if (reducedMotion) 0 else chosenMs ?: 200
@@ -17,16 +19,48 @@ private const val NEXT_CUES = 3
 
 /**
  * Slides the mark of the spoken sentence to the next one, on one page: a new page or layout takes a new
- * [NarrationMotion]. [shown] is read only while drawing, so a slide composes nothing.
+ * [NarrationMotion]. [style] and [forEachArea] are read only while drawing, so a slide composes and allocates nothing.
  */
 internal class NarrationMotion {
-    private var from by mutableStateOf(emptyList<Rect>())
-    private var target by mutableStateOf<NarrationMark?>(null)
-    private var progress by mutableFloatStateOf(1f)
+    internal var from by mutableStateOf(emptyList<Rect>())
+        private set
+    internal var target by mutableStateOf<NarrationMark?>(null)
+        private set
+    internal var progress by mutableFloatStateOf(1f)
+        private set
 
-    /** The mark to paint now. */
+    /** The style of the mark to paint now, or null when nothing is marked. */
+    val style: ReadaloudHighlight?
+        get() = target?.style
+
+    /** The mark to paint now, snapshotted when starting or interrupting a slide. */
     val shown: NarrationMark?
         get() = target?.let { if (progress == 1f) it else it.copy(areas = slidAreas(from, it.areas, progress)) }
+
+    /** Visits each area `(left, top, right, bottom)` of the mark to paint now, allocating nothing. */
+    inline fun forEachArea(block: (left: Float, top: Float, right: Float, bottom: Float) -> Unit) {
+        val to = target?.areas ?: return
+        val part = progress
+        val start = from
+        if (part == 1f || start.isEmpty() || to.isEmpty()) {
+            for (index in to.indices) {
+                val area = to[index]
+                block(area.left, area.top, area.right, area.bottom)
+            }
+            return
+        }
+        val count = maxOf(start.size, to.size)
+        for (index in 0 until count) {
+            val a = start[index.coerceAtMost(start.lastIndex)]
+            val b = to[index.coerceAtMost(to.lastIndex)]
+            block(
+                lerp(a.left, b.left, part),
+                lerp(a.top, b.top, part),
+                lerp(a.right, b.right, part),
+                lerp(a.bottom, b.bottom, part),
+            )
+        }
+    }
 
     /** Moves the mark to [mark] in [slideMs]. Cancelled by the next one, which goes on from where this got to. */
     suspend fun show(mark: NarrationMark?, slideMs: Int) {
