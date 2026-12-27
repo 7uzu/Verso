@@ -259,8 +259,8 @@ goes through `crates/verso-mobile/src/credentials.rs`, which Kotlin reaches as
 
 Each feature has an interface in `commonMain`'s `core/` (`Library`,
 `BookActions`, `Notes`, `Stats`, `Dictionaries`, `Settings`, `Credentials`,
-`ProgressSync`, `OnlineLookups`), an `Android…` adapter in `androidMain` and a `Fake…` in
-`commonTest`. Conversions between Rust and Kotlin types are in a
+`ProgressSync`, `OnlineLookups`, `Reports`), an `Android…` adapter in `androidMain` and a
+`Fake…` in `commonTest`. Conversions between Rust and Kotlin types are in a
 `…Mappings.kt` file, or in the adapter when there are few. View models see only
 the interface.
 

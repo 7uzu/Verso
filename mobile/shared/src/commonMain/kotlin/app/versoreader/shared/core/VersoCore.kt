@@ -73,6 +73,9 @@ interface VersoCore {
     /** Storyteller v2 server setup, catalog, downloads, and position sync. */
     val storyteller: Storyteller
 
+    /** Crash reports and feedback. */
+    val reports: Reports
+
     /** The one open reader session; null until a book opens and once it ended. */
     val reader: StateFlow<ReaderSession?>
 

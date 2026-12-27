@@ -1,6 +1,7 @@
 package app.versoreader.shared.core
 
 import android.content.res.AssetManager
+import android.os.Build
 import app.versoreader.shared.traced
 import java.io.File
 import java.io.IOException
@@ -21,6 +22,7 @@ import uniffi.verso_mobile.BookFont as RustBookFont
 import uniffi.verso_mobile.LanguageResolution as RustLanguageResolution
 import uniffi.verso_mobile.LocaleInfo as RustLocaleInfo
 import uniffi.verso_mobile.MobileException
+import uniffi.verso_mobile.ReportDevice
 import uniffi.verso_mobile.Strings as RustStrings
 import uniffi.verso_mobile.Subsystem
 import uniffi.verso_mobile.Waker
@@ -46,6 +48,10 @@ class AndroidVersoCore(
     private val secretCipher: KeystoreCipher = KeystoreCipher(),
     /** Android's `isLowRamDevice`. */
     private val lowRam: Boolean = false,
+    /** Names the build in reports, to find its symbols; Rust refuses a report with an empty one. */
+    private val buildId: String = "unknown",
+    /** Where a debug build sends reports instead; always null in a release. */
+    private val reportUrl: String? = null,
 ) : VersoCore {
     private val stringsFlow = MutableStateFlow<Strings?>(null)
     private val openErrorFlow = MutableStateFlow<String?>(null)
@@ -121,6 +127,8 @@ class AndroidVersoCore(
     override val stats: Stats get() = androidStats
     private val androidNotes = AndroidNotes(dispatcher) { app }
     override val notes: Notes get() = androidNotes
+    private val androidReports = AndroidReports(dispatcher) { app?.reports(reportDevice()) }
+    override val reports: Reports get() = androidReports
 
     init {
         dispatcher.post { open() }
@@ -277,6 +285,7 @@ class AndroidVersoCore(
                 androidDictionaries.close()
                 androidStats.close()
                 androidNotes.close()
+                androidReports.close()
                 androidCredentials.close()
                 lookupsOnline.close()
                 progressSync.close()
@@ -359,6 +368,7 @@ class AndroidVersoCore(
         androidDictionaries.close()
         androidStats.close()
         androidNotes.close()
+        androidReports.close()
         androidCredentials.close()
         lookupsOnline.close()
         progressSync.close()
@@ -413,10 +423,19 @@ class AndroidVersoCore(
                 Subsystem.ONLINE -> lookupsOnline.drain()
                 Subsystem.SYNC -> progressSync.drain()
                 Subsystem.STORYTELLER -> androidStoryteller.drain()
-                Subsystem.REPORTS -> Unit
+                Subsystem.REPORTS -> androidReports.drain()
             }
         }
     }
+
+    private fun reportDevice() = ReportDevice(
+        buildId = buildId,
+        model = Build.MODEL,
+        os = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+        abi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty(),
+        lowRam = lowRam,
+        debugUrl = reportUrl,
+    )
 
     private fun drainFonts() {
         if (!fontsRequested.get() || fontsReady.value.isNotEmpty()) return
