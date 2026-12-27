@@ -105,6 +105,20 @@ fn lines_sit_on_the_text_line_or_else_the_rectangle_on_every_canvas() {
             let first = canvas.raw().to_vec();
             Paint::draw(&marks, &mut canvas, 2);
             assert_eq!(canvas.raw(), first, "{mode:?} dark={dark}: drawing twice changes nothing");
+            if (mode, dark) == (ColorMode::Color32, false) {
+                // The same in a page's own buffer, which then goes back to its pool.
+                let pool = PixelPool::new(first.len(), 1 << 20);
+                let mut pixels = pool.take();
+                let at = pixels.as_ptr();
+                Paint::draw_rgba_in_place(&marks, &mut pixels, (20, 55), 2);
+                assert_eq!((pixels.as_ptr(), &pixels[..]), (at, &first[..]));
+                pixels.as_mut_slice().fill(0);
+                Paint::draw_on_dark_rgba_in_place(&marks, &mut pixels, (20, 55), 2);
+                assert_ne!(&pixels[..], &first[..]);
+                assert_eq!((pixels.as_ptr(), pixels.iter().any(|v| *v != 0)), (at, true));
+                drop(pixels);
+                assert_eq!((pool.len(), pool.take().as_ptr()), (1, at));
+            }
             let line = crate::gfx::Tint::of(MarkColor::Blue).shades(dark).1;
             let expected: &[u8] = match mode {
                 ColorMode::Gray8 => &[0],

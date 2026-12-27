@@ -88,6 +88,13 @@ impl PixelBuf {
     pub(super) fn as_mut_slice(&mut self) -> &mut [u8] {
         &mut self.data
     }
+
+    /// Draws on the buffer itself, as an RGBA canvas of this size.
+    pub(super) fn draw_rgba(&mut self, (width, height): (u32, u32), draw: impl FnOnce(&mut crate::gfx::Canvas)) {
+        let mut canvas = crate::gfx::Canvas::from_rgba(width, height, std::mem::take(&mut self.data));
+        draw(&mut canvas);
+        self.data = canvas.into_bytes();
+    }
 }
 
 impl Deref for PixelBuf {

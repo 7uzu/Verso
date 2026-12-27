@@ -7,8 +7,6 @@
 //! edge to edge with at least 15% overlap (`pdf::fixed_stops`). No panel
 //! detection is run on mobile.
 
-use std::sync::Arc;
-
 use verso_core::document::pdf::{self, FixedFrame, FixedPageMetrics, PdfView, View};
 use verso_core::document::thread::{Command, Page, PixelBuf};
 use verso_core::store::FixedOffset;
@@ -47,10 +45,10 @@ pub(super) struct FixedState {
     active_request: Option<(u64, u64, usize)>,
     /// Latest viewport geometry: `(generation, page, frame)`.
     frame: Option<(u64, usize, FixedFrame)>,
-    /// Latest crisp rendered viewport pixels, shared with whoever copies them:
-    /// `(generation, page, pixels)`. They stand in for the page's own; a page
-    /// drawn whole needs none.
-    region: Option<(u64, usize, Arc<PixelBuf>)>,
+    /// Latest crisp rendered viewport: `(generation, page, pixels)`, the pixels
+    /// until they are taken. It stands in for the page's own picture, also then;
+    /// a page drawn whole needs none.
+    region: Option<(u64, usize, Option<PixelBuf>)>,
     /// The last move, if it was forward and hasn't finished the book yet.
     pub(super) advance: Option<Advance>,
     /// The `FixedRegion` that moved `verso-book` to another fit or zoom: pages
@@ -130,7 +128,7 @@ impl FixedState {
     fn show_whole(&mut self, generation: u64, page: usize, frame: FixedFrame) -> bool {
         let here = (generation, page);
         if self.outdated_page == Some(page)
-            || self.region.as_ref().is_some_and(|(g, p, _)| (*g, *p) == here)
+            || self.has_region(generation, page)
             || self.active_request.is_some_and(|(g, _, p)| (g, p) == here)
         {
             return false;
@@ -152,9 +150,25 @@ impl FixedState {
         self.next_request
     }
 
-    pub(super) fn region_pixels(&self, generation: u64, page: usize) -> Option<Arc<PixelBuf>> {
-        let (g, p, pixels) = self.region.as_ref()?;
-        (*g == generation && *p == page).then(|| Arc::clone(pixels))
+    /// Whether a region is the picture of `page`, whose own pixels aren't it.
+    pub(super) fn has_region(&self, generation: u64, page: usize) -> bool {
+        self.region.as_ref().is_some_and(|(g, p, _)| (*g, *p) == (generation, page))
+    }
+
+    /// Hands over the region's pixels, once.
+    pub(super) fn take_region(&mut self) -> Option<PixelBuf> {
+        self.region.as_mut()?.2.take()
+    }
+
+    /// Whether `page` was drawn at another fit, or its region is on its way.
+    pub(super) fn needs_region(&self, page: usize) -> bool {
+        self.outdated_page == Some(page) || self.active_request.is_some_and(|(_, _, p)| p == page)
+    }
+
+    /// The region's pixels, until they are taken.
+    #[cfg(test)]
+    pub(super) fn region_kept(&self) -> Option<&[u8]> {
+        self.region.as_ref()?.2.as_deref()
     }
 }
 
@@ -269,7 +283,7 @@ impl Session {
         }
         self.fixed_state.active_request = None;
         self.fixed_state.frame = Some((generation, page, frame));
-        self.fixed_state.region = Some((generation, page, Arc::new(pixels)));
+        self.fixed_state.region = Some((generation, page, Some(pixels)));
         self.announce_fixed_viewport();
         self.next_revision += 1;
         self.revisions.insert((generation, page, 0), self.next_revision);

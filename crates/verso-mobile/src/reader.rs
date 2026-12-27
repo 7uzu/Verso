@@ -6,8 +6,9 @@
 //! - **Pages.** The session holds the target page. `turn` and the `go_to`
 //!   calls move it, and a `Page` event says it is drawn; `neighbour` names the
 //!   page a turn would land on once it is (`NeighbourReady`), and `pixels`
-//!   lends one to copy. Page numbers belong to a layout generation, and a page's
-//!   `revision` grows whenever its pixels are drawn again.
+//!   hands one over to copy, once: asked again, it draws the page again, and `Page` or
+//!   `NeighbourReady` says so. Page numbers belong to a layout generation, and a
+//!   page's `revision` grows whenever its pixels are drawn again.
 //! - **Positions.** Only `presented` gives a page to the position writer, and
 //!   only one of the current generation. The rest of the Kindle's
 //!   `after_present` runs there too: status, statistics, language detection.
@@ -20,7 +21,8 @@
 //!
 //! Children: `types` (what crosses the bridge), `open` (the book thread, one
 //! book at a time, opening), `layout`, `replies` (the book thread's),
-//! `turns` (target, jumps, prefetch), `presented` (saving, statistics,
+//! `turns` (target, jumps, prefetch), `pages` (the pages kept, and the pixels
+//! nobody copied yet), `presented` (saving, statistics,
 //! background, close), `finish` (the end of the book and Undo),
 //! `annotations` (highlights, notes, bookmarks, export), `selection`
 //! (temporary selection with handles and highlight hit-test), `search`,
@@ -62,6 +64,7 @@ mod narration;
 mod narration_tests;
 mod online;
 mod open;
+mod pages;
 mod presented;
 mod preview;
 #[cfg(test)]
@@ -93,12 +96,12 @@ use verso_core::document::thread::{Command, Page};
 use verso_core::document::{Metadata, PageMap, Position, TocEntry, pdf::PdfView};
 use verso_core::library::{Book, PageProgression, Stamp};
 use verso_core::lock::MutexExt;
+use verso_core::reader::TextMap;
 use verso_core::reader::annotations::Annotations;
 use verso_core::reader::hidden::Hidden;
 use verso_core::reader::language::BookLanguage;
 use verso_core::reader::speed::{ReadingSpeed, Sampler, Turn};
 use verso_core::reader::status::ReadStatus;
-use verso_core::reader::{PageCache, TextMap};
 use verso_core::stats::tracker::{Moment, ReadingTracker};
 use verso_core::store::{HiddenSection, Store};
 
@@ -241,7 +244,7 @@ struct Session {
     numbering_pending: bool,
     language: BookLanguage,
 
-    cache: PageCache,
+    cache: pages::Pages,
     /// Paint revisions of the pages in `cache`, and the last one handed out.
     revisions: HashMap<(u64, usize, usize), u64>,
     next_revision: u64,
@@ -417,8 +420,10 @@ impl ReaderSession {
         self.with("ReaderSession::neighbour", |s| s.neighbour(forward))
     }
 
-    /// Lends a drawn page's pixels: free the object as soon as they are copied.
-    /// `None` when the page isn't kept any more.
+    /// Hands over a drawn page's pixels, once: free the object as soon as they
+    /// are copied. `None` when they were handed over before and for a page that
+    /// isn't kept any more: a page still wanted is then drawn again, and `Page` or
+    /// `NeighbourReady` with a higher revision follows, or `PageFailed`.
     pub fn pixels(&self, generation: u64, page: u32, part: u32) -> Result<Option<Arc<LentPixels>>, MobileError> {
         self.with("ReaderSession::pixels", |s| s.pixels(generation, page as usize, part as usize))
     }

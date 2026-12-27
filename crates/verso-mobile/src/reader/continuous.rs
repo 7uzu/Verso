@@ -29,7 +29,7 @@ use verso_core::stats::tracker::Moment;
 use verso_core::store::FixedOffset;
 
 use super::fixed::Advance;
-use super::lent::{LentPixels, Owner};
+use super::lent::LentPixels;
 use super::types::{FixedArea, FixedAreaPage, ReaderEvent};
 use super::{Phase, Session};
 use crate::settings::FixedLayout;
@@ -470,7 +470,7 @@ impl Session {
         drawn.taken = true;
         let (width, height) = (drawn.area.width as u32, drawn.area.height as u32);
         self.draw_continuous();
-        LentPixels::new(width, height, Owner::Buffer(Arc::new(pixels)))
+        LentPixels::new(width, height, pixels)
     }
 
     /// Moves the place so that `hit`, in 10,000ths of page `page`, is in the

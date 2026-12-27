@@ -164,10 +164,16 @@ internal class AndroidReaderSession(
     override suspend fun neighbour(forward: Boolean): ReaderPage? =
         ask("neighbour", null) { it.neighbour(forward)?.toModel() }
 
-    override suspend fun pixels(page: ReaderPage): LentPixels? = lend("pixels") {
-        traced("verso.picture.pixels") {
-            it.pixels(page.generation.toULong(), page.page.toUInt(), page.part.toUInt())
+    override suspend fun pixels(page: ReaderPage): LentPixels? {
+        // Set on the dispatcher before the answer. Null alone says that Rust draws the page again.
+        var failure: Throwable? = null
+        val lent = lend("pixels", onFailed = { failure = it }) {
+            traced("verso.picture.pixels") {
+                it.pixels(page.generation.toULong(), page.page.toUInt(), page.part.toUInt())
+            }
         }
+        failure?.let { throw IllegalStateException("no pixels of page ${page.page}", it) }
+        return lent
     }
 
     override fun attachNarration() = run("attach_narration") { it.attachNarration() }
@@ -463,8 +469,19 @@ internal class AndroidReaderSession(
     }
 
     /** Asks for pixels, which are closed here when the caller was cancelled before it got them. */
-    private suspend fun lend(what: String, block: (RustReaderSession) -> RustLentPixels?): LentPixels? =
-        ask<BridgeLentPixels?>(what, null, { it?.close() }) { session -> block(session)?.let(::lentPixels) }
+    private suspend fun lend(
+        what: String,
+        onFailed: (Throwable) -> Unit = {},
+        block: (RustReaderSession) -> RustLentPixels?,
+    ): LentPixels? =
+        ask<BridgeLentPixels?>(what, null, { it?.close() }) { session ->
+            try {
+                block(session)?.let(::lentPixels)
+            } catch (e: Throwable) {
+                onFailed(e)
+                throw e
+            }
+        }
 
     /**
      * Asks the session on the dispatcher; [none] when it is gone or fails. [unclaimed] gets an answer

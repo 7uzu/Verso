@@ -152,8 +152,11 @@ interface ReaderSession {
     suspend fun neighbour(forward: Boolean): ReaderPage?
 
     /**
-     * Lends a drawn page's pixels; close them as soon as they are copied. Null when the page isn't
-     * kept any more. A caller cancelled before it has them needs to close nothing.
+     * Hands over a drawn page's pixels, once; close them as soon as they are copied. Null when they
+     * were handed over before or the page isn't kept any more: one still wanted is then drawn again,
+     * and [page] or [ReaderEvent.NeighbourReady] brings it with a higher revision, or
+     * [ReaderEvent.PageFailed] follows. Throws when they can't be read. A caller cancelled before it
+     * has them needs to close nothing, and they count as handed over.
      */
     suspend fun pixels(page: ReaderPage): LentPixels?
 

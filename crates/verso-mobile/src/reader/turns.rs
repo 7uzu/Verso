@@ -3,14 +3,14 @@
 
 use std::sync::Arc;
 
+use verso_core::document::Position;
+use verso_core::document::pdf::{self, View};
 use verso_core::document::thread::{Command, Page, Paint};
-use verso_core::document::{Position, pdf};
-use verso_core::gfx::Canvas;
 use verso_core::reader::hidden::PageNumber;
 use verso_core::reader::offer::page_by_progress;
 use verso_core::reader::{Turning, book_percent, main_progress, shows};
 
-use super::lent::{LentPixels, Owner};
+use super::lent::LentPixels;
 use super::types::{ReaderEvent, ReaderPage};
 use super::{Phase, Session};
 
@@ -390,32 +390,57 @@ impl Session {
         self.cache.get(number, part).map(|page| self.describe(&page))
     }
 
-    /// Lends a drawn page: its own buffer, or a copy with its highlights drawn in.
-    pub(super) fn pixels(&self, generation: u64, number: usize, part: usize) -> Option<Arc<LentPixels>> {
-        if generation != self.cache.generation {
+    /// Hands over a drawn page's own buffer, with its highlights drawn into it.
+    /// None when it was handed over before, and for a page that isn't kept: one
+    /// that is wanted is then drawn again.
+    pub(super) fn pixels(&mut self, generation: u64, number: usize, part: usize) -> Option<Arc<LentPixels>> {
+        if generation != self.cache.generation || !self.laid_out() || self.is_fixed_continuous() {
             return None;
         }
-        if self.fixed
-            && part == 0
-            && let Some(region) = self.fixed_state.region_pixels(generation, number)
-        {
-            return LentPixels::new(self.screen.width, self.screen.height, Owner::Buffer(region));
+        let (width, height) = (self.screen.width, self.screen.height);
+        if self.fixed && (number, part) == (self.target.0, 0) && self.fixed_state.has_region(generation, number) {
+            let Some(region) = self.fixed_state.take_region() else {
+                // The page's own picture is of another zoom or place.
+                self.request_fixed_region();
+                return None;
+            };
+            return LentPixels::new(width, height, region);
         }
-        let page = self.cache.get(number, part)?;
-        let owner = if page.painted.is_empty() {
-            Owner::Page(page)
-        } else {
-            let mut canvas = Canvas::from_rgba(self.screen.width, self.screen.height, page.pixels.to_vec());
-            let line = ((0.2 * self.screen.dpi as f32 / 25.4).round() as i32).max(1) * 3 / 2;
-            let dark_canvas = !self.fixed && self.applied.theme.is_dark();
-            if dark_canvas {
-                Paint::draw_on_dark(&page.painted, &mut canvas, line.max(1));
-            } else {
-                Paint::draw(&page.painted, &mut canvas, line.max(1));
+        let Some(page) = self.cache.get(number, part) else {
+            // On its way already, unless drawing it failed.
+            if (number, part) == self.target {
+                self.request_target();
             }
-            Owner::Buffer(Arc::new(canvas.into_bytes().into()))
+            return None;
         };
-        LentPixels::new(self.screen.width, self.screen.height, owner)
+        let Some(mut pixels) = self.cache.take(number, part) else {
+            self.draw_again(&page);
+            return None;
+        };
+        if !page.painted.is_empty() {
+            let line = ((0.2 * self.screen.dpi as f32 / 25.4).round() as i32).max(1) * 3 / 2;
+            let on_dark = !self.fixed && self.applied.theme.is_dark();
+            let paint = if on_dark { Paint::draw_on_dark_rgba_in_place } else { Paint::draw_rgba_in_place };
+            paint(&page.painted, &mut pixels, (width, height), line.max(1));
+        }
+        LentPixels::new(width, height, pixels)
+    }
+
+    /// Draws a page whose pixels are gone once more, as one the cache forgot:
+    /// the target at once, one beside it with the pages drawn ahead.
+    fn draw_again(&mut self, page: &Page) {
+        let wanted = shows(page, self.target.0, self.target.1);
+        let whole = self.active_fixed_mode().0 == View::Page && !self.fixed_state.needs_region(page.number);
+        if self.fixed && wanted && !whole {
+            return self.request_fixed_region();
+        }
+        let gone = (page.number, page.part);
+        self.cache.evict(|cached| (cached.number, cached.part) == gone);
+        if wanted {
+            self.request_target();
+        } else {
+            self.prefetch_settled();
+        }
     }
 
     pub(super) fn describe(&self, page: &Page) -> ReaderPage {

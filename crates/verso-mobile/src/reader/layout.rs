@@ -8,8 +8,8 @@ use verso_core::gfx::Color;
 use verso_core::library::PageProgression;
 use verso_core::library::format::BookFormat;
 use verso_core::page_layout::{PageLayout, PageNumbers};
-use verso_core::reader::PageCache;
 
+use super::pages::Pages;
 use super::types::{ReaderEvent, ReaderLayout, ReaderScreen, ReadingDirection, argb, theme_colors};
 use super::{Phase, Session};
 use crate::settings::{FixedPageView, ProgressScope, SettingsFile, Theme};
@@ -276,7 +276,7 @@ impl Session {
         self.continuous.clear_for_layout();
         // A real layout drops previews: their replies belong to the old one.
         self.preview.clear();
-        self.cache = PageCache::with_max_bytes(CACHED_PAGES * self.screen.page_bytes());
+        self.cache = Pages::with_max_bytes(CACHED_PAGES * self.screen.page_bytes());
         self.cache.reset(self.thread.next_generation());
         self.revisions.clear();
     }

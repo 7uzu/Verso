@@ -8,7 +8,7 @@ use verso_core::document::pdf;
 use verso_core::geom::Rect;
 use verso_core::lock::MutexExt;
 
-use super::tests::{Shelf, closed, endings, flushed, laid_out, present};
+use super::tests::{Shelf, closed, endings, flushed, laid_out, present, redrawn};
 use crate::settings::{FixedCrop, FixedFit, FixedLayout, FixedPageView, fixed_page_limits};
 
 #[test]
@@ -900,8 +900,8 @@ fn a_whole_page_is_drawn_once_and_brings_its_place() {
     let regions = || session.state.lock_unpoisoned().fixed_state.requests();
     let own = |page: u32| {
         let s = session.state.lock_unpoisoned();
-        assert!(s.fixed_state.region_pixels(s.cache.generation, page as usize).is_none(), "no second copy");
-        s.cache.get(page as usize, 0).unwrap().pixels.to_vec()
+        assert!(s.fixed_state.region_kept().is_none(), "no second copy");
+        s.cache.kept(page as usize, 0).unwrap().to_vec()
     };
     let whole = session.fixed_viewport().unwrap().expect("the first page's place");
     assert_eq!((whole.page, whole.scale, whole.view_count), (0, whole.base_scale, 1));
@@ -954,12 +954,38 @@ fn a_whole_page_is_drawn_once_and_brings_its_place() {
 }
 
 #[test]
+fn a_zoomed_page_copied_already_is_drawn_again_zoomed() {
+    let shelf = Shelf::new(&["text.pdf"]);
+    let session = shelf.open("text.pdf");
+    let (_, first) = laid_out(&session);
+    assert!(present(&session, &first));
+    let take = |page: &super::ReaderPage| session.pixels(page.generation, page.page, page.part).unwrap();
+    let whole = take(&first).expect("the whole page").rgba().to_vec();
+    assert!(take(&first).is_none());
+    let first = redrawn(&session, &first);
+    assert!(take(&first).expect("the whole page again").rgba() == whole);
+
+    assert!(session.set_fixed_zoom_pan(FixedFit::Zoom, 220, 0.5, 0.5).unwrap());
+    let zoomed = redrawn(&session, &first);
+    let picture = take(&zoomed).expect("the zoomed page").rgba().to_vec();
+    assert!(picture != whole);
+    assert!(take(&zoomed).is_none(), "never the page's own picture");
+    let again = redrawn(&session, &zoomed);
+    assert!(take(&again).expect("the zoomed page again").rgba() == picture);
+    let vp = session.fixed_viewport().unwrap().unwrap();
+    assert_eq!((vp.pan_x, vp.pan_y), (0.5, 0.5), "at the same place");
+    session.close_book().unwrap();
+    assert!(session.state.lock_unpoisoned().fixed_state.region_kept().is_none());
+    closed(&session);
+}
+
+#[test]
 fn a_gesture_changing_the_fit_redraws_the_pages_drawn_ahead() {
     let shelf = Shelf::new(&["text.pdf"]);
     let session = shelf.open("text.pdf");
     let (_, first) = laid_out(&session);
     assert!(present(&session, &first));
-    let drawn = |s: &super::Session, number: usize| s.cache.get(number, 0).map(|p| p.pixels.to_vec());
+    let drawn = |s: &super::Session, number: usize| s.cache.kept(number, 0).map(|p| p.to_vec());
     settle(&session, "the next page at Page fit", |s| drawn(s, 1).is_some());
     let (page0, page1) = {
         let state = session.state.lock_unpoisoned();

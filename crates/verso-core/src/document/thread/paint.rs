@@ -161,6 +161,14 @@ impl Paint {
             }
         }
     }
+    /// `draw` into an RGBA page's own buffer, without a copy of it.
+    pub fn draw_rgba_in_place(marks: &[Self], pixels: &mut PixelBuf, size: (u32, u32), thickness: i32) {
+        pixels.draw_rgba(size, |canvas| Self::draw(marks, canvas, thickness));
+    }
+    /// `draw_on_dark` into an RGBA page's own buffer, without a copy of it.
+    pub fn draw_on_dark_rgba_in_place(marks: &[Self], pixels: &mut PixelBuf, size: (u32, u32), thickness: i32) {
+        pixels.draw_rgba(size, |canvas| Self::draw_on_dark(marks, canvas, thickness));
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SelectionRequest {

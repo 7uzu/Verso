@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -102,7 +103,8 @@ class AndroidReaderSessionTest {
 
             val unreadable = FakePixels(readable = false)
             rust.lend = { unreadable }
-            assertNull(ask(), what)
+            // For a page, null says that it is drawn again.
+            if (what == "a page") assertFailsWith<IllegalStateException> { ask() } else assertNull(ask(), what)
             assertEquals(1, unreadable.closes.get(), "$what whose size can't be read")
 
             val during = FakePixels()

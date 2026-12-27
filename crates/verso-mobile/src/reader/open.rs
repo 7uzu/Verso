@@ -19,7 +19,6 @@ use verso_core::library::source::{self, Held, Staging};
 use verso_core::library::{Book, Metadata as LibraryMetadata, Stamp, epub};
 use verso_core::lock::MutexExt;
 use verso_core::paths::CorePaths;
-use verso_core::reader::PageCache;
 use verso_core::reader::annotations::Annotations;
 use verso_core::reader::language::BookLanguage;
 use verso_core::reader::speed::{ReadingSpeed, Turn};
@@ -30,6 +29,7 @@ use verso_core::sync::service::{Job as SyncJob, Trigger};
 
 use super::layout::TextSettings;
 use super::narration;
+use super::pages::Pages;
 use super::presented::FlushAck;
 use super::selection::SelectionState;
 use super::types::{ReaderEvent, ReaderFailure, ReaderScreen, theme_colors};
@@ -574,7 +574,7 @@ impl ReaderSession {
             stable_screen: None,
             numbering_pending: false,
             language,
-            cache: PageCache::with_max_bytes(0),
+            cache: Pages::with_max_bytes(0),
             revisions: Default::default(),
             next_revision: 0,
             target: (0, 0),

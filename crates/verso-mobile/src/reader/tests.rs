@@ -364,12 +364,9 @@ fn a_lent_picture_outlives_its_page_the_reader_and_the_book_thread() {
         ReaderEvent::Page { page } => Some(page.clone()),
         _ => None,
     });
+    let region = session.state.lock_unpoisoned().fixed_state.region_kept().expect("a zoomed view").as_ptr();
     let zoomed = lend(&session, &zoomed.unwrap());
-    {
-        let state = session.state.lock_unpoisoned();
-        let region = state.fixed_state.region_pixels(first.generation, 0).expect("a zoomed view");
-        assert_eq!(region.as_ptr() as u64, zoomed.0.address(), "lent, not copied");
-    }
+    assert_eq!(region as u64, zoomed.0.address(), "lent, not copied");
     session.close_book().unwrap();
     closed(&session);
     drop(session);
@@ -377,10 +374,9 @@ fn a_lent_picture_outlives_its_page_the_reader_and_the_book_thread() {
     // A text page, which a new contrast drops from the cache.
     let session = shelf.open("reader.epub");
     let (_, first) = laid_out(&session);
+    let kept = session.state.lock_unpoisoned().cache.kept(first.page as usize, 0).unwrap().as_ptr();
     let text = lend(&session, &first);
-    let cached = session.state.lock_unpoisoned().cache.get(first.page as usize, 0).unwrap();
-    assert_eq!(cached.pixels.as_ptr() as u64, text.0.address(), "lent, not copied");
-    drop(cached);
+    assert_eq!(kept as u64, text.0.address(), "lent, not copied");
     let mut settings = shelf.app.settings().unwrap();
     settings.typography.contrast += 8;
     shelf.app.update_settings(settings).unwrap();
@@ -402,10 +398,138 @@ fn a_lent_picture_outlives_its_page_the_reader_and_the_book_thread() {
     }
 }
 
+/// The page events bring again with new pixels, on the screen or beside it,
+/// once those it had were taken. Nothing may say meanwhile that it failed.
+pub(super) fn redrawn(session: &ReaderSession, before: &ReaderPage) -> ReaderPage {
+    let again = |event: &ReaderEvent| match event {
+        ReaderEvent::Page { page } | ReaderEvent::NeighbourReady { page }
+            if page.page == before.page && page.revision > before.revision =>
+        {
+            Some(page.clone())
+        }
+        _ => None,
+    };
+    let events = wait(session, |event| again(event).is_some());
+    assert!(!events.iter().any(|event| matches!(event, ReaderEvent::PageFailed { .. })), "{events:?}");
+    events.iter().rev().find_map(again).unwrap()
+}
+
+#[test]
+fn a_copied_page_is_drawn_again_only_when_asked_for_again() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    laid_out(&session);
+    let take = |page: &ReaderPage| session.pixels(page.generation, page.page, page.part).unwrap();
+    let kept = || {
+        let s = session.state.lock_unpoisoned();
+        s.cache.checked();
+        (0..s.pages).filter(|page| s.cache.kept(*page, 0).is_some()).collect::<Vec<_>>()
+    };
+    let both_ready = |s: &Session| (1..=3).all(|page| s.cache.get(page, 0).is_some());
+    assert!(session.go_to_page(2).unwrap());
+    let page = page_shown(&session, 2);
+    assert!(present(&session, &page));
+    while !both_ready(&session.state.lock_unpoisoned()) {
+        wait(&session, |event| matches!(event, ReaderEvent::NeighbourReady { .. }));
+    }
+    assert_eq!(kept(), [1, 2, 3]);
+
+    // Copied, only what the page says is left; a turn to it draws nothing.
+    let next = session.neighbour(true).unwrap().unwrap();
+    let copies = [&page, &next].map(|page| take(page).expect("a drawn page").rgba().to_vec());
+    assert_eq!(kept(), [1]);
+    assert!(session.turn(true).unwrap());
+    let events = session.drain().unwrap();
+    assert!(events.contains(&ReaderEvent::Page { page: next.clone() }), "at once, as it was: {events:?}");
+    assert!(present(&session, &next));
+
+    // Its bitmap was lost, and the one of the page before.
+    assert!(take(&next).is_none());
+    assert!(take(&next).is_none(), "asked for once, however often it is wanted meanwhile");
+    let again = redrawn(&session, &next);
+    assert!(take(&again).expect("drawn again").rgba() == copies[1]);
+    let before = session.neighbour(false).unwrap().unwrap();
+    assert!(take(&before).is_none());
+    let before = redrawn(&session, &before);
+    assert!(take(&before).expect("drawn again").rgba() == copies[0]);
+
+    // A page that can't be drawn again says so, once, and is tried again only on request.
+    assert!(take(&again).is_none());
+    let failed = verso_core::document::thread::Reply::PageFailed {
+        generation: again.generation,
+        number: 3,
+        part: 0,
+        message: "test".into(),
+    };
+    session
+        .with("fail", |s| {
+            while !s
+                .thread
+                .drain(s.lease)
+                .iter()
+                .any(|reply| matches!(reply, verso_core::document::thread::Reply::Page(page) if page.number == 3))
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            s.reply(failed);
+        })
+        .unwrap();
+    let asked_after = {
+        std::thread::sleep(Duration::from_millis(100));
+        session.drain().unwrap()
+    };
+    let failures = asked_after.iter().filter(|event| matches!(event, ReaderEvent::PageFailed { .. })).count();
+    assert_eq!(failures, 1);
+    assert!(!asked_after.iter().any(|event| matches!(event, ReaderEvent::Page { .. })), "{asked_after:?}");
+    assert!(take(&again).is_none());
+    assert!(take(&redrawn(&session, &again)).is_some());
+    session.close_book().unwrap();
+    closed(&session);
+}
+
+#[test]
+fn pixels_nobody_copies_never_pile_up() {
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (layout, _) = laid_out(&session);
+    let checked = || session.state.lock_unpoisoned().cache.checked();
+    let mut events = Vec::new();
+    let mut step = |what: &dyn Fn() -> bool| {
+        what();
+        checked();
+        std::thread::sleep(Duration::from_millis(3));
+        events.extend(session.drain().unwrap());
+        checked();
+    };
+    let copy = |page: u32| {
+        let generation = session.state.lock_unpoisoned().cache.generation;
+        session.pixels(generation, page, 0).unwrap().is_some()
+    };
+    for round in 0..3 {
+        for number in 0..6 {
+            step(&|| session.turn(number % 4 != 3).unwrap());
+            step(&|| copy(number));
+        }
+        step(&|| session.go_to_page(layout.pages - 1 - round).unwrap());
+        step(&|| session.go_to_progress(3_000 * round).unwrap());
+        step(&|| session.keep_neighbours(false).is_ok());
+        assert!(checked() <= 2, "the target, and the page told of before it");
+        step(&|| session.keep_neighbours(true).is_ok());
+        let mut settings = shelf.app.settings().unwrap();
+        settings.typography.contrast += 8;
+        settings.theme = if round == 1 { Theme::Sepia } else { settings.theme };
+        shelf.app.update_settings(settings).unwrap();
+        step(&|| session.settings_changed().unwrap());
+    }
+    assert!(!events.iter().any(|event| matches!(event, ReaderEvent::PageFailed { .. })));
+    session.close_book().unwrap();
+    assert_eq!(checked(), 0, "closed, nothing is left");
+    closed(&session);
+}
+
 #[test]
 fn a_buffer_shorter_than_its_picture_is_never_lent() {
-    let lend =
-        |width, height, len: usize| LentPixels::new(width, height, lent::Owner::Buffer(Arc::new(vec![0; len].into())));
+    let lend = |width, height, len: usize| LentPixels::new(width, height, vec![0; len].into());
     assert!(lend(2, 3, 24).is_some());
     assert!(lend(2, 3, 32).is_some(), "an area's buffer may be longer");
     for (width, height, len) in [(2, 3, 23), (2, 3, 0), (0, 3, 24), (u32::MAX, u32::MAX, 24)] {

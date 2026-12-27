@@ -3400,10 +3400,14 @@ class ReaderViewModel(
         // It may be the neighbour being copied right now; another one's copy would go first anyway.
         prefetchJob?.join()
         if (bound !== session || session.layout.value?.generation != page.generation) return
-        val loaded = loadPageImage(session, page)
+        val loaded = loadPageImage(session, page) {
+            // Rust draws the page again and tells of it, or fails: a turn waits for that.
+            if (bound === session) platform.logDebug("Reader", "page ${page.page} is drawn again")
+            return
+        }
         if (bound !== session) return
         if (loaded == null) {
-            platform.logDebug("Reader", "no pixels for page ${page.page} of generation ${page.generation}")
+            platform.logDebug("Reader", "no picture of page ${page.page} of generation ${page.generation}")
             releaseTurnWaiter()
             showNotice(ReaderMessage.PageFailed)
             return
@@ -3471,7 +3475,15 @@ class ReaderViewModel(
         }
     }
 
-    private suspend fun loadPageImage(session: ReaderSession, page: ReaderPage): CachedFrame? {
+    /**
+     * Copies [page]'s picture, unless it was copied already; null when that failed. [onRedrawn]: Rust
+     * has no pixels of it to give now ([ReaderSession.pixels]), which is no failure.
+     */
+    private suspend inline fun loadPageImage(
+        session: ReaderSession,
+        page: ReaderPage,
+        onRedrawn: () -> Unit = {},
+    ): CachedFrame? {
         cachedFrame(page)?.let { return it }
         val copyStart = TimeSource.Monotonic.markNow()
         val pixels: LentPixels? = try {
@@ -3480,10 +3492,13 @@ class ReaderViewModel(
             throw e
         } catch (e: Throwable) {
             platform.logDebug("Reader", "page pixels failed: $e")
-            null
+            return null
         }
         val copyNanos = copyStart.elapsedNow().inWholeNanoseconds
-        if (pixels == null) return null
+        if (pixels == null) {
+            onRedrawn()
+            return null
+        }
         val decodeStart = TimeSource.Monotonic.markNow()
         val decoded: PageBitmap? = try {
             pixels.use { platform.loadPage(it) }

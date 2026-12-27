@@ -696,9 +696,18 @@ class FakeReaderSession(
         if (again) listOf(true, false).mapNotNull(::beside).forEach { emit(ReaderEvent.NeighbourReady(it)) }
     }
 
+    /** Pages whose pixels were handed over before: asked for again, they come with [drawnAgain]. */
+    val pixelsGone = mutableSetOf<Int>()
+
+    /** Page [number] was drawn again, as the page to show. */
+    fun drawnAgain(number: Int) {
+        pixelsGone -= number
+        page.value = pageAt(number)?.copy(revision = 1)
+    }
+
     override suspend fun pixels(page: ReaderPage): LentPixels? {
         pixelRequests += page
-        return if (page.generation == layout.value?.generation) {
+        return if (page.generation == layout.value?.generation && page.page !in pixelsGone) {
             FakePixels(1, 1)
         } else {
             null

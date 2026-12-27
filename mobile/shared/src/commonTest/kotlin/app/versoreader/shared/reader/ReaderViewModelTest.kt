@@ -676,6 +676,45 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun aTurnWaitsForAPageThatIsDrawnAgainAndOnlyAFailureSaysSo() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val decoder = FakePageDecoder()
+        val viewModel = ReaderViewModel(core, decoder, FakeSharing())
+        val session = open(core, viewModel)
+        advanceUntilIdle()
+
+        session.pixelsGone += 1
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        assertEquals(1, session.pixelRequests.count { it.page == 1 }, "asked for once")
+        assertNull(viewModel.state.value.slide)
+        assertEquals(0, viewModel.state.value.page?.page?.page)
+        assertNull(viewModel.state.value.notice)
+        session.drawnAgain(1)
+        advanceUntilIdle()
+        assertEquals(1, viewModel.state.value.slide?.to?.page?.page, "the turn goes on")
+        viewModel.endSlide()
+        assertNull(viewModel.state.value.notice)
+
+        // It can't be drawn again.
+        session.pixelsGone += 2
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.notice)
+        session.emit(ReaderEvent.PageFailed(page = 2, detail = "render failed"))
+        advanceUntilIdle()
+        assertEquals(ReaderMessage.PageFailed, viewModel.state.value.notice?.message)
+        viewModel.noticeShown(viewModel.state.value.notice!!.id)
+
+        // The pixels came, but no picture could be made of them.
+        decoder.pageCopy = { null }
+        viewModel.turn(forward = true)
+        advanceUntilIdle()
+        assertEquals(ReaderMessage.PageFailed, viewModel.state.value.notice?.message)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun aSlideKeepsGoingWhenItsPageUpdatesAndABookmarkMarksThePageComingIn() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val viewModel = ReaderViewModel(core, FakePageDecoder(), FakeSharing())

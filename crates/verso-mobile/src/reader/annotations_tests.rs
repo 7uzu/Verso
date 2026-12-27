@@ -723,17 +723,43 @@ fn a_notes_style_edit_repaints_the_open_page() {
         _ => None,
     })
     .unwrap();
-    let after = session.pixels(repainted.generation, repainted.page, repainted.part).unwrap().unwrap();
+    let take = |page: &ReaderPage| session.pixels(page.generation, page.page, page.part).unwrap();
+    let kept = session.state.lock_unpoisoned().cache.kept(page0.page as usize, 0).unwrap().as_ptr();
+    let after = take(&repainted).unwrap();
+    assert_eq!(after.address(), kept as u64, "painted in the page's own buffer");
     let green_line = Tint::of(MarkColor::Green).shades(false).1;
+    let is_green = |p: &&[u8; 4]| **p == [green_line.r, green_line.g, green_line.b, 255];
     let pixels = after.rgba().as_chunks::<4>().0;
-    let green = pixels.iter().filter(|&&p| p == [green_line.r, green_line.g, green_line.b, 255]).count();
+    let green = pixels.iter().filter(is_green).count();
     let yellow_after = pixels.iter().filter(|&&p| p == [yellow.r, yellow.g, yellow.b, 255]).count();
     assert!(green > 0, "the strikethrough line is painted in green; got {green} pixels");
     assert_eq!(yellow_after, 0, "the old yellow fill is gone from the page");
 
+    // Copied and lost, the page comes back painted the same.
+    assert!(take(&repainted).is_none());
+    let again = super::tests::redrawn(&session, &repainted);
+    assert!(take(&again).unwrap().rgba() == after.rgba());
+
     let snapshot = wait_annotations_ready(&session);
     let item = snapshot.items.iter().find(|i| i.id == edited).expect("the restyled entry");
     assert_eq!((item.style, item.color), (HighlightStyle::Strikethrough, HighlightColor::Green));
+
+    // Removed while the page is drawn again: the last picture is without it.
+    assert!(take(&again).is_none());
+    assert!(session.delete_annotation(edited).unwrap());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let mut pages = session.drain().unwrap().into_iter().filter_map(|event| match event {
+            ReaderEvent::Page { page } => Some(page),
+            _ => None,
+        });
+        let last = pages.next_back().and_then(|page| take(&page));
+        if last.is_some_and(|picture| !picture.rgba().as_chunks::<4>().0.iter().any(|p| is_green(&p))) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the removed line stays on the page");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 
     session.close_book().unwrap();
     assert!(closed(&session).contains(&ReaderEvent::Closed { saved: true }));

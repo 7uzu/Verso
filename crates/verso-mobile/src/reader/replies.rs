@@ -33,7 +33,7 @@ impl Session {
         }
     }
 
-    fn reply(&mut self, reply: Reply) {
+    pub(super) fn reply(&mut self, reply: Reply) {
         let current = self.cache.generation;
         match reply {
             // A preview that had to lay out in full: the book can't lay out
@@ -186,7 +186,7 @@ impl Session {
                     // Asked for before the app went out of sight.
                     return self.cache.dropped(page.number, page.part);
                 }
-                self.cache_page(&page);
+                let page = self.cache_page(page);
                 if shows(&page, self.target.0, self.target.1) {
                     self.announce(&page);
                 } else if self.cache.get(page.number, page.part).is_some() {
@@ -225,7 +225,7 @@ impl Session {
                     }
                     return;
                 }
-                self.cache_page(&page);
+                let page = self.cache_page(page);
                 if shows(&page, self.target.0, self.target.1) {
                     self.announce(&page);
                 }
@@ -302,13 +302,15 @@ impl Session {
         contrast_ok && paint_ok && !self.fixed_state.resyncing()
     }
 
-    /// Keeps a page drawn now, with a fresh paint revision.
-    fn cache_page(&mut self, page: &Arc<Page>) {
+    /// Keeps a page drawn now, with a fresh paint revision, and returns it
+    /// without its pixels.
+    fn cache_page(&mut self, page: Arc<Page>) -> Arc<Page> {
         self.next_revision += 1;
         self.revisions.insert((page.generation, page.number, page.part), self.next_revision);
-        self.cache.insert(page.clone(), self.target);
-        self.request_cues(page);
-        self.offer_drawn(page);
+        let page = self.cache.insert(page, self.target);
+        self.request_cues(&page);
+        self.offer_drawn(&page);
+        page
     }
 
     /// A layout or jump failed with a page already shown: reading goes on
