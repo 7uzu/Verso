@@ -3,6 +3,7 @@ package app.versoreader.shared.reader
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -35,10 +36,16 @@ private const val STRIP_PAUSE_MS = 8L
  * A page becomes a hardware bitmap, which is only a texture: its pixels are copied into one bitmap
  * that is kept for the next page and never drawn, and [hardwareCopy] uploads that. Nothing may read a
  * page's pixels or draw it on a software canvas.
+ *
+ * Below Android 10 it stays a software bitmap: making a hardware one can crash the process there
+ * when the app has no graphics context yet, or no longer, and a page may be copied before the first
+ * frame or out of sight. Glide holds them back for the same reason (b/126573603).
  */
 class AndroidPageDecoder(
     context: Context,
-    private val hardwareCopy: (Bitmap) -> Bitmap? = { it.copy(Bitmap.Config.HARDWARE, false) },
+    private val hardwareCopy: (Bitmap) -> Bitmap? = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) it.copy(Bitmap.Config.HARDWARE, false) else null
+    },
 ) : PageDecoder {
     private val debug: Boolean =
         (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
@@ -67,7 +74,7 @@ class AndroidPageDecoder(
             ?: Bitmap.createBitmap(pixels.width, pixels.height, Bitmap.Config.ARGB_8888)
         pixels.copyTo(copy.asImageBitmap(), 0)
         val page = try {
-            // Returns once uploaded: through RenderThread up to Android 9, on a thread of its own since.
+            // Returns once uploaded, on a thread of its own.
             traced("verso.picture.upload") { hardwareCopy(copy) }
         } catch (t: Throwable) {
             VersoLog.e("Reader", "uploading a page failed: $t")
