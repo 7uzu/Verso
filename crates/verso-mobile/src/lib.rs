@@ -77,6 +77,7 @@ pub use reader::{
     SearchHitMark, SearchMatch, SearchSnapshot, SelectionAdjust, SelectionHandle, SelectionHandleGeometry,
     SelectionRect, SyncOfferForm, note_limit,
 };
+pub use reports::{ExitReport, PendingPrompt, ReportDevice, ReportFile, Reports, ReportsEvent};
 pub use settings::{
     Animations, AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, FirstLaunchStep,
     FixedCrop, FixedFit, FixedLayout, FixedPageLimits, FixedPageView, HighlightMark, PageLayoutSettings,

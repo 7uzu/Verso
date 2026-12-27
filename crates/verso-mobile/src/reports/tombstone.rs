@@ -12,8 +12,14 @@ const OUTPUT_LIMIT: usize = 256 * 1024;
 /// otherwise contributes no attachment.
 pub(super) fn filter(raw: &[u8], redactor: &Redactor) -> Option<Vec<u8>> {
     let raw = &raw[..raw.len().min(INPUT_LIMIT)];
-    let out = Message::Tombstone.scrub(raw, redactor, OUTPUT_LIMIT).ok()?;
+    let out = Message::Tombstone.scrub(raw, Some(redactor), OUTPUT_LIMIT).ok()?;
     (!out.is_empty()).then_some(out)
+}
+
+/// On retry check that every field survived the allowlist. Text was
+/// already redacted, including possible matches in a process or .so name.
+pub(super) fn valid_filtered(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && Message::Tombstone.scrub(bytes, None, OUTPUT_LIMIT).is_ok_and(|out| out == bytes)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -26,7 +32,7 @@ enum Message {
 }
 
 impl Message {
-    fn scrub(self, mut raw: &[u8], redactor: &Redactor, limit: usize) -> Result<Vec<u8>, Invalid> {
+    fn scrub(self, mut raw: &[u8], redactor: Option<&Redactor>, limit: usize) -> Result<Vec<u8>, Invalid> {
         use Message::*;
         use Value::*;
 
@@ -73,7 +79,8 @@ impl Message {
                     let mut text = std::str::from_utf8(data).map_err(|_| Invalid::Wire)?;
                     if self == Tombstone && number == 9 {
                         text = text.split(['\0', ' ']).next().unwrap_or_default();
-                        if !text.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:".contains(&b)) {
+                        let process = if redactor.is_none() { text.replace("<redacted>", "") } else { text.to_owned() };
+                        if !process.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:".contains(&b)) {
                             continue;
                         }
                     }
@@ -82,12 +89,16 @@ impl Message {
                     }
                     if self == Frame && number == 6 {
                         text = text.rsplit('/').next().unwrap_or_default();
-                        if !text.ends_with(".so") {
+                        if !(text.ends_with(".so") || redactor.is_none() && text.contains("<redacted>")) {
                             continue;
                         }
                         library = true;
                     }
-                    append(&mut out, number, redactor.redact(text).as_bytes());
+                    if let Some(redactor) = redactor {
+                        append(&mut out, number, redactor.redact(text).as_bytes());
+                    } else {
+                        append(&mut out, number, text.as_bytes());
+                    }
                 }
                 _ => {}
             }
@@ -222,6 +233,9 @@ mod tests {
             thread(&[name, bytes(4, &[frame, bytes(6, b"libverso_mobile.so")].concat())].concat()),
         ]
         .concat();
+        assert!(!valid_filtered(&raw));
+        assert!(valid_filtered(&expected));
+        assert!(valid_filtered(&filter(&raw, &Redactor::new(&["app", "so"], &[])).unwrap()));
         assert_eq!(filter(&raw, &Redactor::new(&["token"], &[])), Some(expected));
     }
 

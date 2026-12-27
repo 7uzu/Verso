@@ -413,6 +413,7 @@ class AndroidVersoCore(
                 Subsystem.ONLINE -> lookupsOnline.drain()
                 Subsystem.SYNC -> progressSync.drain()
                 Subsystem.STORYTELLER -> androidStoryteller.drain()
+                Subsystem.REPORTS -> Unit
             }
         }
     }

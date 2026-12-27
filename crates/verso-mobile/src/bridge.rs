@@ -38,6 +38,7 @@ pub enum Subsystem {
     Online = 256,
     Sync = 512,
     Storyteller = 1024,
+    Reports = 2048,
 }
 
 /// The bits of a wake.
@@ -47,6 +48,7 @@ pub(crate) mod dirty {
     /// For what other subsystems may only notice by looking, and for objects
     /// just made or made again.
     pub(crate) const ALL: u32 = u32::MAX;
+    pub(crate) const REPORTS: u32 = Subsystem::Reports as u32;
     pub(crate) const LIBRARY: u32 = Subsystem::Library as u32;
     pub(crate) const READER: u32 = Subsystem::Reader as u32;
     pub(crate) const AUDIO: u32 = Subsystem::Audio as u32;

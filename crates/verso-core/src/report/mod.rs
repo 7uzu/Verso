@@ -20,7 +20,7 @@ use std::time::Duration;
 
 pub const ENDPOINT: &str = "https://reports.verso-reader.app/v1/reports";
 const LOG_LIMIT: usize = 128 * 1024;
-const MAX_GZIP: usize = 512 * 1024;
+pub const MAX_GZIP: usize = 512 * 1024;
 const MAX_JSON: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -73,7 +73,7 @@ pub struct ReportEnvelope {
     pub files: Vec<Attachment>,
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Attachment {
     pub name: String,
     encoding: String,
@@ -91,23 +91,40 @@ impl Attachment {
         Ok(Self { name: "tombstone.pb".into(), encoding: "base64".into(), content: STANDARD.encode(filtered) })
     }
 
-    fn prepare(&mut self, redactor: &Redactor) -> Result<()> {
-        match self.name.as_str() {
-            "tombstone.pb" => {
-                ensure!(self.encoding == "base64" && self.content.len() <= 349_528, "invalid tombstone");
-                ensure!(STANDARD.decode(&self.content)?.len() <= 256 * 1024, "tombstone too large");
-                return Ok(());
+    /// Validate the wire representation without touching redacted text.
+    pub fn tombstone_bytes(&self) -> Result<Vec<u8>> {
+        ensure!(
+            self.name == "tombstone.pb" && self.encoding == "base64" && self.content.len() <= 349_528,
+            "invalid tombstone"
+        );
+        let bytes = STANDARD.decode(&self.content)?;
+        ensure!(bytes.len() <= 256 * 1024, "tombstone too large");
+        Ok(bytes)
+    }
+
+    fn validate(&self) -> Result<()> {
+        let limit = match self.name.as_str() {
+            "tombstone.pb" => return self.tombstone_bytes().map(drop),
+            "verso.log" | "verso.log.old" => LOG_LIMIT,
+            "crash.txt" | "panic.txt" | "anr.txt" | "exit.json" | "dmesg.txt" | "settings.json" | "system.txt" => {
+                512 * 1024
             }
-            "verso.log" | "verso.log.old" => {
-                ensure!(self.encoding == "utf8", "invalid log encoding");
-                self.content = redactor.redact(complete_tail(&self.content, LOG_LIMIT));
-                self.content = tail(&self.content, LOG_LIMIT).into();
-                return Ok(());
-            }
-            "crash.txt" | "panic.txt" | "anr.txt" | "exit.json" | "dmesg.txt" | "settings.json" | "system.txt" => {}
             _ => anyhow::bail!("unknown attachment"),
+        };
+        ensure!(self.encoding == "utf8" && self.content.len() <= limit, "invalid text attachment");
+        Ok(())
+    }
+
+    fn prepare(&mut self, redactor: &Redactor) -> Result<()> {
+        if matches!(self.name.as_str(), "verso.log" | "verso.log.old") {
+            self.content = redactor.redact(complete_tail(&self.content, LOG_LIMIT));
+            self.content = tail(&self.content, LOG_LIMIT).into();
+            return self.validate();
         }
-        ensure!(self.encoding == "utf8" && self.content.len() <= 512 * 1024, "invalid text attachment");
+        self.validate()?;
+        if self.name == "tombstone.pb" {
+            return Ok(());
+        }
         self.content = redactor.redact(&self.content);
         ensure!(self.content.len() <= 512 * 1024, "redacted attachment too large");
         Ok(())
@@ -133,23 +150,72 @@ fn tail(text: &str, limit: usize) -> &str {
     lines
 }
 
+fn read_logs(dir: &Path) -> std::io::Result<Vec<Attachment>> {
+    let mut files = Vec::new();
+    for name in ["verso.log", "verso.log.old"] {
+        let mut file = match File::open(dir.join(name)) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        let count = LOG_LIMIT as u64 + 1;
+        let start = file.metadata()?.len().saturating_sub(count);
+        file.seek(SeekFrom::Start(start))?;
+        let mut bytes = Vec::new();
+        file.take(count).read_to_end(&mut bytes)?;
+        files.push(Attachment::text(name, complete_tail(&String::from_utf8_lossy(&bytes), LOG_LIMIT).into()));
+    }
+    Ok(files)
+}
+
+/// An immutable preview. Only the preparation step can populate this,
+/// so sending it neither rereads logs nor redacts placeholders a second time.
+pub struct FeedbackLogs(Vec<Attachment>);
+
+impl FeedbackLogs {
+    pub fn read(dir: &Path, redactor: &Redactor) -> Result<Self> {
+        let mut files = read_logs(dir)?;
+        for file in &mut files {
+            file.prepare(redactor)?;
+        }
+        Ok(Self(files))
+    }
+
+    pub fn files(&self) -> &[Attachment] {
+        &self.0
+    }
+
+    pub fn encode(&self, mut report: ReportEnvelope) -> Result<Vec<u8>> {
+        ensure!(report.kind == ReportKind::Feedback && report.files.is_empty(), "expected bare feedback");
+        report.files = self.0.clone();
+        report.sanitize()?;
+        report.compress(false)
+    }
+}
+
 impl ReportEnvelope {
+    /// Validate the size, gzip checksum and schema before retrying a queued report.
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        ensure!(bytes.len() <= MAX_GZIP, "report too large");
+        let mut json = Vec::new();
+        let mut decoder = flate2::bufread::GzDecoder::new(bytes);
+        decoder.by_ref().take(MAX_JSON as u64 + 1).read_to_end(&mut json)?;
+        ensure!(json.len() <= MAX_JSON && decoder.into_inner().is_empty(), "invalid report size");
+        let mut report: Self = serde_json::from_slice(&json)?;
+        report.sanitize()?;
+        for file in &report.files {
+            file.validate()?;
+        }
+        // We retry the original bytes. Unknown fields and unsanitized
+        // metadata must not hitch a ride in that original payload.
+        ensure!(serde_json::to_vec(&report)? == json, "noncanonical queued report");
+        Ok(report)
+    }
+
     /// Read a bounded suffix from each available log. Include the byte
     /// before the cut to distinguish complete lines from partial ones.
     pub fn attach_logs(&mut self, dir: &Path) -> std::io::Result<()> {
-        for name in ["verso.log", "verso.log.old"] {
-            let mut file = match File::open(dir.join(name)) {
-                Ok(file) => file,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e),
-            };
-            let count = LOG_LIMIT as u64 + 1;
-            let start = file.metadata()?.len().saturating_sub(count);
-            file.seek(SeekFrom::Start(start))?;
-            let mut bytes = Vec::new();
-            file.take(count).read_to_end(&mut bytes)?;
-            self.files.push(Attachment::text(name, complete_tail(&String::from_utf8_lossy(&bytes), LOG_LIMIT).into()));
-        }
+        self.files.extend(read_logs(dir)?);
         Ok(())
     }
 
@@ -193,6 +259,10 @@ impl ReportEnvelope {
         for file in &mut self.files {
             file.prepare(redactor)?;
         }
+        self.compress(true)
+    }
+
+    fn compress(mut self, shed_logs: bool) -> Result<Vec<u8>> {
         let mut limit = LOG_LIMIT;
         loop {
             ensure!(self.kind == ReportKind::Feedback || !self.files.is_empty(), "missing attachment");
@@ -205,6 +275,7 @@ impl ReportEnvelope {
                     return Ok(bytes);
                 }
             }
+            ensure!(shed_logs, "preview too large");
             if let Some(index) = self.files.iter().position(|file| file.name == "verso.log.old") {
                 self.files.remove(index);
             } else if limit > 16 * 1024

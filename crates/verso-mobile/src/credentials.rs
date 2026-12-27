@@ -289,6 +289,10 @@ impl SecretStore {
         let storyteller = secrets.storyteller.clone();
         *self.held.lock_unpoisoned() = Held { secrets, known };
         self.settings.set_logins(logins, storyteller);
+        // A successful retry can come from a save outside Credentials.
+        if let Some(bridge) = self.events.lock_unpoisoned().as_ref() {
+            bridge.wake_others(dirty::REPORTS);
+        }
     }
 
     fn read(&self) -> Stored {

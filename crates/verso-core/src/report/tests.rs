@@ -257,3 +257,19 @@ fn upload_posts_gzip_and_only_accepts_202() {
     ));
     assert_eq!(server.paths().iter().filter(|p| *p == "/ok").count(), 1);
 }
+
+#[test]
+fn queued_bytes_must_match_the_known_sanitized_wire_format() {
+    let valid = serde_json::to_string(&report()).unwrap();
+    for bad in [
+        valid.replace("crash.txt", "unknown.txt"),
+        valid.replace("utf8", "base64"),
+        valid.replace("crash.txt", "tombstone.pb").replace("utf8", "base64").replace("oops", "???"),
+        valid.replace("0.6.8", "bad\\nversion"),
+        valid.replace("{\"schema\"", "{\"extra\":true,\"schema\""),
+    ] {
+        let mut gzip = GzEncoder::new(Vec::new(), Compression::default());
+        gzip.write_all(bad.as_bytes()).unwrap();
+        assert!(ReportEnvelope::decode(&gzip.finish().unwrap()).is_err(), "{bad}");
+    }
+}

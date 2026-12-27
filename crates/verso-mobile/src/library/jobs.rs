@@ -647,6 +647,7 @@ impl Library {
                 }
                 Some(ImportJob::Restore) => {
                     links.restore();
+                    bridge.wake_others(bridge::dirty::REPORTS);
                     bridge.wake();
                     discovery.resume();
                     true
