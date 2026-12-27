@@ -2,6 +2,7 @@ package app.versoreader.shared.design
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -51,6 +52,7 @@ internal fun VersoScene(
 ) {
     val colors = sceneColors(palette, tone)
     val front = frontHill(colors, page)
+    val paths = remember { ScenePaths() }
     Canvas(modifier) {
         scale(size.width / 360f, size.height / 270f, pivot = Offset.Zero) {
             drawRect(colors.sky, size = Size(360f, 270f))
@@ -59,55 +61,63 @@ internal fun VersoScene(
                 val ry = sunRadius?.let { it.toPx() * 270f / size.height } ?: 48f
                 drawOval(colors.sun, topLeft = Offset(268f - rx, 89f - ry), size = Size(rx * 2, ry * 2))
             }
-            val farPath = Path().apply {
-                moveTo(0f, 56f)
-                quadraticTo(54f, 62f, 124f, 130f)
-                quadraticTo(194f, 198f, 360f, 90f)
-                lineTo(360f, 270f)
-                lineTo(0f, 270f)
-                close()
+            drawPath(paths.far, colors.far)
+            drawPath(paths.mid, colors.mid)
+            drawPath(paths.sea, colors.sea)
+            for (index in paths.waves.indices) {
+                drawPath(paths.waves[index], Color.White.copy(alpha = 0.26f), style = paths.stroke)
             }
-            drawPath(farPath, colors.far)
-            val midPath = Path().apply {
-                moveTo(0f, 78f)
-                cubicTo(102f, 105f, 165f, 215f, 360f, 118f)
-                lineTo(360f, 270f)
-                lineTo(0f, 270f)
-                close()
-            }
-            drawPath(midPath, colors.mid)
-            val seaPath = Path().apply {
-                moveTo(0f, 186f)
-                cubicTo(174f, 210f, 258f, 76f, 360f, 166f)
-                lineTo(360f, 270f)
-                lineTo(0f, 270f)
-                close()
-            }
-            drawPath(seaPath, colors.sea)
-            val deepPath = Path().apply {
-                moveTo(0f, 147f)
-                cubicTo(139f, 108f, 158f, 225f, 360f, 178f)
-                lineTo(360f, 270f)
-                lineTo(0f, 270f)
-                close()
-            }
-            val waves = List(8) { i ->
-                val offset = i * 6f
-                Path().apply {
-                    moveTo(-1f, 132f + offset)
-                    cubicTo(122f, 87f + offset, 208f, 249f + offset, 361f, 135f + offset)
-                }
-            }
-            val stroke = Stroke(width = 0.7f)
-            for (wave in waves) drawPath(wave, Color.White.copy(alpha = 0.26f), style = stroke)
-            drawPath(deepPath, front)
+            drawPath(paths.deep, front)
             // White lines would vanish on a light hill.
             val lines = if (front == colors.deep) Color.White else colors.sea
-            clipPath(deepPath) {
-                for (wave in waves) drawPath(wave, lines.copy(alpha = 0.26f), style = stroke)
+            clipPath(paths.deep) {
+                for (index in paths.waves.indices) {
+                    drawPath(paths.waves[index], lines.copy(alpha = 0.26f), style = paths.stroke)
+                }
             }
         }
     }
+}
+
+/** The scene's shapes, in its own 360 by 270 units, which no size or color changes. */
+private class ScenePaths {
+    val far = Path().apply {
+        moveTo(0f, 56f)
+        quadraticTo(54f, 62f, 124f, 130f)
+        quadraticTo(194f, 198f, 360f, 90f)
+        lineTo(360f, 270f)
+        lineTo(0f, 270f)
+        close()
+    }
+    val mid = Path().apply {
+        moveTo(0f, 78f)
+        cubicTo(102f, 105f, 165f, 215f, 360f, 118f)
+        lineTo(360f, 270f)
+        lineTo(0f, 270f)
+        close()
+    }
+    val sea = Path().apply {
+        moveTo(0f, 186f)
+        cubicTo(174f, 210f, 258f, 76f, 360f, 166f)
+        lineTo(360f, 270f)
+        lineTo(0f, 270f)
+        close()
+    }
+    val deep = Path().apply {
+        moveTo(0f, 147f)
+        cubicTo(139f, 108f, 158f, 225f, 360f, 178f)
+        lineTo(360f, 270f)
+        lineTo(0f, 270f)
+        close()
+    }
+    val waves = List(8) { i ->
+        val offset = i * 6f
+        Path().apply {
+            moveTo(-1f, 132f + offset)
+            cubicTo(122f, 87f + offset, 208f, 249f + offset, 361f, 135f + offset)
+        }
+    }
+    val stroke = Stroke(width = 0.7f)
 }
 
 /** The front hill's color: dark, or a tint of a light [page], as a dark hill fades into one through gray. */

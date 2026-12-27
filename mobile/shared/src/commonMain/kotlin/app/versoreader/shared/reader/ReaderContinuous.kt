@@ -71,11 +71,15 @@ data class FixedPlaceImage(
             (area.lastPan(page) - panY) * area.geometry(page).slotHeight <= 1f
 
     /** The pages in the view, also those no area holds yet. */
-    fun visible(): List<FixedAreaPage> = buildList {
+    fun visible(): List<FixedAreaPage> = buildList { forEachVisible { add(it) } }
+
+    /** [visible] without the list, for drawing. */
+    internal inline fun forEachVisible(action: (FixedAreaPage) -> Unit) {
+        val row = row
         for (index in page until area.bookPages) {
             val at = area.geometry(index)
             if (at.top >= row + area.viewHeight) break
-            if (at.top + at.height > row) add(at)
+            if (at.top + at.height > row) action(at)
         }
     }
 
@@ -161,7 +165,7 @@ internal fun DrawScope.drawFixedPlace(shown: FixedPlaceImage, viewport: ReaderVi
         bottom = (viewTop + area.viewHeight).toFloat(),
     ) {
         drawRect(color = Color(area.gapColor))
-        for (page in shown.visible()) {
+        shown.forEachVisible { page ->
             val top = page.top - row
             val x = if (page.travelX > 0.5f) 0 else shown.left(page)
             val width = if (page.travelX > 0.5f) area.viewWidth else page.width.roundToInt()
@@ -170,17 +174,18 @@ internal fun DrawScope.drawFixedPlace(shown: FixedPlaceImage, viewport: ReaderVi
                 topLeft = Offset((viewLeft + x).toFloat(), (viewTop + top.roundToInt()).toFloat()),
                 size = Size(width.toFloat(), page.height),
             )
-            val bitmap = shown.bitmap ?: continue
-            if (page.drawnHeight <= 0) continue
+            val bitmap = shown.bitmap ?: return@forEachVisible
+            if (page.drawnHeight <= 0) return@forEachVisible
             // Only what shows: a strip off the screen isn't worth its upload in this frame.
-            val rows = maxOf(page.drawnTop, row)..<minOf(page.drawnTop + page.drawnHeight, row + area.viewHeight)
-            for ((index, stripRows) in stripsOf(rows, bitmap.rows)) {
-                val size = IntSize(page.drawnWidth, stripRows.last - stripRows.first + 1)
+            val first = maxOf(page.drawnTop, row)
+            val last = minOf(page.drawnTop + page.drawnHeight, row + area.viewHeight) - 1
+            forEachStrip(first, last, bitmap.rows) { index, stripFirst, stripLast ->
+                val size = IntSize(page.drawnWidth, stripLast - stripFirst + 1)
                 drawImage(
-                    image = bitmap.strips.getOrNull(index) ?: break,
-                    srcOffset = IntOffset(0, stripRows.first - index * bitmap.rows),
+                    image = bitmap.strips.getOrNull(index) ?: return@forEachStrip,
+                    srcOffset = IntOffset(0, stripFirst - index * bitmap.rows),
                     srcSize = size,
-                    dstOffset = IntOffset(viewLeft + shown.left(page), viewTop + stripRows.first - row),
+                    dstOffset = IntOffset(viewLeft + shown.left(page), viewTop + stripFirst - row),
                     dstSize = size,
                     filterQuality = FilterQuality.None,
                 )
@@ -352,15 +357,13 @@ class ContinuousPlace internal constructor(private val listener: ContinuousPlace
     }
 }
 
-/** The strips of [height] rows that [rows] of an area lie in, with the rows in each. */
-internal fun stripsOf(rows: IntRange, height: Int): List<Pair<Int, IntRange>> =
-    if (rows.isEmpty()) {
-        emptyList()
-    } else {
-        (rows.first / height..rows.last / height).map { index ->
-            index to maxOf(rows.first, index * height)..minOf(rows.last, (index + 1) * height - 1)
-        }
+/** Each strip of [height] rows that rows [first] to [last] of an area lie in, with its rows among them. */
+internal inline fun forEachStrip(first: Int, last: Int, height: Int, action: (index: Int, first: Int, last: Int) -> Unit) {
+    if (first > last) return
+    for (index in first / height..last / height) {
+        action(index, maxOf(first, index * height), minOf(last, (index + 1) * height - 1))
     }
+}
 
 /**
  * Copies drawn areas into bitmaps, one at a time and always the latest. Two areas' bitmaps are all

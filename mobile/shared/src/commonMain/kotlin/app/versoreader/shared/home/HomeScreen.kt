@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Size
@@ -560,17 +561,19 @@ private fun HomeHero(
         val layout = heroLayout(maxWidth, height, fontScale)
         VersoScene(appearance, Modifier.fillMaxWidth().height(layout.sceneHeight), tone, sunRadius = 28.dp, page = colors.card)
         // The scene fades into the card above the text, which sits at the bottom.
-        Canvas(Modifier.matchParentSize()) {
-            val textTop = size.height - HeroPadding.toPx() - textHeight
-            val end = minOf(layout.sceneHeight.toPx(), textTop - Space.xs.toPx())
-            val start = end * 0.45f
-            // One rectangle to the bottom, solid past `end`: two that meet there would leave a hairline.
-            drawRect(
-                Brush.verticalGradient(listOf(colors.card.copy(alpha = 0f), colors.card), startY = start, endY = end),
-                topLeft = Offset(0f, start),
-                size = Size(size.width, size.height - start),
-            )
-        }
+        Spacer(
+            Modifier.matchParentSize().drawWithCache {
+                val textTop = size.height - HeroPadding.toPx() - textHeight
+                val end = minOf(layout.sceneHeight.toPx(), textTop - Space.xs.toPx())
+                val start = end * 0.45f
+                val fade =
+                    Brush.verticalGradient(listOf(colors.card.copy(alpha = 0f), colors.card), startY = start, endY = end)
+                // One rectangle to the bottom, solid past `end`: two that meet there would leave a hairline.
+                onDrawBehind {
+                    drawRect(fade, topLeft = Offset(0f, start), size = Size(size.width, size.height - start))
+                }
+            },
+        )
         val measureText = Modifier.onSizeChanged { textHeight = it.height }
         val cover: @Composable (Modifier) -> Unit = { modifier ->
             // A square cover takes the same room, so the text and the card are as for any book.

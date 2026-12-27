@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.LocalSurfaceMoving
@@ -431,6 +432,8 @@ private fun ReaderScreenBody(
     val handleGapPx = with(density) { HANDLE_GAP.toPx() }
     val handleTargetPx = with(density) { 24.dp.toPx() }
     val handleStrokePx = with(density) { 2.dp.toPx() }
+    val narrationPath = remember { Path() }
+    val bookmarkMark = remember(viewport, density) { BookmarkMark(viewport, density) }
     val selectionFill = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
     val searchHitFill = MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)
     val selectionAccent = MaterialTheme.colorScheme.primary
@@ -1108,6 +1111,7 @@ private fun ReaderScreenBody(
                     mark, viewport,
                     color = state.settings?.readaloudColor, accent = selectionAccent,
                     paper = background, light = background.luminance() > 0.5f,
+                    path = narrationPath,
                 )
             }
             val selection = annotations.selection
@@ -1134,7 +1138,7 @@ private fun ReaderScreenBody(
                 markRects(searchMark, null, viewport).forEach { drawRect(searchHitFill, it.topLeft, it.size) }
             }
             if (showBookmarkMark && atRest) {
-                drawBookmarkMark(viewport, bookmarkColor, bookmarkHalo)
+                drawBookmarkMark(bookmarkMark, bookmarkColor, bookmarkHalo)
             }
         }
         PageTextSemanticsOverlay(
@@ -1506,25 +1510,37 @@ private fun DrawScope.drawPageFrame(
     }
 }
 
-private fun DrawScope.drawBookmarkMark(viewport: ReaderViewport, color: Color, halo: Color) {
-    val margin = 10.dp.toPx()
-    val width = 22.dp.toPx()
-    val height = 34.dp.toPx()
-    val notch = 8.dp.toPx()
-    val right = viewport.left + viewport.screen.width - margin
-    val left = right - width
-    val top = viewport.top + margin
-    val bottom = top + height
-    val path = Path().apply {
-        moveTo(left, top)
-        lineTo(right, top)
-        lineTo(right, bottom)
-        lineTo((left + right) / 2f, bottom - notch)
-        lineTo(left, bottom)
-        close()
+/** The bookmark ribbon's outline and halo stroke, made once for a viewport and density. */
+private class BookmarkMark(viewport: ReaderViewport, density: Density) {
+    val path: Path
+    val halo: Stroke
+
+    init {
+        with(density) {
+            val margin = 10.dp.toPx()
+            val width = 22.dp.toPx()
+            val height = 34.dp.toPx()
+            val notch = 8.dp.toPx()
+            val right = viewport.left + viewport.screen.width - margin
+            val left = right - width
+            val top = viewport.top + margin
+            val bottom = top + height
+            path = Path().apply {
+                moveTo(left, top)
+                lineTo(right, top)
+                lineTo(right, bottom)
+                lineTo((left + right) / 2f, bottom - notch)
+                lineTo(left, bottom)
+                close()
+            }
+            halo = Stroke(width = 2.dp.toPx() * 2f)
+        }
     }
-    drawPath(path, color = halo, style = Stroke(width = 2.dp.toPx() * 2f))
-    drawPath(path, color = color)
+}
+
+private fun DrawScope.drawBookmarkMark(mark: BookmarkMark, color: Color, halo: Color) {
+    drawPath(mark.path, color = halo, style = mark.halo)
+    drawPath(mark.path, color = color)
 }
 
 /**

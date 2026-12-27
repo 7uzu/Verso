@@ -259,7 +259,7 @@ fun SettingsScreen(
                     val failures = discovery.scan.failures
                     val failed = discovery.scan.failed
                     if (failures.isEmpty()) {
-                        item(key = "skipped-empty") {
+                        item(key = "skipped-empty", contentType = "skipped-empty") {
                             Text(
                                 text = tr("discovery-skipped-none"),
                                 style = MaterialTheme.typography.bodyMedium,
@@ -269,7 +269,7 @@ fun SettingsScreen(
                         }
                     } else {
                         if (failed > failures.size) {
-                            item(key = "skipped-more") {
+                            item(key = "skipped-more", contentType = "skipped-more") {
                                 Text(
                                     text = tr(
                                         "discovery-skipped-more",
@@ -284,12 +284,12 @@ fun SettingsScreen(
                                 )
                             }
                         }
-                        items(failures, key = { "${it.authority}/${it.id}" }) { failure ->
+                        items(failures, key = { "${it.authority}/${it.id}" }, contentType = { "failure" }) { failure ->
                             SkippedFailureRow(failure)
                         }
                     }
                 } else if ((settings == null || (page == SettingsPage.Text && limits == null)) && data.rows.isEmpty()) {
-                    item(key = "loading") {
+                    item(key = "loading", contentType = "loading") {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(top = Space.l),
                             verticalArrangement = Arrangement.spacedBy(Space.m),
@@ -304,7 +304,7 @@ fun SettingsScreen(
                     }
                 } else {
                     if (page == SettingsPage.Root) {
-                        item(key = "search-opener") {
+                        item(key = "search-opener", contentType = "search-opener") {
                             SettingsSearchOpener(
                                 Modifier.padding(top = 2.dp, bottom = Space.s),
                                 onClick = actions.onOpenSearch,
@@ -315,7 +315,7 @@ fun SettingsScreen(
                         if (row is SettingPreview) {
                             if (settings != null) {
                                 val fields = listOf(settings.headerField, settings.footerLeftField, settings.footerRightField)
-                                stickyHeader(key = row.id) {
+                                stickyHeader(key = row.id, contentType = row::class) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -347,7 +347,7 @@ fun SettingsScreen(
                                 }
                             }
                         } else {
-                            item(key = row.id) {
+                            item(key = row.id, contentType = row::class) {
                                 val tinted = row.id == tintRowId
                                 val tint = if (tinted) Modifier.drawBehind {
                                     drawRoundRect(

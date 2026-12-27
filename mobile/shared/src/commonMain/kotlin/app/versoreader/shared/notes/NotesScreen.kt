@@ -853,7 +853,7 @@ private fun EntriesList(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = gutter, end = gutter, top = Space.xs, bottom = Space.xl),
     ) {
-        items(list.entries, key = { it.rowKey }) { entry ->
+        items(list.entries, key = { it.rowKey }, contentType = { it.kind }) { entry ->
             NotesEntryCard(
                 entry = entry,
                 scoped = scoped,
@@ -864,13 +864,13 @@ private fun EntriesList(
             )
         }
         if (list.failed) {
-            item(key = "retry") {
+            item(key = "retry", contentType = "retry") {
                 Box(Modifier.fillMaxWidth().padding(vertical = Space.s), contentAlignment = Alignment.Center) {
                     TextButton(shape = Layout.controlShape, onClick = onRetry) { Text(tr("notes-retry")) }
                 }
             }
         } else if (list.hasMore) {
-            item(key = "more:" + list.list + ":" + list.entries.size) {
+            item(key = "more:" + list.list + ":" + list.entries.size, contentType = "more") {
                 LaunchedEffect(list.list, list.entries.size) { onLoadMore() }
                 Box(Modifier.fillMaxWidth().padding(vertical = Space.l), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
@@ -978,7 +978,7 @@ private fun BooksList(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = gutter, end = gutter, top = Space.xs, bottom = Space.xl),
     ) {
-        items(list.lines, key = { it.book.key }) { line ->
+        items(list.lines, key = { it.book.key }, contentType = { "book" }) { line ->
             NotesBookRow(
                 line = line,
                 book = line.book.bookId?.let { covers[it] },
@@ -987,13 +987,13 @@ private fun BooksList(
             )
         }
         if (list.failed) {
-            item(key = "retry") {
+            item(key = "retry", contentType = "retry") {
                 Box(Modifier.fillMaxWidth().padding(vertical = Space.s), contentAlignment = Alignment.Center) {
                     TextButton(shape = Layout.controlShape, onClick = onRetry) { Text(tr("notes-retry")) }
                 }
             }
         } else if (list.hasMore) {
-            item(key = "more:" + list.list + ":" + list.lines.size) {
+            item(key = "more:" + list.list + ":" + list.lines.size, contentType = "more") {
                 LaunchedEffect(list.list, list.lines.size) { onLoadMore() }
                 Box(Modifier.fillMaxWidth().padding(vertical = Space.l), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)

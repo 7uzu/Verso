@@ -237,7 +237,7 @@ private fun OverviewTab(state: StatsUiState, actions: StatsActions, listState: L
             contentPadding = PaddingValues(bottom = Space.xl),
         ) {
             if (overview.empty) {
-                item(key = "empty") {
+                item(key = "empty", contentType = "empty") {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = Space.xl, vertical = Space.xl),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -257,36 +257,36 @@ private fun OverviewTab(state: StatsUiState, actions: StatsActions, listState: L
                     }
                 }
             } else {
-                item(key = "spans") {
+                item(key = "spans", contentType = "spans") {
                     val labels = spanChoices.associateWith { tr(it.labelId) }
                     Column(Modifier.padding(horizontal = Space.l, vertical = Space.s)) {
                         VersoChoices(spanChoices, state.span, { labels.getValue(it) }, actions.onSpan)
                     }
                 }
-                item(key = "period") { PeriodStepper(state, overview, actions) }
+                item(key = "period", contentType = "period") { PeriodStepper(state, overview, actions) }
                 // A listener who has read nothing gets no chart of reading that stays empty.
                 if (!overview.listenOnly) {
-                    item(key = "card") {
+                    item(key = "card", contentType = "card") {
                         PeriodSwap(overview) { ChartCard(it, state.metric, actions, listState) }
                     }
-                    item(key = "figures") {
+                    item(key = "figures", contentType = "figures") {
                         PeriodSwap(overview) { Figures(it, strings) }
                     }
                 }
                 if (overview.listenOnly || overview.totals.listeningSecs > 0) {
-                    item(key = "listening") {
+                    item(key = "listening", contentType = "listening") {
                         PeriodSwap(overview) { Listening(it, strings) }
                     }
                 }
             }
-            item(key = "goal") { GoalArea(overview, actions.onEditGoal) }
+            item(key = "goal", contentType = "goal") { GoalArea(overview, actions.onEditGoal) }
             if (!overview.empty) {
                 if (overview.habits.sessions > 0) {
-                    item(key = "most-read") { MostRead(overview, actions) }
-                    item(key = "habits") { Habits(overview, strings) }
-                    item(key = "records") { Records(overview, strings) }
+                    item(key = "most-read", contentType = "most-read") { MostRead(overview, actions) }
+                    item(key = "habits", contentType = "habits") { Habits(overview, strings) }
+                    item(key = "records", contentType = "records") { Records(overview, strings) }
                 } else if (!overview.listenOnly) {
-                    item(key = "no-reading") {
+                    item(key = "no-reading", contentType = "no-reading") {
                         Text(
                             tr("stats-no-reading"),
                             style = MaterialTheme.typography.bodyMedium,
@@ -788,11 +788,11 @@ private fun BooksTab(state: StatsUiState, actions: StatsActions, listState: Lazy
         contentPadding = PaddingValues(bottom = Space.xl),
     ) {
         state.bookScope?.let { scope ->
-            item(key = "scope") {
+            item(key = "scope", contentType = "scope") {
                 BookScopeChip(strings.periodTitle(scope.span, scope.firstDay, scope.lastDay), actions.onClearBookScope)
             }
         }
-        item(key = "search") {
+        item(key = "search", contentType = "search") {
             OutlinedTextField(
                 shape = Layout.controlShape,
                 value = state.bookQuery,
@@ -810,7 +810,7 @@ private fun BooksTab(state: StatsUiState, actions: StatsActions, listState: Lazy
                 },
             )
         }
-        item(key = "filters") {
+        item(key = "filters", contentType = "filters") {
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Space.l),
                 horizontalArrangement = Arrangement.spacedBy(Space.s),
@@ -825,7 +825,7 @@ private fun BooksTab(state: StatsUiState, actions: StatsActions, listState: Lazy
                 }
             }
         }
-        item(key = "sort") {
+        item(key = "sort", contentType = "sort") {
             Row(
                 modifier = Modifier.fillMaxWidth().heightIn(min = Layout.touchTarget)
                     .clickable(role = Role.Button, onClick = actions.onBookSortSheet)
@@ -860,7 +860,7 @@ private fun BooksTab(state: StatsUiState, actions: StatsActions, listState: Lazy
             }
         }
         if (source != null && books.isEmpty()) {
-            item(key = "empty") {
+            item(key = "empty", contentType = "empty") {
                 Text(
                     strings.booksEmpty(state.bookScope != null, source.isEmpty(), state.overview?.listenOnly == true),
                     style = MaterialTheme.typography.bodyMedium,
@@ -869,7 +869,7 @@ private fun BooksTab(state: StatsUiState, actions: StatsActions, listState: Lazy
                 )
             }
         }
-        items(books, key = { "book:" + it.bookId }) { book ->
+        items(books, key = { "book:" + it.bookId }, contentType = { "book" }) { book ->
             StatsReadingRow(
                 title = book.title,
                 sub = strings.bookSub(book, state.bookSort),
@@ -918,7 +918,7 @@ private fun CalendarTab(state: StatsUiState, actions: StatsActions) {
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = Space.xl),
         ) {
-            item(key = "calendar") {
+            item(key = "calendar", contentType = "calendar") {
                 CalendarSection(
                     calendar = calendar,
                     kind = state.calendarKind,
@@ -1304,16 +1304,16 @@ fun BookStatisticsScreen(state: StatsUiState, actions: StatsActions) {
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = Space.xl),
         ) {
-            item(key = "title") { BookTitleBlock(page) }
+            item(key = "title", contentType = "title") { BookTitleBlock(page) }
             if (page.loaded && book.canReadAgain()) {
-                item(key = "reread") {
+                item(key = "reread", contentType = "reread") {
                     Box(Modifier.padding(horizontal = Space.l, vertical = Space.xs)) {
                         VersoButton(tr("stats-book-reread"), secondary = true, onClick = actions.onBookReread)
                     }
                 }
             }
             page.reads?.takeIf { it.size > 1 }?.let { reads ->
-                item(key = "reads") {
+                item(key = "reads", contentType = "reads") {
                     val options: List<Int?> = listOf(null) + reads.map { it.index }
                     val labels = options.associateWith { index ->
                         if (index == null) tr("stats-all-reads") else tr("finish-read", mapOf("n" to index.toString()))
@@ -1323,10 +1323,10 @@ fun BookStatisticsScreen(state: StatsUiState, actions: StatsActions) {
                     }
                 }
             }
-            item(key = "figures") { BookFiguresSection(page, read, strings) }
-            item(key = "timeline") { BookTimeline(state, actions) }
+            item(key = "figures", contentType = "figures") { BookFiguresSection(page, read, strings) }
+            item(key = "timeline", contentType = "timeline") { BookTimeline(state, actions) }
             if (book.sessions > 0) {
-                item(key = "reset") { BookResetRow(enabled = !state.resettingBook, onClick = actions.onBookReset) }
+                item(key = "reset", contentType = "reset") { BookResetRow(enabled = !state.resettingBook, onClick = actions.onBookReset) }
             }
         }
     }

@@ -874,6 +874,9 @@ private fun LibraryContent(
                 // The tiles' handlers capture these and not the state, so an unchanged tile skips.
                 val browse = state.browse
                 val selecting = state.selectionActive
+                val selectedGroups = state.selectedGroupKeys
+                val selectedBooks = state.selectedBookIds
+                val squareSlot = state.media == LibraryMediaFilter.Audiobooks
                 val grid = mode == LibraryViewMode.Grid
                 val columns = if (wide) 12 else 6
                 val fontScale = LocalDensity.current.fontScale
@@ -908,7 +911,12 @@ private fun LibraryContent(
                     horizontalArrangement = Arrangement.spacedBy(Space.m),
                     verticalArrangement = Arrangement.spacedBy(Space.l),
                 ) {
-                    gridItems(groups, key = { "group:${it.key}" }, span = { GridItemSpan(columns / 2) }) { group ->
+                    gridItems(
+                        groups,
+                        key = { "group:${it.key}" },
+                        span = { GridItemSpan(columns / 2) },
+                        contentType = { "group" },
+                    ) { group ->
                         GroupGridItem(
                             group = group,
                             filled = fill?.itemFilled() ?: true,
@@ -917,7 +925,7 @@ private fun LibraryContent(
                             previews = collectionPreviews,
                             styles = tileStyles,
                             selectionActive = selecting,
-                            selected = group.key in state.selectedGroupKeys,
+                            selected = group.key in selectedGroups,
                             onClick = {
                                 if (selecting) {
                                     onToggleSelectGroup(group.key)
@@ -930,7 +938,7 @@ private fun LibraryContent(
                         )
                     }
                     if (groups.isNotEmpty() && books.isNotEmpty()) {
-                        item(key = "divider", span = { GridItemSpan(columns) }) {
+                        item(key = "divider", span = { GridItemSpan(columns) }, contentType = "divider") {
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outlineVariant,
                                 modifier = Modifier.padding(vertical = 2.dp),
@@ -938,11 +946,16 @@ private fun LibraryContent(
                         }
                     }
                     val bookSpan = columns / booksAcross(wide, fontScale)
-                    gridItems(books, key = { "book:${it.id}" }, span = { GridItemSpan(bookSpan) }) { book ->
+                    gridItems(
+                        books,
+                        key = { "book:${it.id}" },
+                        span = { GridItemSpan(bookSpan) },
+                        contentType = { "book" },
+                    ) { book ->
                         BookGridItem(
                             book = book,
                             filled = fill?.itemFilled() ?: true,
-                            squareSlot = state.media == LibraryMediaFilter.Audiobooks,
+                            squareSlot = squareSlot,
                             imageLoader = imageLoader,
                             showSeriesBadges = showSeriesBadges,
                             showFormatBadges = showFormatBadges,
@@ -953,7 +966,7 @@ private fun LibraryContent(
                             },
                             styles = tileStyles,
                             selectionActive = selecting,
-                            selected = book.id in state.selectedBookIds,
+                            selected = book.id in selectedBooks,
                             onClick = {
                                 if (selecting) {
                                     onToggleSelectBook(book.id)
@@ -993,7 +1006,7 @@ private fun LibraryContent(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = gutter, end = gutter, top = Space.s, bottom = Space.xl),
                 ) {
-                    listItems(groups, key = { "group:${it.key}" }) { group ->
+                    listItems(groups, key = { "group:${it.key}" }, contentType = { "group" }) { group ->
                         GroupRow(
                             group = group,
                             filled = fill?.itemFilled() ?: true,
@@ -1002,7 +1015,7 @@ private fun LibraryContent(
                             previews = collectionPreviews,
                             styles = tileStyles,
                             selectionActive = selecting,
-                            selected = group.key in state.selectedGroupKeys,
+                            selected = group.key in selectedGroups,
                             onClick = {
                                 if (selecting) {
                                     onToggleSelectGroup(group.key)
@@ -1015,14 +1028,14 @@ private fun LibraryContent(
                         )
                     }
                     if (groups.isNotEmpty() && books.isNotEmpty()) {
-                        item(key = "divider") {
+                        item(key = "divider", contentType = "divider") {
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outlineVariant,
                                 modifier = Modifier.padding(vertical = Space.s),
                             )
                         }
                     }
-                    listItems(books, key = { "book:${it.id}" }) { book ->
+                    listItems(books, key = { "book:${it.id}" }, contentType = { "book" }) { book ->
                         BookRow(
                             book = book,
                             filled = fill?.itemFilled() ?: true,
@@ -1035,7 +1048,7 @@ private fun LibraryContent(
                             },
                             styles = tileStyles,
                             selectionActive = selecting,
-                            selected = book.id in state.selectedBookIds,
+                            selected = book.id in selectedBooks,
                             onClick = {
                                 if (selecting) {
                                     onToggleSelectBook(book.id)

@@ -359,11 +359,15 @@ class ReaderContinuousTest {
         assertEquals(3, decoder.areaBitmaps.toSet().size)
     }
 
+    private fun strips(first: Int, last: Int): List<Pair<Int, IntRange>> = buildList {
+        forEachStrip(first, last, 100) { index, from, to -> add(index to from..to) }
+    }
+
     @Test
     fun rowsOfAnAreaSplitOverItsStrips() {
-        assertEquals(listOf(0 to 10..99, 1 to 100..199, 2 to 200..200), stripsOf(10..200, 100))
-        assertEquals(listOf(1 to 100..150), stripsOf(100..150, 100))
-        assertEquals(emptyList(), stripsOf(5..4, 100))
+        assertEquals(listOf(0 to 10..99, 1 to 100..199, 2 to 200..200), strips(10, 200))
+        assertEquals(listOf(1 to 100..150), strips(100, 150))
+        assertEquals(emptyList(), strips(5, 4))
     }
 
     @Test
