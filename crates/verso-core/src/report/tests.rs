@@ -196,6 +196,9 @@ fn paths_keep_only_known_book_extensions() {
         (r#"content:\/\/provider\/Private.epub"#, "<path>.epub"),
         (r#"\/storage\/emulated\/0\/Private.pdf"#, "<path>.pdf"),
         (r#"\/data\/app\/files\/books\/Private.fb2"#, "<path>.fb2"),
+        ("primary:Books/Private.epub", "<path>.epub"),
+        ("1A2B-3C4D:Private", "<path>"),
+        ("primary: 3", "primary: 3"),
     ] {
         assert_eq!(
             Redactor::default().redact(&format!("open \"{path}\" failed")),
@@ -205,6 +208,13 @@ fn paths_keep_only_known_book_extensions() {
     assert_eq!(
         Redactor::default().redact(r#"no chapters from /verso-linked/a/b/The "Private" Book.mp3: bad file"#),
         "no chapters from <path>"
+    );
+    // What Android says when a linked file is gone.
+    assert_eq!(
+        Redactor::default().redact(
+            "track 1 stopped: java.io.FileNotFoundException: Missing file for primary:A/Private.mp3 at /storage/emulated/0/A/Private.mp3"
+        ),
+        "track 1 stopped: java.io.FileNotFoundException: Missing file for <path>.mp3"
     );
     assert_eq!(
         Redactor::default().redact("WARN Sharing: sharing Private Book.md failed: error\nnext"),

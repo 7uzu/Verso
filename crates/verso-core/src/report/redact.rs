@@ -159,6 +159,23 @@ fn paths(line: &str, offset: usize, spans: &mut Vec<Span>) {
     {
         spans.push((offset + line.len() - failure.len(), offset + line.len(), "<path>"));
     }
+    // Android names a document by its storage volume and path there, such
+    // as `primary:Books/Title.epub`, and its errors quote that.
+    let mut value_end = value_ends(line);
+    for (at, _) in line.match_indices(':') {
+        let start = line[..at].rfind(|c: char| !c.is_ascii_alphanumeric() && c != '-').map_or(0, |i| {
+            // The character before the volume may take several bytes.
+            line.ceil_char_boundary(i + 1)
+        });
+        if volume(&line[start..at]) && line[at + 1..].starts_with(|c: char| !c.is_whitespace()) {
+            let end = value_end(at);
+            spans.push((offset + start, offset + end - kept_extension(&line[at..end]), "<path>"));
+            // The rest of this value is gone with it.
+            if end == line.len() {
+                break;
+            }
+        }
+    }
     let mut value_end = value_ends(line);
     let mut skip = 0;
     for (at, _) in line.match_indices('/') {
@@ -179,15 +196,25 @@ fn paths(line: &str, offset: usize, spans: &mut Vec<Span>) {
         // Spaces and punctuation can belong to a title. Prefer dropping
         // trailing diagnostics to exposing an unquoted filename.
         skip = value_end(at);
-        let path = &line[at..skip];
-        let name = path.split(['?', '#']).next().unwrap();
-        let keep = match crate::library::format::split_name(name).1 {
-            Some(
-                ext @ ("epub" | "markdown" | "md" | "pdf" | "cbz" | "cbt" | "fb2" | "fb2.zip" | "fbz" | "txt" | "m4b"
-                | "m4a" | "mp3" | "opus" | "ogg" | "flac"),
-            ) if name.len() == path.len() => ext.len() + 1,
-            _ => 0,
-        };
-        spans.push((offset + start, offset + skip - keep, "<path>"));
+        spans.push((offset + start, offset + skip - kept_extension(&line[at..skip]), "<path>"));
+    }
+}
+
+/// The phone's own storage, or a card by its number, such as `1a2b-3c4d`.
+fn volume(name: &str) -> bool {
+    name == "primary"
+        || name.len() == 9
+            && name.bytes().enumerate().all(|(i, b)| if i == 4 { b == b'-' } else { b.is_ascii_hexdigit() })
+}
+
+/// The length of a known book extension at the end of `path`, dot included.
+fn kept_extension(path: &str) -> usize {
+    let name = path.split(['?', '#']).next().unwrap();
+    match crate::library::format::split_name(name).1 {
+        Some(
+            ext @ ("epub" | "markdown" | "md" | "pdf" | "cbz" | "cbt" | "fb2" | "fb2.zip" | "fbz" | "txt" | "m4b"
+            | "m4a" | "mp3" | "opus" | "ogg" | "flac"),
+        ) if name.len() == path.len() => ext.len() + 1,
+        _ => 0,
     }
 }

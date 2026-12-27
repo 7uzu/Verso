@@ -85,6 +85,8 @@ class FakeReports : Reports {
     ): ReportResult? {
         feedback += SentFeedback(message, contact, includeLogs, previewId)
         gate?.await()
+        // A lost worker takes its preview with it.
+        if (result == ReportResult.Lost) preview = null
         if (result != ReportResult.Done) return result
         if (includeLogs && previewId != null && previewId != preview) return ReportResult.Stale
         preview = null

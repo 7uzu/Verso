@@ -108,6 +108,18 @@ class FeedbackViewModelTest {
             reports.feedback.map { it.includeLogs to it.previewId },
         )
         assertEquals(1, reports.previews)
+
+        // A lost worker took its preview along.
+        written()
+        model.preview()
+        runCurrent()
+        reports.result = ReportResult.Lost
+        model.send()
+        runCurrent()
+        reports.result = ReportResult.Done
+        model.send()
+        runCurrent()
+        assertEquals(FeedbackNote.Sent, state.note)
     }
 
     @Test
