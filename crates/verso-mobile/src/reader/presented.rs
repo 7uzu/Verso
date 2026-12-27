@@ -133,7 +133,8 @@ impl Session {
             if self.shown.is_none() && self.language.needs_detection() {
                 self.language.start(self.book.path.clone(), bridge_waker(&self.bridge));
             }
-            if self.shown.is_some() {
+            // The same place in a new layout isn't read yet either.
+            if self.shown.is_some() && self.anchor_held != Some((generation, number, part)) {
                 self.narration.awaiting_heard = false;
             }
             self.shown = Some(page);

@@ -498,6 +498,7 @@ impl Session {
     /// record stays unanswered. `passage`: one they chose to open.
     pub(super) fn reader_moves(&mut self, passage: bool) {
         self.reread_start = false;
+        self.narration.awaiting_heard = false;
         self.sync.touched = true;
         self.sync.chosen |= passage;
         self.sync_landing_lost();

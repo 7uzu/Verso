@@ -154,13 +154,12 @@ internal fun ReaderWindowEffects(
         },
     )
     // Hiding the bars waits for the system, so the frame that shows the reader goes first. That needs
-    // no page, and the page's size doesn't depend on the bars.
-    var shown by remember(reading) { mutableStateOf(false) }
+    // no page, and the page's size doesn't depend on the bars. An activity made again over the reader (a
+    // rotation) hides them at once: they were hidden already.
+    var shown by remember { mutableStateOf(reading) }
     LaunchedEffect(reading) {
-        if (reading) {
-            withFrameNanos {}
-            shown = true
-        }
+        if (reading) withFrameNanos {}
+        shown = reading
     }
     display.immersive(reading && shown && !barsVisible)
     val (rotation, keepScreenOn, volumeButtons) = settingsViewModel.settings.collectPart {

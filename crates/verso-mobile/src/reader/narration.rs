@@ -85,7 +85,9 @@ impl Session {
         let heard = audio.and_then(|a| a.place);
         // The reader goes to what was heard last, player or not.
         let wanted = listened && heard.is_some();
-        self.narration = Narration { available: true, timeline: None, wanted, heard, listened, awaiting_heard: wanted };
+        // A passage chosen to open, or the beginning to read again, is read as any page.
+        let awaiting_heard = wanted && !self.sync.chosen;
+        self.narration = Narration { available: true, timeline: None, wanted, heard, listened, awaiting_heard };
         self.events.push(ReaderEvent::NarrationAvailable { listened });
         // A dead thread says so itself.
         let _ = self.jobs.send(Job::Timeline(Box::new(self.book.clone())));

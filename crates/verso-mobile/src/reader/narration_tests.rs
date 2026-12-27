@@ -106,17 +106,32 @@ fn a_reader_opened_after_listening_gets_the_place_heard_without_asking() {
     session.close_book().unwrap();
     closed(&session);
 
-    // Closed before its timeline was read, it still opens there next time,
-    // unless the reader turned a page meanwhile.
-    for turned in [false, true] {
+    // A passage chosen to open is read as any page is.
+    let session = shelf.open("aloud.epub");
+    session.with("a passage", |s| s.reader_moves(true)).unwrap();
+    laid_out(&session);
+    let audio = shelf.app.store.book_state_to_edit(&shelf.id("aloud.epub")).unwrap().unwrap().audio;
+    assert!(!session.with("opened", |s| (s.open_narration(audio), s.narration.awaiting_heard).1).unwrap());
+    session.close_book().unwrap();
+    closed(&session);
+
+    // Closed before its timeline was read, it still opens there next time, also
+    // after a new layout of the page, unless the reader turned it meanwhile.
+    for (relaid, turned) in [(false, false), (true, false), (false, true)] {
         let session = shelf.open("aloud.epub");
-        let events = wait(&session, |event| matches!(event, ReaderEvent::Page { .. }));
-        let page = events.iter().find_map(|event| match event {
-            ReaderEvent::Page { page } => Some(page.clone()),
-            _ => None,
-        });
+        let (_, page) = laid_out(&session);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while session.state.lock_unpoisoned().narration.timeline.is_none() {
+            assert!(std::time::Instant::now() < deadline, "the timeline was never read");
+            session.drain().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         session.with("unread", |s| s.narration.awaiting_heard = true).unwrap();
-        assert!(present(&session, &page.unwrap()));
+        assert!(present(&session, &page));
+        if relaid {
+            session.resize(ReaderScreen { width: 420, ..super::tests::SCREEN }).unwrap();
+            assert!(present(&session, &laid_out(&session).1));
+        }
         if turned {
             assert!(session.go_to_page(6).unwrap());
             let page = page_shown(&session, 6);

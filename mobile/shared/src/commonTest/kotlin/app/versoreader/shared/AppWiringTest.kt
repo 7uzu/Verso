@@ -343,6 +343,12 @@ class AppWiringTest {
                 assertEquals(false, display.immersiveAtOnce, "the reader's first frame doesn't wait for the system")
                 assertEquals(true, display.volumeButtons)
 
+                // A rotation makes the activity again, with the reader on it from the start.
+                val rotated = RecordingDisplay()
+                runHeadless({ ReaderWindowEffects(rotated, assertNotNull(route), dark = true, readerVm, settingsVm) }) {
+                    assertEquals(true, rotated.immersiveAtOnce, "the system bars don't come back for a frame")
+                }
+
                 val before = compositions
                 display.turn(true)
                 settle()
