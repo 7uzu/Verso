@@ -84,6 +84,7 @@ class FakeReports : Reports {
         previewId: Long?,
     ): ReportResult? {
         feedback += SentFeedback(message, contact, includeLogs, previewId)
+        gate?.await()
         if (result != ReportResult.Done) return result
         if (includeLogs && previewId != null && previewId != preview) return ReportResult.Stale
         preview = null

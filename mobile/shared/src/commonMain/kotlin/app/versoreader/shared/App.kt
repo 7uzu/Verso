@@ -47,6 +47,7 @@ import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.AudioKind
 import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.AudioPoint
+import app.versoreader.shared.core.Reports
 import app.versoreader.shared.core.BatteryMonitor
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.EnglishLanguagePlatform
@@ -126,6 +127,8 @@ import app.versoreader.shared.reader.ReaderViewModel
 import app.versoreader.shared.reader.ReaderViewport
 import app.versoreader.shared.reader.readerFailureSpec
 import app.versoreader.shared.settings.SettingIds
+import app.versoreader.shared.reports.FeedbackScreen
+import app.versoreader.shared.reports.FeedbackViewModel
 import app.versoreader.shared.settings.SettingsActions
 import app.versoreader.shared.settings.SettingsPage
 import app.versoreader.shared.settings.SettingsScreen
@@ -810,6 +813,7 @@ private fun AppContent(
                         storytellerViewModel = storytellerViewModel,
                         linkOpener = linkOpener,
                         onLinkFailed = { linkFailed = true },
+                        reports = core.reports,
                     )
                     else -> TabsHost(
                         tab = tab,
@@ -1450,6 +1454,7 @@ private fun AppSettingsDestination(
     storytellerViewModel: StorytellerSettingsViewModel,
     linkOpener: LinkOpener,
     onLinkFailed: () -> Unit,
+    reports: Reports,
 ) {
     val settingsState by settingsViewModel.state.collectAsState()
     val phoneSettings by settingsViewModel.settings.collectAsState()
@@ -1548,6 +1553,14 @@ private fun AppSettingsDestination(
                 goal = goal,
                 sync = syncState,
                 storyteller = storytellerState,
+            )
+            SettingsPage.Feedback -> FeedbackScreen(
+                // The activity keeps it, so the draft waits here when the page is left.
+                viewModel(
+                    key = "feedback:${reports.hashCode()}",
+                    factory = viewModelFactory { initializer { FeedbackViewModel(reports) } },
+                ),
+                onBack = settingsViewModel::back,
             )
             SettingsPage.Typeface -> TypefacePage(
                 fonts = availableFonts,

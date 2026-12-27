@@ -1057,6 +1057,7 @@ internal fun SettingIcon.vector(): ImageVector = when (this) {
     SettingIcon.Highlighter -> VersoIcons.Highlighter
     SettingIcon.Goal -> VersoIcons.Goal
     SettingIcon.Cloud -> VersoIcons.Cloud
+    SettingIcon.Message -> VersoIcons.Message
     SettingIcon.Globe -> VersoIcons.Globe
     SettingIcon.CircleCheck -> VersoIcons.CircleCheck
     SettingIcon.Headphones -> VersoIcons.Headphones

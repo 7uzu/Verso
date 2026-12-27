@@ -68,6 +68,11 @@ class SettingsPagesTest {
         val about = settingsPage(SettingsPage.HelpAndAbout, settings = null, version = "1.2.3")
         val version = about.rows.filterIsInstance<SettingInfo>().single { it.id == SettingIds.Version }
         assertEquals("1.2.3", (version.value as SettingText.Raw).value)
+        // A fixed row, there before the settings are read.
+        assertEquals(
+            SettingsTarget.Page(SettingsPage.Feedback),
+            about.rows.filterIsInstance<SettingPageRow>().single { it.id == SettingsPage.Feedback.id }.target,
+        )
 
         for (page in listOf(SettingsPage.License, SettingsPage.Credits)) {
             val data = settingsPage(page, settings = null)
