@@ -48,7 +48,9 @@ class LineShapeTest {
         val one = listOf(Rect(60f, 10f, 160f, 50f))
         val three = listOf(Rect(100f, 50f, 200f, 90f), Rect(10f, 90f, 200f, 130f), Rect(10f, 130f, 70f, 170f))
         val two = listOf(Rect(80f, 130f, 200f, 170f), Rect(10f, 170f, 74f, 210f))
-        for ((from, to) in listOf(one to three, three to one, three to two, two to two.reversed())) {
+        val touching = listOf(Rect(10f, 10f, 150f, 50f), Rect(10f, 50f, 110f, 90f))
+        val separated = listOf(Rect(10f, 90f, 150f, 130f), Rect(10f, 131f, 110f, 171f))
+        for ((from, to) in listOf(one to three, three to one, three to two, two to two.reversed(), touching to separated)) {
             var before = Shape(from)
             // The areas move by less than half a pixel each time.
             for (step in 1..STEPS) {

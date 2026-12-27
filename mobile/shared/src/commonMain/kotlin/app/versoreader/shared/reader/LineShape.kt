@@ -85,7 +85,8 @@ internal class LineShape {
         if (gap >= round || shared <= 0f || apart <= 0f) return
         val small = min(ownCorner(upper, round), ownCorner(lower, round))
         val joined = min(shared / small, 1f) * min(apart / round, 1f) * (1f - gap / round)
-        val fillet = if (gap > 0f) 0f else minOf(round * (shared / small - 1f).coerceIn(0f, 1f), apart, shared)
+        // Shrink the inner curve with the join, even as a subpixel gap opens during a slide.
+        val fillet = minOf(round * (shared / small - 1f).coerceIn(0f, 1f), apart, shared) * (1f - gap / round)
         // Lines that only abut would show a seam while they lie between pixels.
         if (joined == 1f) {
             parts.box(left, top(lower) - round / 2, right, bottom(upper) + round / 2, 0f, 0f, 0f, 0f)
