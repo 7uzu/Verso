@@ -88,7 +88,7 @@ need_device() {
     devices="$(adb devices | awk 'NR > 1 && NF >= 2 && $1 != "*" { print $1 }')"
     count="$(printf '%s\n' "$devices" | sed '/^$/d' | wc -l)"
     if [ "$count" -eq 0 ]; then
-        die "no Android device or emulator connected (start one with: emulator -avd pixel_10_api37_google_apis)"
+        die "no Android device or emulator connected (start one with: emulator -avd verso5590)"
     fi
     if [ "$count" -gt 1 ]; then
         die "more than one Android device is attached; set ANDROID_SERIAL to choose one (check: adb devices)"
