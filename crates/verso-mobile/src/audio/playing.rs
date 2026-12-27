@@ -80,7 +80,9 @@ impl Session {
             if between.contains(&0) {
                 return None;
             }
-            between.iter().sum::<u64>().saturating_sub(ms).saturating_add(to.position_ms)
+            // The files say the lengths, however wrong.
+            let between = between.iter().fold(0u64, |sum, &length| sum.saturating_add(length));
+            between.saturating_sub(ms).saturating_add(to.position_ms)
         };
         Some(Duration::from_millis((ms as f64 / f64::from(speed)) as u64))
     }

@@ -122,6 +122,8 @@ class VersoApplication : Application(), AudioPlaybackHost {
 
             override fun onStart(owner: LifecycleOwner) {
                 pageDecoder.onHidden(false)
+                // First, as what follows may ask where the audio is.
+                if (::playerSleepTimer.isInitialized) showPlayer(true)
                 val core = androidCore
                 // Returning to the app may find files changed or a folder's grant gone.
                 if (startedOnce && core != null && !core.linked.linkedScan.value.running) {
@@ -134,7 +136,6 @@ class VersoApplication : Application(), AudioPlaybackHost {
                     appScope.launch { core.storyteller.returned() }
                 }
                 startedOnce = true
-                if (::playerSleepTimer.isInitialized) showPlayer(true)
             }
 
             // Not in onTrimMemory: Android doesn't call that while the audio plays on, as its service

@@ -314,6 +314,7 @@ class SessionAudioPlayerTest {
         advanceTimeBy(4_999)
         player.visible = true
         assertEquals(AudioPoint(0, 45_000), player.state.value?.at, "at once")
+        assertEquals(AudioPoint(0, 45_000), session.heard.last(), "also for a sync and the ebook")
 
         // A stop before a jump arrives tells where it played last, however long ago the report was.
         player.visible = false

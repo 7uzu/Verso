@@ -143,21 +143,28 @@ class Media3Backend(private val context: Context, private val player: () -> Audi
         // back. A jump to where it is now wakes it there.
         if (sound != this.sound && exo.isPlaying && exo.isSleepingForOffload) exo.seekTo(exo.currentPosition)
         this.sound = sound
+        // Gone before ExoPlayer asks whether the sound chip can decode: an effect may rule that out.
+        if (!sound.boost) dropEnhancer()
         // Before the boost, whose effect works only on sound decoded here.
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
             .setAudioOffloadPreferences(offloadPreferences(sound))
             .build()
         exo.setPlaybackSpeed(sound.speed)
         exo.skipSilenceEnabled = sound.skipSilence
-        try {
-            if (sound.boost && enhancer == null) {
-                enhancer = LoudnessEnhancer(exo.audioSessionId).apply { setTargetGain(BOOST_MILLIBELS) }
+        if (sound.boost && enhancer == null) try {
+            enhancer = LoudnessEnhancer(exo.audioSessionId).apply {
+                setTargetGain(BOOST_MILLIBELS)
+                enabled = true
             }
-            enhancer?.enabled = sound.boost
         } catch (e: RuntimeException) {
             // Some phones have no such effect.
             VersoLog.w("Audio", "volume boost failed: $e")
         }
+    }
+
+    private fun dropEnhancer() {
+        enhancer?.release()
+        enhancer = null
     }
 
     override fun setVolume(volume: Float) {
@@ -221,8 +228,7 @@ class Media3Backend(private val context: Context, private val player: () -> Audi
     }
 
     private fun release() {
-        enhancer?.release()
-        enhancer = null
+        dropEnhancer()
         exo?.release()
         exo = null
         sound = null

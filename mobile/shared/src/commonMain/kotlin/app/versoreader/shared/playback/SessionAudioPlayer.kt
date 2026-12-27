@@ -142,11 +142,12 @@ class SessionAudioPlayer(
             if (field == value) return
             field = value
             val book = book ?: return
+            // Whoever looks again sees the place at once, and so does the session, which a sync and the
+            // ebook ask for it.
+            if (value && book.ticks?.isActive == true) look(book)
             applySound(book)
             if (book.ticks?.isActive != true) return
             book.ticks?.cancel()
-            // Whoever looks again sees the place at once.
-            if (value) publish(book)
             book.ticks = book.scope.launch { tick(book) }
         }
 
