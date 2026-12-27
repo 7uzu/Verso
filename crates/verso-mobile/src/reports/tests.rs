@@ -152,6 +152,56 @@ fn readiness_resumes_ingestion_and_feedback_sends_the_exact_preview() {
 }
 
 #[test]
+fn feedback_without_logs_only_needs_network_even_before_loading_credentials_or_links() {
+    let server = Server::start(vec![("/report", Reply::Status(202))]);
+    let (_dir, app) = test_app(TestWaker::new());
+    let reports = open(&app, server.url("/report"));
+    reports.send_feedback("offline".into(), None, false, None).unwrap();
+    assert!(matches!(events(&reports, 1).as_slice(), [ReportsEvent::Sent { success: false, .. }]));
+    app.set_network_link(NetworkLink::Connected).unwrap();
+    reports.send_feedback("with logs".into(), None, true, None).unwrap();
+    reports.send_feedback("without logs".into(), None, false, None).unwrap();
+    assert!(matches!(
+        events(&reports, 2).as_slice(),
+        [ReportsEvent::Sent { success: false, .. }, ReportsEvent::Sent { success: true, .. }]
+    ));
+    assert_eq!(server.paths(), ["/report"]);
+    let sent = ReportEnvelope::decode(&server.request(0).body_bytes).unwrap();
+    assert_eq!(sent.feedback.unwrap().message, "without logs");
+    assert!(sent.files.is_empty());
+}
+
+#[test]
+fn lost_credentials_block_diagnostics_until_replaced() {
+    let server = Server::start(vec![("/report", Reply::Status(202))]);
+    let waker = TestWaker::new();
+    let (_dir, app) = test_app(waker.clone());
+    let dir = app.paths.data.join("secrets");
+    let old = SecretStore::new(dir.clone(), FakeCipher::new(), Arc::new(SavedSettings::load(app.paths.clone())));
+    old.update(|s| s.deepl_key = Some("old-key".into())).unwrap();
+    let cipher = FakeCipher::new();
+    cipher.replace_key();
+    let credentials = app.open_credentials(dir.display().to_string(), cipher).unwrap();
+    until(|| !credentials.drain().unwrap().is_empty());
+    app.links.restore();
+    enable(&app);
+    app.set_network_link(NetworkLink::Connected).unwrap();
+    let reports = open(&app, server.url("/report"));
+    reports.ingest_exit(ExitReport::Jvm { stack: "trace".into() }).unwrap();
+    reports.flush_if_enabled().unwrap();
+    reports.preview_feedback().unwrap();
+    assert!(matches!(events(&reports, 1).as_slice(), [ReportsEvent::Preview { files: None, .. }]));
+    assert!(server.paths().is_empty());
+
+    waker.take();
+    credentials.set_deepl_key("replacement".into()).unwrap();
+    waker.wait_for(dirty::REPORTS);
+    assert!(matches!(events(&reports, 1).as_slice(), [ReportsEvent::Ingested { saved: true, .. }]));
+    barrier(&reports);
+    assert_eq!(server.paths(), ["/report"]);
+}
+
+#[test]
 fn restored_links_wake_an_already_unlocked_worker() {
     let waker = TestWaker::new();
     let (_dir, app) = test_app(waker.clone());

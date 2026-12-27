@@ -4,8 +4,8 @@
 //! (or remove a pending marker) only after that receipt says saved.
 //!
 //! While the linked folders or secrets are unknown, background work waits
-//! for a wake from their loaders. Interactive calls fail so a locked
-//! Keystore can't leave a feedback form spinning indefinitely.
+//! for a wake from their loaders. Interactive diagnostics fail promptly.
+//! Feedback without attachments needs only a network connection.
 
 mod queue;
 #[cfg(test)]

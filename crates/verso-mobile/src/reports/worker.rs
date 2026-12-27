@@ -81,7 +81,7 @@ impl Worker {
         // Publish the wait before checking readiness so a concurrent
         // loader's wake cannot race past us.
         self.shared.waiting.store(true, Ordering::Release);
-        if !self.known() || matches!(self.inputs.links.folders(), Err(MobileError::NotReady)) {
+        if !self.credentials_ready() || matches!(self.inputs.links.folders(), Err(MobileError::NotReady)) {
             return;
         }
         self.shared.waiting.store(false, Ordering::Release);
@@ -108,12 +108,12 @@ impl Worker {
         }
     }
 
-    fn known(&self) -> bool {
-        self.inputs.secrets.get().is_some_and(|s| s.is_known())
+    fn credentials_ready(&self) -> bool {
+        self.inputs.secrets.get().is_some_and(|s| s.report_secrets().is_some())
     }
 
     fn enabled(&self) -> Result<bool> {
-        ensure!(self.known(), "secrets unavailable");
+        ensure!(self.credentials_ready(), "secrets unavailable");
         self.inputs.links.folders()?;
         Ok(self.inputs.settings.read()?.crash_reports)
     }
@@ -126,8 +126,7 @@ impl Worker {
         let folders = self.inputs.links.folders()?;
         let settings = self.inputs.settings.read()?;
         let saved = settings.progress_sync;
-        let store = self.inputs.secrets.get().filter(|s| s.is_known()).ok_or(MobileError::NotReady)?;
-        let secrets = store.get();
+        let secrets = self.inputs.secrets.get().and_then(|s| s.report_secrets()).ok_or(MobileError::NotReady)?;
         let sync = secrets.sync;
         let story = secrets.storyteller;
         Ok(Redactor::new(
@@ -265,8 +264,10 @@ impl Worker {
     }
 
     fn feedback(&mut self, feedback: Feedback, logs: bool, preview: Option<u64>) -> Result<()> {
-        self.enabled()?;
         ensure!(self.online(), "offline");
+        if logs {
+            self.enabled()?;
+        }
         let mut report = self.envelope(ReportKind::Feedback);
         report.feedback = Some(feedback);
         let gzip = if !logs {

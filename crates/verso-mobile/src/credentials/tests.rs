@@ -33,7 +33,7 @@ impl FakeCipher {
     pub(crate) fn set_down(&self, down: bool) {
         self.set(if down { Keystore::Down } else { Keystore::Works });
     }
-    fn replace_key(&self) {
+    pub(crate) fn replace_key(&self) {
         self.key.fetch_add(1, Ordering::SeqCst);
     }
 }
@@ -208,8 +208,11 @@ fn missing_or_unreadable_secrets_read_as_signed_out_and_can_be_saved_again() {
         assert!(sync.on && sync.address == "https://sync.test", "{name}: the other settings stay");
         assert_eq!(settings.get().theme, crate::Theme::Sepia, "{name}");
         assert!(store.get().is_empty(), "{name}");
+        assert!(store.is_known(), "{name}");
+        assert_eq!(store.report_secrets().is_some(), name == "restored", "{name}");
 
         store.update(|secrets| secrets.deepl_key = Some("new".into())).unwrap();
+        assert_eq!(store.report_secrets().unwrap().deepl_key.as_deref(), Some("new"), "{name}");
         assert_eq!(phone.start().1.get().deepl_key.as_deref(), Some("new"), "{name}");
     }
 }
@@ -262,8 +265,18 @@ fn a_key_that_fails_on_three_days_is_replaced() {
     std::fs::write(&failed, "2 100").unwrap();
     let (_settings, store) = phone.start();
     assert_eq!(store.deepl_key(), Some(None), "signed out");
+    assert!(store.report_secrets().is_none());
+    phone.cipher.set_down(false);
+    store.load();
+    assert!(store.report_secrets().is_some());
+    assert!(!failed.exists());
+
+    phone.cipher.set(Keystore::KeyFails);
+    std::fs::write(&failed, "2 100").unwrap();
+    let (_settings, store) = phone.start();
     store.update(|secrets| secrets.deepl_key = Some("new".into())).unwrap();
     assert!(!failed.exists());
+    assert_eq!(store.report_secrets().unwrap().deepl_key.as_deref(), Some("new"));
     assert_eq!(phone.start().1.deepl_key(), Some(Some("new".into())));
 }
 
