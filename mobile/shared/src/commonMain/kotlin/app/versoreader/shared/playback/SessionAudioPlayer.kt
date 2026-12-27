@@ -701,6 +701,7 @@ class SessionAudioPlayer(
         if (this.book !== book) return
         val at = place(book)
         if (book.loaded && book.problem == null) learnDuration(book, at.track, backend.durationMs)
+        val sound = sound(book)
         val state = PlaybackState(
             bookId = book.id,
             title = book.title,
@@ -709,7 +710,8 @@ class SessionAudioPlayer(
             tracks = book.tracks,
             at = at,
             chapters = book.chapters,
-            speed = sound(book).speed,
+            speed = sound.speed,
+            skipsSilence = sound.skipSilence,
             ownSpeed = book.ownSpeed != null,
             canSetOwnSpeed = book.loaded && book.session != null,
             problem = book.problem,

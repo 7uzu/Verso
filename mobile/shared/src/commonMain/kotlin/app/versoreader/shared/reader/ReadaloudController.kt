@@ -27,12 +27,16 @@ private const val HELD_GAP_MS = 1_000L
 /** The sleep between looks at a playing readaloud, bounded as its place may drift or be told late. */
 private val LOOK_MS = 50L..1_000L
 
+/** The longest sleep while silence is skipped, as nobody can tell how far that takes the place. */
+private const val SKIPPING_LOOK_MS = 100L
+
 /** What of the player's state wakes the loop: not its place, which the loop asks for itself. */
 private data class Wake(
     val bookId: String,
     val status: PlaybackStatus,
     val jumps: Int,
     val speed: Float,
+    val skipsSilence: Boolean,
     val track: Int,
     val problem: PlaybackProblem?,
 )
@@ -169,7 +173,7 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         ticks?.cancel()
         ticks = scope.launch {
             player.state
-                .distinctUntilChangedBy { it?.run { Wake(bookId, status, jumps, speed, at.track, problem) } }
+                .distinctUntilChangedBy { it?.run { Wake(bookId, status, jumps, speed, skipsSilence, at.track, problem) } }
                 .collectLatest { playback ->
                     if (!loaded && playback?.bookId == session.bookId) session.attachNarration()
                     if (playback?.bookId != session.bookId || playback.status == PlaybackStatus.Loading) {
@@ -181,7 +185,8 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
                         at = now
                         update()
                         if (playback.status != PlaybackStatus.Playing) break
-                        delay(untilChange(now, playback.speed))
+                        val sleep = untilChange(now, playback.speed)
+                        delay(if (playback.skipsSilence) minOf(sleep, SKIPPING_LOOK_MS) else sleep)
                     } while (true)
                 }
         }

@@ -504,6 +504,17 @@ class ReaderViewModelTest {
         advanceTimeBy(401)
         assertEquals(1, cue())
 
+        // Skipped silence takes it on by more than the time that passed.
+        val settings = read.core.settings.phoneSettings
+        read.player.seekTo(AudioPoint(0, 1_000))
+        read.core.settings.update(settings.copy(skipSilence = true))
+        runCurrent()
+        read.backend.playTo(12_000)
+        advanceTimeBy(101)
+        assertEquals(1, cue())
+        read.core.settings.update(settings)
+        runCurrent()
+
         // A new speed does, and shortens the sleep with it.
         read.player.seekTo(AudioPoint(0, 9_600))
         runCurrent()

@@ -129,6 +129,8 @@ data class PlaybackState(
     val at: AudioPoint = AudioPoint(0, 0),
     val chapters: List<AudioChapter> = emptyList(),
     val speed: Float = 1f,
+    /** Silence is jumped over, which [jumps] doesn't count, so the place can run ahead of [speed]. */
+    val skipsSilence: Boolean = false,
     /** The speed is this book's own. */
     val ownSpeed: Boolean = false,
     /** The book is loaded, so [AudioPlayer.setSpeed] can give it a speed of its own. */

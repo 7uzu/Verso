@@ -394,7 +394,9 @@ class AndroidVersoCore(
      */
     private fun drain(dirty: Int) {
         // Nothing wakes for credentials that wait to be opened again: any drain tries.
-        val waiting = if (androidCredentials.reopening) Subsystem.CREDENTIALS.bit else 0
+        var waiting = if (androidCredentials.reopening) Subsystem.CREDENTIALS.bit else 0
+        // Nor for a snapshot left behind for a reader, should its end not have drained it.
+        if (activeReader.value == null && books.deferringSnapshot) waiting = waiting or Subsystem.LIBRARY.bit
         drainDirty(dirty or waiting) { subsystem ->
             when (subsystem) {
                 Subsystem.FONTS -> drainFonts()
