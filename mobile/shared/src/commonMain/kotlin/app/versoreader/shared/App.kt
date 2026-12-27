@@ -586,6 +586,10 @@ private fun AppContent(
     LaunchedEffect(Unit) {
         if (importedBook == null) playerViewModel.restore(restorePlayer.bookId)
     }
+    LaunchedEffect(route.readerVisible, imageLoader) {
+        // Release strong references while reading. A quick return can reuse surviving covers.
+        if (route.readerVisible) imageLoader.memoryCache?.trimToSize(0)
+    }
     LaunchedEffect(route.readerVisible, viewport.screen) {
         if (route.readerVisible) readerViewModel.resize(viewport.screen)
     }

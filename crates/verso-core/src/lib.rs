@@ -23,6 +23,7 @@ pub mod koreader;
 pub mod library;
 pub mod lock;
 pub mod markdown;
+mod memory;
 pub mod net;
 pub mod network;
 pub mod online;

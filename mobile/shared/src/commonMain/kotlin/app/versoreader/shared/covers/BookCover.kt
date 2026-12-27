@@ -57,6 +57,8 @@ import coil3.request.crossfade
 import coil3.size.SizeResolver
 import kotlin.math.ceil
 import okio.Buffer
+import okio.Path
+import okio.Path.Companion.toPath
 
 /** The shared book cover corners. Uniform radius keeps clips and shadows on Skia's fast path. */
 internal val CoverShape = RoundedCornerShape(8.dp)
@@ -99,9 +101,12 @@ private class StorytellerCoverKeyer : Keyer<StorytellerCoverKey> {
     override fun key(data: StorytellerCoverKey, options: Options): String = storytellerCacheKey(data)
 }
 
-private class CoverFetcherFactory(private val loader: CoverLoader) : Fetcher.Factory<CoverKey> {
+private class CoverFetcherFactory(private val loader: CoverLoader, private val filesDir: Path) : Fetcher.Factory<CoverKey> {
     override fun create(data: CoverKey, options: Options, imageLoader: ImageLoader): Fetcher =
-        CoverFetcher(options) { loader.load(data.key, data.small) }
+        Fetcher {
+            val source = loader.thumbnail(data, filesDir, options.fileSystem) ?: return@Fetcher null
+            SourceFetchResult(source, "image/png", DataSource.DISK)
+        }
 }
 
 private class PlayerCoverFetcherFactory(private val loader: CoverLoader) : Fetcher.Factory<PlayerCoverKey> {
@@ -133,28 +138,25 @@ private class CoverFetcher(
 }
 
 /**
- * One ImageLoader with the core cover fetcher and a bounded memory cache.
+ * One ImageLoader with the active store’s cover folder and a bounded memory cache.
  * Covers already live in the core's cache, so there is no second disk cache.
  * Create once in app scope and shut the old one down when the core reopens.
  */
-fun versoImageLoader(context: PlatformContext, loader: CoverLoader): ImageLoader =
+fun versoImageLoader(context: PlatformContext, loader: CoverLoader, filesDir: String): ImageLoader =
     ImageLoader.Builder(context)
         .components {
             add(CoverKeyer())
-            add(CoverFetcherFactory(loader))
+            add(CoverFetcherFactory(loader, filesDir.toPath()))
             add(PlayerCoverKeyer())
             add(PlayerCoverFetcherFactory(loader))
             add(StorytellerCoverKeyer())
             add(StorytellerCoverFetcherFactory(loader))
         }
         .memoryCache {
-            MemoryCache.Builder().maxSizePercent(context, COVER_MEMORY_FRACTION).build()
+            MemoryCache.Builder().maxSizeBytes(24L * 1024 * 1024).build()
         }
         .diskCachePolicy(CachePolicy.DISABLED)
         .build()
-
-/** Share of the heap covers may hold in memory. */
-internal const val COVER_MEMORY_FRACTION = 0.10
 
 /** Duration for a cold cover fading in over its placeholder. */
 internal const val COVER_FADE_MS = 150

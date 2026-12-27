@@ -445,7 +445,14 @@ internal class TabPagerCoordinator(initialTab: Tab) {
  */
 val LocalPageShown = compositionLocalOf { true }
 
-/** How long the page in view has to itself, with nothing moving, before each other one is built. */
+internal fun Tab.buildImmediately(selected: Tab, current: Int, target: Int, offset: Float): Boolean =
+    fillsAtOnce(ordinal, selected.ordinal, current, target, offset, dragging = false, hidden = false)
+
+/** The Notes page starts the annotation worker, so only a tap or swipe should build it. */
+internal fun nextIdleTab(built: List<Boolean>): Tab? =
+    Tab.entries.firstOrNull { it != Tab.Notes && !built[it.ordinal] }
+
+/** How long the page in view has to itself before another page can be built. */
 private const val PAGES_IDLE_MS = 500L
 
 /** How long a pager let go between two pages may take to start its own settling. */
@@ -625,16 +632,13 @@ internal fun TabPager(
         }
     }
 
-    // All three pages stay built, so a tab change builds none. Not from the start: a start or a
-    // return from another screen builds the page in view alone, and the others stay empty until
-    // they come into view or, one at a time, until nothing moves.
+    // Keep each page once built. Home and Library can also warm up between gestures.
     val built = remember(state) { mutableStateListOf(*Array(Tab.entries.size) { false }) }
     LaunchedEffect(state) {
         withFrameNanos { }
-        while (false in built) {
+        while (nextIdleTab(built) != null) {
             touch.awaitRest(PAGES_IDLE_MS)
-            val next = built.indexOf(false)
-            if (next >= 0) built[next] = true
+            nextIdleTab(built)?.let { built[it.ordinal] = true }
         }
     }
 
@@ -650,10 +654,7 @@ internal fun TabPager(
         val active = isPagerPageActive(page, tab, state.settledPage)
         val atOnce by remember(state, page) {
             derivedStateOf {
-                fillsAtOnce(
-                    page, latestTab.ordinal, state.currentPage, state.targetPage, state.currentPageOffsetFraction,
-                    dragging = false, hidden = false,
-                )
+                item.buildImmediately(latestTab, state.currentPage, state.targetPage, state.currentPageOffsetFraction)
             }
         }
         if (atOnce) SideEffect { built[page] = true }

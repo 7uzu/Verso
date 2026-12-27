@@ -3,6 +3,7 @@ package app.versoreader
 import android.app.ActivityManager
 import android.app.Application
 import android.app.PendingIntent
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.os.SystemClock
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -34,6 +35,7 @@ import app.versoreader.shared.reader.AndroidLinkOpener
 import app.versoreader.shared.reader.AndroidPageDecoder
 import app.versoreader.shared.reader.LinkOpener
 import coil3.ImageLoader
+import coil3.memory.MemoryCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -83,8 +85,6 @@ class VersoApplication : Application(), AudioPlaybackHost {
     lateinit var sharing: Sharing
         private set
     lateinit var fileSaver: AndroidFileSaver
-        private set
-    lateinit var coverLoader: CoverLoader
         private set
     lateinit var imageLoader: ImageLoader
         private set
@@ -142,6 +142,7 @@ class VersoApplication : Application(), AudioPlaybackHost {
             // keeps the process important. This comes 700 ms late, so a rotation doesn't get here.
             override fun onStop(owner: LifecycleOwner) {
                 pageDecoder.onHidden(true)
+                if (::imageLoader.isInitialized) imageLoader.memoryCache?.trimCovers(TRIM_MEMORY_UI_HIDDEN)
                 if (androidCore == null) return
                 appScope.launch(Dispatchers.Main.immediate) {
                     showPlayer(false)
@@ -156,6 +157,7 @@ class VersoApplication : Application(), AudioPlaybackHost {
     /** Below Android 14 also with the app on the screen; out of sight, onStop above has freed most. */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        if (::imageLoader.isInitialized) imageLoader.memoryCache?.trimCovers(level)
         @Suppress("DEPRECATION")
         if (level >= TRIM_MEMORY_RUNNING_LOW && ::pageDecoder.isInitialized) pageDecoder.onMemoryLow()
     }
@@ -214,8 +216,7 @@ class VersoApplication : Application(), AudioPlaybackHost {
         ) { player.timed = it }
         // A headset starts the app without a screen, and then no onStop comes.
         showPlayer(ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
-        coverLoader = CoverLoader(opened)
-        imageLoader = versoImageLoader(this, coverLoader)
+        imageLoader = versoImageLoader(this, CoverLoader(opened), desired.filesDir.absolutePath)
         _coreGeneration.value += 1
         opened
     }
@@ -225,5 +226,13 @@ class VersoApplication : Application(), AudioPlaybackHost {
         @Suppress("DEPRECATION")
         val info = packageManager.getPackageInfo(packageName, 0)
         return "${info.versionName ?: "0"}:${info.lastUpdateTime}"
+    }
+}
+
+@Suppress("DEPRECATION")
+internal fun MemoryCache.trimCovers(level: Int) {
+    when {
+        level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> clear()
+        level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> trimToSize(size / 2)
     }
 }

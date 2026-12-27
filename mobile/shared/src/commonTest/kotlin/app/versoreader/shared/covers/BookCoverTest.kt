@@ -8,6 +8,8 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import okio.FileSystem
+import okio.Path.Companion.toPath
 
 class BookCoverTest {
     @Test
@@ -29,10 +31,16 @@ class BookCoverTest {
     }
 
     @Test
-    fun missingArtworkLoadsAsNullSoThePlaceholderStays() = runTest {
-        val loader = CoverLoader(FakeVersoCore())
-        assertNull(loader.load("no-such-cover"))
-        assertNull(loader.load("no-such-cover", small = true))
+    fun invalidKeysNeverReachTheFilesystemOrCore() = runTest {
+        val core = FakeVersoCore()
+        val loader = CoverLoader(core)
+        val root = "/files".toPath()
+        for (key in listOf("", "0", "..", "../ab", "ab/../ff", "ab\\ff", "ab.png", "zz", "１２", "ab ")) {
+            val cover = CoverKey(key, small = false)
+            assertNull(cover.pathIn(root))
+            assertNull(loader.thumbnail(cover, root, FileSystem.SYSTEM))
+        }
+        assertEquals(0L, core.library.nextCoverRequest)
     }
 
     @Test

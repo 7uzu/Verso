@@ -18,6 +18,18 @@ import kotlin.test.assertTrue
 
 class NavigationTest {
     @Test
+    fun notesWaitsForATapOrSwipeEvenAfterTheOtherPagesAreBuilt() {
+        assertEquals(Tab.Library, nextIdleTab(listOf(true, false, false)))
+        assertNull(nextIdleTab(listOf(true, true, false)))
+        val home = Tab.Home.ordinal
+        val library = Tab.Library.ordinal
+        assertFalse(Tab.Notes.buildImmediately(Tab.Home, home, home, 0f))
+        assertFalse(Tab.Notes.buildImmediately(Tab.Library, library, home, -0.2f))
+        assertTrue(Tab.Notes.buildImmediately(Tab.Notes, home, home, 0f))
+        assertTrue(Tab.Notes.buildImmediately(Tab.Library, library, library, 0.1f))
+    }
+
+    @Test
     fun rapidTabChangesRestoreLibraryDepthAndOnlyTheTopSurfaceWins() {
         fun top(tab: Tab, reader: Boolean = false, dictionaries: Boolean = false) =
             destination(tab, group = true, search = true, stats = false, details = false, reader, dictionaries)

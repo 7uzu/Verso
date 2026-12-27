@@ -5,7 +5,7 @@
 //! the first frame) or an earlier request such as `Command::Open`.
 //! Rendered pages reuse buffers from a bounded `PixelPool`
 //! (at most 4 buffers within the device's page budget) and closing a book drops
-//! pooled buffers and calls `malloc_trim(0)` so glibc returns freed arenas to the OS. Before any
+//! pooled buffers and asks the allocator to return free pages to the OS. Before any
 //! book open, `prelayout.before_open` (the app's `BackgroundLayout`) kills any
 //! idle pre-layout child and reloads crengine's cache index if a run started
 //! laying out a book. An open
@@ -1460,7 +1460,7 @@ impl EngineLoop {
             }
             Command::Trim => {
                 if self.close_area_pool() | self.renew_page_pool() {
-                    release_freed_memory();
+                    crate::memory::release_freed_memory();
                 }
             }
             Command::KeepSpares(keep) => {
@@ -1550,7 +1550,7 @@ impl EngineLoop {
     fn close_book(&mut self) {
         self.close_pools();
         if self.doc.take().is_some() {
-            release_freed_memory();
+            crate::memory::release_freed_memory();
         }
         self.open_book = None;
         #[cfg(feature = "audio")]
@@ -2130,19 +2130,6 @@ fn needs_full_layout(c: &Command, generation: u64) -> bool {
         _ => return false,
     };
     g == generation
-}
-/// Gives the pages of a closed book back to the system. glibc keeps freed
-/// memory in whichever of its per-thread arenas allocated it, so a closed
-/// book's DOM, caches and page buffers would otherwise stay resident until
-/// that arena happens to be reused (measured: 4-9 MiB after a few reopens).
-fn release_freed_memory() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    {
-        let started = Instant::now();
-        // SAFETY: malloc_trim only returns free heap pages to the system.
-        unsafe { libc::malloc_trim(0) };
-        log::debug!("freed memory released in {:?}", started.elapsed());
-    }
 }
 #[cfg(test)]
 mod tests;

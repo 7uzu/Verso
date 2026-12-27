@@ -35,7 +35,8 @@ fun registerRustAndroid(
     doFirst {
         out.get().asFile.deleteRecursively()
     }
-    val args = mutableListOf("cargo", "ndk")
+    // Link against minSdk. The default API 21 stubs lack mallopt.
+    val args = mutableListOf("cargo", "ndk", "--platform", "26")
     for (abi in rustAbis) {
         args += listOf("-t", abi)
     }

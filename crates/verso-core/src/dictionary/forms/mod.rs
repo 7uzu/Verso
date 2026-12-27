@@ -164,11 +164,7 @@ impl WordForms {
         // glibc keeps freed memory in the arena that allocated it; a loaded
         // dictionary is 3-12 MiB that would otherwise stay resident
         // (measured on the Kindle: about 10 MiB after closing a German book).
-        #[cfg(all(target_os = "linux", target_env = "gnu"))]
-        // SAFETY: malloc_trim only returns free heap pages to the system.
-        unsafe {
-            libc::malloc_trim(0)
-        };
+        crate::memory::release_freed_memory();
     }
 
     /// The language of the open Hunspell dictionary.
