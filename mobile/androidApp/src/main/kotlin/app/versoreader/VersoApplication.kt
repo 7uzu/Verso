@@ -5,7 +5,9 @@ import android.app.Application
 import android.app.PendingIntent
 import android.content.ComponentCallbacks2
 import android.content.Intent
+import android.os.Process
 import android.os.SystemClock
+import android.util.Log
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -19,6 +21,7 @@ import app.versoreader.shared.core.AndroidSharing
 import app.versoreader.shared.core.AndroidVersoCore
 import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.BatteryMonitor
+import app.versoreader.shared.core.CapturedBuild
 import app.versoreader.shared.core.LanguagePlatform
 import app.versoreader.shared.core.Sharing
 import app.versoreader.shared.core.SleepTimer
@@ -36,6 +39,7 @@ import app.versoreader.shared.reader.AndroidPageDecoder
 import app.versoreader.shared.reader.LinkOpener
 import coil3.ImageLoader
 import coil3.memory.MemoryCache
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -108,8 +112,21 @@ class VersoApplication : Application(), AudioPlaybackHost {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    /** As Rust names it in its own markers: the version there is Cargo.toml's too. */
+    private val runningBuild = CapturedBuild(BuildConfig.VERSION_NAME, BuildConfig.BUILD_ID)
+    private lateinit var crashHandler: CrashHandler
+    private val reportsChecked = AtomicBoolean(false)
+
+    /** One at a time, so that the last one stays. */
+    private val summaries = Dispatchers.IO.limitedParallelism(1)
+
     override fun onCreate() {
         super.onCreate()
+        val storage = DebugHarness.resolveStorage(this)
+        crashHandler = CrashHandler(runningBuild, Process.myPid(), Thread.getDefaultUncaughtExceptionHandler())
+        crashHandler.reportsDir = storage.reportsDir
+        Thread.setDefaultUncaughtExceptionHandler(crashHandler)
+        recordSummary(storage)
         importer = AndroidImporter(this)
         sharing = AndroidSharing(this)
         fileSaver = AndroidFileSaver(this)
@@ -173,6 +190,40 @@ class VersoApplication : Application(), AudioPlaybackHost {
         return result
     }
 
+    /**
+     * Reports what earlier runs left behind, once per process and in its scope: it may wait for the
+     * saved logins longer than an activity lives. For after the first draw.
+     */
+    internal fun checkReports() {
+        if (!reportsChecked.compareAndSet(false, true)) return
+        val (core, storage) = synchronized(coreLock) { (androidCore ?: return) to (activeStorage ?: return) }
+        appScope.launch(Dispatchers.IO) {
+            // A scenario keeps its crashes to itself, unless it was given a server of its own.
+            if (storage.isolated && DebugHarness.reportUrl(this@VersoApplication) == null) return@launch
+            @Suppress("DEPRECATION")
+            val installedAtMs = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
+            ReportCheck(
+                dir = storage.reportsDir,
+                isolated = storage.isolated,
+                running = runningBuild,
+                installedAtMs = installedAtMs,
+                exits = { processExits(this@VersoApplication) },
+                log = { Log.w("Verso", "[Reports] $it") },
+            ).run(core.reports)
+        }
+    }
+
+    /** For the record Android makes of this process's exit; it asks another process, so off the main thread. */
+    private fun recordSummary(storage: StorageDirs) {
+        appScope.launch(summaries) {
+            try {
+                recordProcessSummary(this@VersoApplication, ProcessSummary(runningBuild, storage.isolated))
+            } catch (e: RuntimeException) {
+                Log.w("Verso", "[Reports] cannot record the running build: $e")
+            }
+        }
+    }
+
     private fun showPlayer(visible: Boolean) {
         sessionPlayer.visible = visible
         playerSleepTimer.visible = visible
@@ -201,9 +252,17 @@ class VersoApplication : Application(), AudioPlaybackHost {
             bookSource = AndroidBookSource(contentResolver),
             secretsDir = desired.secretsDir.absolutePath,
             lowRam = activityManager?.isLowRamDevice == true,
+            buildId = BuildConfig.BUILD_ID,
+            defaultCrashReports = BuildConfig.DEFAULT_CRASH_REPORTS,
+            reportUrl = DebugHarness.reportUrl(this),
         )
         androidCore = opened
         activeStorage = desired
+        if (crashHandler.reportsDir != desired.reportsDir) {
+            // A debug scenario began or ended.
+            crashHandler.reportsDir = desired.reportsDir
+            recordSummary(desired)
+        }
         if (::playerSleepTimer.isInitialized) playerSleepTimer.dispose()
         if (::sessionPlayer.isInitialized) sessionPlayer.dispose()
         val player = SessionAudioPlayer(

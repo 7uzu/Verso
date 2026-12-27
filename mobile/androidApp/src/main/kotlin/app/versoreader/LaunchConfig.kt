@@ -9,7 +9,10 @@ internal data class StorageDirs(
     /** Never backed up: `noBackupFilesDir`, or a scenario's own folder. */
     val secretsDir: File,
     val isolated: Boolean,
-)
+) {
+    /** Where a crash leaves its marker, and Rust keeps its queue of reports. */
+    val reportsDir: File get() = File(filesDir, "verso/reports")
+}
 
 /** Optional deterministic display overrides supplied only in debug builds. */
 internal data class DisplayOverrides(

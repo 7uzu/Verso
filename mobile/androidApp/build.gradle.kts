@@ -1,3 +1,6 @@
+import com.android.build.api.variant.BuildConfigField
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -24,6 +27,34 @@ val minifyEnabled = providers.gradleProperty("verso.minify").map { raw ->
 // `-Pverso.checkApp=true`: a second app, "Verso check", with data of its own, for checks and device tests on a
 // phone that also holds someone's real library.
 val checkApp = providers.gradleProperty("verso.checkApp").map { it.toBooleanStrict() }.getOrElse(false)
+
+// Whether a fresh install sends crash reports until the reader chooses; F-Droid builds with `false`.
+val defaultCrashReports = providers.gradleProperty("verso.defaultCrashReports").map { it.toBooleanStrict() }.getOrElse(true)
+
+// Where a debug build's scenarios send their reports. A release build has no such field.
+val reportUrl = providers.gradleProperty("verso.reportUrl").getOrElse("")
+
+/** The commit, or "nogit" for a build from a source archive or without git. */
+abstract class GitCommit : ValueSource<String, GitCommit.Parameters> {
+    interface Parameters : ValueSourceParameters {
+        val root: DirectoryProperty
+    }
+
+    override fun obtain(): String {
+        val root = parameters.root.get().asFile
+        // Git would look further up, and could name the commit of another repository.
+        if (!root.resolve(".git").exists()) return "nogit"
+        return try {
+            val git = ProcessBuilder("git", "rev-parse", "--short=12", "HEAD").directory(root)
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start()
+            val commit = git.inputStream.bufferedReader().readText().trim()
+            if (git.waitFor(10, TimeUnit.SECONDS) && git.exitValue() == 0 && commit.isNotEmpty()) commit else "nogit"
+        } catch (_: IOException) {
+            "nogit"
+        }
+    }
+}
+val gitCommit = providers.of(GitCommit::class) { parameters.root = repoRoot }
 
 // The source is committed, so this needs no network beyond what cargo already does.
 val buildWordForms = tasks.register<Exec>("buildWordForms") {
@@ -107,6 +138,7 @@ android {
         if (checkApp) applicationIdSuffix = ".check"
         manifestPlaceholders["appLabel"] = if (checkApp) "Verso check" else "@string/app_name"
         versionName = appVersion
+        buildConfigField("boolean", "DEFAULT_CRASH_REPORTS", "$defaultCrashReports")
         minSdk = 26
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -116,6 +148,9 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            buildConfigField("String", "REPORT_URL", "\"$reportUrl\"")
+        }
         getByName("release") {
             isMinifyEnabled = minifyEnabled
             isShrinkResources = minifyEnabled
@@ -134,6 +169,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {
@@ -150,6 +186,11 @@ android {
 
 androidComponents {
     onVariants { variant ->
+        // Names the build in reports, to find its symbols: <versionCode>:<commit>.
+        // Without a versionCode Gradle says -1 here and Android 0.
+        val versionCode = variant.outputs.first().versionCode.orElse(0).map { maxOf(it, 0) }
+        val buildId = versionCode.zip(gitCommit) { code, commit -> BuildConfigField("String", "\"$code:$commit\"", null) }
+        variant.buildConfigFields?.put("BUILD_ID", buildId)
         val jniLibs = if (variant.buildType == "debug") sharedJniLibsDebug else sharedJniLibsRelease
         variant.sources.jniLibs?.addStaticSourceDirectory(jniLibs.get().asFile.absolutePath)
         variant.sources.assets?.addStaticSourceDirectory(engineAssetsDir.get().asFile.absolutePath)
@@ -206,6 +247,8 @@ tasks.register("verifyReleaseHygiene") {
             "DebugScenarioSeeder",
             "verso.debug.scenario",
             "debug-fixtures",
+            "verso.debug.report_url",
+            "10.0.2.2",
         )
         val requiredXmlResources = listOf(
             "backup_rules",
