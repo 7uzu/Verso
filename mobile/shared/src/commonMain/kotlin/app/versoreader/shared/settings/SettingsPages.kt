@@ -1188,12 +1188,12 @@ internal fun readaloudRows(settings: PhoneSettings): List<SettingRow> = readalou
     name = key("settings-readaloud-motion"),
     options = readaloudMotionPresets.map { (ms, name) -> SettingChoiceOption(ms.toString(), key(name)) },
     selected = settings.readaloudMotionMs.toString(),
-    hint = key("settings-readaloud-motion-hint"),
     words = "settings-words-readaloud-motion",
     unmatched = motionMs(settings.readaloudMotionMs),
 ) + SettingRange(
     id = SettingIds.ReadaloudMotionTime,
     name = key("settings-readaloud-motion-time"),
+    hint = key("settings-readaloud-motion-hint"),
     value = settings.readaloudMotionMs,
     min = 0,
     max = 1000,
