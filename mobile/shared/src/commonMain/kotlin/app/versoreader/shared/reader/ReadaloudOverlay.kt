@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.isSupported
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -118,6 +119,12 @@ internal fun narrationMark(shape: CueGeometry, style: ReadaloudHighlight, thickn
 /** What a mark is painted with, made once for its [color], or the [accent], and the page's [paper] and [ink]. */
 internal class NarrationPaint(color: HighlightColor?, accent: Color, val paper: Color, ink: Color) {
     val light = paper.luminance() > 0.5f
+    // Before Android 10, Multiply falls back to SrcOver and hides the letters.
+    val fillBlend = when {
+        !light -> BlendMode.Screen
+        BlendMode.Multiply.isSupported() -> BlendMode.Multiply
+        else -> BlendMode.Modulate
+    }
     val fill = narrationFill(color, accent, dark = !light)
     val line = color?.let { highlightLine(it, dark = !light) } ?: accent
     val letters = ColorFilter.colorMatrix(inkMatrix(ink, paper, narrationInk(color, accent, paper)))
@@ -150,8 +157,7 @@ internal fun DrawScope.drawNarration(
     when (mark.style) {
         // Under the ink on light paper and over dark paper: the letters keep their contrast.
         ReadaloudHighlight.Tint -> {
-            val blend = if (paint.light) BlendMode.Multiply else BlendMode.Screen
-            drawPath(merged(0f), paint.fill, blendMode = blend)
+            drawPath(merged(0f), paint.fill, blendMode = paint.fillBlend)
         }
         // The same pixels again in another color. Where areas cross they are only drawn twice.
         ReadaloudHighlight.Text -> if (page != null) {
