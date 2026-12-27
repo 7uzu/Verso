@@ -921,6 +921,10 @@ fn a_whole_page_is_drawn_once_and_brings_its_place() {
 
     // Zoomed in and out again, a region stands in for the page until the next turn.
     let page0 = own(0);
+    let revision = || {
+        let s = session.state.lock_unpoisoned();
+        s.revisions.get(&(s.cache.generation, 0, 0)).copied()
+    };
     assert!(session.double_tap_fixed(150.0, 200.0).unwrap());
     settle(&session, "the page zoomed", |s| s.fixed_state.drawn());
     assert!(session.fixed_viewport().unwrap().unwrap().scale > whole.scale);
@@ -933,6 +937,18 @@ fn a_whole_page_is_drawn_once_and_brings_its_place() {
     settle(&session, "the next page", |s| s.announced.is_some_and(|(_, page, _)| page == 1));
     own(1);
     assert_eq!((regions(), session.fixed_viewport().unwrap().unwrap().page), (2, 1));
+
+    // Left and come back to before that region is drawn, the page still says it changed.
+    assert!(session.go_to_page(0).unwrap());
+    settle(&session, "the first page", |s| s.announced.is_some_and(|(_, page, _)| page == 0));
+    assert!(session.double_tap_fixed(150.0, 200.0).unwrap());
+    settle(&session, "the page zoomed", |s| s.fixed_state.drawn());
+    let zoomed = revision();
+    assert!(session.double_tap_fixed(150.0, 200.0).unwrap());
+    assert!(session.go_to_page(1).unwrap());
+    assert!(session.go_to_page(0).unwrap());
+    settle(&session, "the first page whole", |s| s.fixed_state.drawn() && s.cache.get(1, 0).is_some());
+    assert_ne!(revision(), zoomed, "the zoomed picture is not this one's");
     session.close_book().unwrap();
     closed(&session);
 }

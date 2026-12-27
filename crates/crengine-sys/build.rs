@@ -399,8 +399,9 @@ impl Ctx {
         let mut b = self.c();
         b.files(self.files("libpng", &names)).include(self.p("libpng")).include(&self.gen_inc).include(self.p("zlib"));
         if self.arm64 {
-            // Comic pages: NEON row filters and palette expansion, from the
-            // intrinsics (arm/filter_neon.S is 32-bit).
+            // Pictures in books (MuPDF decodes a comic's PNGs itself): NEON row
+            // filters and palette expansion, from the intrinsics
+            // (arm/filter_neon.S is 32-bit).
             let neon = ["arm_init.c", "filter_neon_intrinsics.c", "palette_neon_intrinsics.c"];
             b.files(self.files("libpng/arm", &neon)).define("PNG_ARM_NEON_OPT", "2");
         } else {

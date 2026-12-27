@@ -129,7 +129,8 @@ impl FixedState {
     /// was drawn before the fit changed, or its revision names the region's.
     fn show_whole(&mut self, generation: u64, page: usize, frame: FixedFrame) -> bool {
         let here = (generation, page);
-        if self.region.as_ref().is_some_and(|(g, p, _)| (*g, *p) == here)
+        if self.outdated_page == Some(page)
+            || self.region.as_ref().is_some_and(|(g, p, _)| (*g, *p) == here)
             || self.active_request.is_some_and(|(g, _, p)| (g, p) == here)
         {
             return false;
