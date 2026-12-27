@@ -8,6 +8,7 @@ import app.versoreader.shared.core.PendingPrompt
 import app.versoreader.shared.core.ReportFile
 import app.versoreader.shared.core.ReportResult
 import app.versoreader.shared.core.Reports
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** Records every call and answers with success, unless [result] or [previewResult] says otherwise. */
@@ -17,6 +18,9 @@ class FakeReports : Reports {
     data class SentFeedback(val message: String, val contact: String?, val includeLogs: Boolean, val previewId: Long?)
 
     override val pendingPrompt = MutableStateFlow<PendingPrompt?>(null)
+
+    /** When set, sending and dismissing answer only once it completes. */
+    var gate: CompletableDeferred<Unit>? = null
 
     /** The outcome of everything but a preview; null refuses. */
     var result: ReportResult? = ReportResult.Done
@@ -48,11 +52,13 @@ class FakeReports : Reports {
 
     override suspend fun sendPending(promptId: String): ReportResult? {
         sent += promptId
+        gate?.await()
         return resolve(promptId)
     }
 
     override suspend fun dismissPending(promptId: String): ReportResult? {
         dismissed += promptId
+        gate?.await()
         return resolve(promptId)
     }
 

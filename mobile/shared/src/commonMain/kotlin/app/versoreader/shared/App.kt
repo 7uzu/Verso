@@ -292,7 +292,7 @@ private fun AppContent(
     beginTrace("verso.app")
     val homeViewModel: HomeViewModel = viewModel(
         key = "home:$coreKey",
-        factory = viewModelFactory { initializer { HomeViewModel(core, audioPlayer.saves, settingsViewModel.store.goalCounting) } },
+        factory = viewModelFactory { initializer { HomeViewModel(core, audioPlayer.saves, settingsViewModel.store.goalCounting, settingsViewModel.settings) } },
     )
     val libraryViewModel: LibraryViewModel = viewModel(
         key = "library:$coreKey",

@@ -82,6 +82,19 @@ class SettingsPagesTest {
     }
 
     @Test
+    fun helpOffersTheCrashReportSwitchOnceSettingsAreRead() {
+        fun switches(settings: PhoneSettings?) =
+            settingsPage(SettingsPage.HelpAndAbout, settings).rows.filterIsInstance<SettingSwitch>()
+
+        assertEquals(emptyList(), switches(null))
+        val settings = FakeVersoCore().settings.phoneSettings
+        for (on in listOf(false, true)) {
+            val row = switches(settings.copy(crashReports = on)).single()
+            assertEquals(SettingIds.CrashReports to on, row.id to row.checked)
+        }
+    }
+
+    @Test
     fun pageTurnsShowsTapZoneChoicesAndANoteForTheChosenZone() {
         val settings = FakeVersoCore().settings.phoneSettings
         val page = settingsPage(SettingsPage.Turns, settings)

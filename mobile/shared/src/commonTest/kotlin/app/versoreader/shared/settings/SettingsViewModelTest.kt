@@ -66,6 +66,24 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun turningCrashReportsOnSendsWhatWaitsOnceItIsSaved() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val settings = SettingsViewModel(core)
+        advanceUntilIdle()
+
+        settings.onToggle(SettingIds.CrashReports, true)
+        advanceUntilIdle()
+        assertTrue(core.settings.phoneSettings.crashReports)
+        assertEquals(1, core.reports.flushes)
+
+        settings.onToggle(SettingIds.CrashReports, false)
+        advanceUntilIdle()
+        assertFalse(core.settings.phoneSettings.crashReports)
+        assertEquals(1, core.reports.flushes)
+        settings.viewModelScope.cancel()
+    }
+
+    @Test
     fun sheetAndPageShareSettingsWithoutLosingRapidEdits() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val settings = SettingsViewModel(core)

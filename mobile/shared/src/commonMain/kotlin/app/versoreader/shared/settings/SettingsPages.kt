@@ -443,6 +443,7 @@ data class SettingsPageData(
 /** Stable row ids used by the pages, actions and tests. */
 internal object SettingIds {
     const val Dictionaries = "dictionaries"
+    const val CrashReports = "crash-reports"
     const val TextSize = "text-size"
     const val Paper = "paper"
     const val PaperDark = "paper-dark"
@@ -1064,7 +1065,7 @@ fun settingsPage(
             page, key("settings-appearance"), settings?.let { appearanceRows(it, language) }.orEmpty(),
         )
         SettingsPage.Language -> SettingsPageData(page, key("settings-language"), languageRows(language))
-        SettingsPage.HelpAndAbout -> SettingsPageData(page, key("settings-help-about"), helpRows(version))
+        SettingsPage.HelpAndAbout -> SettingsPageData(page, key("settings-help-about"), helpRows(version, settings))
         SettingsPage.Guide -> SettingsPageData(page, key("settings-guide"), guideRows())
         SettingsPage.License -> SettingsPageData(page, key("settings-license"), licenseRows())
         SettingsPage.Credits -> SettingsPageData(page, key("settings-credits"), creditsRows())
@@ -2457,7 +2458,7 @@ private fun languageRows(language: AppLanguageState): List<SettingRow> {
     )
 }
 
-private fun helpRows(version: String): List<SettingRow> = listOf(
+private fun helpRows(version: String, settings: PhoneSettings?): List<SettingRow> = listOfNotNull(
     SettingPageRow(
         id = SettingsPage.Guide.id,
         name = key("settings-guide"),
@@ -2473,6 +2474,16 @@ private fun helpRows(version: String): List<SettingRow> = listOf(
         icon = SettingIcon.Info,
         words = "settings-words-version",
     ),
+    settings?.let {
+        SettingSwitch(
+            id = SettingIds.CrashReports,
+            name = key("settings-crash-reports"),
+            checked = it.crashReports,
+            hint = key("settings-crash-reports-hint"),
+            icon = SettingIcon.Cloud,
+            words = "settings-words-crash-reports",
+        )
+    },
     SettingPageRow(
         id = SettingsPage.License.id,
         name = key("settings-license"),
