@@ -677,8 +677,9 @@ pub(super) fn alignment_checks(engine: &CreEngine, layout: &Layout) {
 <p class="right">RightMark</p>
 <p class="center">CenterMark</p>
 <div class="wrap"><p class="inwrap">WrapMark</p></div>
-<p class="just">JustStart alpha beta 123456789012345678901234567890 words follow on the next line.</p>
-<p class="rag">RagStart alpha beta 123456789012345678901234567890 words follow on the next line.</p>
+<p class="just">JustStart in a sea of it 1234567890123456</p>
+<p class="rag">RagStart in a sea of it 1234567890123456</p>
+<p class="just">Sparse alpha beta 1234567890123456</p>
 </body></html>"#,
     )
     .unwrap();
@@ -731,22 +732,27 @@ pub(super) fn alignment_checks(engine: &CreEngine, layout: &Layout) {
     check_headers(&mut doc, "Book");
     let just_book = line_width(&mut doc, "JustStart");
     let rag_book = line_width(&mut doc, "RagStart");
+    let sparse_book = line_width(&mut doc, "Sparse");
     assert!(
         just_book > rag_book + 20,
         "Book: justified ({just_book}) should reach further right than ragged ({rag_book})"
     );
 
     // Left: explicit justify becomes ragged, while right/center stay untouched.
-    doc.set_typography(&Typography { alignment: Alignment::Left, ..base.clone() }, 150, &PageLayout::default(), None)
+    doc.set_typography(&Typography { alignment: Alignment::Left, ..base.clone() }, 300, &PageLayout::default(), None)
         .unwrap();
     check_headers(&mut doc, "Left");
     let just_left = line_width(&mut doc, "JustStart");
+    // The unbreakable number leaves too much room for just two spaces.
+    let sparse_left = line_width(&mut doc, "Sparse");
+    assert!(sparse_left < 500, "fixture needs a short first line");
+    assert_eq!(sparse_book, sparse_left, "overly loose lines keep natural spacing");
     assert!(just_left < just_book - 20, "Left: justified paragraph should become ragged ({just_left} vs {just_book})");
 
     // Justify: explicit left becomes justified, while right/center stay untouched.
     doc.set_typography(
         &Typography { alignment: Alignment::Justify, ..base.clone() },
-        150,
+        300,
         &PageLayout::default(),
         None,
     )

@@ -1525,6 +1525,54 @@ lUInt32 lStr_crc32( lUInt32 prevValue, const void * buf, int size )
     return (color & 0xFF000000) | (out ^ 0x00FFFFFF);
 }"#,
     ),
+    // A short line before a long word can leave very few gaps to justify.
+    // Keep the measured space advances (including the reader's word spacing)
+    // before crengine folds them into word widths. As each gap gets the same
+    // extra pixels (rounded up or down), use the narrowest one as the limit.
+    (
+        "crengine/src/lvtextfm.cpp",
+        "        int initial_letter_word_index = -1;",
+        r#"        int initial_letter_word_index = -1;
+        int minSpaceWidth = 0;
+        auto trackSpace = [&](int pos) {
+            int w = m_widths[pos] - (pos > 0 ? m_widths[pos-1] : 0);
+            if ( w > 0 && (!minSpaceWidth || w < minSpaceWidth) )
+                minSpaceWidth = w;
+        };"#,
+    ),
+    (
+        "crengine/src/lvtextfm.cpp",
+        "                            int dw = getMaxCondensedSpaceTruncation(i-1);",
+        r#"                            if ( !lastWord )
+                                trackSpace(i-1);
+                            int dw = getMaxCondensedSpaceTruncation(i-1);"#,
+    ),
+    (
+        "crengine/src/lvtextfm.cpp",
+        "                        // Current word starts with a space",
+        "                        trackSpace(wstart);\n                        // Current word starts with a space",
+    ),
+    (
+        "crengine/src/lvtextfm.cpp",
+        "int alignment, int rightIndent=0, bool hasInlineBoxes=false",
+        "int alignment, int rightIndent, bool hasInlineBoxes, int minSpaceWidth",
+    ),
+    (
+        "crengine/src/lvtextfm.cpp",
+        "alignLine( frmline, align, rightIndent, hasInlineBoxes );",
+        "alignLine( frmline, align, rightIndent, hasInlineBoxes, minSpaceWidth );",
+    ),
+    // Leave CJK inter-character justification alone. Otherwise, if a space
+    // would more than double, keep normal spacing and align to paragraph start.
+    (
+        "crengine/src/lvtextfm.cpp",
+        "                if ( addSpacePoints>0 ) {",
+        r#"                if ( !m_has_cjk && minSpaceWidth && extraSpace > minSpaceWidth * addSpacePoints ) {
+                    if ( m_para_dir_is_rtl )
+                        frmline->x += extraSpace;
+                }
+                else if ( addSpacePoints>0 ) {"#,
+    ),
     // Don't apply first-line paragraph text-indent to standalone images
     // (e.g. <p><img/></p> when Paragraphs is Indent/Both or Book styles is
     // off). crengine caps inline images to the full block width without
@@ -1601,8 +1649,9 @@ lUInt32 lStr_crc32( lUInt32 prevValue, const void * buf, int size )
     // layouts invalidate cleanly (0x0037: FriBidi; 0x0038: no indent on
     // centered paragraphs; 0x0039: non-linear-combining test; 0x003A: small
     // caps synthesized outside full shaping; 0x003B: object-fit; 0x003C:
-    // crengine 5c7c6e02, whose own layout changes didn't bump it).
-    ("crengine/src/lvtinydom.cpp", "#define FORMATTING_VERSION_ID 0x0036", "#define FORMATTING_VERSION_ID 0x003C"),
+    // crengine 5c7c6e02, whose own layout changes didn't bump it; 0x003D:
+    // bounded justification moves cached inline boxes).
+    ("crengine/src/lvtinydom.cpp", "#define FORMATTING_VERSION_ID 0x0036", "#define FORMATTING_VERSION_ID 0x003D"),
     // HarfBuzz light and FreeType shaping draw the original codepoints, so a
     // font's own 'smcp' never applies there and font-variant: small-caps came
     // out as plain lowercase. Synthesize small caps unless shaping is full.
