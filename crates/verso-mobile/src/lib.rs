@@ -35,7 +35,7 @@ pub use audio::{
     AudioBookmark, AudioBookmarkChange, AudioChapter, AudioEvent, AudioFailure, AudioHandoff, AudioOpened, AudioPoint,
     AudioSession, AudioSource, AudioSyncOffer, AudioTrack, ReadaloudMode,
 };
-pub use bridge::Waker;
+pub use bridge::{Subsystem, Waker};
 pub use credentials::{Credentials, CredentialsEvent, DeepLKeyError, DeepLTier, SecretCipher, Unsealed};
 pub use dictionary::{
     BatteryReading, Dictionary, DictionaryEvent, DictionaryLanguage, DictionaryManageError, DictionarySet,

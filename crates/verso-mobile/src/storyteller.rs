@@ -32,7 +32,7 @@ use verso_core::storyteller::downloads::{Done, Download, Downloads, Refused};
 use verso_core::storyteller::sync::{SyncEvent as CoreSyncEvent, SyncJob as CoreSyncJob};
 
 use crate::app::PhoneNetwork;
-use crate::bridge::{self, Bridge, Waker};
+use crate::bridge::{self, Bridge, Waker, dirty};
 use crate::credentials::{SecretStore, StorytellerLogin};
 use crate::error::MobileError;
 use crate::jobs::JobWorker;
@@ -229,11 +229,11 @@ impl Storyteller {
             Some(closed) => closed.session.downloads.clone(),
             None => {
                 let network: Arc<dyn Network> = network.clone();
-                Downloads::new(store, network, bridge::core_waker(waker.clone()))
+                Downloads::new(store, network, bridge::core_waker(waker.clone(), dirty::STORYTELLER))
             }
         };
         let session = Session { settings, secrets, network, downloads, sync };
-        let bridge = Arc::new(Bridge::new(waker));
+        let bridge = Arc::new(Bridge::new(waker, dirty::STORYTELLER));
         let started = |e| MobileError::Io { message: format!("starting a Storyteller thread: {e}") };
         let gone = StorytellerEvent::WorkerGone;
 

@@ -4,6 +4,7 @@ use super::open::Note;
 use super::tests::{Shelf, closed, laid_out, page_shown, present, wait};
 use super::*;
 use crate::audio::tests::readaloud;
+use crate::bridge::dirty;
 
 fn narration(event: &ReaderEvent) -> bool {
     matches!(event, ReaderEvent::Narration { .. })
@@ -79,6 +80,56 @@ fn narration_joins_the_open_book_whether_it_is_wanted_before_or_after_it_is_read
         assert!(laid_out(&session).1.cue_rects.is_some());
         session.close_book().unwrap();
         closed(&session);
+    }
+}
+
+#[test]
+fn a_failed_save_its_recovery_and_the_readers_end_wake_the_player_too() {
+    use crate::AudioEvent;
+    let shelf = Shelf::with_books(1, readaloud);
+    let id = shelf.id("aloud.epub");
+    // Either may have made the writer they share.
+    for reader_first in [true, false] {
+        let (session, audio) = if reader_first {
+            let session = shelf.open("aloud.epub");
+            wait(&session, |event| matches!(event, ReaderEvent::Layout { .. }));
+            (session, crate::audio::tests::play(&shelf.app, &id).0)
+        } else {
+            let audio = crate::audio::tests::play(&shelf.app, &id).0;
+            let session = shelf.open("aloud.epub");
+            wait(&session, |event| matches!(event, ReaderEvent::Layout { .. }));
+            (session, audio)
+        };
+        // A folder in the record's place can't be written over.
+        let record = shelf.app.paths.data.join("books").join(format!("{id}.json"));
+        let kept = record.with_extension("kept");
+        if record.exists() {
+            std::fs::rename(&record, &kept).unwrap();
+        }
+        std::fs::create_dir_all(&record).unwrap();
+        shelf.waker.take();
+        audio.playing(0, 1_000, 0).unwrap();
+        audio.flush().unwrap();
+        shelf.waker.wait_for(dirty::POSITION_WRITER);
+        wait(&session, |event| matches!(event, ReaderEvent::SaveFailed { .. }));
+        crate::audio::tests::wait(&audio, |event| matches!(event, AudioEvent::SaveFailed { .. }));
+
+        std::fs::remove_dir(&record).unwrap();
+        if kept.exists() {
+            std::fs::rename(&kept, &record).unwrap();
+        }
+        shelf.waker.take();
+        audio.playing(0, 2_000, 0).unwrap();
+        audio.flush().unwrap();
+        shelf.waker.wait_for(dirty::POSITION_WRITER);
+        crate::audio::tests::wait(&audio, |event| matches!(event, AudioEvent::SaveRecovered));
+        wait(&session, |event| matches!(event, ReaderEvent::SaveRecovered));
+
+        shelf.waker.take();
+        session.close_book().unwrap();
+        shelf.waker.wait_for(dirty::ALL);
+        closed(&session);
+        crate::audio::tests::close(&audio);
     }
 }
 

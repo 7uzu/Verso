@@ -14,7 +14,7 @@ use verso_core::storyteller::sync::{
 };
 
 use crate::app::PhoneNetwork;
-use crate::bridge::{self, Waker};
+use crate::bridge::{self, Waker, dirty};
 use crate::credentials::SecretStore;
 use crate::settings::SavedSettings;
 
@@ -46,6 +46,7 @@ fn push_bounded(queue: &mut Vec<CoreSyncEvent>, event: CoreSyncEvent) {
 pub(crate) struct StorytellerSyncHub {
     service: Arc<SyncService>,
     state: Mutex<HubState>,
+    waker: Arc<dyn Waker>,
 }
 
 impl StorytellerSyncHub {
@@ -73,8 +74,9 @@ impl StorytellerSyncHub {
             })
         });
         let net: Arc<dyn Network> = network;
-        let service = SyncService::new(store, net, bridge::core_waker(waker), credentials);
-        Arc::new(Self { service, state: Mutex::default() })
+        let service =
+            SyncService::new(store, net, bridge::core_waker(waker.clone(), dirty::STORYTELLER_SYNC), credentials);
+        Arc::new(Self { service, state: Mutex::default(), waker })
     }
 
     pub(crate) fn send(&self, job: CoreSyncJob) -> bool {
@@ -134,6 +136,8 @@ impl StorytellerSyncHub {
             state.audio_offers.clear();
         }
         let _ = self.service.send(CoreSyncJob::SignOut);
+        // The sessions compare the epoch in their drains.
+        self.waker.wake(dirty::STORYTELLER_SYNC);
     }
 
     pub(crate) fn sign_out_epoch(&self) -> u64 {
@@ -152,6 +156,9 @@ impl StorytellerSyncHub {
             state.reader_offers.clear();
         }
         state.open_reader = open;
+        drop(state);
+        // The player gives up or takes back offers of the reader's book.
+        self.waker.wake(dirty::AUDIO);
     }
 
     pub(crate) fn reader_owns(&self, book_id: &str) -> bool {

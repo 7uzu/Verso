@@ -609,6 +609,7 @@ fn notes_edits_go_through_the_open_reader_and_are_saved_by_notes_once_it_closes(
     assert_eq!((book.book_id.as_deref(), entries.total), (Some(book_id.as_str()), 1));
 
     // Open: the reader makes the edit and saves it, as its own, a little later.
+    shelf.waker.take();
     let NotesEvent::Edited { replacement: Some(noted), saved: false, .. } =
         notes_answer(&notes, notes.set_note(book.key.clone(), id.clone(), Some("from Notes".into())).unwrap())
     else {
@@ -622,6 +623,7 @@ fn notes_edits_go_through_the_open_reader_and_are_saved_by_notes_once_it_closes(
     // Until that save ends the next edit waits, and then changes only its field.
     let recolour = notes.set_style(book.key.clone(), noted, None, Some(HighlightColor::Blue)).unwrap();
     assert_eq!(notes.drain().unwrap(), []);
+    shelf.waker.wait_for(crate::bridge::dirty::ANNOTATIONS);
     wait(&session, |event| matches!(event, ReaderEvent::AnnotationsSaved));
     let NotesEvent::Edited { replacement: Some(noted), .. } = notes_answer(&notes, recolour) else {
         panic!("not recoloured")

@@ -18,7 +18,7 @@ use verso_core::stats::tracker::{Moment, PageMark};
 use super::open::{Job, Note, bridge_waker};
 use super::types::ReaderEvent;
 use super::{Phase, Session};
-use crate::bridge::{self, Bridge};
+use crate::bridge::{self, Bridge, dirty};
 use crate::turns::Notice;
 use verso_core::document::thread::{Command, Page, PageTextRequest};
 use verso_core::lock::MutexExt;
@@ -419,6 +419,8 @@ impl Session {
             hold.claim.cancel();
         }
         self.phase = Phase::Ended;
+        // Notes' held edits and the book's player go on without the reader.
+        self.bridge.wake_others(dirty::ALL);
         self.preview.clear();
         self.stop.store(true, Ordering::Relaxed);
         // Close can't wait behind the hash of a large book that isn't in the index.

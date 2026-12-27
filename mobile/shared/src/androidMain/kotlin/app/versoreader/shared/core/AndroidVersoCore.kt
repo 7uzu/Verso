@@ -22,6 +22,7 @@ import uniffi.verso_mobile.LanguageResolution as RustLanguageResolution
 import uniffi.verso_mobile.LocaleInfo as RustLocaleInfo
 import uniffi.verso_mobile.MobileException
 import uniffi.verso_mobile.Strings as RustStrings
+import uniffi.verso_mobile.Subsystem
 import uniffi.verso_mobile.Waker
 import uniffi.verso_mobile.resolveLanguage as rustResolveLanguage
 import uniffi.verso_mobile.supportedLocales as rustSupportedLocales
@@ -31,7 +32,7 @@ private const val FONTS_WAIT_MS = 10_000L
 /**
  * [VersoCore] over the UniFFI objects. The App and Library are opened on the
  * bridge dispatcher, never on the main thread; Rust's waker posts to the same
- * dispatcher, which calls drain and publishes the events as flows.
+ * dispatcher, which drains what it woke for and publishes the events as flows.
  */
 class AndroidVersoCore(
     private val filesDir: String,
@@ -77,8 +78,8 @@ class AndroidVersoCore(
     private val closed = AtomicBoolean(false)
 
     private val waker = object : Waker {
-        override fun wake() {
-            dispatcher.wake()
+        override fun wake(dirty: UInt) {
+            dispatcher.wake(dirty.toInt())
         }
     }
 
@@ -341,7 +342,7 @@ class AndroidVersoCore(
                 monitor.start { link -> dispatcher.post { this.app?.setNetworkLink(link) } }
             }
             openErrorFlow.value = null
-            drain()
+            drain(ALL_SUBSYSTEMS)
         } catch (e: Exception) {
             VersoLog.e("VersoCore", "open failed: $e")
             closeOpenObjects()
@@ -387,63 +388,30 @@ class AndroidVersoCore(
         }
     }
 
-    /** A wake may be for any open object, so it drains them all. */
-    private fun drain() {
-        try {
-            drainFonts()
-        } catch (t: Throwable) {
-            VersoLog.e("VersoCore", "font drain failed: $t")
-        }
-        try {
-            books.drain()
-            books.linkedFolders.scanAtStart()
-        } catch (t: Throwable) {
-            VersoLog.e("VersoCore", "library drain failed: $t")
-        }
-        // Neither throws: each settles its own failure.
-        (leavingReaders + listOfNotNull(activeReader.value)).forEach { it.drain() }
-        (leavingAudio + listOfNotNull(activeAudio.value)).forEach { it.drain() }
-        if (activeReader.value == null && books.deferringSnapshot) {
-            try {
-                books.drain()
-            } catch (t: Throwable) {
-                VersoLog.e("VersoCore", "deferred snapshot drain failed: $t")
+    /**
+     * Drains the woken subsystems. One whose drain would find something that no wake of its own
+     * told of is woken for it by Rust (`bridge.rs`), not drained in passing here.
+     */
+    private fun drain(dirty: Int) {
+        // Nothing wakes for credentials that wait to be opened again: any drain tries.
+        val waiting = if (androidCredentials.reopening) Subsystem.CREDENTIALS.bit else 0
+        drainDirty(dirty or waiting) { subsystem ->
+            when (subsystem) {
+                Subsystem.FONTS -> drainFonts()
+                Subsystem.LIBRARY -> {
+                    books.drain()
+                    books.linkedFolders.scanAtStart()
+                }
+                Subsystem.READER -> (leavingReaders + listOfNotNull(activeReader.value)).forEach { it.drain() }
+                Subsystem.AUDIO -> (leavingAudio + listOfNotNull(activeAudio.value)).forEach { it.drain() }
+                Subsystem.DICTIONARY -> androidDictionaries.drain()
+                Subsystem.STATS -> androidStats.drain()
+                Subsystem.NOTES -> androidNotes.drain()
+                Subsystem.CREDENTIALS -> androidCredentials.drain()
+                Subsystem.ONLINE -> lookupsOnline.drain()
+                Subsystem.SYNC -> progressSync.drain()
+                Subsystem.STORYTELLER -> androidStoryteller.drain()
             }
-        }
-        try {
-            androidDictionaries.drain()
-        } catch (t: Throwable) {
-            VersoLog.e("VersoCore", "dictionary drain failed: $t")
-        }
-        try {
-            androidStats.drain()
-        } catch (t: Throwable) {
-            VersoLog.e("VersoCore", "stats drain failed: $t")
-        }
-        try {
-            androidNotes.drain()
-        } catch (t: Throwable) {
-            VersoLog.e("VersoCore", "notes drain failed: $t")
-        }
-        try {
-            androidCredentials.drain()
-        } catch (t: Throwable) {
-            VersoLog.e("VersoCore", "credentials drain failed: $t")
-        }
-        try {
-            lookupsOnline.drain()
-        } catch (t: Throwable) {
-            VersoLog.e("VersoCore", "online drain failed: $t")
-        }
-        try {
-            progressSync.drain()
-        } catch (t: Throwable) {
-            VersoLog.e("VersoCore", "sync drain failed: $t")
-        }
-        try {
-            androidStoryteller.drain()
-        } catch (t: Throwable) {
-            VersoLog.e("VersoCore", "storyteller drain failed: $t")
         }
     }
 

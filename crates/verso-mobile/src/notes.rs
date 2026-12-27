@@ -37,7 +37,7 @@ use verso_core::lock::MutexExt;
 use verso_core::store::Store;
 use verso_core::sync::service::Job as SyncJob;
 
-use crate::bridge::{self, Bridge, Lane, Waker};
+use crate::bridge::{self, Bridge, Lane, Waker, dirty};
 use crate::error::MobileError;
 use crate::jobs::JobWorker;
 use crate::library::Library;
@@ -280,7 +280,7 @@ impl Notes {
         reader: OpenReader,
         waker: Arc<dyn Waker>,
     ) -> Result<Arc<Self>, MobileError> {
-        let bridge = Arc::new(Bridge::new(waker));
+        let bridge = Arc::new(Bridge::new(waker, dirty::NOTES));
         let edited: Arc<Mutex<VecDeque<String>>> = Arc::default();
         let jobs = {
             let (bridge, edited) = (bridge.clone(), edited.clone());

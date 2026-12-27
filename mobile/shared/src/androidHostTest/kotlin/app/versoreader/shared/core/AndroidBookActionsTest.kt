@@ -139,7 +139,7 @@ class AndroidBookActionsTest {
             online.drain()
             actions.answer(saved(1, "a"))
         }
-        dispatcher.wake()
+        dispatcher.wake(ALL_SUBSYSTEMS)
         assertEquals(listOf("a"), waiting.await()?.changed)
     }
 }

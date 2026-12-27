@@ -2,6 +2,13 @@
 //! only call it, and Kotlin's single bridge dispatcher calls `drain()` to
 //! apply replies and receive events.
 //!
+//! A wake says which [`Subsystem`]s have something, and Kotlin drains only
+//! those: naming one too few leaves its screen waiting, one too many costs an
+//! empty drain. So a worker that several subsystems read from wakes them all
+//! ([`dirty`]), and whatever a drain only finds by looking (a deleted book, the
+//! network, another session's end) is woken for by who changes it. The bits are
+//! collected in Kotlin's `BridgeDispatcher`; none are kept here.
+//!
 //! A [`Bridge`] keeps one latest generation per lane. Starting a new request
 //! on a lane replaces its generation (and drops its queued replies), and a
 //! reply posted with an older generation is dropped before it can ever reach
@@ -14,15 +21,70 @@ use std::sync::{Arc, Mutex};
 use crate::error::MobileError;
 use verso_core::lock::MutexExt;
 
-/// Kotlin's wake callback; its single bridge dispatcher then calls `drain()`.
-#[uniffi::export(rust, foreign)]
-pub trait Waker: Send + Sync {
-    fn wake(&self);
+/// What Kotlin drains by itself, each a bit of a wake. Kotlin drains those of
+/// one wake in this order: Notes' edits, for one, wait for what the reader's
+/// drain takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[repr(u32)]
+pub enum Subsystem {
+    Fonts = 1,
+    Library = 2,
+    Reader = 4,
+    Audio = 8,
+    Dictionary = 16,
+    Stats = 32,
+    Notes = 64,
+    Credentials = 128,
+    Online = 256,
+    Sync = 512,
+    Storyteller = 1024,
 }
 
-/// Adapts a Kotlin [`Waker`] to the core's device waker.
-pub(crate) fn core_waker(waker: Arc<dyn Waker>) -> verso_core::device::Waker {
-    verso_core::device::Waker::new(move || waker.wake())
+/// The bits of a wake.
+pub(crate) mod dirty {
+    use super::Subsystem;
+
+    /// For what other subsystems may only notice by looking, and for objects
+    /// just made or made again.
+    pub(crate) const ALL: u32 = u32::MAX;
+    pub(crate) const LIBRARY: u32 = Subsystem::Library as u32;
+    pub(crate) const READER: u32 = Subsystem::Reader as u32;
+    pub(crate) const AUDIO: u32 = Subsystem::Audio as u32;
+    pub(crate) const DICTIONARY: u32 = Subsystem::Dictionary as u32;
+    pub(crate) const STATS: u32 = Subsystem::Stats as u32;
+    pub(crate) const NOTES: u32 = Subsystem::Notes as u32;
+    pub(crate) const ONLINE: u32 = Subsystem::Online as u32;
+    pub(crate) const STORYTELLER: u32 = Subsystem::Storyteller as u32;
+    /// The book thread also registers the fonts.
+    pub(crate) const BOOK_THREAD: u32 = READER | Subsystem::Fonts as u32;
+    /// The reader and the player of a book share its position writer.
+    pub(crate) const POSITION_WRITER: u32 = READER | AUDIO;
+    /// Notes holds an edit while the open book's annotations are being saved.
+    pub(crate) const ANNOTATIONS: u32 = READER | NOTES;
+    /// The reader takes its own replies from progress sync, and notices
+    /// another login in its drain.
+    pub(crate) const SYNC: u32 = Subsystem::Sync as u32 | READER;
+    /// Storyteller's position sync answers its settings and both sessions.
+    pub(crate) const STORYTELLER_SYNC: u32 = STORYTELLER | READER | AUDIO;
+    /// Without a network the status says so.
+    pub(crate) const NETWORK: u32 = Subsystem::Sync as u32 | STORYTELLER;
+    /// A new library snapshot, whose removed books the player and sync's
+    /// offers let go of.
+    pub(crate) const BOOKS_CHANGED: u32 = AUDIO | Subsystem::Sync as u32;
+}
+
+/// Kotlin's wake callback: its single bridge dispatcher then drains the
+/// [`Subsystem`]s whose bits are in `dirty`. Any other bits mean nothing, so
+/// all ones is everything.
+#[uniffi::export(rust, foreign)]
+pub trait Waker: Send + Sync {
+    fn wake(&self, dirty: u32);
+}
+
+/// Adapts a Kotlin [`Waker`] to the core's device waker, for a worker whose
+/// replies the `dirty` subsystems read.
+pub(crate) fn core_waker(waker: Arc<dyn Waker>, dirty: u32) -> verso_core::device::Waker {
+    verso_core::device::Waker::new(move || waker.wake(dirty))
 }
 
 /// A reply lane whose replies have generations.
@@ -87,20 +149,24 @@ struct State<E> {
 /// Thread-safe event queue with per-lane generations and a waker.
 pub(crate) struct Bridge<E> {
     waker: Arc<dyn Waker>,
+    /// The subsystems that an event here is for.
+    dirty: u32,
     state: Mutex<State<E>>,
 }
 
 impl<E> Bridge<E> {
-    pub(crate) fn new(waker: Arc<dyn Waker>) -> Self {
+    pub(crate) fn new(waker: Arc<dyn Waker>, dirty: u32) -> Self {
         Self {
             waker,
+            dirty,
             state: Mutex::new(State { next_generation: 0, current: HashMap::new(), pending: VecDeque::new() }),
         }
     }
 
-    /// Shared services wake the dispatcher without retaining this session's inbox.
-    pub(crate) fn dispatcher(&self) -> verso_core::device::Waker {
-        core_waker(self.waker.clone())
+    /// A waker for a worker that `dirty` subsystems read from. It doesn't
+    /// retain this session's inbox.
+    pub(crate) fn shared_waker(&self, dirty: u32) -> verso_core::device::Waker {
+        core_waker(self.waker.clone(), dirty)
     }
 
     /// Starts a new request on `lane`, superseding earlier ones and dropping
@@ -132,7 +198,7 @@ impl<E> Bridge<E> {
             }
             state.pending.push_back(Pending { lane: Some(lane), generation, event });
         }
-        self.waker.wake();
+        self.wake();
         true
     }
 
@@ -140,13 +206,18 @@ impl<E> Bridge<E> {
     /// delete/finished replies and worker-gone events).
     pub(crate) fn post_always(&self, event: E) {
         self.state.lock_unpoisoned().pending.push_back(Pending { lane: None, generation: 0, event });
-        self.waker.wake();
+        self.wake();
     }
 
     /// Wakes Kotlin's dispatcher without queueing an event (for shared
     /// snapshots the drain reads directly).
     pub(crate) fn wake(&self) {
-        self.waker.wake();
+        self.waker.wake(self.dirty);
+    }
+
+    /// Wakes other subsystems for what they notice in their own drain.
+    pub(crate) fn wake_others(&self, dirty: u32) {
+        self.waker.wake(dirty);
     }
 
     /// Takes the current replies, dropping any stale ones and clearing the
@@ -190,3 +261,6 @@ fn panic_message(payload: Box<dyn Any + Send>) -> String {
         "unknown panic".to_owned()
     }
 }
+
+#[cfg(test)]
+mod tests;

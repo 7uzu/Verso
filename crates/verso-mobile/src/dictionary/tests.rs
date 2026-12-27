@@ -314,7 +314,7 @@ struct HoldingWaker {
 }
 
 impl Waker for HoldingWaker {
-    fn wake(&self) {
+    fn wake(&self, _: u32) {
         if std::thread::current().name() == Some("verso-dictionary") {
             let _ = self.held.send(());
             let _ = self.go.lock_unpoisoned().recv();

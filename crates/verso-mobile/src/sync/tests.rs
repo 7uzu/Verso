@@ -20,6 +20,7 @@ struct Bench {
     server: Server,
     dir: tempfile::TempDir,
     app: Arc<App>,
+    waker: Arc<TestWaker>,
     cipher: Arc<FakeCipher>,
     sync: Arc<ProgressSync>,
 }
@@ -39,14 +40,15 @@ fn answers(request: &Served) -> Serve {
 
 fn bench() -> Bench {
     let server = Server::answering(answers);
-    let (dir, app) = test_app(TestWaker::new());
+    let waker = TestWaker::new();
+    let (dir, app) = test_app(waker.clone());
     assert_eq!(app.sync().err(), Some(MobileError::NotReady), "no login was read yet");
     let cipher = FakeCipher::new();
     let credentials = app.open_credentials(dir.path().join("no_backup").display().to_string(), cipher.clone()).unwrap();
     next_event(&credentials);
     app.set_network_link(NetworkLink::Connected).unwrap();
     let sync = app.sync().unwrap();
-    let bench = Bench { server, dir, app, cipher, sync };
+    let bench = Bench { server, dir, app, waker, cipher, sync };
     assert_eq!(bench.changed(bench.sync.set_server(SyncServer::Other)), SyncChange::Saved);
     bench
 }
@@ -188,7 +190,9 @@ fn a_check_of_the_books_being_read_offers_what_it_finds() {
     bench.login(&bench.server.base, "alice", PASSWORD);
     bench.changed(bench.sync.set_on(true));
 
+    bench.waker.take();
     bench.sync.returned().unwrap();
+    bench.waker.wait_for(dirty::SYNC);
     let offers = bench.event(|event| match event {
         SyncEvent::Updated { offers, .. } if !offers.is_empty() => Some(offers),
         _ => None,

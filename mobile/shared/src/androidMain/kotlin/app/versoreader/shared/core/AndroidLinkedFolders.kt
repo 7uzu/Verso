@@ -183,7 +183,7 @@ internal class AndroidLinkedFolders(
         scanner?.scan(folders?.takeIf { it.isNotEmpty() }, retry = false, automatic = true)
     }
 
-    /** Called for every wake: the folders are known once the import thread has read them. */
+    /** Called for every wake of the library: the folders are known once the import thread has read them. */
     fun scanAtStart() {
         val library = library
         if (scannedAtStart || library == null) return

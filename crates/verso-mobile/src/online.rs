@@ -23,7 +23,7 @@ use verso_core::online::translate::{self, Provider, deepl_fallback, same_languag
 use verso_core::online::wikipedia::Edition;
 use verso_core::online::{Answer, Error, Request, Service, Worker};
 
-use crate::bridge::{self, Waker};
+use crate::bridge::{self, Waker, dirty};
 use crate::credentials::SecretStore;
 use crate::error::MobileError;
 
@@ -137,7 +137,7 @@ impl Online {
         secrets: Arc<OnceLock<Arc<SecretStore>>>,
         waker: Arc<dyn Waker>,
     ) -> Arc<Self> {
-        let core_waker = bridge::core_waker(waker.clone());
+        let core_waker = bridge::core_waker(waker.clone(), dirty::ONLINE);
         Arc::new_cyclic(|this| Self {
             this: this.clone(),
             secrets,
@@ -179,7 +179,7 @@ impl Online {
         state.wikipedia = Slot { request_id, core_id, refused };
         drop(state);
         if wake {
-            self.waker.wake();
+            self.waker.wake(dirty::ONLINE);
         }
         request_id
     }
@@ -212,7 +212,7 @@ impl Online {
         state.translation = Slot { request_id, core_id, refused };
         drop(state);
         if wake {
-            self.waker.wake();
+            self.waker.wake(dirty::ONLINE);
         }
     }
 

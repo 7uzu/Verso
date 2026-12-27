@@ -46,8 +46,16 @@ struct Bench {
 }
 
 fn open(dir: &tempfile::TempDir, cipher: &Arc<FakeCipher>) -> (Arc<App>, Arc<Storyteller>) {
+    open_waking(dir, cipher, TestWaker::new())
+}
+
+fn open_waking(
+    dir: &tempfile::TempDir,
+    cipher: &Arc<FakeCipher>,
+    waker: Arc<TestWaker>,
+) -> (Arc<App>, Arc<Storyteller>) {
     let folder = |name: &str| dir.path().join(name).display().to_string();
-    let app = App::new(AppConfig { files_dir: folder("files"), cache_dir: folder("cache") }, TestWaker::new()).unwrap();
+    let app = App::new(AppConfig { files_dir: folder("files"), cache_dir: folder("cache") }, waker).unwrap();
     assert_eq!(app.storyteller().err(), Some(MobileError::NotReady), "no login was read yet");
     let credentials = app.open_credentials(folder("no_backup"), cipher.clone()).unwrap();
     next_event(&credentials);
@@ -548,7 +556,8 @@ fn audio_storyteller_sync_pulls_offers_accepts_pushes_and_sign_out_clears() {
     }));
     let server = sync_server(state.clone(), Some(audio_bytes.clone()));
     let (dir, cipher) = (tempfile::tempdir().unwrap(), FakeCipher::new());
-    let (app, storyteller) = open(&dir, &cipher);
+    let waker = TestWaker::new();
+    let (app, storyteller) = open_waking(&dir, &cipher, waker.clone());
     let _library = app.library().unwrap();
 
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -659,7 +668,9 @@ fn audio_storyteller_sync_pulls_offers_accepts_pushes_and_sign_out_clears() {
         },
         "timestamp": 2_100_000_000_000u64
     }));
+    waker.take();
     let _ = storyteller.sync_now().unwrap();
+    waker.wait_for(dirty::STORYTELLER_SYNC);
     loop {
         if audio
             .drain()
@@ -672,7 +683,9 @@ fn audio_storyteller_sync_pulls_offers_accepts_pushes_and_sign_out_clears() {
         assert!(Instant::now() < deadline, "timed out waiting for second audio offer");
         std::thread::sleep(Duration::from_millis(10));
     }
+    waker.take();
     let sign_out_id = storyteller.sign_out().unwrap();
+    waker.wait_for(dirty::STORYTELLER_SYNC);
     loop {
         if storyteller
             .drain()

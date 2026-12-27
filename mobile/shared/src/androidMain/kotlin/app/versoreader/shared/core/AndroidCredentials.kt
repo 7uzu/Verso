@@ -28,7 +28,8 @@ internal class AndroidCredentials(
     /** Whether the saved logins were read, which sync waits for. */
     private var loaded = false
 
-    /** They were lost before they were read, and nothing has opened them since. */
+    /** They were lost before they were read, and nothing has opened them since. Any drain tries. */
+    val reopening: Boolean get() = reopen
     private var reopen = false
     private val savedDeepLKey = MutableStateFlow<SavedDeepLKey?>(null)
     override val deepLKey: StateFlow<SavedDeepLKey?> = savedDeepLKey.asStateFlow()

@@ -42,7 +42,7 @@ use verso_core::stats::aggregate::{self, BookLine, Goal, History, Period, Span};
 use verso_core::stats::{Day, Totals};
 use verso_core::store::{BookStateIds, Store};
 
-use crate::bridge::{self, Bridge, Lane, Waker};
+use crate::bridge::{self, Bridge, Lane, Waker, dirty};
 use crate::error::MobileError;
 use crate::settings::{SavedSettings, settings_error};
 
@@ -316,7 +316,7 @@ impl Stats {
         settings: Arc<SavedSettings>,
         waker: Arc<dyn Waker>,
     ) -> Result<Arc<Self>, MobileError> {
-        let bridge = Arc::new(Bridge::new(waker));
+        let bridge = Arc::new(Bridge::new(waker, dirty::STATS));
         let queue = Arc::new(Queue::new());
         #[cfg(test)]
         let gate = Arc::new(TestGate::new());

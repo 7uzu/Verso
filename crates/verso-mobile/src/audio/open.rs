@@ -28,7 +28,7 @@ use super::{
     AudioChapter, AudioEvent, AudioFailure, AudioOpened, AudioPoint, AudioSession, AudioSource, AudioTrack, Phase,
     ReadaloudMode, Session,
 };
-use crate::bridge::{self, Bridge, Waker};
+use crate::bridge::{self, Bridge, Waker, dirty};
 use crate::error::MobileError;
 use crate::handoff::{Ask, Chapters, Found, Places, Request};
 use crate::jobs::JobWorker;
@@ -415,7 +415,7 @@ impl AudioSession {
         storyteller_sync: Arc<StorytellerSyncHub>,
         settings: Arc<SavedSettings>,
     ) -> Result<Arc<Self>, MobileError> {
-        let bridge = Arc::new(Bridge::new(waker));
+        let bridge = Arc::new(Bridge::new(waker, dirty::AUDIO));
         let stop = Arc::new(AtomicBool::new(false));
         let opened_at = store.book_saves();
         let removal = Removal { store: store.worker_clone(), book_id: book.id.clone(), opened_at };
@@ -549,7 +549,8 @@ impl Session {
 
     fn open(&mut self, saved: &BookState, epub: Option<AudioSource>) {
         self.phase = Phase::Open;
-        let writer = self.claim.as_ref().unwrap().writer(&self.store, saved, self.bridge.dispatcher());
+        let writer =
+            self.claim.as_ref().unwrap().writer(&self.store, saved, self.bridge.shared_waker(dirty::POSITION_WRITER));
         writer.stats_title(Title::of(&self.book));
         self.writer = Some(writer);
         // After making the writer, which only respects a later deletion itself.
@@ -605,6 +606,7 @@ impl Session {
             claim.cancel();
         }
         self.phase = Phase::Ended;
+        self.bridge.wake_others(dirty::ALL);
         self.stop.store(true, Ordering::Relaxed);
         // Whatever panics here, the book is let go and `Closed` comes.
         let settled = bridge::call("saving the audio at the end", || {

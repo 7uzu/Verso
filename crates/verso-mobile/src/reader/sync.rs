@@ -2,8 +2,8 @@
 //! done with a newer position from another device. When to pull and push is
 //! `verso_core::reader::sync`'s `Triggers`, and which record is new or
 //! certainly the latest is the service's to say; this builds the jobs and
-//! decides between a card, a pill and an automatic move. `ProgressSync` holds
-//! the service's one waker, and its drain drains the reader too.
+//! decides between a card, a pill and an automatic move. `ProgressSync` sets
+//! the service's one waker, which wakes the reader too (`bridge::dirty::SYNC`).
 //!
 //! - **Sends.** Opening, returning and reconnecting check. Leaving the app,
 //!   closing and every few minutes of reading send the page once the reader

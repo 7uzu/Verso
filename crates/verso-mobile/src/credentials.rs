@@ -34,7 +34,7 @@ use verso_core::online::translate::{DeepLTier as CoreTier, KeyError, deepl_tier,
 use verso_core::store::atomic_bytes;
 use verso_core::sync::config::{Config, ReadestLogin};
 
-use crate::bridge::{self, Bridge, Waker};
+use crate::bridge::{self, Bridge, Waker, dirty};
 use crate::error::MobileError;
 use crate::jobs::JobWorker;
 use crate::settings::SavedSettings;
@@ -426,7 +426,8 @@ pub struct Credentials {
 impl Credentials {
     /// Starts the thread and loads the secrets on it; `Loaded` follows.
     pub(crate) fn open(store: Arc<SecretStore>, waker: Arc<dyn Waker>) -> Result<Arc<Self>, MobileError> {
-        let bridge = Arc::new(Bridge::new(waker));
+        // Rare, and sync, Storyteller and DeepL all wait for the logins.
+        let bridge = Arc::new(Bridge::new(waker, dirty::ALL));
         let events = bridge.clone();
         *store.events.lock_unpoisoned() = Some(bridge.clone());
         let jobs = JobWorker::spawn("verso-mobile-secrets", bridge.clone(), CredentialsEvent::WorkerGone, move |job| {

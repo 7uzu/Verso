@@ -575,7 +575,8 @@ impl Service {
         self.send_sign_in_action(None, |_| Job::ForgetReadest)
     }
 
-    /// Called when a reply is ready to take.
+    /// Called when a reply is ready to take, or `Status`, the offers or the
+    /// sign-in step changed.
     pub fn set_waker(&self, waker: Waker) {
         lock(&self.shared).waker = Some(waker);
     }
@@ -2007,12 +2008,19 @@ impl Worker {
         self.show(config, result);
     }
 
-    /// Puts the last result in `Status`.
+    /// Puts the last result in `Status`, waking the UI: an automatic send has
+    /// no reply that would.
     fn show(&self, config: &Config, result: Result<(), SyncError>) {
-        let mut shared = lock(&self.shared);
-        shared.status.last = Some((unix_now(), result));
-        shared.status.last_login = Some(config.login());
-        shared.status.stopped = self.stopped.clone();
+        let waker = {
+            let mut shared = lock(&self.shared);
+            shared.status.last = Some((unix_now(), result));
+            shared.status.last_login = Some(config.login());
+            shared.status.stopped = self.stopped.clone();
+            shared.waker.clone()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
     }
 
     fn reply(&self, reply: Reply) {

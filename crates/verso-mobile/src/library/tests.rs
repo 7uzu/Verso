@@ -10,7 +10,6 @@ mod import;
 mod listing;
 
 use std::fs::File;
-use std::sync::atomic::AtomicUsize;
 use std::time::{Duration, Instant};
 
 use verso_core::store::BookState;
@@ -18,19 +17,40 @@ use verso_core::store::BookState;
 use super::*;
 use crate::error::SizeLimit;
 
+/// Keeps the bits of every wake.
+#[derive(Default)]
 pub(crate) struct TestWaker {
-    pub(crate) woken: AtomicUsize,
+    wakes: Mutex<Vec<u32>>,
 }
 
 impl TestWaker {
     pub(crate) fn new() -> Arc<Self> {
-        Arc::new(Self { woken: AtomicUsize::new(0) })
+        Arc::default()
+    }
+
+    /// The wakes since the last call.
+    pub(crate) fn take(&self) -> Vec<u32> {
+        std::mem::take(&mut *self.wakes.lock_unpoisoned())
+    }
+
+    /// Takes the wakes until one is for exactly `bits`.
+    pub(crate) fn wait_for(&self, bits: u32) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut all = Vec::new();
+        loop {
+            all.extend(self.take());
+            if all.contains(&bits) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "no wake for {bits}; got {all:?}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 }
 
 impl Waker for TestWaker {
-    fn wake(&self) {
-        self.woken.fetch_add(1, Ordering::SeqCst);
+    fn wake(&self, dirty: u32) {
+        self.wakes.lock_unpoisoned().push(dirty);
     }
 }
 
@@ -365,7 +385,7 @@ fn a_dead_core_worker_is_reported_once_and_started_again_by_the_next_request() {
         app.store.worker_clone(),
         app.paths.library_folders.clone(),
         Some(Box::new(PanickingWork)),
-        bridge::core_waker(waker),
+        bridge::core_waker(waker, dirty::LIBRARY),
     );
     app.store.install_library_worker(&worker);
     let library = app.library().unwrap();

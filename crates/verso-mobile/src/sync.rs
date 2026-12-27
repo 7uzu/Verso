@@ -26,7 +26,7 @@ use verso_core::sync::config::{AddressError, Config, Login, Preset, parse_addres
 use verso_core::sync::service::{Ask, Asker, Job as CoreJob, Service, Trigger};
 
 use crate::app::PhoneNetwork;
-use crate::bridge::{self, Bridge, Waker};
+use crate::bridge::{self, Bridge, Waker, dirty};
 use crate::credentials::{SecretStore, server_tag};
 use crate::error::MobileError;
 use crate::jobs::JobWorker;
@@ -181,8 +181,8 @@ impl ProgressSync {
         network: Arc<PhoneNetwork>,
         waker: Arc<dyn Waker>,
     ) -> Result<Arc<Self>, MobileError> {
-        service.set_waker(bridge::core_waker(waker.clone()));
-        let bridge = Arc::new(Bridge::new(waker));
+        service.set_waker(bridge::core_waker(waker.clone(), dirty::SYNC));
+        let bridge = Arc::new(Bridge::new(waker, dirty::SYNC));
         let events = bridge.clone();
         let changer = Changer { settings: settings.clone(), secrets, service: service.clone() };
         let jobs = JobWorker::spawn("verso-mobile-sync", bridge.clone(), SyncEvent::WorkerGone, move |job: Job| {

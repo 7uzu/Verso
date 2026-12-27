@@ -34,7 +34,7 @@ use super::presented::FlushAck;
 use super::selection::SelectionState;
 use super::types::{ReaderEvent, ReaderFailure, ReaderScreen, theme_colors};
 use super::{Phase, ReaderSession, Session};
-use crate::bridge::{Bridge, Waker};
+use crate::bridge::{Bridge, Waker, dirty};
 use crate::error::MobileError;
 use crate::handoff::{Ask, Chapters, Found, Places, Request};
 use crate::jobs::JobWorker;
@@ -473,7 +473,7 @@ impl ReaderSession {
         places: Arc<Places>,
         storyteller_sync: Arc<StorytellerSyncHub>,
     ) -> Result<Arc<Self>, MobileError> {
-        let bridge = Arc::new(Bridge::new(waker));
+        let bridge = Arc::new(Bridge::new(waker, dirty::READER));
         let stop = Arc::new(AtomicBool::new(false));
         let jobs = {
             let library = hold.library.clone();
@@ -651,13 +651,17 @@ impl Session {
         }
         // Continue reading takes the book with its first saved place.
         self.store.select_home_book(&self.book);
-        let writer =
-            self.hold.as_ref().expect("opening book").claim.writer(&self.store, &saved, self.bridge.dispatcher());
+        let writer = self.hold.as_ref().expect("opening book").claim.writer(
+            &self.store,
+            &saved,
+            self.bridge.shared_waker(dirty::POSITION_WRITER),
+        );
         writer.stats_title(Title::of(&self.book));
         self.writer = Some(writer);
         // The phone has no KOReader sidecars, so open without the KOReader check.
+        let annotations = self.bridge.shared_waker(dirty::ANNOTATIONS);
         self.annotations.service =
-            Some(AnnotationWorker::new(self.store.clone(), self.book.clone(), bridge_waker(&self.bridge), None));
+            Some(AnnotationWorker::new(self.store.clone(), self.book.clone(), annotations, None));
         self.status = ReadStatus::opened(&saved);
         let (seen, last_read) = (saved.sync_seen.clone(), saved.text_at());
         self.last_used = saved.last_opened;

@@ -19,7 +19,7 @@ use verso_core::sync::config::ReadestLogin;
 use verso_core::sync::service::{Job as SyncJob, Trigger};
 
 use crate::audio::AudioSession;
-use crate::bridge::{self, Waker};
+use crate::bridge::{self, Waker, dirty};
 use crate::credentials::{Credentials, SecretCipher, SecretStore};
 use crate::dictionary::{Dictionary, DictionarySlot};
 use crate::error::MobileError;
@@ -312,7 +312,9 @@ impl App {
     /// Android's connectivity changed: the core sees it from the next `link()`.
     pub fn set_network_link(&self, link: NetworkLink) -> Result<(), MobileError> {
         self.guarded("App::set_network_link", || {
-            if !self.network.set(link) {
+            let connected = self.network.set(link);
+            self.waker.wake(dirty::NETWORK);
+            if !connected {
                 return Ok(());
             }
             // The open book is checked before anything is sent: sending first
@@ -369,7 +371,7 @@ impl App {
             let store = self
                 .secrets
                 .get_or_init(|| Arc::new(SecretStore::new(PathBuf::from(dir), cipher, self.settings.clone())));
-            Credentials::open(store.clone(), self.waker.clone())
+            self.made(Credentials::open(store.clone(), self.waker.clone())?)
         })
     }
 
@@ -388,7 +390,7 @@ impl App {
             let library =
                 Library::open(self.store.clone(), self.paths.clone(), self.waker.clone(), self.links.clone())?;
             *slot = Some(library.clone());
-            Ok(library)
+            self.made(library)
         })
     }
 
@@ -409,7 +411,7 @@ impl App {
             if let Some(closed) = slot.replace(dictionary.clone()) {
                 dictionary.take_over(&closed);
             }
-            Ok(dictionary)
+            self.made(dictionary)
         })
     }
 
@@ -423,7 +425,7 @@ impl App {
             }
             let online = Online::open(self.store.online().clone(), self.secrets.clone(), self.waker.clone());
             *slot = Some(online.clone());
-            Ok(online)
+            self.made(online)
         })
     }
 
@@ -447,7 +449,7 @@ impl App {
                 self.waker.clone(),
             )?;
             *slot = Some(sync.clone());
-            Ok(sync)
+            self.made(sync)
         })
     }
 
@@ -471,7 +473,7 @@ impl App {
                 slot.as_deref(),
             )?;
             *slot = Some(storyteller.clone());
-            Ok(storyteller)
+            self.made(storyteller)
         })
     }
 
@@ -485,7 +487,7 @@ impl App {
             }
             let stats = Stats::open(self.store.clone(), self.settings.clone(), self.waker.clone())?;
             *slot = Some(stats.clone());
-            Ok(stats)
+            self.made(stats)
         })
     }
 
@@ -500,7 +502,7 @@ impl App {
             }
             let notes = Notes::open(self.store.clone(), library, self.reader.clone(), self.waker.clone())?;
             *slot = Some(notes.clone());
-            Ok(notes)
+            self.made(notes)
         })
     }
 
@@ -542,7 +544,7 @@ impl App {
             )?;
             self.places.reading(&session);
             *self.reader.lock_unpoisoned() = Arc::downgrade(&session);
-            Ok(session)
+            self.made(session)
         })
     }
 
@@ -575,7 +577,7 @@ impl App {
             )?;
             self.places.listening(&session);
             *audio = Arc::downgrade(&session);
-            Ok(session)
+            self.made(session)
         })
     }
 }
@@ -634,8 +636,7 @@ impl App {
         let thread = if let Some(thread) = slot.as_ref().filter(|thread| !thread.is_gone()) {
             thread.clone()
         } else {
-            let thread =
-                Arc::new(BookThread::start(self.paths.clone(), screen, bridge::core_waker(self.waker.clone())));
+            let thread = Arc::new(BookThread::start(self.paths.clone(), screen, self.book_thread_waker()));
             slot.insert(thread).clone()
         };
         drop(slot);
@@ -650,8 +651,19 @@ impl App {
         if let Some(thread) = slot.as_ref().filter(|thread| !thread.is_gone()) {
             return thread.clone();
         }
-        let thread = Arc::new(BookThread::start_fonts(self.paths.clone(), bridge::core_waker(self.waker.clone())));
+        let thread = Arc::new(BookThread::start_fonts(self.paths.clone(), self.book_thread_waker()));
         slot.insert(thread).clone()
+    }
+
+    fn book_thread_waker(&self) -> verso_core::device::Waker {
+        bridge::core_waker(self.waker.clone(), dirty::BOOK_THREAD)
+    }
+
+    /// `object`, made just now or made again after a panic or a dead worker:
+    /// the next drain looks at everything, as events may be older than it.
+    fn made<T>(&self, object: T) -> Result<T, MobileError> {
+        self.waker.wake(dirty::ALL);
+        Ok(object)
     }
 
     fn guarded<T>(&self, what: &str, f: impl FnOnce() -> Result<T, MobileError>) -> Result<T, MobileError> {

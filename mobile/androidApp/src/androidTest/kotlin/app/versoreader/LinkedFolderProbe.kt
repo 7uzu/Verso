@@ -200,7 +200,7 @@ class LinkedFolderProbe {
     }
 
     private object Quiet : Waker {
-        override fun wake() = Unit
+        override fun wake(dirty: UInt) = Unit
     }
 
     private fun <T> ms(what: () -> T): Pair<Double, T> {

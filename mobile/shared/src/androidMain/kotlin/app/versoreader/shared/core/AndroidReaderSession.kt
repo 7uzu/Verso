@@ -343,7 +343,7 @@ internal class AndroidReaderSession(
     override suspend fun exportAnnotations(): Boolean =
         ask("export_annotations", false) { it.exportAnnotations() }
 
-    /** Publishes Rust's events; runs on the dispatcher for every wake. */
+    /** Publishes Rust's events; runs on the dispatcher for every wake of the reader. */
     fun drain() {
         val handle = handle ?: return
         val events = try {

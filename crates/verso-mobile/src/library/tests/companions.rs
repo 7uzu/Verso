@@ -124,7 +124,7 @@ fn a_scan_links_a_pair_and_every_change_of_it_is_told() {
 #[test]
 fn the_file_is_read_again_only_after_a_change() {
     let (_dir, app) = test_app(TestWaker::new());
-    let bridge = crate::bridge::Bridge::new(TestWaker::new());
+    let bridge = crate::bridge::Bridge::new(TestWaker::new(), dirty::LIBRARY);
     let file = app.paths.data.join("book-links.json");
     let pair = |id: &str| {
         let link = format!(r#"{{"ebook_id":"{id}","audio_id":"b","source":"auto","created_at":5}}"#);

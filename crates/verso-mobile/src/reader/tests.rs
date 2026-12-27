@@ -47,6 +47,7 @@ fn engine_root() -> &'static Path {
 /// engine until that thread has ended.
 pub(crate) struct Shelf {
     pub(crate) app: Arc<App>,
+    pub(crate) waker: Arc<TestWaker>,
     pub(super) dir: tempfile::TempDir,
     _engine: MutexGuard<'static, ()>,
 }
@@ -74,7 +75,8 @@ impl Shelf {
 
     pub(crate) fn with_books(count: usize, populate: impl FnOnce(&Path)) -> Self {
         let engine = ENGINE.lock_unpoisoned();
-        let (dir, app) = test_app(TestWaker::new());
+        let waker = TestWaker::new();
+        let (dir, app) = test_app(waker.clone());
         let mut paths = verso_core::store::test_paths(engine_root().to_path_buf());
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         paths.font_dirs = vec![repo.join("assets/fonts"), repo.join("mobile/androidApp/src/main/assets/engine/fonts")];
@@ -114,7 +116,7 @@ impl Shelf {
         settings.progress_scope = crate::settings::ProgressScope::Book;
         settings.page_numbers = crate::settings::PageNumberSource::Screen;
         app.update_settings(settings).unwrap();
-        Self { app, dir, _engine: engine }
+        Self { app, waker, dir, _engine: engine }
     }
 
     pub(crate) fn id(&self, fixture: &str) -> String {

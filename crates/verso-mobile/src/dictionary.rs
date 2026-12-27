@@ -37,7 +37,7 @@ use verso_core::lock::MutexExt;
 use verso_core::store::Store;
 use verso_update::Version;
 
-use crate::bridge::{self, Waker};
+use crate::bridge::{self, Waker, dirty};
 use crate::error::MobileError;
 use crate::reader::ReaderSession;
 
@@ -133,7 +133,7 @@ impl Dictionary {
             .revive(&store)
             .map_err(|e| MobileError::Io { message: format!("starting the dictionary thread: {e}") })?;
         let downloads = store.dictionary_downloads(app, source);
-        let core_waker = bridge::core_waker(waker.clone());
+        let core_waker = bridge::core_waker(waker.clone(), dirty::DICTIONARY);
         let lookup = Worker::new(store.clone(), core_waker.clone());
         let manage = Worker::new(store.clone(), core_waker.clone());
         let status = downloads.status();
@@ -305,7 +305,7 @@ impl Dictionary {
             self.lookup.cancel();
             state.pending_lookup = Some(lookup::refused(request_id, &query, reason, error));
             drop(state);
-            self.waker.wake();
+            self.waker.wake(dirty::DICTIONARY);
             return request_id;
         }
         let selection = Selection {
@@ -544,7 +544,7 @@ impl Dictionary {
             state.catalog_wanted = true;
             self.send_next(&mut state);
             drop(state);
-            self.waker.wake();
+            self.waker.wake(dirty::DICTIONARY);
             Ok(())
         })
     }
@@ -558,7 +558,7 @@ impl Dictionary {
     pub fn install_pack(&self, id: String, battery: BatteryReading) -> Result<(), MobileError> {
         self.guarded("Dictionary::install_pack", || {
             self.downloads.install(&id, Some(packs::battery(battery)), &self.core_waker);
-            self.waker.wake();
+            self.waker.wake(dirty::DICTIONARY);
             Ok(())
         })
     }
@@ -567,7 +567,7 @@ impl Dictionary {
     pub fn cancel_pack(&self, id: String) -> Result<(), MobileError> {
         self.guarded("Dictionary::cancel_pack", || {
             self.downloads.cancel(&id);
-            self.waker.wake();
+            self.waker.wake(dirty::DICTIONARY);
             Ok(())
         })
     }
@@ -578,7 +578,7 @@ impl Dictionary {
     pub fn remove_pack(&self, id: String) -> Result<(), MobileError> {
         self.guarded("Dictionary::remove_pack", || {
             self.downloads.set_aside(&id, &self.core_waker);
-            self.waker.wake();
+            self.waker.wake(dirty::DICTIONARY);
             Ok(())
         })
     }
@@ -588,7 +588,7 @@ impl Dictionary {
     pub fn undo_remove_pack(&self, id: String) -> Result<(), MobileError> {
         self.guarded("Dictionary::undo_remove_pack", || {
             self.downloads.restore(&id, &self.core_waker);
-            self.waker.wake();
+            self.waker.wake(dirty::DICTIONARY);
             Ok(())
         })
     }

@@ -39,7 +39,7 @@ use verso_core::lock::MutexExt;
 use verso_core::paths::CorePaths;
 use verso_core::store::Store;
 
-use crate::bridge::{self, Bridge, Waker};
+use crate::bridge::{self, Bridge, Waker, dirty};
 use crate::error::{ImportError, MobileError};
 use crate::jobs::{RestartingWorker, Restarts};
 use crate::source::{Discovery, Links};
@@ -123,9 +123,9 @@ impl Library {
         waker: Arc<dyn Waker>,
         links: Arc<Links>,
     ) -> Result<Arc<Self>, MobileError> {
-        let bridge = Arc::new(Bridge::new(waker.clone()));
+        let bridge = Arc::new(Bridge::new(waker.clone(), dirty::LIBRARY));
         let saves = store.book_saves();
-        let worker = store.library_worker_with(bridge::core_waker(waker.clone()), || None);
+        let worker = store.library_worker_with(bridge::core_waker(waker.clone(), dirty::LIBRARY), || None);
         let books_dir = paths
             .library_folders
             .first()
@@ -255,7 +255,7 @@ impl Library {
         if !loss.reported || !loss.restarts.allow() {
             return Err(MobileError::WorkerGone);
         }
-        if !self.worker.revive(self.store.clone(), bridge::core_waker(self.waker.clone())) {
+        if !self.worker.revive(self.store.clone(), bridge::core_waker(self.waker.clone(), dirty::LIBRARY)) {
             return Err(MobileError::WorkerGone);
         }
         loss.reported = false;
@@ -323,6 +323,7 @@ impl Library {
                 let mut state = self.state.lock_unpoisoned();
                 let saves = self.store.book_saves();
                 if let Some(snapshot) = self.worker.take() {
+                    self.waker.wake(dirty::BOOKS_CHANGED);
                     let since = std::mem::replace(&mut state.saves, saves);
                     // A dead thread has every book's pairs to find again once it is back.
                     let _ = self.jobs.send(LibraryJob::Published {
@@ -376,6 +377,8 @@ impl Library {
                         self.jobs.reported();
                     }
                     LibraryEvent::WorkerGone { worker: LibraryWorker::Import } => self.import_jobs.reported(),
+                    // Whoever has the book open or listed looks again.
+                    LibraryEvent::Deleted { .. } => self.waker.wake(dirty::ALL),
                     _ => {}
                 }
             }

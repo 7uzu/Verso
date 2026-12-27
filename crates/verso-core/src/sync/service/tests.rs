@@ -4,6 +4,7 @@ use crate::document::Position;
 use crate::network::{Connection, Wait};
 use crate::sync::config::{Direction, Matching, Preset};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod clippings;
 #[cfg(test)]
@@ -758,9 +759,15 @@ fn a_401_stops_automatic_sync_until_the_login_changes() {
     // Sending alone is Automatic: a 401 stops it.
     lock(&t.config).check = Direction::Manual;
     *lock(&t.fake.error) = Some(SyncError::Unauthorized);
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let woken = wakes.clone();
+    t.service.set_waker(crate::device::Waker::new(move || {
+        woken.fetch_add(1, Ordering::SeqCst);
+    }));
     t.push("/body/p[1]");
     assert_eq!(t.fake.requests().len(), 1);
     assert!(t.service.status().stopped_for(&lock(&t.config)));
+    assert_eq!(wakes.load(Ordering::SeqCst), 1, "no reply says it, so the status does");
     *lock(&t.fake.error) = None;
     // Only the login lifts it: not an option or a direction.
     lock(&t.config).send_every = 15;
