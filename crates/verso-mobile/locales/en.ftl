@@ -1908,6 +1908,7 @@ sync-problem-busy = The server is busy. Try again in a moment.
 sync-problem-status = The server answered { $code }.
 sync-problem-offline = You’re offline.
 sync-problem-unreachable = Couldn’t reach the server.
+sync-problem-local-network = Verso isn’t allowed to reach your local network. Allow “Nearby devices” for Verso in Android settings.
 sync-problem-unreadable = The server’s answer couldn’t be read.
 sync-problem-not-server = The address answered, but not as a sync server.
 sync-problem-not-kept = The server didn’t keep the position.

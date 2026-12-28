@@ -8,6 +8,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import uniffi.verso_mobile.App
@@ -155,6 +156,31 @@ class AndroidStorytellerTest {
             storyteller.returned()
             assertEquals(2, opened.size)
             assertEquals(1, opened.last().returnedCount)
+        }
+    }
+
+    @Test
+    fun anUnreachableServerWithoutLocalNetworkAccessSaysSo() = runBlocking {
+        withTimeout(5_000) {
+            ready = true
+            val asked = mutableListOf<String?>()
+            val refused = AndroidStoryteller(dispatcher, { asked += it; false }) { app }
+            dispatcher.post { refused.start() }
+            refused.setup.first { it != null }
+            // Only a request that didn't arrive is blamed on the permission.
+            val cases = listOf(
+                RustStorytellerProblem.Unreachable to StorytellerProblem.LocalNetworkDenied,
+                RustStorytellerProblem.Offline to StorytellerProblem.Offline,
+            )
+            cases.forEachIndexed { index, (from, to) ->
+                val manual = async(start = CoroutineStart.UNDISPATCHED) { refused.syncNow() }
+                dispatcher.post {
+                    opened.single().events = listOf(RustStorytellerEvent.SyncNowDone((index + 1).toULong(), from))
+                    refused.drain()
+                }
+                assertEquals(StorytellerAnswer(to), manual.await())
+            }
+            assertEquals(List<String?>(2) { "https://storyteller.example" }, asked)
         }
     }
 

@@ -34,6 +34,7 @@ import uniffi.verso_mobile.StorytellerSyncStatus as RustStorytellerSyncStatus
  */
 internal class AndroidStoryteller(
     private val dispatcher: BridgeDispatcher,
+    private val localNetwork: LocalNetworkAccess = LocalNetworkAccess { true },
     private val app: () -> App?,
 ) : Storyteller {
     private var handle: RustStoryteller? = null
@@ -58,24 +59,34 @@ internal class AndroidStoryteller(
     override val downloadEvents: Flow<StorytellerDownloadEvent> = downloadEventFlow.asSharedFlow()
 
     override suspend fun signIn(address: String, username: String, password: String): StorytellerAnswer =
-        askAnswer { it.signIn(address, username, password) }
+        askServer(address) { it.signIn(address, username, password) }
 
     override suspend fun signInWithToken(address: String, token: String): StorytellerAnswer =
-        askAnswer { it.signInWithToken(address, token) }
+        askServer(address) { it.signInWithToken(address, token) }
 
     override suspend fun signOut(): StorytellerAnswer = askAnswer { it.signOut() }
 
-    override suspend fun testConnection(): StorytellerAnswer = askAnswer { it.testConnection() }
+    override suspend fun testConnection(): StorytellerAnswer =
+        askServer(setupFlow.value?.address) { it.testConnection() }
 
     override suspend fun setSyncEnabled(enabled: Boolean): StorytellerAnswer =
         askAnswer { it.setSyncEnabled(enabled) }
 
-    override suspend fun syncNow(): StorytellerAnswer = askAnswer { it.syncNow() }
+    override suspend fun syncNow(): StorytellerAnswer =
+        askServer(setupFlow.value?.address) { it.syncNow() }
 
     override suspend fun returned() = tell { it.returned() }
 
-    override suspend fun fetchCatalog(): StorytellerCatalogResult =
-        request(catalogs) { it.fetchCatalog() } ?: StorytellerCatalogResult.Failed(StorytellerProblem.Storage)
+    override suspend fun fetchCatalog(): StorytellerCatalogResult {
+        val allowed = localNetwork.ensure(setupFlow.value?.address)
+        val result = request(catalogs) { it.fetchCatalog() }
+            ?: StorytellerCatalogResult.Failed(StorytellerProblem.Storage)
+        return if (!allowed && result == StorytellerCatalogResult.Failed(StorytellerProblem.Unreachable)) {
+            StorytellerCatalogResult.Failed(StorytellerProblem.LocalNetworkDenied)
+        } else {
+            result
+        }
+    }
 
     override suspend fun fetchCover(bookUuid: String, audiobook: Boolean, size: Int): StorytellerCoverResult =
         request(covers) { it.fetchCover(bookUuid, audiobook, size.coerceAtLeast(1).toUInt()) }
@@ -190,6 +201,17 @@ internal class AndroidStoryteller(
 
     private suspend fun askAnswer(send: (RustStoryteller) -> ULong): StorytellerAnswer =
         request(answers, send) ?: StorytellerAnswer(StorytellerProblem.Storage)
+
+    /** [askAnswer] for a request that reaches the server at [address]. */
+    private suspend fun askServer(address: String?, send: (RustStoryteller) -> ULong): StorytellerAnswer {
+        val allowed = localNetwork.ensure(address)
+        val answer = askAnswer(send)
+        return if (!allowed && answer.problem == StorytellerProblem.Unreachable) {
+            StorytellerAnswer(StorytellerProblem.LocalNetworkDenied)
+        } else {
+            answer
+        }
+    }
 
     private suspend fun tell(send: (RustStoryteller) -> Unit) {
         suspendCancellableCoroutine { continuation ->

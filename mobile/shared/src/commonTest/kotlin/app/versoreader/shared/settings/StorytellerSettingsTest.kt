@@ -184,6 +184,7 @@ class StorytellerSettingsTest {
             StorytellerProblem.NotSecure to ("storyteller-problem-not-secure" to StorytellerField.Address),
             StorytellerProblem.Unreachable to ("sync-problem-unreachable" to null),
             StorytellerProblem.Offline to ("sync-problem-offline" to null),
+            StorytellerProblem.LocalNetworkDenied to ("sync-problem-local-network" to null),
             StorytellerProblem.Redirected to ("storyteller-problem-redirected" to StorytellerField.Address),
             StorytellerProblem.NotStoryteller to ("storyteller-problem-not-server" to StorytellerField.Address),
         )

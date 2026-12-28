@@ -26,6 +26,7 @@ import uniffi.verso_mobile.SyncStatus as RustSyncStatus
  */
 internal class AndroidProgressSync(
     private val dispatcher: BridgeDispatcher,
+    private val localNetwork: LocalNetworkAccess = LocalNetworkAccess { true },
     private val app: () -> App?,
 ) : ProgressSync {
     private var handle: RustProgressSync? = null
@@ -56,9 +57,9 @@ internal class AndroidProgressSync(
 
     override suspend fun signOut() = change { it.signOut() }
 
-    override suspend fun testConnection() = question { it.testConnection() }
+    override suspend fun testConnection() = askServer { it.testConnection() }
 
-    override suspend fun syncNow() = question { it.syncNow() }
+    override suspend fun syncNow() = askServer { it.syncNow() }
 
     override suspend fun signInReadest() = tell { it.signInReadest() }
 
@@ -147,6 +148,17 @@ internal class AndroidProgressSync(
 
     private suspend fun question(send: (RustProgressSync) -> ULong): SyncAnswer =
         request(questions, send) ?: SyncAnswer(SyncProblem.Storage)
+
+    /** [question] for a request that reaches the saved server. */
+    private suspend fun askServer(send: (RustProgressSync) -> ULong): SyncAnswer {
+        val allowed = localNetwork.ensure(setupFlow.value?.address)
+        val answer = question(send)
+        return if (!allowed && answer.problem == SyncProblem.Unreachable) {
+            SyncAnswer(SyncProblem.LocalNetworkDenied)
+        } else {
+            answer
+        }
+    }
 
     private suspend fun tell(send: (RustProgressSync) -> Unit) {
         suspendCancellableCoroutine { continuation ->

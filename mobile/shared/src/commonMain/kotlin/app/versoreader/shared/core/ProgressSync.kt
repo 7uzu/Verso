@@ -38,6 +38,9 @@ sealed interface SyncProblem {
     /** The phone has no network: nothing is wrong with the setup. */
     data object Offline : SyncProblem
     data object Unreachable : SyncProblem
+
+    /** Unreachable, and Android hasn't let the app onto the local network. */
+    data object LocalNetworkDenied : SyncProblem
     data object Unreadable : SyncProblem
 
     /** The address answers, but not as a sync server. */

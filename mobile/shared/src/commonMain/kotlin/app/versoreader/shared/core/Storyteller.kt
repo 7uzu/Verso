@@ -21,6 +21,9 @@ sealed interface StorytellerProblem {
     data class Busy(val retryAfter: Long?) : StorytellerProblem
     data object Offline : StorytellerProblem
     data object Unreachable : StorytellerProblem
+
+    /** Unreachable, and Android hasn't let the app onto the local network. */
+    data object LocalNetworkDenied : StorytellerProblem
     data object NotSecure : StorytellerProblem
     data object Redirected : StorytellerProblem
     data object NotStoryteller : StorytellerProblem

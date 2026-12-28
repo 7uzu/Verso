@@ -41,6 +41,9 @@ class MainActivity : ComponentActivity() {
     private val createDocument = registerForActivityResult(CreateDocument()) { uri ->
         (application as VersoApplication).fileSaver.onResult(uri)
     }
+    private val askPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        (application as VersoApplication).localNetwork.onResult(granted)
+    }
     private var animatorScale by mutableFloatStateOf(1f)
     private var stillness by mutableStateOf(false)
     private val animatorScaleObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -72,6 +75,7 @@ class MainActivity : ComponentActivity() {
             launchFolder = { openFolder.launch(null) },
         )
         app.fileSaver.attach(this) { request -> createDocument.launch(request) }
+        app.localNetwork.attach(this) { permission -> askPermission.launch(permission) }
         if (savedInstanceState == null && !launch.handled) {
             app.importer.onIntent(intent)
         }
@@ -166,6 +170,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         (application as VersoApplication).importer.detachPicker(this)
         (application as VersoApplication).fileSaver.detach(this)
+        (application as VersoApplication).localNetwork.detach(this)
         super.onDestroy()
     }
 

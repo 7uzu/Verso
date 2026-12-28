@@ -356,6 +356,11 @@ Home and Library**. Your history stays.
 
 Both are optional and use a server of your choice.
 
+If your server is on your home network, Android 17 and later ask you to let
+Verso find **nearby devices** the first time you connect. Without it Verso can't
+reach the server. If you declined, you can allow **Nearby devices** later in
+Android's settings for Verso.
+
 ### Sync your reading position
 
 **Settings → Sync → Server** offers **BookOrbit**, **KOReader**,

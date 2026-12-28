@@ -54,6 +54,7 @@ class AndroidVersoCore(
     private val defaultCrashReports: Boolean = false,
     /** Where a debug build sends reports instead; always null in a release. */
     private val reportUrl: String? = null,
+    private val localNetwork: LocalNetworkAccess = LocalNetworkAccess { true },
 ) : VersoCore {
     private val stringsFlow = MutableStateFlow<Strings?>(null)
     private val openErrorFlow = MutableStateFlow<String?>(null)
@@ -106,9 +107,9 @@ class AndroidVersoCore(
     override val companions: Companions get() = books.companions
     private val lookupsOnline = AndroidOnline(dispatcher) { app }
     override val online: OnlineLookups get() = lookupsOnline
-    private val progressSync = AndroidProgressSync(dispatcher) { app }
+    private val progressSync = AndroidProgressSync(dispatcher, localNetwork) { app }
     override val sync: ProgressSync get() = progressSync
-    private val androidStoryteller = AndroidStoryteller(dispatcher) { app }
+    private val androidStoryteller = AndroidStoryteller(dispatcher, localNetwork) { app }
     override val storyteller: Storyteller get() = androidStoryteller
     private val androidSettings = AndroidSettings(dispatcher) { app }
     override val settings: Settings get() = androidSettings

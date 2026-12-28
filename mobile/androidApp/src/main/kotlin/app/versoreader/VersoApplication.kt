@@ -16,6 +16,7 @@ import app.versoreader.shared.core.AndroidBatteryMonitor
 import app.versoreader.shared.core.AndroidBookSource
 import app.versoreader.shared.core.AndroidFileSaver
 import app.versoreader.shared.core.AndroidLanguagePlatform
+import app.versoreader.shared.core.AndroidLocalNetwork
 import app.versoreader.shared.core.AndroidNetworkMonitor
 import app.versoreader.shared.core.AndroidSharing
 import app.versoreader.shared.core.AndroidVersoCore
@@ -90,6 +91,8 @@ class VersoApplication : Application(), AudioPlaybackHost {
         private set
     lateinit var fileSaver: AndroidFileSaver
         private set
+    lateinit var localNetwork: AndroidLocalNetwork
+        private set
     lateinit var imageLoader: ImageLoader
         private set
     lateinit var pageDecoder: AndroidPageDecoder
@@ -130,6 +133,7 @@ class VersoApplication : Application(), AudioPlaybackHost {
         importer = AndroidImporter(this)
         sharing = AndroidSharing(this)
         fileSaver = AndroidFileSaver(this)
+        localNetwork = AndroidLocalNetwork(this)
         battery = AndroidBatteryMonitor(this)
         pageDecoder = AndroidPageDecoder(this)
         linkOpener = AndroidLinkOpener(this)
@@ -255,6 +259,7 @@ class VersoApplication : Application(), AudioPlaybackHost {
             buildId = BuildConfig.BUILD_ID,
             defaultCrashReports = BuildConfig.DEFAULT_CRASH_REPORTS,
             reportUrl = DebugHarness.reportUrl(this),
+            localNetwork = localNetwork,
         )
         androidCore = opened
         activeStorage = desired
