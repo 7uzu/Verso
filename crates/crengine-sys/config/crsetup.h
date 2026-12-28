@@ -47,10 +47,17 @@
 #define GRAY_INVERSE                         0
 
 /* Streams (glibc has off64_t). */
-#define HAVE_OFF64_T                         1
-#define HAVE_STAT64                          1
-#ifndef _LARGEFILE64_SOURCE
-# define _LARGEFILE64_SOURCE                 1
+#ifdef __APPLE__
+// off_t, stat and lseek are 64-bit already, and most *64 names don't exist.
+// LINUX and _LINUX above stay: to crengine they mean POSIX.
+# define off64_t off_t
+# define lseek64 lseek
+#else
+# define HAVE_OFF64_T                        1
+# define HAVE_STAT64                         1
+# ifndef _LARGEFILE64_SOURCE
+#  define _LARGEFILE64_SOURCE                1
+# endif
 #endif
 // Files over 2 GB and ZIP64, for long readalouds on phones. E-readers are
 // 32-bit and take no such books. No cached .cr3 holds one of these types.

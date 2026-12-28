@@ -123,13 +123,13 @@ fn emit_link_directives(out: &Path, arm: bool) {
 }
 
 /// Links the C++ runtime: Zig's libc++ (linked statically) on the Kindle, the
-/// NDK's static libc++ on Android, the system libstdc++ on the desktop.
+/// NDK's static libc++ on Android, the system libc++ on macOS and libstdc++ on
+/// Linux.
 fn link_cxx_runtime(arm: bool) {
-    let android = env::var("CARGO_CFG_TARGET_OS").unwrap() == "android";
-    let libs: &[&str] = match (android, arm) {
-        (true, _) => &["c++_static", "c++abi"],
-        (false, true) => &["c++"],
-        (false, false) => &["stdc++"],
+    let libs: &[&str] = match (env::var("CARGO_CFG_TARGET_OS").unwrap().as_str(), arm) {
+        ("android", _) => &["c++_static", "c++abi"],
+        ("macos", _) | (_, true) => &["c++"],
+        _ => &["stdc++"],
     };
     for lib in libs {
         println!("cargo:rustc-link-lib={lib}");

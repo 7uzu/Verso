@@ -1162,7 +1162,10 @@ pub fn benchmark(store: &Store, index: &LibraryIndex) -> serde_json::Value {
         values.sort_by(f64::total_cmp);
         values.get((values.len() * p).div_ceil(100).saturating_sub(1)).copied().unwrap_or(0.0)
     }
+    /// macOS has no call that evicts a file: the benchmark reads it warm there.
+    #[cfg_attr(not(any(target_os = "linux", target_os = "android")), allow(unused_variables))]
     fn drop_cached(path: &Path) {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         if let Ok(file) = std::fs::File::open(path) {
             use std::os::fd::AsRawFd;
             // SAFETY: a valid open descriptor; the call only advises the kernel.

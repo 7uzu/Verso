@@ -591,9 +591,28 @@ fn seekable(file: File) -> io::Result<File> {
 
 /// Whether a staged copy is still open here. The engine may hold the last
 /// book's for a moment after it closed, on a descriptor only the system knows.
+#[cfg(not(target_os = "macos"))]
 fn staged(dir: &Path) -> bool {
     let (Ok(dir), Ok(open)) = (dir.canonicalize(), std::fs::read_dir("/proc/self/fd")) else { return false };
     open.flatten().any(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to != dir && to.starts_with(&dir)))
+}
+
+/// The staging folder, device and inode of each copy made here. macOS's
+/// /dev/fd entries don't link to what they hold, so a copy is known by its
+/// inode, which APFS doesn't give out again.
+#[cfg(target_os = "macos")]
+static COPIES: Mutex<Vec<(PathBuf, u64, u64)>> = Mutex::new(Vec::new());
+
+#[cfg(target_os = "macos")]
+fn staged(dir: &Path) -> bool {
+    let copies = COPIES.lock_unpoisoned();
+    let Ok(open) = std::fs::read_dir("/dev/fd") else { return false };
+    open.flatten().filter_map(|fd| fd.file_name().to_str()?.parse::<libc::c_int>().ok()).any(|fd| {
+        // SAFETY: fstat fills the zeroed struct, or fails on a closed number.
+        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+        (unsafe { libc::fstat(fd, &mut stat) }) == 0
+            && copies.iter().any(|(at, dev, ino)| at == dir && *dev == stat.st_dev as u64 && *ino == stat.st_ino)
+    })
 }
 
 /// Copies a stream into `staging`, one book at a time.
@@ -621,6 +640,12 @@ fn stage(mut from: File, staging: &Staging, stop: &AtomicBool) -> io::Result<Fil
     let name = staging.dir.join(format!("{}-{}", std::process::id(), SOURCES.next.fetch_add(1, Ordering::Relaxed)));
     let mut to = File::options().read(true).write(true).create_new(true).open(&name)?;
     std::fs::remove_file(&name)?;
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = to.metadata()?;
+        COPIES.lock_unpoisoned().push((staging.dir.to_owned(), meta.dev(), meta.ino()));
+    }
     let mut buf = vec![0; 64 * 1024];
     let mut total = 0u64;
     loop {

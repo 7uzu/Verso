@@ -392,7 +392,13 @@ fn only_regular_utf8_zips_of_the_platform_are_looked_at() {
     d.zip("verso-beta.zip", &release("0.9.1", "a"), Platform::Kindle);
     d.zip("verso-0.9.4zip", &release("0.9.4", "a"), Platform::Kindle);
     let odd = std::ffi::OsStr::from_bytes(b"verso-0.9.2-\xff.zip");
-    write_zip(&d.dir.path().join(odd), &embed_entries(&Embed::of(&release("0.9.2", "a"), &d.keys, Platform::Kindle)));
+    // APFS takes no such name.
+    if cfg!(not(target_os = "macos")) {
+        write_zip(
+            &d.dir.path().join(odd),
+            &embed_entries(&Embed::of(&release("0.9.2", "a"), &d.keys, Platform::Kindle)),
+        );
+    }
     // Not recursive.
     fs::create_dir(d.path("sub")).unwrap();
     write_zip(

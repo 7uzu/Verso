@@ -32,7 +32,7 @@ runs:
         {
           echo "VERSO_NATIVE_CACHE=/tmp/verso-native-cache"
           echo "CARGO_PROFILE_DEV_DEBUG=line-tables-only"
-          echo "${HOST_VAR}=-C link-arg=-fuse-ld=mold"
+          if [ "$RUNNER_OS" = Linux ]; then echo "${HOST_VAR}=-C link-arg=-fuse-ld=mold"; fi
         } >> "$GITHUB_ENV"
 
     - name: Checkout submodules
@@ -46,6 +46,7 @@ runs:
         git -C third_party/mupdf submodule update --init --depth=1 thirdparty/jbig2dec thirdparty/openjpeg
 
     - name: Install mold linker
+      if: runner.os == 'Linux'
       uses: taiki-e/install-action@v2
       with:
         tool: mold
@@ -62,7 +63,7 @@ runs:
             third_party/xxhash third_party/zlib
           cc --version
           c++ --version
-        } | sha256sum | cut -d' ' -f1)"
+        } | shasum -a 256 | cut -d' ' -f1)"
         echo "key=$KEY" >> "$GITHUB_OUTPUT"
 
     - name: Cache native C/C++ libraries

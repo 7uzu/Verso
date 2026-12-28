@@ -8,6 +8,7 @@ use crate::store::Store;
 use anyhow::{Context, Result, bail, ensure};
 use caseless::Caseless;
 use std::collections::HashSet;
+use std::ffi::CStr;
 use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
@@ -557,25 +558,35 @@ pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
     let from_c = std::ffi::CString::new(from.as_os_str().as_bytes())?;
     let to_c = std::ffi::CString::new(to.as_os_str().as_bytes())?;
-    // SAFETY: both C strings live through the syscall; it retains no pointers.
-    let result = unsafe {
-        libc::syscall(
-            libc::SYS_renameat2,
-            libc::AT_FDCWD,
-            from_c.as_ptr(),
-            libc::AT_FDCWD,
-            to_c.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    };
-    if result == 0 {
+    if rename_exclusive(&from_c, &to_c) == 0 {
         return Ok(());
     }
     let error = std::io::Error::last_os_error();
-    if matches!(error.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)) {
+    // ENOTSUP is EOPNOTSUPP's number on Linux, but its own on macOS.
+    if error.raw_os_error().is_some_and(|e| [libc::EINVAL, libc::ENOSYS, libc::ENOTSUP, libc::EOPNOTSUPP].contains(&e))
+    {
         return rename_checked(from, to);
     }
     Err(error)
+}
+#[cfg(not(target_os = "macos"))]
+fn rename_exclusive(from: &CStr, to: &CStr) -> libc::c_long {
+    // SAFETY: both C strings live through the syscall; it retains no pointers.
+    unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    }
+}
+#[cfg(target_os = "macos")]
+fn rename_exclusive(from: &CStr, to: &CStr) -> libc::c_int {
+    // SAFETY: both C strings live through the call; it retains no pointers.
+    unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) }
 }
 fn rename_checked(from: &Path, to: &Path) -> std::io::Result<()> {
     match std::fs::symlink_metadata(to) {
@@ -878,7 +889,8 @@ mod tests {
         assert!(error.to_string().contains("book restored"));
         assert!(book.exists() && sidecar(&book).exists() && !dest.join("Book.epub").exists());
         std::fs::write(dest.join("Book.epub"), b"existing")?;
-        assert!(rename_free(&book, &dest.join("Book.epub")).is_err());
+        let refused = rename_free(&book, &dest.join("Book.epub")).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
         assert!(rename_checked(&book, &dest.join("Book.epub")).is_err());
         assert_eq!(std::fs::read(dest.join("Book.epub"))?, b"existing");
         assert_eq!(std::fs::read(book)?, b"book");

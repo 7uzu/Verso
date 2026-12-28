@@ -130,6 +130,18 @@ mod tests {
         let status = "Name:\tverso\nVmPeak:\t  90000 kB\nVmHWM:\t   45123 kB\nVmRSS:\t   40000 kB\n";
         assert_eq!(parse_vm_hwm(status), Some(45123));
         assert_eq!(parse_vm_hwm("Name:\tverso\n"), None);
-        assert!(peak_rss_kib().is_some_and(|k| k > 0), "this process has a VmHWM on Linux");
+        if cfg!(any(target_os = "linux", target_os = "android")) {
+            assert!(peak_rss_kib().is_some_and(|k| k > 0), "this process has a VmHWM on Linux");
+        }
+    }
+
+    #[test]
+    fn thread_cpu_time_advances_with_work() {
+        let before = thread_cpu();
+        let started = std::time::Instant::now();
+        while thread_cpu() == before {
+            assert!(started.elapsed() < Duration::from_secs(5), "no CPU time counted");
+        }
+        assert!(thread_cpu() > before);
     }
 }

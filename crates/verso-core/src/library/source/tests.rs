@@ -47,8 +47,27 @@ pub(super) fn book() -> PathBuf {
 
 /// How many of this process's descriptors are open on `file`.
 pub(super) fn descriptors_on(file: &Path) -> usize {
-    let open = std::fs::read_dir("/proc/self/fd").unwrap().flatten();
-    open.filter(|entry| std::fs::read_link(entry.path()).is_ok_and(|to| to == file)).count()
+    #[cfg(not(target_os = "macos"))]
+    {
+        let open = std::fs::read_dir("/proc/self/fd").unwrap().flatten();
+        open.filter(|entry| std::fs::read_link(entry.path()).is_ok_and(|to| to == file)).count()
+    }
+    // /dev/fd entries aren't links there: ask each descriptor for its path.
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let open = std::fs::read_dir("/dev/fd").unwrap().flatten();
+        let numbers = open.filter_map(|entry| entry.file_name().to_str()?.parse::<libc::c_int>().ok());
+        numbers
+            .filter(|&fd| {
+                let mut path = [0u8; libc::PATH_MAX as usize];
+                // SAFETY: F_GETPATH writes at most PATH_MAX bytes, NUL included.
+                let got = unsafe { libc::fcntl(fd, libc::F_GETPATH, path.as_mut_ptr()) } == 0;
+                let end = path.iter().position(|&b| b == 0).unwrap_or(0);
+                got && std::ffi::OsStr::from_bytes(&path[..end]) == file.as_os_str()
+            })
+            .count()
+    }
 }
 
 #[test]
