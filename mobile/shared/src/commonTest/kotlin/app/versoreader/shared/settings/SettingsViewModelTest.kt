@@ -118,7 +118,7 @@ class SettingsViewModelTest {
         assertEquals("dark", paper.selected)
         val size = text.rows.filterIsInstance<SettingStepper>().first { it.id == SettingIds.TextSize }
         assertEquals(SettingKind.Stepper, size.kind)
-        assertEquals(10, size.value)
+        assertEquals(7, size.value)
 
         // A change on a Settings page shows in the quick sheet's model.
         settings.onRange(SettingIds.TextSize, 14)

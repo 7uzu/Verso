@@ -1004,7 +1004,7 @@ pub struct TextSettingsLimits {
 /// the engine's for typography, the phone's own for brightness.
 #[uniffi::export]
 pub fn text_settings_limits() -> TextSettingsLimits {
-    let defaults = SettingsFile::default();
+    let defaults = SettingsFile::new_install(false);
     let t = &defaults.typography;
     let limits = |steps: Steps, default: i32| SettingLimits {
         min: steps.min,
@@ -1021,7 +1021,7 @@ pub fn text_settings_limits() -> TextSettingsLimits {
         word_spacing: limits(Typography::WORD_SPACING, t.word_spacing),
         paragraph_spacing: limits(Typography::PARAGRAPH_SPACING, t.paragraph_spacing),
         brightness: limits(BRIGHTNESS, defaults.brightness as i32),
-        default_font: NEW_INSTALL_FONT.to_owned(),
+        default_font: t.font.clone(),
     }
 }
 
@@ -1134,6 +1134,8 @@ fn holds_secrets(fields: &Map<String, Value>) -> bool {
 pub(crate) const DEFAULT_BOOK_FONT: &str = "Lora";
 /// A new install's typeface, and the one a reading reset goes back to.
 const NEW_INSTALL_FONT: &str = "Literata";
+/// A new install's text size. [`Default`] keeps the core's, which suits an e-reader's larger page.
+const NEW_INSTALL_SIZE_PT: f32 = 7.0;
 
 impl SettingsFile {
     /// What a phone with no settings file starts with, and what a reading
@@ -1143,6 +1145,7 @@ impl SettingsFile {
     pub(crate) fn new_install(default_crash_reports: bool) -> Self {
         let mut settings = Self::default();
         settings.typography.font = NEW_INSTALL_FONT.into();
+        settings.typography.size_pt = NEW_INSTALL_SIZE_PT;
         settings.typography.book_margins = false;
         settings.page_layout.margins = Margins { sides: 3, top: 3, bottom: 7 };
         settings.page_numbers = PageNumberSource::Book;

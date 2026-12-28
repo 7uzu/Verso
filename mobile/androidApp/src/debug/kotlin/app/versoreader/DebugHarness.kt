@@ -294,7 +294,7 @@ internal data class SeedBookSpec(
 private val seededSettings = """
     {
       "first_launch_done": true,
-      "typography": {"font": "Literata", "book_margins": false},
+      "typography": {"font": "Literata", "size_pt": 7.0, "book_margins": false},
       "page_layout": {
         "top": {"on": false, "slots": [null, null, null]},
         "bottom": {"on": true, "slots": ["chapter_title", null, "time_left_chapter"]},
@@ -352,7 +352,10 @@ internal class DebugScenarioSeeder(
         }
         if (firstLaunchStep != null) {
             File(filesDir, "verso/settings.json").writeText(
-                """{"first_launch_done": false, "first_launch_step": "$firstLaunchStep"}""",
+                seededSettings.replaceFirst(
+                    """"first_launch_done": true""",
+                    """"first_launch_done": false, "first_launch_step": "$firstLaunchStep"""",
+                ),
             )
         } else if (scenario != DebugScenario.FirstLaunch) {
             val goal = scenario == DebugScenario.Audio || scenario == DebugScenario.Listening

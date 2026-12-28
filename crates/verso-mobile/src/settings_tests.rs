@@ -781,7 +781,7 @@ fn an_invalid_brightness_resets_only_that_field() {
 fn text_settings_limits_match_the_engine_and_the_fresh_defaults() {
     let limits = crate::settings::text_settings_limits();
     let range = |l: &crate::settings::SettingLimits| (l.min, l.max, l.step, l.default);
-    assert_eq!(range(&limits.size), (6, 48, 1, 10));
+    assert_eq!(range(&limits.size), (6, 48, 1, 7));
     assert_eq!((limits.size.coarse_from, limits.size.coarse_step), (24, 2));
     assert_eq!(range(&limits.weight), (300, 700, 25, 400));
     assert_eq!(range(&limits.line_spacing), (90, 200, 5, 120));
@@ -980,6 +980,7 @@ fn a_saved_file_reads_missing_and_invalid_keys_as_the_older_defaults() {
         assert!(s.typography.book_line_spacing && !s.page_layout.text_to_footer);
         (
             s.typography.font,
+            s.typography.size_pt,
             s.typography.book_margins,
             s.page_numbers,
             s.hide_notes,
@@ -988,10 +989,10 @@ fn a_saved_file_reads_missing_and_invalid_keys_as_the_older_defaults() {
         )
     };
     let margins = |sides, top, bottom| verso_core::page_layout::Margins { sides, top, bottom };
-    let new = ("Literata".to_owned(), false, PageNumberSource::Book, true, true, margins(3, 3, 7));
-    let old = ("Lora".to_owned(), true, PageNumberSource::Screen, false, false, margins(7, 7, 7));
+    let new = ("Literata".to_owned(), 7.0, false, PageNumberSource::Book, true, true, margins(3, 3, 7));
+    let old = ("Lora".to_owned(), 10.0, true, PageNumberSource::Screen, false, false, margins(7, 7, 7));
     // A typography object without a font reads as the core's, as before.
-    let core_font = ("Literata".to_owned(), true, PageNumberSource::Screen, false, false, margins(7, 7, 7));
+    let core_font = ("Literata".to_owned(), 10.0, true, PageNumberSource::Screen, false, false, margins(7, 7, 7));
     assert_eq!(pages(), new, "no file");
     // Saved at once, so a first book record doesn't make the next start old.
     assert!(path.exists());
@@ -1053,8 +1054,10 @@ fn a_saved_file_reads_missing_and_invalid_keys_as_the_older_defaults() {
     let saved = SavedSettings::load(paths.clone());
     saved.reset_reading().unwrap();
     let s = saved.get();
-    let reset = (s.typography.font, s.typography.book_margins, s.page_numbers, s.hide_notes, s.volume_buttons);
-    assert_eq!((reset, s.page_layout.margins), ((new.0, new.1, new.2, new.3, new.4), new.5));
+    let t = s.typography;
+    let reset =
+        (t.font, t.size_pt, t.book_margins, s.page_numbers, s.hide_notes, s.volume_buttons, s.page_layout.margins);
+    assert_eq!(reset, new);
 
     // Page layout keys a file lacks read as the core's, as before.
     std::fs::write(&path, r#"{"page_layout":{"two_pages":true}}"#).unwrap();

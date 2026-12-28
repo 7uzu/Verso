@@ -405,8 +405,8 @@ class SettingsSearchTest {
 
         val size = entries.first { it.key == "text|text-size" }
         assertEquals("Text size", size.name)
-        assertEquals("10 pt", size.value)
-        assertEquals("Reading › Text · 10 pt", size.subtitle)
+        assertEquals("7 pt", size.value)
+        assertEquals("Reading › Text · 7 pt", size.subtitle)
         val paper = entries.first { it.key == "reading-theme|paper" }
         assertEquals("When the app is light", paper.name)
         assertEquals("Light", paper.value)
@@ -415,8 +415,8 @@ class SettingsSearchTest {
         val paperDark = entries.first { it.key == "reading-theme|paper-dark" }
         assertEquals("When the app is dark", paperDark.name)
         assertEquals("Dark", paperDark.value)
-        assertEquals("Literata · 10", entries.first { it.key == "text|" }.value)
-        assertEquals("Reading · Literata · 10", entries.first { it.key == "text|" }.subtitle)
+        assertEquals("Literata · 7", entries.first { it.key == "text|" }.value)
+        assertEquals("Reading · Literata · 7", entries.first { it.key == "text|" }.subtitle)
         assertEquals("3 mm", entries.first { it.key == "layout|margin-sides" }.value)
         val margins = searchSettings(entries, "margins").map { it.key }
         assertTrue(margins.containsAll(listOf("layout|margin-sides", "layout|margin-top", "layout|margin-bottom")))
@@ -683,7 +683,7 @@ class SettingsSearchTest {
             )
             return searchSettings(entries, query).first { it.key == key }.value
         }
-        assertEquals("10 pt", valueOf("size", "text|text-size"))
+        assertEquals("7 pt", valueOf("size", "text|text-size"))
         assertEquals("Light", valueOf("paper", "reading-theme|paper"))
 
         viewModel.onRange(SettingIds.TextSize, 14)
