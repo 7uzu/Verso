@@ -774,7 +774,7 @@ impl Books {
     /// The sort button shows in Search and, like `New folder`, inside folders
     /// outside multi-select (the multi-root list holds only folders). In a
     /// view of groups it shows except inside a series, always in series
-    /// order; at the top it still switches Tiles and List.
+    /// order; at the top of Status it only switches Tiles and List.
     pub(super) fn show_sort(&self) -> bool {
         let here = if self.search.is_some() {
             true

@@ -332,7 +332,11 @@ Turning it off hides the store books and the count without touching the files.
 Groups work like folders, and Verso remembers which view you chose and your
 place in it.
 
-- Authors are sorted by surname, and a book with several authors appears under
+- When you sort by **Recently read** or **Recently added**, the authors, series
+  and genres follow that order too. Each one is placed by its most recent book.
+  With any other sort they are listed by name. The Status groups always keep
+  the same order.
+- Authors are listed by surname, and a book with several authors appears under
   each of them. Books in a series stay in series order. Inside an author or a
   genre, two or more books from the same series are gathered into a subfolder.
 - In **Series**, books without a series name appear together in **Standalones**
