@@ -213,10 +213,14 @@ const PRE_2018: &[u16] = &[300, 310, 320, 330, 340, 350, 360, 370, 371, 372, 373
 const ELIPSA_2E: u16 = 389;
 
 /// The waveform rules for this id. `is_mtk` is FBInk's, which also knows
-/// MediaTek models missing from the table. `Family` has no Elipsa 2E
-/// exception, so it is made here by id.
-pub fn column(id: u16, is_mtk: bool) -> Column {
-    Column::Kobo { full_reagl: is_mtk && board(id) != ELIPSA_2E }
+/// MediaTek models missing from the table, and `sunxi` its `is_sunxi`.
+/// `Family` has no Elipsa 2E exception, so it is made here by id.
+pub fn column(id: u16, is_mtk: bool, sunxi: bool) -> Column {
+    if sunxi || SUNXI.contains(&board(id)) {
+        Column::Sunxi
+    } else {
+        Column::Kobo { full_reagl: is_mtk && board(id) != ELIPSA_2E }
+    }
 }
 
 /// The Elipsa 2E's eclipse waveforms break below 32 bpp (FBInk's
@@ -357,7 +361,8 @@ mod tests {
         );
         assert_eq!(models(|p| p.touch == Phoenix), ["Kobo Nia (2020)"]);
         // REAGL and its kin go FULL on MediaTek, except on the Elipsa 2E.
-        let full = |id| column(id, lookup(id).is_some_and(|p| p.family == Mtk)) == Column::Kobo { full_reagl: true };
+        let full =
+            |id| column(id, lookup(id).is_some_and(|p| p.family == Mtk), false) == Column::Kobo { full_reagl: true };
         assert_eq!([390, 690, 391, 393, 389, 388, 377].map(full), [true, true, true, true, false, false, false]);
         assert!(eclipse_needs_32bpp(389) && !eclipse_needs_32bpp(390));
         assert_eq!(models(|p| p.light.warmth.is_none()), ["Kobo Nia (2020)"]);

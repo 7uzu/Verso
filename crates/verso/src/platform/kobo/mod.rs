@@ -174,13 +174,17 @@ impl Kobo {
             if let Some(reason) = kobo_profiles::refusal(id, st.is_sunxi) {
                 return Err(reason);
             }
+            let column = kobo_profiles::column(id, st.is_mtk, st.is_sunxi);
+            // Sunxi's framebuffer state means nothing: `Display::open` locks
+            // FBInk upright instead, and there's nothing to hand back.
+            let sunxi = column == Column::Sunxi;
             // SAFETY: FBInk is initialised, so its rotation map is set.
-            let upright = unsafe { fb::fbink_rota_canonical_to_native(CANONICAL_UPRIGHT) };
+            let upright = (!sunxi).then(|| unsafe { fb::fbink_rota_canonical_to_native(CANONICAL_UPRIGHT) });
             let profile = kobo_profiles::lookup(id);
             Ok(Setup {
-                rotate: Some(upright),
-                bpp: Some(if st.has_color_panel { 32 } else { 8 }),
-                column: kobo_profiles::column(id, st.is_mtk),
+                rotate: upright,
+                bpp: (!sunxi).then_some(if st.has_color_panel { 32 } else { 8 }),
+                column,
                 unreliable_wait_for: profile.map_or(st.unreliable_wait_for, |p| p.unreliable_wait_for),
                 eclipse_needs_32bpp: kobo_profiles::eclipse_needs_32bpp(id),
             })
@@ -777,7 +781,9 @@ impl Platform for Kobo {
     }
 
     fn check_frame(&mut self, canvas: &Canvas) -> Option<FrameCheck> {
-        Some(self.display.check_frame(canvas))
+        // On sunxi Verso draws in a buffer of its own, which can't show what
+        // another app drew.
+        (self.display.caps().column != Column::Sunxi).then(|| self.display.check_frame(canvas))
     }
 
     fn failed_refreshes(&self) -> u32 {
