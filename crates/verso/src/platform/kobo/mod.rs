@@ -141,18 +141,30 @@ pub fn restore_fb_grayscale(value: u8) {
 /// `moal` and on models without `sdio_wifi_pwr.ko`. As KOReader's
 /// `ntx_io.lua` does it (unchecked on a device). False when it failed.
 pub fn wifi_chip(on: bool) -> bool {
-    use std::os::unix::fs::OpenOptionsExt;
     const CM_WIFI_CTRL: libc::c_ulong = 208;
+    ntx_io("wifi-chip", CM_WIFI_CTRL, on)
+}
+
+/// Powers an Allwinner Kobo's Bluetooth chip off, for the launcher (`verso
+/// --bluetooth-chip-off`), with KOReader's `koreader.sh`'s request
+/// (unchecked on a device). False when it failed.
+pub fn bluetooth_chip_off() -> bool {
+    ntx_io("bluetooth-chip-off", 126, false)
+}
+
+/// Switches something through `/dev/ntx_io`; `what` names it in an error.
+fn ntx_io(what: &str, request: libc::c_ulong, on: bool) -> bool {
+    use std::os::unix::fs::OpenOptionsExt;
     let device = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open("/dev/ntx_io");
     let result = device.and_then(|f| {
         // SAFETY: an ioctl with an int argument on an fd we own.
-        match unsafe { libc::ioctl(f.as_raw_fd(), CM_WIFI_CTRL as _, libc::c_int::from(on)) } {
+        match unsafe { libc::ioctl(f.as_raw_fd(), request as _, libc::c_int::from(on)) } {
             0 => Ok(()),
             _ => Err(std::io::Error::last_os_error()),
         }
     });
     if let Err(e) = &result {
-        eprintln!("wifi-chip: /dev/ntx_io: {e}");
+        eprintln!("{what}: /dev/ntx_io: {e}");
     }
     result.is_ok()
 }
