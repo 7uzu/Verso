@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.versoreader.shared.core.SampleError
 import app.versoreader.shared.core.SampleStep
 import app.versoreader.shared.core.Samples
@@ -129,7 +130,7 @@ internal fun SampleReadaloudCard(samples: Samples) {
                             contentScale = ContentScale.Crop,
                         )
                     }
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                         Text(tr("sample-readaloud"), style = MaterialTheme.typography.titleMedium)
                         if (sample != null) {
                             SampleDetail(sample.title)
@@ -168,9 +169,14 @@ private fun SampleOffer.statusKey(): String? = when (this) {
     }
 }
 
+/** Its lines sit closer together than the card's [Space.xs] gaps, so a wrapped title reads as one item. */
 @Composable
 private fun SampleDetail(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 /** The card's button: as wide as the card when [stacked], or else at the row's end, showing [short] and read out as [label]. */
