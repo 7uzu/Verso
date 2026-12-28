@@ -165,6 +165,12 @@ class AndroidDemoAudioPlayer internal constructor(
     private var handle: DemoMediaHandle? = null
     private var pollJob: Job? = null
 
+    /**
+     * Where playback last started. MediaPlayer seeks to the audio frame before the asked position, and
+     * would report the end of the sentence before the tapped one.
+     */
+    private var startedAtMs = 0
+
     override fun play() {
         if (_state.value.playing) return
         if (!host.requestFocus(::onFocusChange)) return
@@ -175,7 +181,9 @@ class AndroidDemoAudioPlayer internal constructor(
         }
         host.registerNoisy(::onNoisy)
         val startAt = _state.value.positionMs.coerceAtLeast(0)
-        if (startAt > 0) media.seekTo(startAt)
+        // Also to 0: a paused player still stands where it was paused.
+        media.seekTo(startAt)
+        startedAtMs = startAt
         media.start()
         _state.value = DemoAudioState(playing = true, positionMs = startAt)
         startPolling()
@@ -184,7 +192,7 @@ class AndroidDemoAudioPlayer internal constructor(
     override fun pause() {
         stopPolling()
         val media = handle
-        val pos = media?.currentPosition?.coerceAtLeast(0) ?: _state.value.positionMs
+        val pos = media?.currentPosition?.coerceAtLeast(startedAtMs) ?: _state.value.positionMs
         media?.pause()
         host.unregisterNoisy()
         host.abandonFocus()
@@ -197,6 +205,7 @@ class AndroidDemoAudioPlayer internal constructor(
             val media = handle
             if (media != null) {
                 media.seekTo(target)
+                startedAtMs = target
                 _state.value = DemoAudioState(playing = true, positionMs = target)
                 startPolling()
                 return
@@ -236,7 +245,7 @@ class AndroidDemoAudioPlayer internal constructor(
                 delay(POLL_INTERVAL_MS)
                 val media = handle ?: break
                 if (!_state.value.playing) break
-                val pos = media.currentPosition.coerceAtLeast(0)
+                val pos = media.currentPosition.coerceAtLeast(startedAtMs)
                 if (pos != _state.value.positionMs) {
                     _state.value = _state.value.copy(positionMs = pos)
                 }

@@ -138,6 +138,37 @@ class AndroidDemoAudioPlayerTest {
     }
 
     @Test
+    fun tappingTheFirstSentenceWhilePausedGoesBackToIt() = runTest {
+        val host = FakePlaybackHost()
+        val demo = player(host)
+        demo.play()
+        val handle = host.handles.single()
+        handle.currentPosition = 12_000
+        demo.pause()
+        assertEquals(12_000, demo.state.value.positionMs)
+
+        demo.seekAndPlay(0)
+        assertEquals(0, handle.currentPosition)
+        assertEquals(DemoAudioState(playing = true, positionMs = 0), demo.state.value)
+    }
+
+    @Test
+    fun positionNeverFallsBeforeTheTappedSentence() = runTest {
+        val host = FakePlaybackHost()
+        val demo = player(host)
+        demo.seekAndPlay(11_140)
+        val handle = host.handles.single()
+
+        handle.currentPosition = 11_099
+        advanceTimeBy(60)
+        assertEquals(11_140, demo.state.value.positionMs)
+
+        handle.currentPosition = 11_300
+        advanceTimeBy(60)
+        assertEquals(11_300, demo.state.value.positionMs)
+    }
+
+    @Test
     fun completionResetsToZeroAndReleasesFocus() = runTest {
         val host = FakePlaybackHost()
         val demo = player(host)
