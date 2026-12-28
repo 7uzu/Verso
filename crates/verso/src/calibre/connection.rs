@@ -23,7 +23,7 @@ use super::wire::{Conn, Stream};
 use crate::app_store::Store;
 use crate::platform::wifi;
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -331,7 +331,7 @@ where
         }
     } else {
         let Some((host, port)) = parse_address(address) else { return Phase::Failed(Failure::Address) };
-        match (host.as_str(), port).to_socket_addrs().map(|mut a| a.next()) {
+        match verso_core::net::lookup(&host, port).map(|a| a.first().copied()) {
             Ok(Some(target)) => (host, target),
             Ok(None) | Err(_) => {
                 log::warn!("calibre: the typed address doesn't resolve");

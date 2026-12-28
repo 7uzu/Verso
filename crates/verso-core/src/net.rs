@@ -10,10 +10,12 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
-use ureq::unversioned::resolver::DefaultResolver;
 use ureq::unversioned::transport::{ConnectionDetails, Connector, DefaultConnector, Transport};
 
 use crate::lock::MutexExt;
+
+mod lookup;
+pub use lookup::lookup;
 
 /// What requests say unless a client is told otherwise: the app and its
 /// version, and nothing else.
@@ -238,8 +240,8 @@ pub enum SaveError {
 }
 
 impl Client {
-    /// `connect` limits each connection attempt (including DNS); `total` the
-    /// whole request, body included. With `https_only`, plain `http://`
+    /// `connect` limits each connection attempt, after the DNS lookup; `total`
+    /// the whole request, lookup and body included. With `https_only`, plain `http://`
     /// addresses and redirects to them are refused.
     pub fn new(connect: Duration, total: Duration, https_only: bool) -> Self {
         Self::build(connect, Some(total), None, https_only, &user_agent())
@@ -272,7 +274,7 @@ impl Client {
                     .https_only(https_only)
                     .user_agent(user_agent)
                     .build();
-                ureq::Agent::with_parts(config, SharedConnector(CONNECTOR.clone()), DefaultResolver::default())
+                ureq::Agent::with_parts(config, SharedConnector(CONNECTOR.clone()), lookup::SystemResolver::default())
             })
             .clone();
         Self {
