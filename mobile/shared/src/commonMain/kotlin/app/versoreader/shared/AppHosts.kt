@@ -29,7 +29,9 @@ import app.versoreader.shared.core.LibraryGroup
 import app.versoreader.shared.core.LinkedFolders
 import app.versoreader.shared.core.NotesBook
 import app.versoreader.shared.core.NotesScope
+import app.versoreader.shared.core.Samples
 import app.versoreader.shared.core.TranslationProvider
+import app.versoreader.shared.core.rememberDemoAudioPlayer
 import app.versoreader.shared.design.Palette
 import app.versoreader.shared.dictionaries.DefinitionOptions
 import app.versoreader.shared.dictionaries.DictionariesActions
@@ -43,6 +45,8 @@ import app.versoreader.shared.firstlaunch.FirstLaunchPage
 import app.versoreader.shared.firstlaunch.FirstLaunchScreen
 import app.versoreader.shared.firstlaunch.FirstLaunchViewModel
 import app.versoreader.shared.firstlaunch.LookupPage
+import app.versoreader.shared.firstlaunch.ReadaloudDemo
+import app.versoreader.shared.firstlaunch.ReadaloudPage
 import app.versoreader.shared.firstlaunch.shouldShowBooksFound
 import app.versoreader.shared.home.HomeScreen
 import app.versoreader.shared.home.HomeSearchScreen
@@ -702,6 +706,7 @@ internal fun FirstLaunchPageHost(
     dark: Boolean,
     library: Library,
     linked: LinkedFolders,
+    samples: Samples,
     settingsViewModel: SettingsViewModel,
     firstLaunchViewModel: FirstLaunchViewModel,
 ) {
@@ -726,6 +731,19 @@ internal fun FirstLaunchPageHost(
                 LookupPage(
                     it, dark, fonts, language, languages, packs,
                     settingsViewModel::setTranslateLanguage, dictionaries::refresh, dictionaries::install,
+                )
+            }
+        },
+        readaloud = {
+            val player = rememberDemoAudioPlayer(ReadaloudDemo.AUDIO_ASSET)
+            settings?.let {
+                ReadaloudPage(
+                    settings = it,
+                    dark = dark,
+                    fonts = fonts,
+                    player = player,
+                    samples = samples,
+                    onHighlight = settingsViewModel::setReadaloudHighlight,
                 )
             }
         },

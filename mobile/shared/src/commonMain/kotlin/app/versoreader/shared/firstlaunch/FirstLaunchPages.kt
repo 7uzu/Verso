@@ -129,6 +129,7 @@ internal fun FirstLaunchStepDots(
 @Composable
 fun FirstLaunchPage(
     lookup: @Composable () -> Unit,
+    readaloud: @Composable () -> Unit,
     step: FirstLaunchStep,
     hasLinkedFolder: Boolean,
     settings: PhoneSettings?,
@@ -172,7 +173,10 @@ fun FirstLaunchPage(
                             PageTitle("first-launch-lookup-title", "first-launch-lookup-try")
                             lookup()
                         }
-                        FirstLaunchStep.Readaloud -> PageTitle("first-launch-readaloud-title", "first-launch-readaloud-note")
+                        FirstLaunchStep.Readaloud -> {
+                            PageTitle("first-launch-readaloud-title", "first-launch-readaloud-note")
+                            readaloud()
+                        }
                         else -> Guide(settings, choices)
                     }
                 }

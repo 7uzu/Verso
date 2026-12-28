@@ -21,6 +21,7 @@ import app.versoreader.shared.core.PageNumberSource
 import app.versoreader.shared.core.ParagraphsMode
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ProgressScope
+import app.versoreader.shared.core.ReadaloudHighlight
 import app.versoreader.shared.core.ReadingReset
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.TapZone
@@ -551,6 +552,8 @@ class SettingsViewModel(
     fun setHighlightStyle(style: HighlightStyle) = edit { it.withHighlightStyle(style) }
 
     fun setHighlightColor(color: HighlightColor) = edit { it.withHighlightColor(color) }
+
+    fun setReadaloudHighlight(highlight: ReadaloudHighlight) = edit { it.copy(readaloudHighlight = highlight) }
 
     private fun edit(transform: (PhoneSettings) -> PhoneSettings) {
         viewModelScope.launch { store.edit(transform) }

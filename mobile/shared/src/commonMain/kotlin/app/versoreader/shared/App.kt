@@ -641,6 +641,7 @@ private fun AppContent(
             dark = dark,
             library = core.library,
             linked = core.linked,
+            samples = core.samples,
             settingsViewModel = settingsViewModel,
             firstLaunchViewModel = firstLaunchViewModel,
         )
