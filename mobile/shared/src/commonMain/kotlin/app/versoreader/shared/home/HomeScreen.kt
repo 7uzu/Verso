@@ -29,7 +29,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -96,7 +95,6 @@ import app.versoreader.shared.core.HomeBook
 import app.versoreader.shared.core.StatsHome
 import app.versoreader.shared.covers.BookCover
 import app.versoreader.shared.covers.CoverShape
-import app.versoreader.shared.design.DropdownMenuItem
 import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Palette
@@ -138,7 +136,6 @@ fun HomeScreen(
     onShowDetails: (BookItem) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenStats: () -> Unit,
-    onOpenDictionaries: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenHomeAndLibrary: () -> Unit,
     onOpenLibrary: () -> Unit,
@@ -210,8 +207,6 @@ fun HomeScreen(
                     height = headerHeight,
                     onOpenSearch = onOpenSearch,
                     onOpenSettings = onOpenSettings,
-                    onOpenStats = onOpenStats,
-                    onOpenDictionaries = onOpenDictionaries,
                     syncRejected = syncRejected,
                 )
                 crash.prompt?.let { prompt ->
@@ -451,8 +446,6 @@ private fun HomeHeader(
     height: Dp,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenStats: () -> Unit,
-    onOpenDictionaries: () -> Unit,
     syncRejected: Boolean,
 ) {
     Row(
@@ -491,34 +484,6 @@ private fun HomeHeader(
                         .border(1.dp, MaterialTheme.colorScheme.background, CircleShape),
                 )
             }
-        }
-        HomeMenu(onOpenStats = onOpenStats, onOpenDictionaries = onOpenDictionaries)
-    }
-}
-
-/** The overflow menu: Stats and Dictionaries. */
-@Composable
-private fun HomeMenu(onOpenStats: () -> Unit, onOpenDictionaries: () -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }) {
-            Icon(DesignIcons.More, contentDescription = tr("home-menu"))
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(
-                text = { Text(tr("home-menu-stats")) },
-                onClick = {
-                    open = false
-                    onOpenStats()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(tr("dictionaries-page-title")) },
-                onClick = {
-                    open = false
-                    onOpenDictionaries()
-                },
-            )
         }
     }
 }

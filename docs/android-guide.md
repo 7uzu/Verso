@@ -98,7 +98,6 @@ below it. Hold a book to open its details.
 
 - **Search** finds books by title, author, series or genre.
 - The settings button opens **Settings**.
-- **More options** opens **Stats** and **Dictionaries**.
 - The reading statistics card opens your stats. Hold it for options,
   such as hiding it.
 
@@ -335,8 +334,8 @@ is marked and **Double-tap to play**.
 
 ## 9. Reading stats
 
-Open **Stats** from **More options** on Home. It has three tabs: **Overview**,
-**Calendar** and **Books**.
+Open **Stats** by tapping the reading statistics card on Home. It has three
+tabs: **Overview**, **Calendar** and **Books**.
 
 - Time counts while a page is on screen with nothing over it. A page counts if
   you stay on it between 2 seconds and 5 minutes. Very short sessions aren't
@@ -351,7 +350,8 @@ To start over, choose **Reset all statistics** in the stats menu, or reset a
 single book from its statistics. Verso asks first, and a reset can't be undone.
 
 To hide the card on Home, turn off **Show reading statistics** in **Settings →
-Home and Library**. Your history stays.
+Home and Library**. Your history stays. To open **Stats** again, turn the
+setting back on.
 
 ---
 

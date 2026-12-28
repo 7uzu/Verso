@@ -283,7 +283,6 @@ internal fun HomeTabHost(
     onImport: () -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenStats: () -> Unit,
-    onOpenDictionaries: () -> Unit,
 ) {
     val state by homeViewModel.state.collectAsState()
     val crash by homeViewModel.crash.state.collectAsState()
@@ -304,7 +303,6 @@ internal fun HomeTabHost(
         onShowDetails = { book -> bookActionsViewModel.openBookMenu(book = book, fromHome = true) },
         onOpenSearch = homeViewModel::openSearch,
         onOpenStats = onOpenStats,
-        onOpenDictionaries = onOpenDictionaries,
         onOpenSettings = settingsViewModel::openRoot,
         onOpenHomeAndLibrary = settingsViewModel::openHomeAndLibrary,
         onOpenLibrary = onOpenLibrary,

@@ -856,7 +856,6 @@ private fun AppContent(
                                 onImport = importViewModel::importFromPicker,
                                 onOpenLibrary = { selectTab(Tab.Library) },
                                 onOpenStats = statsViewModel::open,
-                                onOpenDictionaries = dictionariesViewModel::open,
                             )
                             Tab.Library -> LibraryTabHost(
                                 sampleCard = { SampleReadaloudCard(core.samples) },
