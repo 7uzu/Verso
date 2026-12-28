@@ -43,40 +43,40 @@ month-short-9 = 9月
 month-short-10 = 10月
 month-short-11 = 11月
 month-short-12 = 12月
-month-long-1 = 一月
-month-long-2 = 二月
-month-long-3 = 三月
-month-long-4 = 四月
-month-long-5 = 五月
-month-long-6 = 六月
-month-long-7 = 七月
-month-long-8 = 八月
-month-long-9 = 九月
-month-long-10 = 十月
-month-long-11 = 十一月
-month-long-12 = 十二月
+month-long-1 = 1月
+month-long-2 = 2月
+month-long-3 = 3月
+month-long-4 = 4月
+month-long-5 = 5月
+month-long-6 = 6月
+month-long-7 = 7月
+month-long-8 = 8月
+month-long-9 = 9月
+month-long-10 = 10月
+month-long-11 = 11月
+month-long-12 = 12月
 # A month after the day in a full date: 5 May 2026.
-month-genitive-1 = 一月
-month-genitive-2 = 二月
-month-genitive-3 = 三月
-month-genitive-4 = 四月
-month-genitive-5 = 五月
-month-genitive-6 = 六月
-month-genitive-7 = 七月
-month-genitive-8 = 八月
-month-genitive-9 = 九月
-month-genitive-10 = 十月
-month-genitive-11 = 十一月
-month-genitive-12 = 十二月
+month-genitive-1 = 1月
+month-genitive-2 = 2月
+month-genitive-3 = 3月
+month-genitive-4 = 4月
+month-genitive-5 = 5月
+month-genitive-6 = 6月
+month-genitive-7 = 7月
+month-genitive-8 = 8月
+month-genitive-9 = 9月
+month-genitive-10 = 10月
+month-genitive-11 = 11月
+month-genitive-12 = 12月
 date-release = { $year }年{ $month }{ $day }日
 clock-date = { $year }年{ $month }{ $day }日
-clock-date-short = { $month }{ $day }
+clock-date-short = { $month }{ $day }日
 # The 12-hour clock in the reader's bars; $time is the hour and minutes (2:41).
 clock-am = 上午 { $time }
 clock-pm = 下午 { $time }
 clock-since-today = 今天 { $time }
 clock-since-yesterday = 昨天 { $time }
-clock-since-month-day = { $month }{ $day }
+clock-since-month-day = { $month }{ $day }日
 clock-since-date = { $year }年{ $month }{ $day }日
 clock-ago-today = 今天
 clock-ago-yesterday = 昨天
@@ -87,7 +87,7 @@ clock-ago-days = { $count } 天前
 duration-under-min = < 1 分钟
 duration-min = { $minutes } 分钟
 duration-hours = { $hours } 小时
-duration-hours-min = { $hours } 小时 { $minutes } 分
+duration-hours-min = { $hours }小时 { $minutes }分
 size-gb = { $value } GB
 size-mb = { $value } MB
 book-series-number = { $series } · 第 { $number } 本
@@ -219,6 +219,7 @@ bar-item-pages-left = 本章剩余页数
 bar-item-page-in-chapter = 本章页码
 bar-item-time-left-chapter = 本章剩余时间
 bar-item-percent = 百分比
+bar-item-page = 页码
 bar-item-page-total = 页码 / 总页数
 bar-item-book-page = 书籍页码
 bar-item-time-left-book = 全书剩余时间
@@ -334,6 +335,7 @@ dict-dl-err-download = 下载已停止，重试可从断点继续。
 dict-dl-err-damaged = 下载内容损坏，未安装任何内容，请重试。
 dict-dl-err-storage = 无法保存词典：{ $error }
 dict-dl-err-not-installed = 此词典未安装。
+dict-dl-err-not-set-aside = 没有可放回的内容。
 dict-dl-err-cancelled = 已取消。
 sync-err-unauthorized = 用户名或密码错误
 sync-err-forbidden = 服务器拒绝访问
@@ -375,22 +377,33 @@ exit-stop-and-exit = 停止并退出
 exit-stop-ssh-failed = 无法停止 SSH。请重试或选择「退出」。
 exit-dictionary-busy = 仍在保存词典设置，请稍后重试。
 usb-title = 已连接 USB
-usb-message = 充电时 Verso 仍可阅读。{ $device } 退出后可连接电脑传书。
-usb-exit-button = 退出以连接电脑
+usb-message =
+    { $device ->
+        [Kindle] 充电时 Verso 仍可阅读。退出后可从电脑传书。
+       *[other] 充电时 Verso 仍可阅读。退出到 { $device } 后可连接电脑传书。
+    }
+usb-exit-button =
+    { $device ->
+        [Kindle] 退出以连接电脑
+       *[other] 退出到 { $device }
+    }
 usb-keep-reading = 继续阅读
 sleep-refused-downloading = 更新下载期间无法休眠
 sleep-refused-kept-awake = 「保持唤醒」开启时无法休眠
 sleep-refused-failed = 无法让 { $device } 进入休眠
-report-saved = 报告已保存：{ $name }
 report-failed = 无法创建问题报告
 report-sheet-title = 问题报告已保存
-report-sheet-saved =
+report-sheet-details =
     已保存至：
     { $path }
 
-    请通过 Wi-Fi 传输 → 文件 → 报告（或 USB）复制并附在问题反馈中。书名已移除。
-
-    Copy it with Wi-Fi transfer → Files → Reports (or over USB) and attach it to a bug report. Book names have been removed.
+    可将报告与近期日志发送给 Verso，或通过 USB、Wi-Fi 传输复制该文件。书名已移除。
+report-send = 发送报告
+report-sending = 正在发送…
+report-sent = 报告已发送
+report-send-offline = 请连接 Wi-Fi 后重试。
+report-send-private = 无法移除隐私信息，已取消发送。
+report-send-failed = 无法发送报告，请重试。
 screenshot-countdown = { $count } 秒后截图 — 点按取消
 screenshot-still-saving = 上一张截图仍在保存
 screenshot-save-failed = 无法保存截图
@@ -560,8 +573,6 @@ ko-import-save-failed =
     已导入 { $imported }，随后保存失败：{ $error }。
 
     再次运行导入以完成其余内容。
-
-    Run the import again to finish the rest.
 ko-import-scanning = 正在读取 KOReader 数据…
 ko-import-scanning-progress = 正在读取 KOReader 数据… { $done } / { $total }
 ko-import-importing-progress = 正在导入进度… { $done } / { $total }
@@ -589,7 +600,7 @@ ko-import-note-count = { $count } 条笔记
 ko-import-bm-count = { $count } 个书签
 ko-import-with-highlights = { $books } 本书有新划线：{ $kinds }
 ko-import-unreadable = 无法读取 { $count } 本书：{ $names }
-ko-import-unreadable-more = 无法读取 { $count } 本书：{ $names } 等 { $more } 本
+ko-import-unreadable-more = 无法读取 { $count } 本书：{ $names }，还有 { $more } 本
 ko-import-note-up-to-date = 无需导入：Verso 已包含全部内容。
 ko-import-note-one-way = 单向导入；KOReader 的文件不会被修改。
 
@@ -687,7 +698,7 @@ settings-page-keyboard-layouts = 键盘布局
 settings-page-text = 文字
 settings-page-page-layout = 版面
 settings-page-pages = 页码
-settings-page-tap-zones = 点击区域
+settings-page-tap-zones = 点按区域
 settings-page-highlights = 划线
 settings-page-text-files = 文本文件
 settings-page-interface = 界面
@@ -746,7 +757,7 @@ settings-kw-catalog-preset = 预设, calibre, kavita, komga
 settings-kw-about = 设备, 系统, 型号, 内存, ram, 存储, cpu, 固件, 运行时间, 监控, 版本
 settings-what-auto-rotate = 自动旋转
 settings-what-auto-wifi = 自动 Wi-Fi
-settings-what-corner-tap = 角标点按
+settings-what-corner-tap = 角落点按
 settings-what-reading-mark = 阅读标记
 settings-what-dark-mode = 深色模式
 settings-what-deepl-key = DeepL API 密钥
@@ -789,8 +800,8 @@ settings-what-sync-options = 同步选项
 settings-what-sync-password = 同步密码
 settings-what-sync-server = 同步服务器
 settings-what-sync-username = 同步用户名
-settings-what-tap-zones = 点击区域
-settings-what-transfer-code = 传输码
+settings-what-tap-zones = 点按区域
+settings-what-transfer-code = 验证码
 settings-what-text = 文字设置
 settings-what-text-files = 文本文件
 settings-what-prelayout = 后台预排版
@@ -965,7 +976,7 @@ help-create-report-note = 包含版本、设置和近期日志的文本文件，
 help-kw-setup = 首次, 欢迎
 help-kw-report = 错误, 日志, 反馈, 支持
 # The user guide's title in the reader. The guide is in English, so this one is never translated.
-user-guide-title = Verso 用户指南
+user-guide-title = Verso User Guide
 library-preview-stack = 叠放
 library-preview-latest = 最新
 library-preview-icon = 图标
@@ -1060,7 +1071,7 @@ catalog-search-placeholder = 搜索此书源
 catalog-download = 下载
 catalog-download-format = 下载 { $format }
 catalog-sample = 试读
-catalog-not-available = Verso 不支持
+catalog-not-available = 在 Verso 中不可用
 catalog-in-library = 已在书库
 catalog-book-gone = 此书已不在书库中
 catalog-state-waiting = 等待中
@@ -1161,9 +1172,9 @@ zones-left-handed-note = 点按右侧返回上一页，点按其他位置前进�
 zones-halves-note = 点按左半屏返回，右半屏前进。
 zones-swipe-tail = 左右滑动也可翻页。点按中间打开阅读器菜单。
 zones-rtl-turned-off = 从右到左翻页已关闭
-zones-summary-corner = 角标点按书签已关闭
+zones-summary-corner = 点按角落添加书签已关闭
 zones-summary-mark = 阅读标记已关闭
-zones-label = 点击区域
+zones-label = 点按区域
 zones-corner = 点按右上角添加书签
 zones-reading-mark = 长按侧边留白标记一行
 zones-rtl = 为从右到左书籍翻转翻页方向
@@ -1191,7 +1202,7 @@ pages-kw-chars = 生成, 字符, 书籍页, 稳定页码
 pages-kw-numbers = 书籍页, 出版社, 实际页码, 编号
 pages-kw-hide-notes = 脚注, 尾注, 隐藏, 非线性, 百分比
 pages-kw-skip-hidden = 脚注, 尾注, 注释, 非线性, 翻页
-reading-summary-zones = { $zone } 点击区域
+reading-summary-zones = { $zone } 点按区域
 reading-summary-font = { $font } { $size } pt
 reading-summary-koreader = KOReader 检查
 reading-summary-sync = 进度同步
@@ -1207,8 +1218,8 @@ reading-kw-double-tap = 点按, 背面, 边框, 手势, 下一页
 reading-kw-koreader = 同步, 位置, koreader
 highlights-style = 样式
 highlights-colour = 颜色
-highlights-note-colour = 「划线」按此样式和颜色保存新划线。在划线详情或长按「划线」中选择样式/颜色，也会同步更改此处。
-highlights-note-mono = 「划线」按此样式保存新划线。在划线详情或长按「划线」中选择样式，也会同步更改此处。
+highlights-note-colour = 点按「划线」会按此样式和颜色保存新划线。在划线详情或长按「划线」中选择样式/颜色，也会同步更改此处。
+highlights-note-mono = 点按「划线」会按此样式保存新划线。在划线详情或长按「划线」中选择样式，也会同步更改此处。
 highlights-kw-style = 下划线, 删除线
 highlights-kw-colour = 颜色
 text-summary = { $font } · { $size } pt
@@ -1252,8 +1263,16 @@ sleep-background = 背景
 sleep-background-search = 休眠图片背景
 sleep-background-note = 透过图片的透明区域和「适应」的留白显示。选择「透明」则保留离开时的画面。
 # $folder is sleep-folder-note.
-sleep-pictures-note = 已备好 { $ready } 张图片。{ $folder }
-sleep-pictures-note-skipped = 已备好 { $ready } 张图片，跳过 { $skipped } 张。{ $folder }
+sleep-pictures-note =
+    { $ready ->
+        [0] 没有备好的图片，将显示书籍封面
+       *[other] 已备好 { $ready } 张图片
+    }。{ $folder }
+sleep-pictures-note-skipped =
+    { $ready ->
+        [0] 没有备好的图片，将显示书籍封面
+       *[other] 已备好 { $ready } 张图片
+    }，跳过 { $skipped } 张。{ $folder }
 sleep-kw-show = 屏保, 壁纸, 封面, 图片
 sleep-kw-cover-fill = 屏保, 裁剪, 缩放, 拉伸, 留白, 适应
 sleep-kw-cover-background = 屏保, 白色, 黑色, 留白
@@ -1289,7 +1308,7 @@ updates-summary-manual = 手动检查
 updates-button = 更新
 updates-card-download = 下载 { $size }
 updates-card-download-skipped = 下载 { $size } · 已跳过
-updates-card-download-checked = 下载 { $size } · 检查于 { $when }
+updates-card-download-checked = 下载 { $size } · 上次检查：{ $when }
 updates-card-from-file = 可从 { $device } 上的文件安装
 updates-card-from-file-blocked = 已在 { $device } 上，等待其余文件
 updates-refused-older = { $name } 适用于更旧的 Verso。
@@ -1304,7 +1323,7 @@ updates-install-search = 安装更新
 updates-version = 版本
 updates-check = 检查更新
 updates-whats-new = 更新内容
-updates-auto-off = 已关闭。仅在手动检查时更新。
+updates-auto-off = 已关闭。仅在你要求时检查。
 updates-auto-dev = 开发版安装已关闭自动检查。
 updates-auto-every = 每 { $hours } 小时，在启动或唤醒且 Wi-Fi 开启时检查。
 updates-auto-check = 自动检查
@@ -1333,7 +1352,7 @@ wifi-auto-note-90s = 有需要时开启 Wi-Fi，90 秒后自动关闭。
 wifi-auto-note-later = 下次打开 Verso 时生效。
 wifi-auto-label = 自动 Wi-Fi
 wifi-transfer = Wi-Fi 传输
-wifi-transfer-code-label = 需要配对码
+wifi-transfer-code-label = 需要验证码
 wifi-transfer-code-note = 关闭后，同一 Wi-Fi 下任何人都能打开传输页面。请仅在可信网络关闭。
 wifi-section-developers = 开发者
 wifi-ssh-label = SSH 服务
@@ -1367,7 +1386,7 @@ sync-ago-earlier = 更早
 sync-note-wrong-login = 用户名或密码错误。自动同步会暂停，直到你修改登录信息。
 sync-note-synced = 已同步 { $when }。
 sync-note-unreachable = 无法连接服务器。上次尝试：{ $when }。
-sync-note-error = { $error } · 尝试于 { $when }
+sync-note-error = { $error }。上次尝试：{ $when }。
 sync-note-idle = 发送尚未上传的位置，并检查当前打开的书。
 sync-now = 立即同步
 sync-label = 同步
@@ -1400,7 +1419,7 @@ sync-testing = 正在测试连接…
 sync-test-ok = 连接成功：地址与登录有效。
 sync-test-unreachable = 无法连接服务器。
 sync-test-error = { $error }。
-sync-test-bookorbit-login = 用户名或密码错误。请使用 BookOrbit「设置 → KOReader」中的登录信息，而非网页登录密码。
+sync-test-bookorbit-login = 用户名或密码错误。请使用 BookOrbit「设置 → KOReader」中的登录信息，而非你的 BookOrbit 登录信息。
 sync-test-idle = 仅检查地址与登录，不同步。
 sync-connected-toast = 已连接
 sync-server-kw-preset = bookorbit, koreader, crosspoint, readest, kosync
@@ -1576,7 +1595,7 @@ dicts-wordforms-row-title = { $language } 词形
 dicts-wordforms-russian-available = 俄语可用
 dicts-wordforms-unsupported-detail = Hunspell 词典 { $dictionary } 使用 { $encoding } 编码，Verso 无法读取，{ $language } 单词找不到词根。请安装 UTF-8 版本后点按「重新扫描」。
 dicts-wordforms-unsupported-sub = 不支持编码 { $encoding } · 请使用 UTF-8 版本
-dicts-wordforms-unused-first = 仅按名称取第一个使用
+dicts-wordforms-unused-first = 仅使用按名称排序的第一个
 dicts-wordforms-unused-own = { $language } 使用自身词形
 lookup-action-extend = 扩展
 lookup-action-highlight = 划线
@@ -1599,8 +1618,8 @@ lookup-dict-current = 当前
 lookup-download = 下载
 lookup-download-size = 下载（{ $size }）
 lookup-empty-query = 输入要查询的词
-lookup-entry-count = { $count } 条释义
-lookup-forms-hint = 俄语词形可找出 читать 这类词根，对应 читала 等变位。
+lookup-entry-count = { $count } 个条目
+lookup-forms-hint = 俄语词形可为 читала 这样的变位找出 читать 这样的词根。
 lookup-found-count = 找到 { $count } 条
 lookup-layout-error = 无法排版此文本：{ $error }
 lookup-looking-up = 正在查询…
@@ -1609,14 +1628,14 @@ lookup-entries-omitted = ［其余条目已省略］
 lookup-manage = 管理词典
 lookup-match-base-form = { $headwords }（词根）
 lookup-match-current = 当前
-lookup-match-parts = { $headwords }（分词）
+lookup-match-parts = { $headwords }（组成部分）
 lookup-msg-disabled = 所有词典均已停用。请打开「词典」启用一部。
 lookup-msg-incomplete = 搜索不完整：部分词典无法读取。请打开「管理词典」查看详情。
 lookup-msg-missing = 未找到词典。请将 StarDict 词典放入 Verso 的 dictionaries/ 文件夹，再打开「词典」点按「重新扫描」。
 lookup-msg-no-result = 未找到释义。请修改上方词语，或切换词典词库。
 lookup-msg-no-result-long = 未找到释义，请尝试其他词典词库。
 lookup-msg-read-error = 无法读取此条目。请打开「管理词典」查看详情，或选择其他结果。
-lookup-parts-of = 「{ $query }」的分词
+lookup-parts-of = 「{ $query }」的组成部分
 lookup-picker-back = 返回
 lookup-picker-choose-set = 为本书选择词库
 lookup-picker-no-languages = 未分配语言
@@ -1709,6 +1728,7 @@ setup-start = 开始
 setup-add-folder = 添加其他文件夹…
 setup-welcome-subtitle = 开始前先做几项选择，之后都可在设置中修改。
 setup-library-intro = Verso 显示此处启用文件夹及其子文件夹中的 EPUB、PDF、FB2、漫画、Markdown 与文本书。
+setup-library-store-books = { $device } 商店中无 DRM 保护的书籍会自动包含。
 setup-turning-hint-portrait = 点按上方页面试试，左右滑动也可翻页。
 setup-turning-hint-landscape = 点按左侧页面试试，左右滑动也可翻页。
 setup-zone-back = 上一页：返回前一页。
@@ -1896,12 +1916,12 @@ weekday-initial-5 = 五
 weekday-initial-6 = 六
 weekday-initial-7 = 日
 stats-books-count = { $count } 本
-stats-books-empty-all = 尚无阅读记录。
+stats-books-empty-all = 尚无读过的书籍。
 stats-books-empty-finished = 尚无读完的书籍。
 stats-books-finished-count = 已读完 { $count } 本
 stats-calendar-landscape-note = { $duration } · { $days } 天
 stats-calendar-tap-hint = 点按某天查看阅读记录
-stats-cell-hours-min = { $hours }时{ $minutes }分
+stats-cell-hours-min = { $hours }时{ $minutes }
 stats-chart-daily = 每日阅读
 stats-chart-days-read = 阅读 { $days } 天
 stats-chart-days-read-goal = 阅读 { $days } 天 · 目标 { $goal }
@@ -1950,9 +1970,9 @@ stats-no-sessions = 无阅读记录
 stats-no-time-logged = 未记录时长
 stats-pace-wpm = { $wpm } 字/分
 stats-pages = { $formatted } 页
-stats-period-month = { $month } { $year }
+stats-period-month = { $year }年{ $month }
 stats-period-range = { $y1 } – { $y2 }
-stats-period-week = { $d1 } { $m1 } – { $d2 } { $m2 } { $year }
+stats-period-week = { $year }年{ $m1 }{ $d1 }日 – { $m2 }{ $d2 }日
 stats-reading-sessions = 阅读记录（{ $count }）
 stats-removed-from-library = 已从书库移除
 stats-removed-tag = 已移除
@@ -2006,7 +2026,7 @@ web-books-empty = 书库中暂无书籍。
 web-books-formats = 支持 .epub、.pdf、.fb2、.fbz、.fb2.zip、.cbz、.cbt、.md、.markdown 与 .txt 文件。
 web-books-group-loose = 散放书籍
 web-books-group-root-loose = { $root }（散放）
-web-books-group-store-books = 存储书籍
+web-books-group-store-books = 商店书籍
 web-books-readonly = 书籍为只读，直至 Verso 重启，因为你修改了「文件」中的数据。请在 { $device } 上点按「完成」，再点按「重启」。
 web-books-search-empty = 没有匹配「{ $query }」的书籍。
 web-cancel = 取消
@@ -2043,7 +2063,7 @@ web-confirm-delete-link = 这将从 { $device } 中移除链接（不会删除�
 web-confirm-delete-shot = 这将从 { $device } 中删除该截图。
 web-confirm-delete-title = 删除「{ $name }」？
 web-create = 创建
-web-deepl-key-hint = 免费密钥（deepl.com 每月最多 500,000 字符）以 :fx 结尾；Pro 密钥会自动识别。DeepL 不支持的语言改用 Google 翻译。密钥仅保存在此 { $device } 上，且不会出现在问题报告中。此页面未加密，请仅在可信网络中粘贴。
+web-deepl-key-hint = 免费密钥（deepl.com 每月最多 500,000 字符）以 :fx 结尾；Pro 密钥会自动识别。DeepL 不支持的语言改用 Google 翻译。密钥仅保存在此 { $device } 上，且不会出现在问题报告中。此页面未加密，同一网络上的他人可能读取该密钥，请仅在可信网络中粘贴。
 web-deepl-key-label = DeepL API 密钥
 web-deepl-key-placeholder = 粘贴 DeepL API 密钥（免费密钥以 :fx 结尾）
 web-deepl-key-removed = 已移除 DeepL API 密钥。
@@ -2069,19 +2089,31 @@ web-dict-unsupported-archive = { $name }：不支持的压缩格式。请先解�
 web-dict-unsupported-file = { $name }：请发送 .zip、.tar.gz、.tar.bz2 压缩包或散放的 StarDict 文件。其他文件请使用「文件」标签页。
 web-dict-upload-cancelled = 已取消上传词典。
 web-dict-upload-incomplete = 词典上传未完成，请重试。
-web-dict-words = { $formatted } 词
+web-dict-words =
+    { $count ->
+       *[other] { $formatted } 词
+    }
 web-dicts-drop = 将 StarDict 压缩包或散放文件拖到此处，或
 web-dicts-empty = 尚未安装词典。
 web-dicts-formats = 支持 .zip、.tar.gz、.tar.bz2，或散放的 .ifo/.idx/.dict/.syn 文件。
-web-dicts-installed = 已安装 { $count } 部词典
+web-dicts-installed =
+    { $count ->
+       *[other] 已安装 { $count } 部词典
+    }
 web-dismiss = 忽略
 web-download = 下载
 web-download-all-zip = 下载全部（.zip）
 web-download-label = 下载 { $name }
 web-enter-name = 请输入名称。
 web-files-drop = 将文件拖到此处，或
-web-files-files-count = { $count } 个文件
-web-files-folders-count = { $count } 个文件夹
+web-files-files-count =
+    { $count ->
+       *[other] { $count } 个文件
+    }
+web-files-folders-count =
+    { $count ->
+       *[other] { $count } 个文件夹
+    }
 web-files-locked = 只读：Verso 或越狱需要保持原样。要修改，请开启开发者模式：在 { $device } 的「设置 → 更新与下载」中点按版本行五次。
 web-files-locked-system = 只读，即使开启开发者模式：{ $device } 系统需要保持原样。
 web-files-live-note = Verso 重启后才会使用此处的更改：请在 { $device } 上点按「完成」，再点按「重启」。在此之前「书籍」标签页为只读。
@@ -2110,11 +2142,20 @@ web-gone-title = Wi-Fi 传输已停止
 web-hl-all = 全部划线
 web-hl-all-error = 无法加载划线。
 web-hl-all-filter-empty = 没有符合筛选条件的划线。
-web-hl-all-results = { $count } 条结果
+web-hl-all-results =
+    { $count ->
+       *[other] { $count } 条结果
+    }
 web-hl-all-search-label = 搜索全部划线
 web-hl-all-search-placeholder = 搜索全部划线…
-web-hl-books-count = { $count } 本有划线的书
-web-hl-bookmarks-count = { $count } 个书签
+web-hl-books-count =
+    { $count ->
+       *[other] { $count } 本有划线的书
+    }
+web-hl-bookmarks-count =
+    { $count ->
+       *[other] { $count } 个书签
+    }
 web-hl-by-book = 按书查看
 web-hl-chip-bookmarks = 书签
 web-hl-chip-notes = 笔记
@@ -2123,14 +2164,20 @@ web-hl-color-green = 绿色
 web-hl-color-orange = 橙色
 web-hl-color-pink = 粉色
 web-hl-color-yellow = 黄色
-web-hl-count = { $count } 条划线
+web-hl-count =
+    { $count ->
+       *[other] { $count } 条划线
+    }
 web-hl-copy = 复制
 web-hl-copied = 已复制
 web-hl-download-label = 下载 { $name } 的划线
 web-hl-download-title = 下载 Markdown 划线
 web-hl-empty = 暂无划线。
 web-hl-filter-label = 筛选划线
-web-hl-notes-count = { $count } 条笔记
+web-hl-notes-count =
+    { $count ->
+       *[other] { $count } 条笔记
+    }
 web-hl-preview-bookmark = 书签
 web-hl-preview-error = 无法加载本书的划线。
 web-hl-preview-label = 预览 { $name } 的划线
@@ -2154,7 +2201,10 @@ web-login-busy = 请稍等后再试。
 web-login-locked = 验证码错误次数过多，登录已锁定：请在 { $device } 上点按「完成」，再重新打开 Wi-Fi 传输获取新码。
 web-login-new-code = 尝试次数过多，{ $device } 上已显示新验证码。
 web-login-wrong = 验证码不正确，请核对 { $device } 上显示的验证码。
-web-more-queued = 还有 { $count } 项排队
+web-more-queued =
+    { $count ->
+       *[other] 还有 { $count } 项排队
+    }
 web-move = 移动
 web-move-confirm-title = 移动「{ $name }」？
 web-move-dialog-title = 移动「{ $name }」
@@ -2194,7 +2244,10 @@ web-shot-next = 下一张截图
 web-shot-prev = 上一张截图
 web-shot-view = 查看 { $name }
 web-shot-viewer-label = 截图预览 — 使用左右方向键浏览，Esc 关闭
-web-shots-count = { $count } 张截图
+web-shots-count =
+    { $count ->
+       *[other] { $count } 张截图
+    }
 web-shots-empty = 暂无截图。请在 { $device } 上点按顶部抽屉的「截图」磁贴，3 秒后截取。
 web-shots-newest = 最新
 web-shots-oldest = 最早
@@ -2266,7 +2319,7 @@ text-sheet-weight-cap = 字重
 text-sheet-line-spacing-cap = 行距
 text-sheet-contrast-cap = 对比度
 text-sheet-word-spacing-cap = 词距
-text-sheet-word-spacing = 字间距
+text-sheet-word-spacing = 词距
 text-sheet-alignment-cap = 对齐
 text-sheet-paragraphs-cap = 段落
 # Under Paragraphs: the gap between paragraphs with Spaced or Both.
@@ -2332,8 +2385,8 @@ reader-save-card-size-error = 无法保存卡片大小
 reader-save-lookup-text-size-error = 无法保存文字大小
 reader-back-previous = 返回上次位置
 reader-back-page = 返回第 { $page } 页
-end-read-in = 预计 { $time } 读完
-end-read-in-days = 预计 { $time } 读完，共 { $days } 天
+end-read-in = 用时 { $time } 读完
+end-read-in-days = 用时 { $time } 读完，历时 { $days } 天
 end-undo = 撤销
 end-home = 主页
 end-next-book = 下一本：{ $title }
@@ -2366,7 +2419,7 @@ search-prompt = 输入词语或短语
 search-error = 无法搜索此书：{ $error }
 search-searching = 正在搜索… { $percent }%
 search-searching-matches = 已找到 { $count } 处 · { $percent }%
-search-no-matches = 未找到“{ $query }”
+search-no-matches = 未找到「{ $query }」
 search-matches = { $count } 处匹配
 search-first-matches = 前 { $count } 处匹配
 notes-title = 笔记
@@ -2414,8 +2467,6 @@ notes-import-error =
     无法预览此次导入：{ $error }
 
     请再次预览以继续。
-
-    Preview again to continue.
 notes-import-path-changed = 路径已变化，请预览新文件以查看内容。
 notes-import-choose-file = 选择 metadata.epub.lua 文件并预览导入。
 notes-import-confirm = 确认导入
@@ -2462,9 +2513,8 @@ home-card-stats-short = 统计
 home-choose-folders = 选择文件夹
 home-continue-reading = 继续阅读
 home-crash-details = 详情
-home-crash-help = 通过 Wi-Fi 传输 → 文件 → 报告（或 USB）复制并附在问题反馈中。完整设备信息请使用「设置 → 帮助 → 创建问题报告」。
+home-crash-dismiss = 忽略
 home-crash-notice = Verso 意外关闭，已保存问题报告。
-home-crash-saved-to = 问题报告已保存至：
 home-crash-title = Verso 意外关闭
 home-finding-books = 正在查找书籍
 home-finding-books-ellipsis = 正在查找书籍…
@@ -2530,7 +2580,11 @@ library-delete-book-error = 无法删除书籍：{ $error }
 library-delete-book-title = 删除书籍？
 library-delete-books-with-progress = { $count } 本书及其阅读进度
 library-delete-folder-body = 「{ $name }」及其中的全部内容将从此设备移除：{ $items }。
-library-delete-folder-empty = 将删除「{ $name }」及其中的 { $count } 个空文件夹。
+library-delete-folder-empty =
+    { $count ->
+        [0] 将从此设备删除空文件夹「{ $name }」。
+       *[other] 将从此设备删除「{ $name }」及其中的 { $count } 个空文件夹。
+    }
 library-delete-folder-partial = { $error }。停止前已移除 { $books }。
 library-delete-folder-title = 删除文件夹？
 library-delete-selection-body = { $items } 将从此设备移除。
@@ -2538,7 +2592,7 @@ library-delete-selection-title = 删除所选内容？
 library-delete-selection-with-folders = 所选内容及其文件夹中的全部内容将从此设备移除：{ $items }。
 library-deleted-book-keep-sidecar = 已删除「{ $name }」，但无法移除其 KOReader 数据
 library-deleted-items = 已删除 { $items }
-library-deleted-items-sidecars = 已删除 { $items }（保留 { $books } 项 KOReader 数据）
+library-deleted-items-sidecars = 已删除 { $items }（保留了 { $books }书的 KOReader 数据）
 library-deleted-name = 已删除「{ $name }」
 library-deleted-partial-header = 已删除 { $deleted } / { $total }：
 library-deleted-sidecars-stayed = 已删除，但其 KOReader 数据仍保留：
@@ -2577,18 +2631,30 @@ library-mark-group-unfinished-title = 全部标为未读完？
 library-mark-group-unfinished-unknown-body = 将「{ $name }」中的书籍标为未读完？将回到上次阅读位置。
 library-marked-dnf = 已标为未读完
 library-marked-finished = 已标为已读完
-library-marked-group-finished = 已将「{ $name }」中的 { $books } 本标为已读完
-library-marked-group-partial = 无法保存书籍状态：{ $error }。已标记 { $books } 本。
-library-marked-group-unfinished = 已将「{ $name }」中的 { $books } 本标为未读完
+library-marked-group-finished = 已将「{ $name }」中的 { $books }标为已读完
+library-marked-group-partial = 无法保存书籍状态：{ $error }。已标记 { $books }。
+library-marked-group-unfinished = 已将「{ $name }」中的 { $books }标为未读完
 library-marked-unfinished = 已标为未读完
 library-marking-progress = 正在标记「{ $name }」…
 library-missing-folders-line1 = Verso 找不到书库文件夹 { $paths }，可能已被重命名、移动或删除。
 library-missing-folders-line2 = 请重新选择文件夹，或在其恢复后点按「刷新」。
-library-move-cancelled = 已移动 { $moved } / { $total } · 其余保留原位
-library-move-failed-header = 停止前已移动 { $moved } / { $total }（跳过 { $skipped }）。
+library-move-cancelled =
+    { $skipped ->
+        [0] 已移动 { $moved } / { $total } · 其余保留原位
+       *[other] 已移动 { $moved } / { $total } · 跳过 { $skipped } · 其余保留原位
+    }
+library-move-failed-header =
+    { $skipped ->
+        [0] 停止前已移动 { $moved } / { $total }。
+       *[other] 停止前已移动 { $moved } / { $total }（跳过 { $skipped }）。
+    }
 library-move-incomplete-title = 移动未完成
 library-move-partial-toast = 停止前已移动 { $moved } / { $total }
-library-moved-items = 已移动 { $items }
+library-moved-items =
+    { $skipped ->
+        [0] 已移动 { $items }
+       *[other] 已移动 { $items } · 跳过 { $skipped }
+    }
 library-new-folder-title = 新建文件夹
 library-no-books-found-in = 在 { $paths } 中未找到书籍。
 library-no-books-short = 无书籍
