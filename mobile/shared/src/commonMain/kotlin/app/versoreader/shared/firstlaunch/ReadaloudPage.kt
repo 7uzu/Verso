@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -180,6 +181,8 @@ internal fun ReadaloudPage(
     val playback = player.state.collectAsState()
     val reducedMotion = LocalReducedMotion.current
     DemoAudioLifecycle(player)
+    // The page demonstrates itself on each visit; leaving the app stops it until a tap.
+    LaunchedEffect(player) { player.play() }
 
     // The position changes many times a second; the page only when the sentence does.
     val activeIndex by remember(playback) { derivedStateOf { activeCueIndex(playback.value.positionMs) } }

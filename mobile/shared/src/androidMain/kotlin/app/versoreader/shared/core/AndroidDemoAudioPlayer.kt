@@ -146,7 +146,7 @@ private inline fun ignoring(block: () -> Unit) {
 
 /**
  * Android [DemoAudioPlayer] backed by [MediaPlayer] and [AssetManager.openFd].
- * Never auto-plays, polls position only while playing, and releases native resources
+ * Plays only when asked, polls position only while playing, and releases native resources
  * on dispose, ON_STOP, step leave, error, or audio focus loss.
  */
 class AndroidDemoAudioPlayer internal constructor(
