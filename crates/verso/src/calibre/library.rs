@@ -195,22 +195,19 @@ fn adopt_usb(records: &mut Records, folder: &Path) -> bool {
             wanted.insert(lpath, file);
         }
     }
-    let read = std::fs::read(&path).map_err(anyhow::Error::from);
-    let listed: Vec<Value> = match read.and_then(|bytes| Ok(serde_json::from_slice(&bytes)?)) {
-        Ok(listed) => listed,
-        Err(e) => {
-            log::warn!("calibre: reading {}: {e:#}", path.display());
-            return false;
-        }
-    };
+    // Nothing to look up, so the file (hundreds of megabytes for a big
+    // library) isn't read.
+    if wanted.is_empty() {
+        return false;
+    }
     let mut adopted = 0;
-    for mut metadata in listed {
+    let read = each_book(&path, |mut metadata| {
         let lpath = metadata.get("lpath").and_then(Value::as_str).unwrap_or_default().to_lowercase();
         let has_uuid = metadata.get("uuid").and_then(Value::as_str).is_some_and(|u| !u.is_empty());
-        let Some(file) = wanted.remove(&lpath).filter(|_| has_uuid) else { continue };
+        let Some(file) = wanted.remove(&lpath).filter(|_| has_uuid) else { return };
         let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
         if records.books.contains_key(&name) {
-            continue;
+            return;
         }
         if let Some(map) = metadata.as_object_mut() {
             // The driver's own cover path and stale size mean nothing here.
@@ -222,10 +219,37 @@ fn adopt_usb(records: &mut Records, folder: &Path) -> bool {
         }
         records.books.insert(name, Record::new(file, super::session::strip(metadata)));
         adopted += 1;
-    }
+    });
     log::info!("calibre: adopted {adopted} book(s) from {}", path.display());
+    if let Err(e) = read {
+        log::warn!("calibre: reading {}: {e:#}", path.display());
+        return adopted > 0;
+    }
     records.usb_adopted = stamp;
     true
+}
+
+/// Calls `book` with each book of a `metadata.calibre`, one at a time: each
+/// carries its cover thumbnail, and calibre makes those 500 pixels high for
+/// a Kindle, so a few thousand books at once don't fit in memory.
+fn each_book(path: &Path, book: impl FnMut(Value)) -> anyhow::Result<()> {
+    struct Each<F>(F);
+    impl<'de, F: FnMut(Value)> serde::de::Visitor<'de> for Each<F> {
+        type Value = ();
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("calibre's list of books")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(mut self, mut books: A) -> Result<(), A::Error> {
+            while let Some(book) = books.next_element()? {
+                (self.0)(book);
+            }
+            Ok(())
+        }
+    }
+    let file = io::BufReader::with_capacity(64 * 1024, File::open(path)?);
+    let mut json = serde_json::Deserializer::from_reader(file);
+    serde::Deserializer::deserialize_seq(&mut json, Each(book))?;
+    Ok(json.end()?)
 }
 
 /// A book being received. A write that fails is remembered rather than
