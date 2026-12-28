@@ -322,7 +322,7 @@ switch between reading and listening.
 
 A readaloud is an EPUB with narration built in (EPUB Media Overlays), such as
 those made with Storyteller. Verso reads it aloud and marks the sentence being
-spoken. To start from a sentence, hold a word in it and choose **Play here**.
+spoken. Double-tap any sentence to start listening from there.
 
 **Readaloud options** and **Settings → Audio** set the speed, how the sentence
 is marked and **Double-tap to play**.
