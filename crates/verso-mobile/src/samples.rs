@@ -182,12 +182,13 @@ impl Samples {
         result
     }
 
-    fn build_snapshot(&self, revision: u64) -> (SamplesSnapshot, u64) {
-        let state = self.runner.state.lock_unpoisoned();
-        let offline = self.runner.network.is_off();
-        let index = self.runner.library.current_nowait();
-        let installed = reconcile_installed(&state.saved, index.as_deref());
-        let snapshot = SamplesSnapshot {
+    fn snapshot_from_state(
+        state: &WorkerState,
+        revision: u64,
+        offline: bool,
+        installed: Vec<InstalledSample>,
+    ) -> SamplesSnapshot {
+        SamplesSnapshot {
             revision,
             fetching: state.fetching,
             offline,
@@ -196,8 +197,31 @@ impl Samples {
             working: state.working.as_ref().map(|w| SampleWorking { id: w.id.clone(), step: w.step }),
             installed,
             failed: state.failed.clone(),
-        };
-        (snapshot, state.revision)
+        }
+    }
+
+    fn build_snapshot(&self, revision: u64) -> SamplesSnapshot {
+        let state = self.runner.state.lock_unpoisoned();
+        let offline = self.runner.network.is_off();
+        let index = self.runner.library.current_nowait();
+        let installed = reconcile_installed(&state.saved, index.as_deref());
+        Self::snapshot_from_state(&state, revision, offline, installed)
+    }
+}
+
+impl Drop for Samples {
+    fn drop(&mut self) {
+        let mut state = self.runner.state.lock_unpoisoned();
+        state.queue.clear();
+        state.fetching = false;
+        state.worker_gone = true;
+        if let Some(working) = state.working.take() {
+            working.cancel.store(true, Ordering::Relaxed);
+            if let Some(reading) = working.reading {
+                reading.room.lock_unpoisoned().release();
+            }
+        }
+        state.thread = None;
     }
 }
 
@@ -207,8 +231,7 @@ impl Samples {
     pub fn snapshot(&self) -> Result<SamplesSnapshot, MobileError> {
         self.guarded("Samples::snapshot", || {
             let rev = self.told.lock_unpoisoned().as_ref().map_or(0, |t| t.snapshot_revision);
-            let (snapshot, _) = self.build_snapshot(rev);
-            Ok(snapshot)
+            Ok(self.build_snapshot(rev))
         })
     }
 
@@ -304,15 +327,14 @@ impl Samples {
     pub fn drain(&self) -> Result<Vec<SamplesEvent>, MobileError> {
         self.guarded("Samples::drain", || {
             let mut events = Vec::new();
-            let (worker_revision, worker_gone, offline, installed) = {
-                let state = self.runner.state.lock_unpoisoned();
-                let offline = self.runner.network.is_off();
-                let index = self.runner.library.current_nowait();
-                let installed = reconcile_installed(&state.saved, index.as_deref());
-                (state.revision, state.worker_gone, offline, installed)
-            };
-
             let mut told = self.told.lock_unpoisoned();
+            let state = self.runner.state.lock_unpoisoned();
+            let worker_revision = state.revision;
+            let worker_gone = state.worker_gone;
+            let offline = self.runner.network.is_off();
+            let index = self.runner.library.current_nowait();
+            let installed = reconcile_installed(&state.saved, index.as_deref());
+
             let changed = match told.as_ref() {
                 None => true,
                 Some(prev) => {
@@ -321,15 +343,12 @@ impl Samples {
             };
             if changed {
                 let next_rev = told.as_ref().map_or(1, |t| t.snapshot_revision + 1);
-                let (snapshot, _) = self.build_snapshot(next_rev);
-                *told = Some(ToldState {
-                    worker_revision,
-                    offline,
-                    installed: snapshot.installed.clone(),
-                    snapshot_revision: next_rev,
-                });
+                let snapshot = Self::snapshot_from_state(&state, next_rev, offline, installed.clone());
+                *told = Some(ToldState { worker_revision, offline, installed, snapshot_revision: next_rev });
                 events.push(SamplesEvent::Snapshot { snapshot });
             }
+            drop(state);
+            drop(told);
             if worker_gone {
                 self.closed.store(true, Ordering::SeqCst);
                 events.push(SamplesEvent::WorkerGone);
@@ -362,7 +381,12 @@ fn reconcile_installed(saved: &BTreeMap<String, SavedSample>, index: Option<&Lib
 
 /// Finds an existing available book matching `sha256` (or `fingerprint`),
 /// hashing an un-fingerprinted book of matching size on demand.
-fn find_existing_book(index: &LibraryIndex, fingerprint: &str, size_bytes: u64) -> Option<(String, String)> {
+fn find_existing_book(
+    index: &LibraryIndex,
+    fingerprint: &str,
+    size_bytes: u64,
+    cancel: &AtomicBool,
+) -> Option<(String, String)> {
     index
         .books
         .iter()
@@ -371,7 +395,7 @@ fn find_existing_book(index: &LibraryIndex, fingerprint: &str, size_bytes: u64) 
             if book.fingerprint.is_empty() {
                 book.audio.is_none()
                     && book.stamp.size == size_bytes
-                    && fingerprint::of_file(&book.path, book.format(), &index.books, &|| false)
+                    && fingerprint::of_file(&book.path, book.format(), &index.books, &|| cancel.load(Ordering::Relaxed))
                         .is_ok_and(|existing| existing == fingerprint)
             } else {
                 book.fingerprint == fingerprint
@@ -541,6 +565,9 @@ impl Runner {
             if state.thread != Some(number) {
                 return;
             }
+            if state.failed.as_ref().is_some_and(|f| f.sample_id == sample_id) {
+                state.failed = None;
+            }
             state.working = Some(Working {
                 id: sample_id.clone(),
                 step: SampleStep::Preparing,
@@ -599,10 +626,11 @@ impl Runner {
         }
         // Pre-check existing available books against entry.sha256 before downloading.
         let index = self.library.current();
-        if let Some((book_id, fp)) = find_existing_book(&index, &entry.info.sha256, entry.info.size_bytes) {
+        if let Some((book_id, fp)) = find_existing_book(&index, &entry.info.sha256, entry.info.size_bytes, cancel) {
             self.persist_installed(&entry.info.id, book_id, fp)?;
             return Ok(());
         }
+        check_cancel()?;
         if self.network.is_off() {
             return Err(SampleError::Offline);
         }
@@ -732,7 +760,7 @@ impl Runner {
         let index = self.library.current();
         let fp = fingerprint::of_stream(digest, part_file.path(), Some(BookFormat::Epub), &index.books)
             .map_err(|e| SampleError::Storage { detail: format!("{e:#}") })?;
-        if let Some((book_id, existing_fp)) = find_existing_book(&index, &fp, expected_size) {
+        if let Some((book_id, existing_fp)) = find_existing_book(&index, &fp, expected_size, cancel) {
             // Existing matching book: drop part file without adding a second copy.
             drop(part_file);
             self.persist_installed(&entry.info.id, book_id, existing_fp)?;

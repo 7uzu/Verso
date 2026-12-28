@@ -220,7 +220,7 @@ pub(crate) fn validate_url(url: &str, source: &SampleSource) -> Result<String, S
             || decoded == "."
             || decoded == ".."
             || decoded.contains(['/', '\\'])
-            || decoded.bytes().any(|b| b < 0x20 || b == 0x7f)
+            || decoded.chars().any(char::is_control)
         {
             return Err("URL path contains forbidden encoded characters".into());
         }

@@ -30,12 +30,12 @@ internal class AndroidSamples(
         dispatcher.call { refreshNow() }
     }
 
-    /** Reads the snapshot and fetches the catalog. Without an object, nothing is under way to show. */
+    /** Starts a catalog fetch and publishes the snapshot with fetching active. */
     private fun refreshNow() {
         try {
             handle.use {
-                snapshotFlow.value = it.snapshot().toModel()
                 it.refresh()
+                snapshotFlow.value = it.snapshot().toModel()
             }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "refresh samples failed: $e")

@@ -492,7 +492,6 @@ import-reconnect-title = Reconnect folder
 import-reconnect-body = Verso can't open this book because it can no longer read “{ $name }”. Your place in the book and notes are kept. Reconnect the folder to open the book again.
 
 first-launch-title = Find your books
-first-launch-body = Choose a folder to read its books in place. A book opened from another app is copied into Verso, because access to it is temporary.
 first-launch-welcome-body = Verso reads the books inside a folder you choose, keeping them right where they are. Pick one now or continue and choose one later.
 first-launch-choose-folder = Choose a folder
 first-launch-choose-another-folder = Choose another folder

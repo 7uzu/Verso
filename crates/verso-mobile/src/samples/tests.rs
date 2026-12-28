@@ -165,6 +165,7 @@ fn manifest_validation_enforces_origin_url_and_field_bounds() {
         "https://updates.verso-reader.app/samples/./a.epub",
         "https://updates.verso-reader.app/samples/%2e%2e/secret.epub",
         "https://updates.verso-reader.app/samples/a%2fb.epub",
+        "https://updates.verso-reader.app/samples/a%c2%85b.epub",
         "https://updates.verso-reader.app/samples/a\nb.epub",
         "https://updates.verso-reader.app/samples/a.epub?foo=bar",
         "https://updates.verso-reader.app/samples/a.epub#frag",

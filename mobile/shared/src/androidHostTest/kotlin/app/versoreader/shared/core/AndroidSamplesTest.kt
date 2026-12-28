@@ -29,7 +29,7 @@ class AndroidSamplesTest {
         var ready = emptyList<Event>()
         var current = RustSamplesSnapshot(
             revision = 1u,
-            fetching = true,
+            fetching = false,
             offline = false,
             catalogError = null,
             samples = emptyList(),
@@ -46,6 +46,7 @@ class AndroidSamplesTest {
         override fun refresh() {
             if (panics) throw MobileException.Panicked("test")
             refreshed++
+            current = current.copy(fetching = true)
         }
 
         override fun download(id: String) {
