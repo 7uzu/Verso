@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** In-memory [DemoAudioPlayer] for onboarding tests. */
-class FakeDemoAudioPlayer(private val durationMs: Int = 13_280) : DemoAudioPlayer {
+class FakeDemoAudioPlayer(private val durationMs: Int) : DemoAudioPlayer {
     private val _state = MutableStateFlow(DemoAudioState())
     override val state: StateFlow<DemoAudioState> = _state.asStateFlow()
 
