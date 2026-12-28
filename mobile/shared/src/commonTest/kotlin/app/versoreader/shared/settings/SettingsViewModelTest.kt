@@ -77,6 +77,26 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun pagesWithSamplesInTheBooksFontLoadTheFonts() = runTest(dispatcher) {
+        for (page in listOf(
+            SettingsPage.ReadingTheme,
+            SettingsPage.Text,
+            SettingsPage.Typeface,
+            SettingsPage.PageLayout,
+            SettingsPage.Highlights,
+        )) {
+            val core = FakeVersoCore()
+            val settings = SettingsViewModel(core)
+            settings.openReading()
+            advanceUntilIdle()
+            settings.openPage(page)
+            advanceUntilIdle()
+            assertEquals(core.fonts, settings.fonts.value, "$page")
+            settings.viewModelScope.cancel()
+        }
+    }
+
+    @Test
     fun turningCrashReportsOnSendsWhatWaitsOnceItIsSaved() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val settings = SettingsViewModel(core)

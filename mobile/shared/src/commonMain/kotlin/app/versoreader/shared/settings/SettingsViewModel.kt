@@ -584,8 +584,11 @@ class SettingsViewModel(
             origin = origin,
         )
         // Their samples are set in the book's font.
-        if (page == SettingsPage.Text || page == SettingsPage.Typeface || page == SettingsPage.Highlights) {
-            viewModelScope.launch { store.refreshFonts() }
+        when (page) {
+            SettingsPage.ReadingTheme, SettingsPage.Text, SettingsPage.Typeface,
+            SettingsPage.PageLayout, SettingsPage.Highlights,
+            -> viewModelScope.launch { store.refreshFonts() }
+            else -> Unit
         }
     }
 }
