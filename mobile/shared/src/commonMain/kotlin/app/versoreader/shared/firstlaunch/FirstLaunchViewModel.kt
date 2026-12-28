@@ -21,6 +21,8 @@ data class FirstLaunchState(
     val show: Boolean? = null,
     /** The screen to show while [show] is true. */
     val step: FirstLaunchStep = FirstLaunchStep.Welcome,
+    /** Whether at least one folder is linked; controls Back from Look and the books counter. */
+    val hasLinkedFolder: Boolean = false,
     /** A picked folder whose grant was only temporary, named for the explanation. */
     val temporaryFolder: String? = null,
 )
@@ -29,8 +31,8 @@ data class FirstLaunchState(
  * Decides whether this install still needs first launch, and walks a new one
  * through its screens. A new install has a saved step and continues from it.
  * Without one, an install with managed or linked books is never shown as new,
- * and the welcome screen is the only one. Opening a book, importing a shared
- * file or Skip ends it anywhere; choosing a folder moves on.
+ * and the welcome screen is the only one. Opening a book or importing a shared
+ * file ends it anywhere; choosing a folder or tapping Next moves on.
  */
 class FirstLaunchViewModel(
     private val core: VersoCore,
@@ -54,40 +56,41 @@ class FirstLaunchViewModel(
         }
         // Books and folders may already be there by now, so a saved step goes first.
         saved.firstLaunchStep?.let { step ->
-            _state.update { if (it.show != null) it else it.copy(show = true, step = step) }
+            val linked = core.linked.linkedFolders().isNotEmpty()
+            _state.update { if (it.show != null) it else it.copy(show = true, step = step, hasLinkedFolder = linked) }
             return
         }
         // A partial listing may still be empty although the install has books.
         val snapshot = core.library.librarySnapshot.filterNotNull().first { it.books.isNotEmpty() || !it.partial }
-        val seen = snapshot.books.isNotEmpty() || core.linked.linkedFolders().isNotEmpty()
+        val linked = core.linked.linkedFolders().isNotEmpty()
+        val seen = snapshot.books.isNotEmpty() || linked
         if (seen) markSeen()
-        // A late pick or skip may have completed while the library was being read.
-        _state.update { if (it.show != null) it else it.copy(show = !seen) }
+        // A late pick or import may have completed while the library was being read.
+        _state.update { if (it.show != null) it else it.copy(show = !seen, hasLinkedFolder = linked) }
     }
 
     /** Leaves a page for the one after it; the last one ends first launch. */
     fun next() {
         val current = _state.value
         if (current.show != true) return
-        val step = FirstLaunchStep.entries.getOrNull(current.step.ordinal + 1)
-        viewModelScope.launch { if (step == null) complete() else goTo(step) }
+        viewModelScope.launch {
+            if (current.step == FirstLaunchStep.Welcome) {
+                // Only a new install with a saved step enters the tour; legacy installs complete.
+                afterFolder()
+                return@launch
+            }
+            val step = FirstLaunchStep.entries.getOrNull(current.step.ordinal + 1)
+            if (step == null) complete() else goTo(step)
+        }
     }
 
-    /** Returns to the page before; the folder is behind [FirstLaunchStep.Look], so nothing is before that. */
+    /** Returns to the page before; from [FirstLaunchStep.Look] it returns to Welcome only without a linked folder. */
     fun back() {
         val current = _state.value
-        if (current.show != true || current.step <= FirstLaunchStep.Look) return
+        if (current.show != true) return
+        val earliest = if (current.hasLinkedFolder) FirstLaunchStep.Look else FirstLaunchStep.Welcome
+        if (current.step <= earliest) return
         viewModelScope.launch { goTo(FirstLaunchStep.entries[current.step.ordinal - 1]) }
-    }
-
-    /** Ends first launch and keeps it ended. */
-    fun skip() {
-        viewModelScope.launch { complete() }
-    }
-
-    /** The file picker returned files, so the welcome screen is done. */
-    fun booksPicked() {
-        viewModelScope.launch { complete() }
     }
 
     /** A book was opened or imported, also from another app; it ends first launch on any step. */
@@ -102,6 +105,7 @@ class FirstLaunchViewModel(
                 is FolderPick.Linked -> {
                     core.linked.saveLinkedFolder(pick.folder)
                     core.linked.scanLinkedFolders(listOf(pick.folder))
+                    _state.update { it.copy(hasLinkedFolder = true) }
                     afterFolder()
                     onLinked()
                 }
@@ -114,6 +118,7 @@ class FirstLaunchViewModel(
     /** A folder arrived from a picker whose caller was gone (for example after a restart). */
     fun folderLinked() {
         viewModelScope.launch {
+            _state.update { it.copy(hasLinkedFolder = true) }
             val saved = settings.load()
             when (saved?.firstLaunchStep) {
                 null, FirstLaunchStep.Welcome -> afterFolder()

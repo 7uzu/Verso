@@ -497,6 +497,8 @@ private fun RustFirstLaunchStep.toModel(): FirstLaunchStep = when (this) {
     RustFirstLaunchStep.WELCOME -> FirstLaunchStep.Welcome
     RustFirstLaunchStep.LOOK -> FirstLaunchStep.Look
     RustFirstLaunchStep.READING -> FirstLaunchStep.Reading
+    RustFirstLaunchStep.LOOKUP -> FirstLaunchStep.Lookup
+    RustFirstLaunchStep.READALOUD -> FirstLaunchStep.Readaloud
     RustFirstLaunchStep.GUIDE -> FirstLaunchStep.Guide
 }
 
@@ -504,6 +506,8 @@ private fun FirstLaunchStep.toRust(): RustFirstLaunchStep = when (this) {
     FirstLaunchStep.Welcome -> RustFirstLaunchStep.WELCOME
     FirstLaunchStep.Look -> RustFirstLaunchStep.LOOK
     FirstLaunchStep.Reading -> RustFirstLaunchStep.READING
+    FirstLaunchStep.Lookup -> RustFirstLaunchStep.LOOKUP
+    FirstLaunchStep.Readaloud -> RustFirstLaunchStep.READALOUD
     FirstLaunchStep.Guide -> RustFirstLaunchStep.GUIDE
 }
 

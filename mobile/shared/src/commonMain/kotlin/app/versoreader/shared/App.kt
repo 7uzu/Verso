@@ -638,13 +638,13 @@ private fun AppContent(
             step = route.firstLaunchStep,
             dark = dark,
             library = core.library,
+            linked = core.linked,
             settingsViewModel = settingsViewModel,
             firstLaunchViewModel = firstLaunchViewModel,
         )
         route.showsFirstLaunch -> FirstLaunchWelcomeHost(
             palette = palette,
             firstLaunchViewModel = firstLaunchViewModel,
-            importViewModel = importViewModel,
             onLinked = { tab = Tab.Library },
         )
         route.firstLaunch != null -> {

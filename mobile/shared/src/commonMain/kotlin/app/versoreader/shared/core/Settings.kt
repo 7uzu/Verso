@@ -69,7 +69,7 @@ enum class ReadaloudHighlight { Tint, Text, Underline, Dim }
 enum class Rotation { FollowPhone, Portrait, Landscape }
 
 /** The first-launch screens a new install goes through, in this order. */
-enum class FirstLaunchStep { Welcome, Look, Reading, Guide }
+enum class FirstLaunchStep { Welcome, Look, Reading, Lookup, Readaloud, Guide }
 
 /** How paragraphs are set apart. */
 enum class ParagraphsMode { Book, Indented, Spaced }

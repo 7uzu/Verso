@@ -224,6 +224,11 @@ internal enum class DebugScenario(val canonicalName: String) {
     Empty("empty"),
     Single("single"),
     FirstLaunch("first-launch"),
+    FirstLaunchLook("first-launch-look"),
+    FirstLaunchReading("first-launch-reading"),
+    FirstLaunchLookup("first-launch-lookup"),
+    FirstLaunchReadaloud("first-launch-readaloud"),
+    FirstLaunchGuide("first-launch-guide"),
     Notes("notes"),
 
     /** Dune on its last pages with its next volume unread, as the mockup's finish scenario. */
@@ -250,6 +255,11 @@ internal fun parseScenario(raw: String): DebugScenario? = when (raw.trim().lower
     "empty" -> DebugScenario.Empty
     "single" -> DebugScenario.Single
     "first-launch" -> DebugScenario.FirstLaunch
+    "first-launch-look" -> DebugScenario.FirstLaunchLook
+    "first-launch-reading" -> DebugScenario.FirstLaunchReading
+    "first-launch-lookup" -> DebugScenario.FirstLaunchLookup
+    "first-launch-readaloud" -> DebugScenario.FirstLaunchReadaloud
+    "first-launch-guide" -> DebugScenario.FirstLaunchGuide
     "notes" -> DebugScenario.Notes
     "last-pages", "finish" -> DebugScenario.LastPages
     "folders", "covers" -> DebugScenario.Folders
@@ -332,7 +342,19 @@ internal class DebugScenarioSeeder(
         check(bookStatesDir.mkdirs() || bookStatesDir.isDirectory) { "cannot create $bookStatesDir" }
         check(cacheDir.mkdirs() || cacheDir.isDirectory) { "cannot create $cacheDir" }
 
-        if (scenario != DebugScenario.FirstLaunch) {
+        val firstLaunchStep = when (scenario) {
+            DebugScenario.FirstLaunchLook -> "look"
+            DebugScenario.FirstLaunchReading -> "reading"
+            DebugScenario.FirstLaunchLookup -> "lookup"
+            DebugScenario.FirstLaunchReadaloud -> "readaloud"
+            DebugScenario.FirstLaunchGuide -> "guide"
+            else -> null
+        }
+        if (firstLaunchStep != null) {
+            File(filesDir, "verso/settings.json").writeText(
+                """{"first_launch_done": false, "first_launch_step": "$firstLaunchStep"}""",
+            )
+        } else if (scenario != DebugScenario.FirstLaunch) {
             val goal = scenario == DebugScenario.Audio || scenario == DebugScenario.Listening
             val settings = if (goal) seededSettings.replaceFirst("{", """{"daily_reading_goal_mins": 30,""") else seededSettings
             File(filesDir, "verso/settings.json").writeText(settings)
@@ -759,7 +781,14 @@ internal class DebugScenarioSeeder(
     companion object {
         // Matches notes/mockups/android/explorations/data.js Home books.
         fun specsFor(scenario: DebugScenario): List<SeedBookSpec> = when (scenario) {
-            DebugScenario.Empty, DebugScenario.FirstLaunch -> emptyList()
+            DebugScenario.Empty,
+            DebugScenario.FirstLaunch,
+            DebugScenario.FirstLaunchLook,
+            DebugScenario.FirstLaunchReading,
+            DebugScenario.FirstLaunchLookup,
+            DebugScenario.FirstLaunchReadaloud,
+            DebugScenario.FirstLaunchGuide,
+            -> emptyList()
             DebugScenario.LastPages -> listOf(
                 SeedBookSpec(
                     assetName = "dune.epub",

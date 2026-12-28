@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -17,10 +16,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,13 +35,12 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.versoreader.shared.core.AppearancePalette
+import app.versoreader.shared.core.FirstLaunchStep
 import app.versoreader.shared.design.AlertDialog
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Palette
@@ -57,14 +55,13 @@ import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.safeDisplayName
 import app.versoreader.shared.i18n.tr
 
-/** First launch: choose a folder, open a book, or skip into the empty library. */
+/** First launch: explain the folder model, choose a folder, or continue without one. */
 @Composable
 fun FirstLaunchScreen(
     palette: Palette,
     temporaryFolder: String?,
     onChooseFolder: () -> Unit,
-    onOpenBook: () -> Unit,
-    onSkip: () -> Unit,
+    onNext: () -> Unit,
     onDismissTemporary: () -> Unit,
 ) {
     val appearance = palette.toAppearancePalette()
@@ -81,52 +78,75 @@ fun FirstLaunchScreen(
                         wide = true,
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
-                    WelcomeSection(
-                        onChooseFolder = onChooseFolder,
-                        onOpenBook = onOpenBook,
-                        modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
-                        horizontal = screenWidth * 0.04f,
-                        vertical = Space.l,
-                    )
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight().statusBarsPadding(),
+                    ) {
+                        Box(Modifier.fillMaxWidth().padding(top = Space.m), contentAlignment = Alignment.Center) {
+                            FirstLaunchStepDots(
+                                step = FirstLaunchStep.Welcome,
+                                activeColor = MaterialTheme.colorScheme.primary,
+                                inactiveColor = MaterialTheme.colorScheme.outlineVariant,
+                            )
+                        }
+                        Column(
+                            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                        ) {
+                            WelcomeSection(
+                                onChooseFolder = onChooseFolder,
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontal = screenWidth * 0.04f,
+                                vertical = Space.l,
+                            )
+                        }
+                        Box(
+                            Modifier.fillMaxWidth().padding(horizontal = screenWidth * 0.04f, vertical = Space.m),
+                        ) {
+                            VersoButton(
+                                label = tr("first-launch-next"),
+                                secondary = true,
+                                onClick = onNext,
+                            )
+                        }
+                    }
                 }
             } else {
-                val fanHeight = screenHeight * (if (screenHeight < 785.dp) 0.36f else 0.44f)
-                Column(
-                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding(),
-                ) {
-                    WelcomeFan(
-                        appearance = appearance,
-                        wide = false,
-                        modifier = Modifier.fillMaxWidth().height(fanHeight),
-                    )
-                    WelcomeSection(
-                        onChooseFolder = onChooseFolder,
-                        onOpenBook = onOpenBook,
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontal = screenWidth * 0.07f,
-                        vertical = screenHeight * 0.03f,
-                    )
+                val fanHeight = screenHeight * (if (screenHeight < 785.dp) 0.34f else 0.42f)
+                Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        Box(Modifier.fillMaxWidth()) {
+                            WelcomeFan(
+                                appearance = appearance,
+                                wide = false,
+                                modifier = Modifier.fillMaxWidth().height(fanHeight),
+                            )
+                            Box(
+                                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = Space.m),
+                            ) {
+                                FirstLaunchStepDots(
+                                    step = FirstLaunchStep.Welcome,
+                                    activeColor = artworkInk,
+                                    inactiveColor = artworkInk.copy(alpha = 0.28f),
+                                )
+                            }
+                        }
+                        WelcomeSection(
+                            onChooseFolder = onChooseFolder,
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontal = screenWidth * 0.07f,
+                            vertical = screenHeight * 0.03f,
+                        )
+                    }
+                    Box(
+                        Modifier.align(Alignment.CenterHorizontally).widthIn(max = 480.dp).fillMaxWidth()
+                            .padding(horizontal = screenWidth * 0.07f, vertical = Space.m),
+                    ) {
+                        VersoButton(
+                            label = tr("first-launch-next"),
+                            secondary = true,
+                            onClick = onNext,
+                        )
+                    }
                 }
-            }
-            TextButton(
-                onClick = onSkip,
-                shape = Layout.controlShape,
-                colors = ButtonDefaults.textButtonColors(
-                    containerColor = Color.Transparent,
-                    contentColor = if (wide) MaterialTheme.colorScheme.onSurface else artworkInk,
-                ),
-                contentPadding = PaddingValues(horizontal = Space.m),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .offset(y = Space.s)
-                    .padding(end = Space.m),
-            ) {
-                Text(
-                    tr("first-launch-skip"),
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-                    color = if (wide) MaterialTheme.colorScheme.onSurface else artworkInk,
-                )
             }
         }
     }
@@ -138,7 +158,7 @@ fun FirstLaunchScreen(
             text = {
                 Text(
                     tr(
-                        "first-launch-temporary-body",
+                        "first-launch-temporary-choose-body",
                         mapOf("name" to isolateBidi(safeDisplayName(temporaryFolder))),
                     ),
                 )
@@ -146,8 +166,8 @@ fun FirstLaunchScreen(
             confirmButton = {
                 TextButton(shape = Layout.controlShape, onClick = {
                     onDismissTemporary()
-                    onOpenBook()
-                }) { Text(tr("first-launch-open-book")) }
+                    onChooseFolder()
+                }) { Text(tr("first-launch-choose-another-folder")) }
             },
             dismissButton = {
                 TextButton(shape = Layout.controlShape, onClick = onDismissTemporary) { Text(tr("common-cancel")) }
@@ -200,7 +220,6 @@ private fun WelcomeFan(
 @Composable
 private fun WelcomeSection(
     onChooseFolder: () -> Unit,
-    onOpenBook: () -> Unit,
     modifier: Modifier,
     horizontal: Dp,
     vertical: Dp,
@@ -222,23 +241,16 @@ private fun WelcomeSection(
             color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
-            tr("first-launch-body"),
+            tr("first-launch-welcome-body"),
             Modifier.padding(top = Space.s, bottom = Space.xl),
             style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         VersoButton(
             label = tr("first-launch-choose-folder"),
-            secondary = true,
+            secondary = false,
             icon = VersoIcons.Folder,
             onClick = onChooseFolder,
-        )
-        Spacer(Modifier.height(Space.s))
-        VersoButton(
-            label = tr("first-launch-open-book"),
-            secondary = true,
-            icon = VersoIcons.File,
-            onClick = onOpenBook,
         )
     }
 }

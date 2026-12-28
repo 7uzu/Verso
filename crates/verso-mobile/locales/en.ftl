@@ -493,14 +493,22 @@ import-reconnect-body = Verso can't open this book because it can no longer read
 
 first-launch-title = Find your books
 first-launch-body = Choose a folder to read its books in place. A book opened from another app is copied into Verso, because access to it is temporary.
+first-launch-welcome-body = Verso reads the books inside a folder you choose, keeping them right where they are. Pick one now or continue and choose one later.
 first-launch-choose-folder = Choose a folder
+first-launch-choose-another-folder = Choose another folder
 first-launch-open-book = Open a book
-first-launch-skip = Skip
 first-launch-next = Next
+first-launch-step-progress = Step { $step } of { $total }
 first-launch-look-title = Make it yours
 first-launch-look-note = You can change these later in Settings.
+first-launch-animations-off = Turn off animations
+first-launch-animations-off-hint = Helpful on e-ink phones and tablets.
 first-launch-reading-title = Comfortable reading
 first-launch-reading-note = You can change these later in Settings, or with Aa while reading.
+first-launch-lookup-title = Look up anything
+first-launch-lookup-note = Dictionary, Wikipedia, and translation are ready whenever you're reading.
+first-launch-readaloud-title = Meet Readalouds
+first-launch-readaloud-note = Read and listen together with synchronized sentence highlighting.
 first-launch-guide-title = In a book
 first-launch-guide-menu = The controls lead to the contents, search and text settings.
 first-launch-guide-hold = Hold a word to look it up, highlight it or add a note.
@@ -512,6 +520,7 @@ first-launch-books =
     }
 first-launch-temporary-title = Can't keep this folder
 first-launch-temporary-body = A temporary grant can't be linked. To keep the books in “{ $name }”, Verso would have to import a copy. Open the books you want instead, or choose another folder.
+first-launch-temporary-choose-body = A temporary grant can't be linked. Choose another folder on your device to read the books in “{ $name }” in place.
 
 import-error-invalid-name = This file's name isn't valid. Try renaming it and importing it again.
 import-error-unsupported-format = Verso doesn't support this file type.

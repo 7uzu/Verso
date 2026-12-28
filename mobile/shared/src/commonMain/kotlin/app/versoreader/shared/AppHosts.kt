@@ -26,6 +26,7 @@ import app.versoreader.shared.core.FirstLaunchStep
 import app.versoreader.shared.core.Library
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.core.LibraryGroup
+import app.versoreader.shared.core.LinkedFolders
 import app.versoreader.shared.core.NotesBook
 import app.versoreader.shared.core.NotesScope
 import app.versoreader.shared.core.TranslationProvider
@@ -41,6 +42,7 @@ import app.versoreader.shared.firstlaunch.FirstLaunchChoices
 import app.versoreader.shared.firstlaunch.FirstLaunchPage
 import app.versoreader.shared.firstlaunch.FirstLaunchScreen
 import app.versoreader.shared.firstlaunch.FirstLaunchViewModel
+import app.versoreader.shared.firstlaunch.shouldShowBooksFound
 import app.versoreader.shared.home.HomeScreen
 import app.versoreader.shared.home.HomeSearchScreen
 import app.versoreader.shared.home.HomeViewModel
@@ -695,16 +697,21 @@ internal fun FirstLaunchPageHost(
     step: FirstLaunchStep,
     dark: Boolean,
     library: Library,
+    linked: LinkedFolders,
     settingsViewModel: SettingsViewModel,
     firstLaunchViewModel: FirstLaunchViewModel,
 ) {
     val settings by settingsViewModel.settings.collectAsState()
     val fonts by settingsViewModel.fonts.collectAsState()
     val limits by settingsViewModel.limits.collectAsState()
-    val booksFound by library.librarySnapshot.collectPart { it?.books?.size }
+    val booksCount by library.librarySnapshot.collectPart { it?.books?.size ?: 0 }
+    val scanRunning by linked.linkedScan.collectPart { it.running }
+    val hasLinkedFolder by firstLaunchViewModel.state.collectPart { it.hasLinkedFolder }
+    val booksFound = if (shouldShowBooksFound(hasLinkedFolder, scanRunning, booksCount)) booksCount else null
     LaunchedEffect(Unit) { settingsViewModel.store.refreshFonts() }
     FirstLaunchPage(
         step = step,
+        hasLinkedFolder = hasLinkedFolder,
         settings = settings,
         appDark = dark,
         fonts = fonts,
@@ -712,6 +719,7 @@ internal fun FirstLaunchPageHost(
         booksFound = booksFound,
         choices = FirstLaunchChoices(
             onMode = settingsViewModel::setAppMode,
+            onPalette = settingsViewModel::setAppPalette,
             onTheme = { theme ->
                 if (dark) settingsViewModel.setThemeDark(theme)
                 else settingsViewModel.setTheme(theme)
@@ -723,7 +731,6 @@ internal fun FirstLaunchPageHost(
         ),
         onBack = firstLaunchViewModel::back,
         onNext = firstLaunchViewModel::next,
-        onSkip = firstLaunchViewModel::skip,
     )
 }
 
@@ -732,7 +739,6 @@ internal fun FirstLaunchPageHost(
 internal fun FirstLaunchWelcomeHost(
     palette: Palette,
     firstLaunchViewModel: FirstLaunchViewModel,
-    importViewModel: ImportViewModel,
     onLinked: () -> Unit,
 ) {
     val temporaryFolder by firstLaunchViewModel.state.collectPart { it.temporaryFolder }
@@ -740,8 +746,7 @@ internal fun FirstLaunchWelcomeHost(
         palette = palette,
         temporaryFolder = temporaryFolder,
         onChooseFolder = { firstLaunchViewModel.chooseFolder(onLinked = onLinked) },
-        onOpenBook = { importViewModel.importFromPicker(onPicked = { firstLaunchViewModel.booksPicked() }) },
-        onSkip = firstLaunchViewModel::skip,
+        onNext = firstLaunchViewModel::next,
         onDismissTemporary = firstLaunchViewModel::dismissTemporary,
     )
 }

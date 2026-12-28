@@ -98,11 +98,47 @@ class FirstLaunchViewModelTest {
     }
 
     @Test
-    fun backGoesToThePageBeforeAndStopsAtTheFirst() = runTest(dispatcher) {
-        val core = newInstall(FirstLaunchStep.Guide)
+    fun aNewInstallCanAdvanceFromWelcomeWithoutPickingAFolderAndBackReturnsToWelcome() = runTest(dispatcher) {
+        val core = newInstall()
         val viewModel = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
         advanceUntilIdle()
-        for (step in listOf(FirstLaunchStep.Reading, FirstLaunchStep.Look, FirstLaunchStep.Look)) {
+        assertFalse(viewModel.state.value.hasLinkedFolder)
+        for (step in FirstLaunchStep.entries.drop(1)) {
+            viewModel.next()
+            advanceUntilIdle()
+            assertEquals(true, viewModel.state.value.show)
+            assertEquals(step, viewModel.state.value.step)
+            assertEquals(step, core.settings.phoneSettings.firstLaunchStep)
+            assertFalse(core.settings.phoneSettings.firstLaunchDone)
+        }
+        // Back walks all the way back to Welcome when no folder is linked.
+        for (step in FirstLaunchStep.entries.dropLast(1).reversed()) {
+            viewModel.back()
+            advanceUntilIdle()
+            assertEquals(step, viewModel.state.value.step)
+            assertEquals(step, core.settings.phoneSettings.firstLaunchStep)
+        }
+        viewModel.back()
+        advanceUntilIdle()
+        assertEquals(FirstLaunchStep.Welcome, viewModel.state.value.step)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun backGoesToThePageBeforeAndStopsAtLookOnceAFolderIsLinked() = runTest(dispatcher) {
+        val core = newInstall(FirstLaunchStep.Guide).apply {
+            linked.linkedFoldersList += LinkedFolder("content://books/tree/root", "books", "Books")
+        }
+        val viewModel = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.hasLinkedFolder)
+        for (step in listOf(
+            FirstLaunchStep.Readaloud,
+            FirstLaunchStep.Lookup,
+            FirstLaunchStep.Reading,
+            FirstLaunchStep.Look,
+            FirstLaunchStep.Look,
+        )) {
             viewModel.back()
             advanceUntilIdle()
             assertEquals(step, viewModel.state.value.step)
@@ -112,25 +148,49 @@ class FirstLaunchViewModelTest {
     }
 
     @Test
+    fun legacyInstallWithoutSavedStepCompletesOnWelcomeNextInsteadOfEnteringLook() = runTest(dispatcher) {
+        val core = FakeVersoCore().apply {
+            settings.phoneSettings = settings.phoneSettings.copy(firstLaunchDone = false, firstLaunchStep = null)
+            library.librarySnapshot.value = LibrarySnapshot(revision = 0, partial = false, cached = false, books = emptyList())
+        }
+        val viewModel = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
+        advanceUntilIdle()
+        assertEquals(true, viewModel.state.value.show)
+        assertEquals(FirstLaunchStep.Welcome, viewModel.state.value.step)
+        viewModel.next()
+        advanceUntilIdle()
+        assertEquals(false, viewModel.state.value.show)
+        assertEquals(true, core.settings.phoneSettings.firstLaunchDone)
+        assertNull(core.settings.phoneSettings.firstLaunchStep)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun booksFoundCounterHidesWhenUnlinkedWithNoBooks() {
+        assertFalse(shouldShowBooksFound(hasLinkedFolder = false, scanRunning = false, booksCount = 0))
+        assertTrue(shouldShowBooksFound(hasLinkedFolder = true, scanRunning = false, booksCount = 0))
+        assertTrue(shouldShowBooksFound(hasLinkedFolder = false, scanRunning = true, booksCount = 0))
+        assertTrue(shouldShowBooksFound(hasLinkedFolder = false, scanRunning = false, booksCount = 1))
+    }
+
+    @Test
     fun onlyAnImportThatBroughtABookCountsAsOne() {
         assertFalse(ImportUiState(summary = ImportSummary(imported = 0, total = 1, failures = emptyList())).broughtBook)
         assertEquals(true, ImportUiState(summary = ImportSummary(imported = 1, total = 2, failures = emptyList())).broughtBook)
     }
 
     @Test
-    fun skipOrABookFromAnotherAppEndsItOnAnyStep() = runTest(dispatcher) {
-        for (leave in listOf(FirstLaunchViewModel::skip, FirstLaunchViewModel::bookImported)) {
-            for (step in FirstLaunchStep.entries) {
-                val core = newInstall(step)
-                val viewModel = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
-                advanceUntilIdle()
-                leave(viewModel)
-                advanceUntilIdle()
-                assertEquals(false, viewModel.state.value.show, "$step")
-                assertEquals(true, core.settings.phoneSettings.firstLaunchDone)
-                assertNull(core.settings.phoneSettings.firstLaunchStep)
-                viewModel.viewModelScope.cancel()
-            }
+    fun aBookFromAnotherAppEndsItOnAnyStep() = runTest(dispatcher) {
+        for (step in FirstLaunchStep.entries) {
+            val core = newInstall(step)
+            val viewModel = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
+            advanceUntilIdle()
+            viewModel.bookImported()
+            advanceUntilIdle()
+            assertEquals(false, viewModel.state.value.show, "$step")
+            assertEquals(true, core.settings.phoneSettings.firstLaunchDone)
+            assertNull(core.settings.phoneSettings.firstLaunchStep)
+            viewModel.viewModelScope.cancel()
         }
     }
 
@@ -151,7 +211,7 @@ class FirstLaunchViewModelTest {
     }
 
     @Test
-    fun freshInstallShowsWelcomeAndSkipIsKept() = runTest(dispatcher) {
+    fun freshInstallShowsWelcomeAndNextCompletesLegacyInstall() = runTest(dispatcher) {
         val core = FakeVersoCore().apply {
             library.librarySnapshot.value = LibrarySnapshot(revision = 0, partial = false, cached = false, books = emptyList())
         }
@@ -161,7 +221,7 @@ class FirstLaunchViewModelTest {
         advanceUntilIdle()
         assertEquals(true, viewModel.state.value.show)
 
-        viewModel.skip()
+        viewModel.next()
         advanceUntilIdle()
         assertFalse(viewModel.state.value.show == true)
         assertEquals(true, core.settings.phoneSettings.firstLaunchDone)
@@ -285,13 +345,13 @@ class FirstLaunchViewModelTest {
     }
 
     @Test
-    fun openingFilesOrAnIncomingFileCompletesWelcome() = runTest(dispatcher) {
+    fun openingAnIncomingFileCompletesWelcome() = runTest(dispatcher) {
         val core = FakeVersoCore().apply {
             library.librarySnapshot.value = LibrarySnapshot(revision = 0, partial = false, cached = false, books = emptyList())
         }
         val viewModel = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
         advanceUntilIdle()
-        viewModel.booksPicked()
+        viewModel.bookImported()
         advanceUntilIdle()
         assertEquals(false, viewModel.state.value.show)
         assertEquals(true, core.settings.phoneSettings.firstLaunchDone)

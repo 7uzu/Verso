@@ -679,7 +679,7 @@ internal fun Animations.nameKey(): String = when (this) {
     Animations.Off -> "settings-animations-off"
 }
 
-private fun AppearancePalette.nameKey(): String = when (this) {
+internal fun AppearancePalette.nameKey(): String = when (this) {
     AppearancePalette.Modern -> "settings-theme-modern"
     AppearancePalette.Warm -> "settings-theme-warm"
     AppearancePalette.Nord -> "settings-theme-nord"

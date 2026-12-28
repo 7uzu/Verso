@@ -328,9 +328,25 @@ fn appearance_settings_round_trip_and_language_choices_normalize() {
     let mut raw = raw;
     raw["first_launch_step"] = "tour".into();
     std::fs::write(paths.data.join("settings.json"), raw.to_string()).unwrap();
-    let damaged = SavedSettings::load(paths).get();
+    let damaged = SavedSettings::load(paths.clone()).get();
     assert_eq!(damaged.first_launch_step, None);
     assert_eq!(damaged.app_palette, AppearancePalette::Warm);
+
+    // Every onboarding step round-trips with its snake_case name.
+    for (step, name) in [
+        (FirstLaunchStep::Welcome, "welcome"),
+        (FirstLaunchStep::Look, "look"),
+        (FirstLaunchStep::Reading, "reading"),
+        (FirstLaunchStep::Lookup, "lookup"),
+        (FirstLaunchStep::Readaloud, "readaloud"),
+        (FirstLaunchStep::Guide, "guide"),
+    ] {
+        saved.update(|file| file.first_launch_step = Some(step)).unwrap();
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(paths.data.join("settings.json")).unwrap()).unwrap();
+        assert_eq!(raw["first_launch_step"], name);
+        assert_eq!(SavedSettings::load(paths.clone()).get().first_launch_step, Some(step));
+    }
 }
 
 #[test]

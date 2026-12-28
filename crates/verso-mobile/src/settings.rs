@@ -198,6 +198,8 @@ pub enum FirstLaunchStep {
     Welcome,
     Look,
     Reading,
+    Lookup,
+    Readaloud,
     Guide,
 }
 
