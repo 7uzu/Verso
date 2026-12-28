@@ -1862,7 +1862,8 @@ A new install opens a setup of six screens. **Next** always works, so you can
 go through without choosing anything. Every choice is saved right away.
 
 1. **Find your books:** choose a folder on your phone. Verso reads the books
-   there and leaves the files in place. You can also choose one later.
+   there and leaves the files in place. You can also choose one later. The next
+   screens show how many books Verso has found.
 2. **Make it yours:** choose light or dark, the app theme and the reading theme.
    **Turn off animations** helps on e-ink phones and tablets.
 3. **Comfortable reading:** choose the text size, typeface and whether the
@@ -1872,7 +1873,9 @@ go through without choosing anything. Every choice is saved right away.
    dictionary here.
 5. **Meet Readalouds:** play a short sample and choose how the spoken sentence
    is highlighted. You can also download a whole Readaloud to try.
-6. **In a book:** choose your tap zones, then tap **Start reading**.
+6. **In a book:** choose your tap zones and see where to find the menu,
+   bookmarks and sync. It also shows how **Return to page** takes you back after
+   you jump elsewhere in a book. Then tap **Start reading**.
 
 A download you start during setup carries on when you move to the next screen.
 If you open a book in Verso from another app, the book opens and setup ends.

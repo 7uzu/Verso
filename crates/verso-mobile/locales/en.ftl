@@ -530,7 +530,7 @@ first-launch-readaloud-tap-hint = Tap any sentence to jump there.
 first-launch-readaloud-sources = Works with Readalouds from Storyteller and other EPUBs with synced narration.
 first-launch-guide-title = In a book
 first-launch-guide-controls = Tap the middle for the menu and Aa text settings.
-first-launch-guide-word = Hold a word to highlight it or look it up.
+first-launch-guide-return = After following a link or jumping ahead, tap Return to page to go back.
 first-launch-guide-bookmark = Tap the top right corner to bookmark a page.
 first-launch-guide-sync = Find Sync and Storyteller in Settings.
 first-launch-start-reading = Start reading
@@ -539,6 +539,12 @@ first-launch-books =
         [0] No books found yet
         [one] { $count } book found so far
        *[other] { $count } books found so far
+    }
+first-launch-books-done =
+    { $count ->
+        [0] No books found
+        [one] { $count } book found
+       *[other] { $count } books found
     }
 first-launch-temporary-title = Can't keep this folder
 first-launch-temporary-body = A temporary grant can't be linked. To keep the books in “{ $name }”, Verso would have to import a copy. Open the books you want instead, or choose another folder.

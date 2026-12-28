@@ -754,6 +754,7 @@ internal fun FirstLaunchPageHost(
         fonts = fonts,
         limits = limits,
         booksFound = booksFound,
+        scanning = scanRunning,
         choices = FirstLaunchChoices(
             onMode = settingsViewModel::setAppMode,
             onPalette = settingsViewModel::setAppPalette,

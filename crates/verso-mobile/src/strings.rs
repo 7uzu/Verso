@@ -250,10 +250,14 @@ mod tests {
     #[test]
     fn books_found_reads_right_for_none_one_and_many() {
         let en = Strings::new("en".into());
-        let found = |count| en.count("first-launch-books".into(), count);
-        assert_eq!(found(0), "No books found yet");
-        assert_eq!(found(1), "1 book found so far");
-        assert_eq!(found(12), "12 books found so far");
+        for (count, scanning, done) in [
+            (0, "No books found yet", "No books found"),
+            (1, "1 book found so far", "1 book found"),
+            (12, "12 books found so far", "12 books found"),
+        ] {
+            assert_eq!(en.count("first-launch-books".into(), count), scanning);
+            assert_eq!(en.count("first-launch-books-done".into(), count), done);
+        }
     }
 
     #[test]

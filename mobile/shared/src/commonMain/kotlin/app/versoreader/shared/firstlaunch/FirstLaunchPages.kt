@@ -137,6 +137,7 @@ fun FirstLaunchPage(
     fonts: List<BookFont>,
     limits: TextSettingsLimits?,
     booksFound: Int?,
+    scanning: Boolean,
     choices: FirstLaunchChoices,
     onBack: () -> Unit,
     onNext: () -> Unit,
@@ -196,7 +197,7 @@ fun FirstLaunchPage(
                 horizontalArrangement = Arrangement.spacedBy(Space.m),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (booksFound != null) Box(Modifier.weight(1f)) { BooksFound(booksFound) }
+                if (booksFound != null) Box(Modifier.weight(1f)) { BooksFound(booksFound, scanning) }
                 Box(Modifier.weight(1f)) { next() }
             }
         } else {
@@ -204,7 +205,7 @@ fun FirstLaunchPage(
                 bottom.padding(horizontal = Space.xl, vertical = Space.m),
                 verticalArrangement = Arrangement.spacedBy(Space.xs),
             ) {
-                if (booksFound != null) BooksFound(booksFound)
+                if (booksFound != null) BooksFound(booksFound, scanning)
                 next()
             }
         }
@@ -213,10 +214,22 @@ fun FirstLaunchPage(
 
 private val PAGE_WIDTH = 480.dp
 
-/** The count follows the scan; a screen reader hears it once it stops changing. */
+/**
+ * The count follows the scan; a screen reader hears it once it stops changing.
+ * A folder is linked just before its scan starts, and the last books may arrive
+ * just after it ends, so the count is final only once the scan has been idle a while.
+ */
 @Composable
-private fun BooksFound(count: Int) {
-    val text = tr("first-launch-books", count.toLong())
+private fun BooksFound(count: Int, scanning: Boolean) {
+    var done by remember { mutableStateOf(false) }
+    LaunchedEffect(scanning) {
+        done = false
+        if (!scanning) {
+            delay(1_000)
+            done = true
+        }
+    }
+    val text = tr(if (done) "first-launch-books-done" else "first-launch-books", count.toLong())
     var announced by remember { mutableStateOf(text) }
     LaunchedEffect(text) {
         delay(2_000)
@@ -372,7 +385,7 @@ private fun Guide(settings: PhoneSettings?, choices: FirstLaunchChoices) {
     TapZonePreviewChoices(settings.tapZones, labels::getValue, choices.onTapZones)
     Spacer(Modifier.height(Space.xs))
     Tip(VersoIcons.List, tr("first-launch-guide-controls"))
-    Tip(VersoIcons.BookA, tr("first-launch-guide-word"))
+    Tip(VersoIcons.Undo, tr("first-launch-guide-return"))
     Tip(VersoIcons.Bookmark, tr("first-launch-guide-bookmark"))
     Text(
         tr("first-launch-guide-sync"),
