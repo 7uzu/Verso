@@ -39,6 +39,7 @@ pub enum Subsystem {
     Sync = 512,
     Storyteller = 1024,
     Reports = 2048,
+    Samples = 4096,
 }
 
 /// The bits of a wake.
@@ -57,6 +58,7 @@ pub(crate) mod dirty {
     pub(crate) const NOTES: u32 = Subsystem::Notes as u32;
     pub(crate) const ONLINE: u32 = Subsystem::Online as u32;
     pub(crate) const STORYTELLER: u32 = Subsystem::Storyteller as u32;
+    pub(crate) const SAMPLES: u32 = Subsystem::Samples as u32;
     /// The book thread also registers the fonts.
     pub(crate) const BOOK_THREAD: u32 = READER | Subsystem::Fonts as u32;
     /// The reader and the player of a book share its position writer.
@@ -69,10 +71,10 @@ pub(crate) mod dirty {
     /// Storyteller's position sync answers its settings and both sessions.
     pub(crate) const STORYTELLER_SYNC: u32 = STORYTELLER | READER | AUDIO;
     /// Without a network the status says so.
-    pub(crate) const NETWORK: u32 = Subsystem::Sync as u32 | STORYTELLER;
-    /// A new library snapshot, whose removed books the player and sync's
-    /// offers let go of.
-    pub(crate) const BOOKS_CHANGED: u32 = AUDIO | Subsystem::Sync as u32;
+    pub(crate) const NETWORK: u32 = Subsystem::Sync as u32 | STORYTELLER | SAMPLES;
+    /// A new library snapshot, whose removed books the player, sync's offers,
+    /// and sample downloads let go of.
+    pub(crate) const BOOKS_CHANGED: u32 = AUDIO | Subsystem::Sync as u32 | SAMPLES;
 }
 
 /// Kotlin's wake callback: its single bridge dispatcher then drains the

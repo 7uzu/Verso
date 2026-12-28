@@ -22,6 +22,7 @@ mod notes;
 mod online;
 mod reader;
 mod reports;
+mod samples;
 mod settings;
 #[cfg(test)]
 mod settings_tests;
@@ -81,6 +82,10 @@ pub use reader::{
 };
 pub use reports::{
     CapturedBuild, ExitReport, PendingPrompt, ReportDevice, ReportFailure, ReportFile, Reports, ReportsEvent,
+};
+pub use samples::{
+    InstalledSample, SampleError, SampleFailure, SampleInfo, SampleStep, SampleWorking, Samples, SamplesEvent,
+    SamplesSnapshot,
 };
 pub use settings::{
     Animations, AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, FirstLaunchStep,

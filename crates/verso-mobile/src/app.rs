@@ -30,6 +30,7 @@ use crate::notes::{Notes, OpenReader};
 use crate::online::Online;
 use crate::reader::{BookThread, OpenBook, ReaderScreen, ReaderSession};
 use crate::reports::{CapturedBuild, Inputs, ReportDevice, Reports};
+use crate::samples::{SampleSource, Samples};
 use crate::settings::{PhoneSettings, ReadingReset, SavedSettings, settings_error};
 use crate::source::{BookSource, Links};
 use crate::stats::Stats;
@@ -233,6 +234,7 @@ pub struct App {
     online: Mutex<Option<Arc<Online>>>,
     sync: Mutex<Option<Arc<ProgressSync>>>,
     storyteller: Mutex<Option<Arc<Storyteller>>>,
+    samples: Mutex<Option<Arc<Samples>>>,
     storyteller_sync: Arc<StorytellerSyncHub>,
     /// The reader session last opened, for Notes' edits to its book.
     reader: OpenReader,
@@ -543,6 +545,27 @@ impl App {
         })
     }
 
+    /// The premade Readaloud samples object for this app: created lazily (with
+    /// the library) and reopened only after a panic or `WorkerGone` closed it.
+    pub fn samples(&self) -> Result<Arc<Samples>, MobileError> {
+        let library = self.library()?;
+        self.guarded("App::samples", || {
+            let mut slot = self.samples.lock_unpoisoned();
+            if let Some(samples) = slot.as_ref().filter(|samples| !samples.is_closed()) {
+                return Ok(samples.clone());
+            }
+            let samples = Samples::open(
+                self.store.worker_clone(),
+                library.worker().clone(),
+                self.network.clone(),
+                SampleSource::public(),
+                self.waker.clone(),
+            )?;
+            *slot = Some(samples.clone());
+            self.made(samples)
+        })
+    }
+
     /// Whether Android calls this phone low on memory: books opened from now on
     /// keep less of a Continuous one drawn ahead.
     pub fn set_low_ram(&self, low: bool) {
@@ -657,6 +680,7 @@ impl App {
             online: Mutex::new(None),
             sync: Mutex::new(None),
             storyteller: Mutex::new(None),
+            samples: Mutex::new(None),
             storyteller_sync,
             reader: Arc::default(),
             book_thread: Mutex::new(None),
@@ -727,6 +751,11 @@ impl App {
     #[cfg(test)]
     pub(crate) fn turns(&self) -> &Arc<Turns> {
         &self.turns
+    }
+
+    #[cfg(test)]
+    pub(crate) fn network(&self) -> &Arc<PhoneNetwork> {
+        &self.network
     }
 
     #[cfg(test)]

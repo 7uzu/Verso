@@ -432,6 +432,7 @@ class AndroidVersoCore(
                 Subsystem.SYNC -> progressSync.drain()
                 Subsystem.STORYTELLER -> androidStoryteller.drain()
                 Subsystem.REPORTS -> androidReports.drain()
+                Subsystem.SAMPLES -> Unit
             }
         }
     }
