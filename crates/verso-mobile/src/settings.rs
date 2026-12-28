@@ -1152,6 +1152,10 @@ impl SettingsFile {
         settings.hide_notes = true;
         settings.volume_buttons = true;
         settings.stretch_covers = true;
+        settings.app_palette = AppearancePalette::Github;
+        // The dark page matches the app around it. Light already does, and unlike
+        // GitHub Light it keeps the book's own colours.
+        settings.theme_dark = Theme::GithubDark;
         settings.first_launch_step = Some(FirstLaunchStep::Welcome);
         settings.crash_reports = default_crash_reports;
         settings

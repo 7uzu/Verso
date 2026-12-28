@@ -288,10 +288,10 @@ fn appearance_settings_round_trip_and_language_choices_normalize() {
     std::fs::create_dir_all(&paths.data).unwrap();
     let fresh = SavedSettings::load(paths.clone()).get();
     assert_eq!(fresh.language, "phone", "new installs follow the phone by default");
-    assert_eq!(fresh.app_palette, AppearancePalette::Modern);
+    assert_eq!(fresh.app_palette, AppearancePalette::Github);
     assert_eq!(fresh.app_mode, AppearanceMode::System);
     assert_eq!(fresh.theme, Theme::Light, "reading paper is independent");
-    assert_eq!(fresh.theme_dark, Theme::Dark, "new installs follow dark mode with dark paper");
+    assert_eq!(fresh.theme_dark, Theme::GithubDark, "new installs follow dark mode with the app's dark paper");
     assert_eq!(fresh.first_launch_step, Some(FirstLaunchStep::Welcome));
 
     let saved = SavedSettings::load(paths.clone());
@@ -318,7 +318,7 @@ fn appearance_settings_round_trip_and_language_choices_normalize() {
     assert_eq!(raw["animations"], "off");
     assert_eq!(raw["language"], "phone");
     assert_eq!(raw["theme"], "light");
-    assert_eq!(raw["theme_dark"], "dark");
+    assert_eq!(raw["theme_dark"], "github_dark");
     assert_eq!(raw["first_launch_done"], true);
     assert_eq!(raw["crash_reports"], true);
     let reloaded = SavedSettings::load(paths.clone()).get();

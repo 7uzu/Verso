@@ -294,6 +294,8 @@ internal data class SeedBookSpec(
 private val seededSettings = """
     {
       "first_launch_done": true,
+      "app_palette": "github",
+      "theme_dark": "github_dark",
       "typography": {"font": "Literata", "size_pt": 7.0, "book_margins": false},
       "page_layout": {
         "top": {"on": false, "slots": [null, null, null]},

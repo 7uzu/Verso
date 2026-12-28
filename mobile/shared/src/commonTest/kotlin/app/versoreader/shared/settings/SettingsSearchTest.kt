@@ -132,6 +132,7 @@ class SettingsSearchTest {
             "reader-theme-sepia" to "Sepia",
             "reader-theme-dark" to "Dark",
             "reader-theme-black" to "Black",
+            "reader-theme-github-dark" to "GitHub Dark",
             "reader-settings-font" to "Typeface",
             "reader-settings-line-spacing" to "Line spacing",
             "reader-settings-line-spacing-value" to "{ \$percent }%",
@@ -218,6 +219,7 @@ class SettingsSearchTest {
             "settings-theme" to "Theme",
             "settings-theme-modern" to "Modern",
             "settings-theme-warm" to "Warm and literary",
+            "settings-theme-github" to "GitHub",
             "settings-mode" to "Light or dark",
             "settings-mode-light" to "Light",
             "settings-mode-dark" to "Dark",
@@ -414,7 +416,7 @@ class SettingsSearchTest {
         assertTrue(paper.keywords.any { it.contains("night") }, "the words message is resolved")
         val paperDark = entries.first { it.key == "reading-theme|paper-dark" }
         assertEquals("When the app is dark", paperDark.name)
-        assertEquals("Dark", paperDark.value)
+        assertEquals("GitHub Dark", paperDark.value)
         assertEquals("Literata · 7", entries.first { it.key == "text|" }.value)
         assertEquals("Reading · Literata · 7", entries.first { it.key == "text|" }.subtitle)
         assertEquals("3 mm", entries.first { it.key == "layout|margin-sides" }.value)

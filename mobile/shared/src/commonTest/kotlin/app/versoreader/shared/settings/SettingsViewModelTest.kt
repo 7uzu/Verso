@@ -677,7 +677,7 @@ class SettingsViewModelTest {
         assertEquals(AppearancePalette.Warm, core.settings.phoneSettings.appPalette)
         assertEquals(AppearanceMode.Black, core.settings.phoneSettings.appMode)
         assertEquals(Theme.Light, core.settings.phoneSettings.theme, "the app's theme leaves reading paper alone")
-        assertEquals(Theme.Dark, core.settings.phoneSettings.themeDark, "the app's theme leaves dark reading paper alone")
+        assertEquals(Theme.GitHubDark, core.settings.phoneSettings.themeDark, "the app's theme leaves dark reading paper alone")
         settings.onChoice(SettingIds.PaperDark, "black")
         advanceUntilIdle()
         assertEquals(Theme.Black, core.settings.phoneSettings.themeDark)
