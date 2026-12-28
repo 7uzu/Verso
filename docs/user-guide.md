@@ -1809,6 +1809,10 @@ screen over its own lock screen, the same as without Verso. After you enter
 the passcode, Verso comes back to the book or page you were on, usually within
 a second.
 
+Recent Kobos and Tolinos, such as the Clara BW, Libra Colour and Shine 5, can't
+fully sleep while they are plugged in. Verso still shows the sleep screen and
+turns the light off. The device goes fully to sleep once you unplug it.
+
 ### Problem reports
 
 To save a problem report, use **Settings → Help → Create problem report**, or
