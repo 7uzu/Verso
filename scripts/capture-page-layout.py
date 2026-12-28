@@ -10,6 +10,10 @@ reports an 82% battery, so time left and the battery show values.
 The stale scenes try a bigger size in the Text sheet of a multi-section
 book, which previews in partial layout: the bars hide page numbers and
 counts until the full layout after closing.
+The selector scenes show the Page layout editor's 1 | 2 selector, from the
+reader and from Settings: Layout 1, Layout 2 as it is until edited (both bars
+off) and a book kind that already uses Layout 2. On the 6" Basic they also run
+in Bulgarian, whose long title gives way to the page's name in Settings.
 The notes scene leaves a chapter's EPUB3 footnotes section out of progress:
 a page inside it shows its place in brackets and the main text's percentage.
 """
@@ -77,6 +81,27 @@ LAYOUTS = {
 CENTRE_SLOT = {'portrait': '636,956', 'landscape': '848,691'}
 
 
+def selector(screen, number):
+    """Segment `number` (1 or 2) of the editor's selector: two 9 mm segments,
+    5 mm from the right edge, centred in the 13 mm top bar."""
+    return screen.tap(screen.w - screen.mm(5) - screen.mm(9) * (2.5 - number), screen.mm(6.5))
+
+
+# Books already on Layout 2, which has a top bar of its own.
+SECOND_CHOSEN = {'layout_for': {'books': 'second'},
+                 'second_layout': {'top': bar(True, None, 'clock_24h', None), 'bottom': bar(False),
+                                   'progress': 'off'}}
+
+
+def selector_scenes(screen, reader_layout):
+    """(name, settings, steps, `--screen`) for the selector on one screen;
+    `reader_layout` are the steps from Home to the reader's editor."""
+    for where, steps, page in (('layout', reader_layout, None), ('settings', [], 'settings/page-layout')):
+        yield f'{where}-selector-1', None, steps, page
+        yield f'{where}-selector-2', None, [*steps, *selector(screen, 2)], page
+        yield f'{where}-second-chosen', SECOND_CHOSEN, steps, page
+
+
 def main():
     only = sys.argv[1:]  # Optional: capture only names containing one of these.
     books = sim.books(OUT / 'books', 'search.epub')
@@ -104,6 +129,10 @@ def main():
             if only and not any(o in f'{orientation}-{name}' for o in only):
                 continue
             capture(f'{orientation}-{name}', orientation, page_layout, steps, books)
+        for name, extra, steps, page in selector_scenes(scr, layout):
+            if only and not any(o in f'{orientation}-{name}' for o in only):
+                continue
+            capture(f'{orientation}-{name}', orientation, None, steps, books, extra=extra, screen=page)
     # 6" Basic portrait: Text, Format, Font sheets and Page layout.
     basic = _BASIC_PORTRAIT
     basic_opened = [*basic.open_book(), *basic.swipe(basic.w * 0.8, basic.h / 2, basic.w * 0.2, basic.h / 2)]
@@ -119,6 +148,14 @@ def main():
         if only and not any(o in name for o in only):
             continue
         capture(name, 'portrait', None, steps, books, device='basic-167')
+    # The title beside the selector on the narrow screen.
+    for name, extra, steps, page in selector_scenes(basic, basic_layout):
+        for language in (None, 'bg'):
+            full = f'basic-portrait-{name}' + (f'-{language}' if language else '')
+            if only and not any(o in full for o in only):
+                continue
+            settings = {**(extra or {}), **({'language': language} if language else {})}
+            capture(full, 'portrait', None, steps, books, device='basic-167', extra=settings, screen=page)
     # Portrait: the Text sheet open over a top bar of stale and kept items,
     # then after A+ previews.
     s = STEPS['portrait']
@@ -158,13 +195,14 @@ def notes_book():
     return folder
 
 
-def capture(name, orientation, page_layout, steps, books, *, device=None, hide_notes=False):
+def capture(name, orientation, page_layout, steps, books, *, device=None, hide_notes=False, extra=None,
+            screen=None):
     settings = {'orientation': orientation, **({'page_layout': page_layout} if page_layout else {}),
-                **({'hide_notes': True} if hide_notes else {})}
+                **({'hide_notes': True} if hide_notes else {}), **(extra or {})}
     # A reading speed carried over from earlier books, so time left shows.
     state = sim.state(OUT / 'state' / name, books, settings,
                       {'reading-speed.json': {'chars_per_sec': 20.0, 'samples': 30}})
-    sim.run(OUT / (name + '.png'), steps, state, books, device=device)
+    sim.run(OUT / (name + '.png'), steps, state, books, device=device, screen=screen)
 
 
 if __name__ == '__main__':
