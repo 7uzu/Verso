@@ -90,7 +90,7 @@ impl Page for HelpPage {
     }
 
     fn overlay_gesture(&mut self, g: &Gesture, _cx: &mut EventCx) -> Action {
-        if self.sheet.as_mut().is_some_and(|s| s.on_gesture(g, &self.env.store, &self.env.waker)) {
+        if self.sheet.as_mut().is_some_and(|s| s.on_gesture(g, &self.env.store, &self.env.waker).is_some()) {
             self.sheet = None;
         }
         Action::None

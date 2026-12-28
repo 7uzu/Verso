@@ -944,7 +944,7 @@ impl App {
             return;
         }
         if let (Some(sheet), Some(services)) = (&mut self.report_sheet, &self.services) {
-            if sheet.on_gesture(&g, &services.store, &services.waker) {
+            if sheet.on_gesture(&g, &services.store, &services.waker).is_some() {
                 self.report_sheet = None;
             }
             self.needs_redraw = true;

@@ -1,4 +1,4 @@
-//! Manual reports from Help and the Top Drawer. The sheet owns the one
+//! Reports from Help, the Top Drawer and Home. The sheet owns the one
 //! active upload, so closing it cancels the job and discards late replies.
 use crate::app_store::Store;
 use crate::gfx::HAlign;
@@ -10,6 +10,11 @@ use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Sheet};
 use verso_core::device::Waker;
 use verso_core::geom::Rect;
+
+pub(crate) enum ReportClose {
+    Secondary,
+    Back,
+}
 
 pub(crate) struct ReportSheet {
     sheet: Sheet,
@@ -34,9 +39,17 @@ fn error_id(error: SendError) -> &'static str {
 
 impl ReportSheet {
     pub(crate) fn new(t: &Theme, screen: Rect, filename: String, l10n: L10n) -> Self {
-        let sheet = Sheet::open(l10n.t("report-sheet-title"), t.mm(68.0).min(screen.h), screen, t);
+        Self::open(t, screen, filename, l10n, "report-sheet-title", "common-close")
+    }
+
+    pub(crate) fn crash(t: &Theme, screen: Rect, filename: String, l10n: L10n) -> Self {
+        Self::open(t, screen, filename, l10n, "home-crash-title", "home-crash-dismiss")
+    }
+
+    fn open(t: &Theme, screen: Rect, filename: String, l10n: L10n, title: &str, secondary: &str) -> Self {
+        let sheet = Sheet::open(l10n.t(title), t.mm(68.0).min(screen.h), screen, t);
         let c = sheet.content(t);
-        let mut close = Button::new(l10n.t("common-close"), ButtonKind::Secondary);
+        let mut close = Button::new(l10n.t(secondary), ButtonKind::Secondary);
         let mut send = Button::new(l10n.t("report-send"), ButtonKind::Primary);
         let w = (c.w - t.margin) / 2;
         let y = c.bottom() - t.margin - t.button_h;
@@ -58,11 +71,15 @@ impl ReportSheet {
         self.send.draw(cx);
     }
 
-    pub(crate) fn on_gesture(&mut self, g: &Gesture, store: &Store, waker: &Waker) -> bool {
+    pub(crate) fn on_gesture(&mut self, g: &Gesture, store: &Store, waker: &Waker) -> Option<ReportClose> {
         if self.send.on_gesture(g) {
             self.set_sending(Some(Sending::start(store, self.filename.clone(), waker.clone())));
         }
-        self.sheet.on_gesture(g) || self.close.on_gesture(g)
+        if self.sheet.on_gesture(g) {
+            Some(ReportClose::Back)
+        } else {
+            self.close.on_gesture(g).then_some(ReportClose::Secondary)
+        }
     }
 
     pub(crate) fn busy(&self) -> bool {
@@ -112,14 +129,30 @@ pub(super) fn fit_samples(
     text: &mut crate::gfx::TextRenderer,
     l10n: L10n,
 ) -> Vec<crate::ui::fit::Parts> {
-    use crate::ui::fit::{Parts, text_h};
     let report = ReportSheet::new(t, screen, "report-20261122-123000_99.txt".into(), l10n);
-    [SendError::Offline, SendError::RedactionUnavailable, SendError::Failed]
-        .into_iter()
-        .map(|error| {
-            Parts::new("ReportSheet", report.sheet.rect(), [report.close.rect(), report.send.rect()])
-                .body(report.body, text_h(text, &report.message, t.small, report.body.w))
-                .body(report.status, text_h(text, &l10n.t(error_id(error)), t.small, report.status.w))
-        })
-        .collect()
+    report.fit_samples("ReportSheet", t, text)
+}
+
+#[cfg(test)]
+impl ReportSheet {
+    pub(crate) fn secondary_rect(&self) -> Rect {
+        self.close.rect()
+    }
+
+    pub(crate) fn fit_samples(
+        &self,
+        name: &'static str,
+        t: &Theme,
+        text: &mut crate::gfx::TextRenderer,
+    ) -> Vec<crate::ui::fit::Parts> {
+        use crate::ui::fit::{Parts, text_h};
+        [SendError::Offline, SendError::RedactionUnavailable, SendError::Failed]
+            .into_iter()
+            .map(|error| {
+                Parts::new(name, self.sheet.rect(), [self.close.rect(), self.send.rect()])
+                    .body(self.body, text_h(text, &self.message, t.small, self.body.w))
+                    .body(self.status, text_h(text, &self.l10n.t(error_id(error)), t.small, self.status.w))
+            })
+            .collect()
+    }
 }
