@@ -648,10 +648,10 @@ keyboard is open. Tapping an arrow turns Auto-rotate off. The tile reads
 **Automatic Wi-Fi** (on by default, in **Settings → Wi-Fi & transfer**) keeps
 Wi-Fi off while you read. Wikipedia, Translate, Wi-Fi transfer, updates,
 downloads, report uploads and a running SSH server turn it on when they need it.
-It goes off
-Kindle
-sleeps. The Wi-Fi tile then reads **Auto**. Tap it to keep Wi-Fi on until the
-Kindle sleeps (the tile reads **On**), and tap it again to go back to Auto.
+Wi-Fi goes off 90 seconds after the last of them finishes. It also goes off
+when the Kindle sleeps. The Wi-Fi tile then reads **Auto**. Tap it to keep
+Wi-Fi on until the Kindle sleeps (the tile reads **On**), and tap it again
+to go back to Auto.
 
 When you leave Verso, even through a crash, Wi-Fi goes back to how it was
 before, unless that would cut off a running SSH server. Bluetooth stays on, but
