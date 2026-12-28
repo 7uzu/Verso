@@ -88,6 +88,8 @@ val generateUniffiBindings = tasks.register<Exec>("generateUniffiBindings") {
     inputs.dir(repoRoot.resolve("crates/verso-mobile/src"))
     inputs.file(repoRoot.resolve("crates/verso-mobile/Cargo.toml"))
     inputs.file(repoRoot.resolve("crates/verso-mobile/uniffi.toml"))
+    inputs.dir(repoRoot.resolve("crates/verso-bindgen/src"))
+    inputs.file(repoRoot.resolve("crates/verso-bindgen/Cargo.toml"))
     inputs.file(repoRoot.resolve("Cargo.lock"))
     outputs.dir(bindingsDir)
     doFirst {
@@ -95,9 +97,7 @@ val generateUniffiBindings = tasks.register<Exec>("generateUniffiBindings") {
     }
     commandLine(
         "cargo", "run",
-        "-p", "verso-mobile",
-        "--features", "uniffi-bindgen",
-        "--bin", "uniffi-bindgen",
+        "-p", "verso-bindgen",
         "--",
         "generate", "src:verso-mobile",
         "--language", "kotlin",

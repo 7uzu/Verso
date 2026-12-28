@@ -20,7 +20,7 @@ serde_json = { workspace = true }
 thiserror = "2"
 unicode-script = { workspace = true }
 unicode-segmentation = "1.13.3"
-uniffi = "0.33.0"
+uniffi = { workspace = true }
 verso-core = { path = "../verso-core", features = ["audio"] }
 verso-update = { path = "../verso-update", default-features = false }
 
@@ -37,13 +37,7 @@ verso-core = { path = "../verso-core", features = ["test-support"] }
 zip = { workspace = true }
 
 [features]
-uniffi-bindgen = ["uniffi/cli"]
 fixture-locale = []
-
-[[bin]]
-name = "uniffi-bindgen"
-path = "src/bin/uniffi-bindgen.rs"
-required-features = ["uniffi-bindgen"]
 
 [build-dependencies]
 fluent-syntax = "0.12.0"

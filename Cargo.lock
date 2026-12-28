@@ -3570,6 +3570,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "verso-bindgen"
+version = "0.6.8"
+dependencies = [
+ "uniffi",
+]
+
+[[package]]
 name = "verso-core"
 version = "0.6.8"
 dependencies = [

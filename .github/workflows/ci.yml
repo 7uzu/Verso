@@ -13,13 +13,14 @@ on:
       - AGENTS.md
       - CLAUDE.md
       - docs/**
+      - mobile/release-notes/**
       - .github/ISSUE_TEMPLATE/**
   pull_request:
     paths-ignore: *docs-only
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
   rust:
@@ -33,6 +34,8 @@ jobs:
 
       - name: Setup desktop environment
         uses: ./.github/actions/setup-desktop
+        with:
+          save-caches: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
 
       - name: Check core edges
         run: scripts/check-core-edges.sh
@@ -52,14 +55,10 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Setup desktop environment
-        uses: ./.github/actions/setup-desktop
-        with:
-          check-fmt: 'false'
-          save-caches: 'false'
-
       - name: Setup Android environment
         uses: ./.github/actions/setup-android
+        with:
+          save-caches: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
 
       - name: Host tests, Kotlin compiles & app unit tests
         run: |
@@ -71,8 +70,7 @@ jobs:
             :androidApp:testDebugUnitTest
 
   android-apk:
-    name: Android debug APK
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event_name == 'pull_request'
+    name: Android APK
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -87,31 +85,38 @@ jobs:
           set -euo pipefail
           if [ "${{ github.event_name }}" = "push" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "release=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           changed="$(git diff --name-only HEAD^1 HEAD)"
-          if printf '%s\n' "$changed" | grep -Eq '^(Cargo\.(toml|lock)|\.cargo/|crates/(verso-core|verso-mobile|verso-dict|verso-update|verso-wordforms|crengine-sys|mupdf-sys|hunspell-sys)/|third_party/|assets/(wordforms|fonts)/|scripts/(build-wordforms|check-core-android|android-dev)\.sh|mobile/(toolchain\.env|build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/|shared/build\.gradle\.kts|androidApp/build\.gradle\.kts)|\.github/(workflows/ci\.yml|actions/(setup-desktop|setup-android)/))'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(Cargo\.(toml|lock)|\.cargo/|LICENSE|NOTICE\.md|crates/(verso-core|verso-mobile|verso-bindgen|verso-dict|verso-update|verso-wordforms|crengine-sys|mupdf-sys|hunspell-sys)/|third_party/|assets/(wordforms|fonts)/|scripts/(build-wordforms|check-core-android|android-dev)\.sh|mobile/(toolchain\.env|build\.gradle\.kts|settings\.gradle\.kts|gradle\.properties|gradle/|shared/build\.gradle\.kts|androidApp/(build\.gradle\.kts|proguard-rules\.pro))|\.github/(workflows/ci\.yml|actions/setup-android/))'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
           fi
-
-      - name: Setup desktop environment
-        if: steps.native.outputs.run == 'true'
-        uses: ./.github/actions/setup-desktop
-        with:
-          check-fmt: 'false'
-          save-caches: 'false'
+          if printf '%s\n' "$changed" | grep -Eq '^mobile/androidApp/proguard-rules\.pro$'; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Setup Android environment
         if: steps.native.outputs.run == 'true'
         uses: ./.github/actions/setup-android
         with:
           with-ndk: 'true'
+          save-caches: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
 
-      - name: Build debug APK
+      - name: Build APK
         if: steps.native.outputs.run == 'true'
-        run: mobile/gradlew -p mobile --no-daemon --no-build-cache :androidApp:assembleDebug
+        run: |
+          if [ "${{ steps.native.outputs.release }}" = "true" ]; then
+            # On master (and ProGuard PRs), also assemble release (with mobile-dev Rust) to check R8 and resource shrinking.
+            mobile/gradlew -p mobile --no-daemon --no-build-cache \
+              :androidApp:assembleDebug :androidApp:assembleRelease -Pverso.rustProfile=mobile-dev
+          else
+            mobile/gradlew -p mobile --no-daemon --no-build-cache :androidApp:assembleDebug
+          fi
 
   launcher:
     name: Launcher tests
@@ -134,6 +139,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: verso-release
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
       - run: scripts/test-release.sh
       - run: scripts/test-symbolicate-android.sh
 
@@ -194,6 +200,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: verso-release
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
           save-if: 'false'
       - uses: actions/download-artifact@v8
         with:

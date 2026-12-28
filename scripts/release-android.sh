@@ -46,7 +46,7 @@ fi
 # Before tagging, so that a failed build or a wrong password leaves nothing to undo.
 out="target/package-android/$version"
 apk="$out/verso-$version.apk"
-if [ ! -f "$apk" ] || [ "$(cat "$out/COMMIT")" != "$head" ]; then
+if [ ! -f "$apk" ] || [ ! -f "$out/COMMIT" ] || [ "$(cat "$out/COMMIT")" != "$head" ]; then
     scripts/package-android.sh
 fi
 
