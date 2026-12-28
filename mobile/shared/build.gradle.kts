@@ -16,6 +16,18 @@ val debugJniLibsDir = layout.buildDirectory.dir("generated/jniLibsDebug")
 val releaseJniLibsDir = layout.buildDirectory.dir("generated/jniLibsRelease")
 val bindingsDir = layout.buildDirectory.dir("generated/uniffi")
 
+/**
+ * What a published library says instead of this machine's folders: panic messages and line tables name
+ * source files. Where several fit, the last one counts, for rustc and clang alike.
+ */
+val userHome: String = System.getProperty("user.home")
+val sourcePaths = listOf(
+    userHome to "/home",
+    (System.getenv("RUSTUP_HOME") ?: "$userHome/.rustup") to "/rustup",
+    (System.getenv("CARGO_HOME") ?: "$userHome/.cargo") to "/cargo",
+    repoRoot.absolutePath to "/verso",
+)
+
 fun registerRustAndroid(
     name: String,
     out: Provider<Directory>,
@@ -34,6 +46,14 @@ fun registerRustAndroid(
     // An ABI left from an earlier build would be packaged with its old code.
     doFirst {
         out.get().asFile.deleteRecursively()
+    }
+    // Not the quick profile: its builds aren't published, and other flags would rebuild everything.
+    if ((rustProfileOverride ?: defaultProfile) == "mobile") {
+        val separator = Char(31).toString() // what cargo splits this variable at
+        environment("CARGO_ENCODED_RUSTFLAGS", sourcePaths.joinToString(separator) { (from, to) -> "--remap-path-prefix=$from=$to" })
+        val flags = sourcePaths.joinToString(" ") { (from, to) -> "-ffile-prefix-map=$from=$to" }
+        environment("TARGET_CFLAGS", flags)
+        environment("TARGET_CXXFLAGS", flags)
     }
     // Link against minSdk. The default API 21 stubs lack mallopt.
     val args = mutableListOf("cargo", "ndk", "--platform", "26")

@@ -272,7 +272,7 @@ dependencies {
 
 tasks.register("verifyReleaseHygiene") {
     group = "verification"
-    description = "Verifies that the release and optimized APKs contain no debug scenario controls, sample fixtures or native symbols"
+    description = "Verifies that the release and optimized APKs contain no debug scenario controls, sample fixtures, native symbols or local paths"
     dependsOn("assembleRelease", "assembleOptimized")
     doLast {
         val buildTypes = listOf("release", "optimized")
@@ -316,6 +316,10 @@ tasks.register("verifyReleaseHygiene") {
                 }
                 for (entry in entries.filter { it.name.endsWith("/libverso_mobile.so") }) {
                     val text = zip.getInputStream(entry).use { String(it.readBytes(), Charsets.ISO_8859_1) }
+                    // See sourcePaths in shared/build.gradle.kts.
+                    for (folder in listOf(System.getProperty("user.home"), repoRoot.absolutePath)) {
+                        if (text.contains("$folder/")) error("$buildType ${entry.name} must not name folders of this machine ($folder)")
+                    }
                     // "Continue reading" in the Spanish test locale.
                     if (text.contains("Seguir leyendo")) error("$buildType ${entry.name} must not contain the fixture locale")
                     if (text.contains("\u0000.symtab\u0000")) error("$buildType ${entry.name} must be stripped")

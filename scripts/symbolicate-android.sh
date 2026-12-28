@@ -140,7 +140,7 @@ def libraries():
 
 def short(path):
     # The last: crates/ and third_party/ of any checkout, as the C libraries' build cache is shared by worktrees.
-    for known in (r"^/rustc/[0-9a-f]+/", r"^.*/\.cargo/registry/src/[^/]+/", r"^.*/lib/rustlib/src/rust/",
+    for known in (r"^/rustc/[0-9a-f]+/", r"^.*/\.?cargo/registry/src/[^/]+/", r"^.*/lib/rustlib/src/rust/",
                   "^" + re.escape(ROOT) + "/", r"^/.*?/(?=(?:crates|third_party)/)"):
         path = re.sub(known, "", path)
     return path
