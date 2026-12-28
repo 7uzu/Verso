@@ -193,6 +193,8 @@ device presets and verification rules.
 - [User guide](docs/user-guide.md) — installation, reading, library,
   dictionaries, Wi-Fi transfer, KOReader import, updates and problem reports.
   Also online at [verso-reader.app/guide](https://verso-reader.app/guide).
+- [Android user guide](docs/android-guide.md) — installing, adding books,
+  reading, dictionaries, audiobooks, readalouds, sync and feedback on Android.
 - [Architecture](docs/architecture.md) — crates, layers, threads, rendering,
   file formats and cross-module invariants.
 - [Kindle notes](docs/kindle-notes.md) — hardware, FBInk, evdev input,

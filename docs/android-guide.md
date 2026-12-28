@@ -20,8 +20,9 @@ devices from recent years are 64-bit.
    these screens differs between devices.
 
 **First launch:** a short setup lets you choose a folder of books, pick how
-Verso looks, set up your text and see how the reader works. You can change
-these choices later in **Settings**. Opening a book also ends the setup.
+Verso looks, set up your text, try word lookup and a short readaloud demo (with
+an optional sample readaloud download) and choose your tap zones. You can
+change these choices later in **Settings**. Opening a book also ends the setup.
 
 **Update:** Verso doesn't update itself. Download the newer APK from
 [verso-reader.app/download](https://verso-reader.app/download) and install it

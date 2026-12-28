@@ -294,7 +294,7 @@ the interface.
 - **Respect cross-module invariants.** In particular: only `verso-book` touches
   crengine, and only presented pages enter `verso-position`. See [docs/architecture.md](docs/architecture.md#6-cross-module-rules).
 - **Keep public docs small and accurate:**
-  - Cross-module design and invariants → `docs/architecture.md` (~400 lines).
+  - Cross-module design and invariants → `docs/architecture.md` (~600 lines).
   - Module internals → that module's `//!` doc comment.
   - Non-obvious "don't change this" reasons → a comment right at the code.
   - User-visible behaviour → `docs/user-guide.md` (no length limit; write

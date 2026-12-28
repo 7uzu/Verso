@@ -152,7 +152,7 @@ has the steps; these safety invariants always hold:
 
 | Knowledge | Goes in |
 |---|---|
-| How the parts fit: crates, layers, threads, data flow, file formats, cross-module rules | `docs/architecture.md` (about 400 lines) |
+| How the parts fit: crates, layers, threads, data flow, file formats, cross-module rules | `docs/architecture.md` (about 600 lines) |
 | How one module works inside | Its `//!` doc comment |
 | Why code looks odd and must not be "fixed" | A comment at that code |
 | What the user sees and does | `docs/user-guide.md`, and `docs/android-guide.md` for the Android app (no line budget; see below) |

@@ -11,7 +11,7 @@ Kindle hardware and firmware specifics live in [kindle-notes.md](kindle-notes.md
 | Crate | Role |
 | --- | --- |
 | `crates/verso` | Main e-reader binary (`desktop`, `kindle` or `kobo` feature; compile error unless exactly one is enabled). |
-| `crates/verso-core` | What every Verso app shares: engine and book thread, library, `Store`, annotations, dictionary, sync, lookup, stats and the reader's rules. It never names an app, platform or screen (`scripts/check-core-edges.sh`), so an app hands it folders (`CorePaths`), settings (`CoreConfig`) and services (`Host`, `Network`). |
+| `crates/verso-core` | What every Verso app shares: engine and book thread, library, `Store`, annotations, dictionary, sync, lookup, stats and the reader's rules. Audio, readalouds and Storyteller sit behind the `audio` Cargo feature (enabled by `verso-mobile`, kept off in `verso` so Kindle/Kobo builds add no audio deps). It never names an app, platform or screen (`scripts/check-core-edges.sh`), so an app hands it folders (`CorePaths`), settings (`CoreConfig`) and services (`Host`, `Network`). |
 | `crates/verso-mobile` | The phone's Rust side: UniFFI objects, flat records and enums, phone settings and secrets, and library and reader orchestration over the core (§7). |
 | `crates/verso-mdns` | Minimal RFC 6762 IPv4 mDNS responder (`verso-mdns` binary + helper lib, `libc`-only). Separate binary because BusyBox `pidof`/`killall` match by executable name and would confuse a second `verso` process with the main app. Keeps its own crate version so app releases don't churn `tools`. |
 | `crates/verso-titlebar` | `std`-only X11 client the launcher runs below firmware 5.12.4 to shrink the framework's title bar to 1 px and back (kindle-notes.md §4). Own binary and crate version like `verso-mdns`. |
@@ -435,6 +435,8 @@ presentation, sleep, scrolling and gestures differ.
   dictionary and report requests. The library object stays and restarts its
   threads instead. A lost operation may still have been saved. Closing settles
   waiters too. Kindle and Kobo builds abort on a panic.
+- **Linked books** in chosen Android folders have no real filesystem path: core
+  code opens books through `library::source`, never direct file paths.
 - **Sample downloads** (`samples.rs`, `Subsystem::Samples`) start only when a
   screen asks, and accept only the pinned HTTPS origin, without redirects.
 - **Settings** are the phone's own `settings.json`. Secrets are kept out of it, as
