@@ -90,9 +90,10 @@ asleep.
   tap zones, page layout, KOReader import (when KOReader is installed) and
   gestures. The language button at the top of Welcome changes the interface
   language (see [Settings](#11-settings-sleep-screen-and-problem-reports)).
-  Folders that hold books are found and ticked for you. Every choice is saved
-  right away, and you can skip any step. To go through setup again,
-  use **Settings → Help → Run setup again**.
+  Folders that hold books are found and ticked for you. On a Kobo or Tolino,
+  DRM-free books from its store are included too, so you don't need to add
+  their folder. Every choice is saved right away, and you can skip any step. To
+  go through setup again, use **Settings → Help → Run setup again**.
 - **Uninstall:** if you want to keep your progress, highlights, notes and
   exports, first copy `verso/data/` (`/mnt/us/verso/data/`) somewhere safe.
   Then, over USB, delete `verso`, `extensions/verso`, `documents/Verso.sh` and

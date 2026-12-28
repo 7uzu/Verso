@@ -1,7 +1,7 @@
 //! Folder rules in scans: empty and hidden folders, text files, store books,
 //! cancelled scans, queued edits and the shared store handle.
 
-use super::scan::{Cancelled, StoreBooks, fingerprint, hidden_store_books, scan_roots};
+use super::scan::{Cancelled, StoreBooks, StoreListing, enumerate_store, fingerprint, hidden_store_books, scan_roots};
 use super::*;
 use crate::library::epub::tests::fixture;
 use crate::library::{collections::Collections, files};
@@ -518,6 +518,10 @@ fn store_books_list_direct_files_and_show_once_read_and_readable() -> Result<()>
         std::os::unix::fs::symlink(&plain, kepub.join("link"))?;
         store_book(&kepub.join(std::ffi::OsStr::from_bytes(b"caf\xe9")), "Other", false)?;
     }
+    // The log's counts of what the folder held, dotfiles left out.
+    let listing = enumerate_store(&kepub, &|| false, &mut vec![], &mut vec![], &mut vec![]);
+    let others = if cfg!(unix) { 3 } else { 1 };
+    assert_eq!(listing, StoreListing { present: true, books: 3, folders: 1, others });
     let shown = StoreBooks { dir: &kepub, shown: true };
     let scan = |previous: &LibraryIndex, store: StoreBooks, checkpoints: &mut Vec<LibraryIndex>| {
         let roots = std::slice::from_ref(&library);

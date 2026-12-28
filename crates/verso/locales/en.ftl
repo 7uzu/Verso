@@ -1924,6 +1924,7 @@ setup-start = Start
 setup-add-folder = Add another folder…
 setup-welcome-subtitle = A few choices before you start. Each one can be changed later in Settings.
 setup-library-intro = Verso shows EPUB, PDF, FB2, comic, Markdown and text books in the folders switched on here, and in their subfolders.
+setup-library-store-books = DRM-free books from the { $device } store are included automatically.
 setup-turning-hint-portrait = Tap the page above to try it. Swiping left or right also turns pages.
 setup-turning-hint-landscape = Tap the page on the left to try it. Swiping left or right also turns pages.
 setup-zone-back = Back: the previous page.

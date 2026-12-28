@@ -34,6 +34,19 @@ impl StoreBooks<'_> {
     }
 }
 
+/// What the store folder held, for the log: a tester's report then says
+/// whether their store keeps its books where and as Verso expects.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct StoreListing {
+    /// The folder is there and was read.
+    pub present: bool,
+    pub books: usize,
+    /// Skipped: subfolders, and files not named like store books (or
+    /// symlinks). Dotfiles aren't counted.
+    pub folders: usize,
+    pub others: usize,
+}
+
 /// The store books `index` hides because they're DRM-protected, for
 /// the app's settings to say: none while store books aren't shown. Missing
 /// ones aren't kept (see `scan_roots`), so these are the ones on the device.
@@ -182,13 +195,14 @@ struct Found {
 /// (`format::is_store_book_in`). The folder belongs to the device's store,
 /// so subfolders, dotfiles and symlinks are never followed or listed. A store
 /// folder that isn't there is a store with no downloads yet, not an error.
-fn enumerate_store(
+pub(super) fn enumerate_store(
     dir: &Path,
     cancelled: &impl Fn() -> bool,
     files: &mut Vec<PathBuf>,
     uncertain: &mut Vec<PathBuf>,
     errors: &mut Vec<String>,
-) {
+) -> StoreListing {
+    let mut listing = StoreListing::default();
     let read = match std::fs::read_dir(dir) {
         Ok(read) => read,
         Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {
@@ -197,17 +211,18 @@ fn enumerate_store(
             if dir.parent().is_some_and(|parent| !parent.exists()) {
                 uncertain.push(dir.to_owned());
             }
-            return;
+            return listing;
         }
         Err(e) => {
             uncertain.push(dir.to_owned());
             errors.push(format!("Couldn't read {}: {e}", dir.display()));
-            return;
+            return listing;
         }
     };
+    listing.present = true;
     for item in read {
         if cancelled() {
-            return;
+            return listing;
         }
         let item = match item {
             Ok(item) => item,
@@ -218,18 +233,50 @@ fn enumerate_store(
             }
         };
         let path = item.path();
-        if !format::is_store_book_in(&path, dir) {
+        if item.file_name().to_string_lossy().starts_with('.') {
             continue;
         }
+        let named = format::is_store_book_in(&path, dir);
         match item.file_type() {
-            Ok(kind) if kind.is_file() => files.push(path),
-            Ok(_) => {}
+            Ok(kind) if kind.is_dir() => listing.folders += 1,
+            Ok(kind) if kind.is_file() && named => {
+                listing.books += 1;
+                files.push(path)
+            }
+            Ok(_) => listing.others += 1,
+            Err(_) if !named => listing.others += 1,
             Err(e) => {
                 errors.push(format!("Couldn't inspect {}: {e}", path.display()));
                 uncertain.push(path);
             }
         }
     }
+    listing
+}
+
+/// One line of counts, without names: they can be titles.
+fn log_store_books<'a>(listing: &StoreListing, books: impl Iterator<Item = &'a Book>) {
+    if !listing.present {
+        log::info!("store books: store folder missing or unreadable");
+        return;
+    }
+    let (mut shown, mut protected, mut unreadable) = (0, 0, 0);
+    for book in books {
+        match book {
+            b if b.available => shown += 1,
+            b if b.drm_protected => protected += 1,
+            b if b.error.is_some() => unreadable += 1,
+            // Gone from the folder, kept for its reading state.
+            _ => {}
+        }
+    }
+    log::info!(
+        "store books: {} found, {shown} shown, {protected} DRM-protected, {unreadable} unreadable; \
+         skipped {} folders, {} other files",
+        listing.books,
+        listing.folders,
+        listing.others
+    );
 }
 
 /// Lists and reads the books of `roots` and of `store_books` when shown.
@@ -352,9 +399,8 @@ fn scan_once(
     }
     let Found { files: mut paths, audio: mut folders, mut uncertain, mut empty_folders } = listed;
     let shown_store = store_books.filter(|s| s.shown);
-    if let Some(store) = shown_store {
-        enumerate_store(store.dir, cancelled, &mut paths, &mut uncertain, &mut errors);
-    }
+    let store_listing =
+        shown_store.map(|store| enumerate_store(store.dir, cancelled, &mut paths, &mut uncertain, &mut errors));
     let is_store = |path: &Path| store_books.is_some_and(|s| s.holds(path));
     if shown_store.is_none() {
         // A library folder holding the store folder lists its books too.
@@ -631,6 +677,9 @@ fn scan_once(
         index.books.iter().filter(|b| b.available).count(),
         working_time(started, paused.get())
     );
+    if let Some(listing) = store_listing {
+        log_store_books(&listing, index.books.iter().filter(|b| is_store(&b.path)));
+    }
     Some((Scan { index, errors, missing, metadata_reads: reads }, again))
 }
 

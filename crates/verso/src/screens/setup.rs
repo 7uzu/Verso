@@ -14,7 +14,9 @@
 //!
 //! The Library page is a [`FolderChoice`] that ticks the folders it finds
 //! with books on a first setup (the walk starts when setup opens), with
-//! Wi-Fi transfer under it while there are no books.
+//! Wi-Fi transfer under it while there are no books. On a device whose store
+//! folder Verso scans by itself (Kobo, Tolino) a note says so, since the
+//! folder is hidden and never listed.
 //!
 //! From KOReader shows only when KOReader is installed (decided when setup
 //! opens, so the page count stays). Leaving the Library page hands the
@@ -119,6 +121,15 @@ fn koreader_intro(l10n: L10n) -> Cow<'static, str> {
     l10n.t("setup-koreader-intro")
 }
 
+fn store_note(device: &str, l10n: L10n) -> String {
+    l10n.fmt("setup-library-store-books", &[("device", device.to_owned().into())])
+}
+
+/// Two lines under the Library page's intro.
+fn store_note_rect(t: &Theme, intro: Rect) -> Rect {
+    Rect { y: intro.bottom() + t.mm(1.0), h: t.mm(8.0), ..intro }
+}
+
 struct WelcomeLayout {
     icon: Rect,
     title: Rect,
@@ -188,6 +199,8 @@ pub struct SetupScreen {
     // Library: the folders as switches, filled in by a walk of the storage.
     folders: FolderChoice,
     intro: Rect,
+    /// The note about the device store's books, where they are scanned.
+    store_note: Option<Rect>,
     transfer: Button,
     add_folder: Button,
     // Turning pages: the zones, a sketch of a page with them drawn in, the
@@ -331,7 +344,9 @@ impl SetupScreen {
         let mut add_folder = Button::new(l10n.t("setup-add-folder"), ButtonKind::Secondary);
         add_folder.place(Rect::new(body.x, body.bottom() - t.button_h, body.w, t.button_h), t);
         let pager = Rect::new(body.x, add_folder.rect().y - t.mm(13.0), body.w, t.mm(11.0));
-        let list_top = intro.bottom() + t.mm(2.0);
+        let store_note =
+            (store.paths().store_books.is_some() && settings.show_store_books).then(|| store_note_rect(t, intro));
+        let list_top = store_note.unwrap_or(intro).bottom() + t.mm(2.0);
         let list_rect = Rect::new(body.x, list_top, body.w, pager.y - list_top);
         // Wi-Fi transfer goes under the status line while there are no books.
         let mut folders = FolderChoice::new(t, store.clone(), waker.clone(), true, l10n);
@@ -363,6 +378,7 @@ impl SetupScreen {
             skip_setup,
             folders,
             intro,
+            store_note,
             transfer,
             add_folder,
             zones,
@@ -467,6 +483,9 @@ impl SetupScreen {
         let t = cx.theme;
         let intro = cx.l10n.t("setup-library-intro");
         cx.paragraph(&intro, t.body, self.intro, HAlign::Left);
+        if let Some(rect) = self.store_note {
+            cx.paragraph(&store_note(crate::platform::device_name(), cx.l10n), t.small.gray(INK2), rect, HAlign::Left);
+        }
         self.folders.draw(cx);
         if self.folders.no_books() {
             let status = self.folders.status_rect(t);
@@ -913,10 +932,13 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer, l10n
     let status = s.folders.status_rect(t);
     let status = Rect { y: status.y - t.mm(3.0), ..status };
     let loose = folder_choice::loose_text(COUNT_CAP, l10n);
+    let store_rect = store_note_rect(t, s.intro);
+    let store_text = store_note("Tolino", l10n);
     samples.extend([
         Parts::new("Setup: From KOReader", screen, buttons).body(area, needed),
         Parts::new("Setup: no books", screen, [])
             .body(status, text_h(text, &folder_choice::no_books_text(l10n), t.small, status.w)),
+        Parts::new("Setup: store books", screen, []).body(store_rect, text_h(text, &store_text, t.small, store_rect.w)),
         Parts::new("Setup: loose books", screen, []).body(status, text_h(text, &loose, t.small, status.w)),
     ]);
     samples
