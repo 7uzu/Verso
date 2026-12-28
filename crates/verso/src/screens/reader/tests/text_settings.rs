@@ -684,6 +684,18 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
 }
 
 #[test]
+fn a_page_landing_under_the_text_sheet_becomes_the_place_to_lay_out() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = text_sheet_reader("text-late-page", &theme);
+    // The menu's slider asked for page 9 just before the sheet opened.
+    r.target = 9;
+    test_cx(&theme, |cx| r.receive(Reply::Page(test_page(1, 9)), cx));
+    let layout = step_size(&mut r, &theme, &commands);
+    assert!(matches!(layout, Command::Layout { position, .. } if position.0 == "page-9"));
+    remove_store("text-late-page");
+}
+
+#[test]
 fn closing_the_text_sheet_lays_out_in_full_at_once_and_quietly() {
     let theme = Theme::for_dpi(150);
     // Without changes, closing sends nothing.

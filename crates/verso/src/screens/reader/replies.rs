@@ -459,7 +459,9 @@ impl Reader {
             self.clear_reading_mark();
         }
         self.highlight = None;
-        if !self.trying_text() {
+        // Not while previews are on screen, but a page asked for before the
+        // Text sheet opened moves it on, also when it lands under the sheet.
+        if !self.layout.trying() {
             // Switching Panels re-anchors to the page's first part, so a
             // Width part 2 never lands on panel 2: a page drawn in the other
             // mode landing after the switch (no layout for the new mode

@@ -361,9 +361,6 @@ impl Page for PagesPage {
     }
 }
 
-/// A screen narrower than this is a 6" one.
-const SMALL_SCREEN_MM: f32 = 100.0;
-
 /// Settings → Reading → Tap zones: tap zone layout with a live picture of the
 /// page and the switches for the taps and holds on it.
 pub(super) struct TapZonesPage {
@@ -427,24 +424,10 @@ impl Page for TapZonesPage {
                 Row::switch("reading_mark", l10n.t("zones-reading-mark"), s.reading_mark)
                     .keywords(l10n.keywords("zones-kw-reading-mark")),
                 Row::switch("rtl_page_turns", l10n.t("zones-rtl"), s.rtl_page_turns)
-                    .note(l10n.t("zones-rtl-note"))
+                    .spare_note(l10n.t("zones-rtl-note"))
                     .keywords(l10n.keywords("zones-kw-rtl")),
             ]),
         ]
-    }
-
-    /// On a 6" screen the four switches leave no room for the note under the
-    /// right-to-left one, in the longer languages.
-    fn shown(&self, t: &Theme, _content: Rect, screen: Rect) -> Vec<Section> {
-        let mut sections = self.sections();
-        if screen.w.min(screen.h) < t.mm(SMALL_SCREEN_MM) {
-            sections
-                .iter_mut()
-                .flat_map(|s| &mut s.rows)
-                .filter(|r| r.id == "rtl_page_turns")
-                .for_each(|r| r.note = None);
-        }
-        sections
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
