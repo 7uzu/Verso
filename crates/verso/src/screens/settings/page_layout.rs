@@ -4,7 +4,7 @@
 //! and apply to all books.
 use std::time::Instant;
 
-use crate::app_store::{Settings, Store};
+use crate::app_store::{BookGroup, Settings, Store};
 use crate::i18n::L10n;
 use crate::screens::reader::layout::{LayoutEvent, LayoutView, sample_data, sample_toc};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
@@ -17,9 +17,9 @@ use verso_core::page_layout::ProgressLine;
 
 use super::{PageId, PendingSave, SettingsScreen};
 
-/// Current bar configuration, for Reading's link row and Settings search.
+/// The bars books of text show, for Reading's link row and Settings search.
 pub(super) fn summary(s: &Settings, l10n: L10n) -> String {
-    let l = &s.page_layout;
+    let l = s.page_layout_for(BookGroup::Books);
     let key = match (l.top.on, l.bottom.on) {
         (true, true) => "page-layout-top-bottom",
         (true, false) => "page-layout-top",

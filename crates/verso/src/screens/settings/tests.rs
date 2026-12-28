@@ -412,6 +412,11 @@ fn summaries_follow_the_settings() {
     assert_eq!(PageId::PageLayout.summary(&store), "Top & bottom bars");
     store.update_settings(|s| s.page_layout.bottom.on = false).unwrap();
     assert_eq!(PageId::PageLayout.summary(&store), "Top bar");
+    // It is the Books layout's.
+    use crate::app_store::{BookGroup, LayoutSlot};
+    store.update_settings(|s| s.layout_for.set(BookGroup::Books, LayoutSlot::Second)).unwrap();
+    assert_eq!(PageId::PageLayout.summary(&store), "No bars");
+    store.update_settings(|s| s.layout_for.set(BookGroup::Books, LayoutSlot::First)).unwrap();
     store.update_settings(|s| s.page_layout.top.on = false).unwrap();
     assert_eq!(PageId::PageLayout.summary(&store), "Progress line only");
     store.update_settings(|s| s.page_layout.progress = verso_core::page_layout::ProgressLine::Off).unwrap();

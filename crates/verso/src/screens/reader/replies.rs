@@ -626,7 +626,7 @@ impl Reader {
         self.worker.send(Command::Layout {
             generation: self.cache.generation,
             typography: self.settings.typography.clone(),
-            page: self.settings.page_layout.clone(),
+            page: self.active_layout(),
             colors: None,
             position: self.anchor.clone(),
             pdf: self.pdf.clone(),

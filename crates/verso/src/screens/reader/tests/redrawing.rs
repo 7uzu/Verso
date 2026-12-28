@@ -607,7 +607,7 @@ fn non_visual_reader_ticks_do_not_redraw_but_stepper_repeat_does() {
             r.on_tick(cx);
         });
         assert_eq!(r.store.settings().typography, r.settings.typography);
-        assert!(r.settings_save_at.is_none() && !r.settings_save_pending);
+        assert!(r.settings_save_at.is_none() && !r.unsaved.any());
     }
     // Opening the top drawer (the way to Settings) saves a waiting step at once.
     let before = r.settings.typography.clone();
@@ -616,7 +616,7 @@ fn non_visual_reader_ticks_do_not_redraw_but_stepper_repeat_does() {
     assert!(r.settings_save_at.is_some());
     r.top_drawer_opened();
     assert_eq!(r.store.settings().typography, r.settings.typography);
-    assert!(r.settings_save_at.is_none() && !r.settings_save_pending);
+    assert!(r.settings_save_at.is_none() && !r.unsaved.any());
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
 }
 

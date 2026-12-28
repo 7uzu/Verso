@@ -770,7 +770,7 @@ impl Reader {
     /// Opens the in-book Layout panel: the fixed-page variant for PDFs and
     /// comics.
     pub(super) fn open_layout(&mut self, t: &Theme, l10n: crate::i18n::L10n) {
-        let (layout, typography) = (&self.settings.page_layout, &self.settings.typography);
+        let (layout, typography) = (&self.active_layout(), &self.settings.typography);
         let view = if self.pdf.is_some() {
             LayoutView::for_fixed_page(t, self.screen, layout, typography, l10n)
         } else {

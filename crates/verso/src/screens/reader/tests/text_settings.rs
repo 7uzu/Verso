@@ -14,7 +14,7 @@ fn text_settings_errors_survive_rendering_and_retry_without_overwriting_other_se
     r.layout = LayoutState::Idle { trying: false };
     r.settings.typography.size_pt += 2.0;
     r.changed();
-    assert!(r.settings_save_pending);
+    assert!(r.unsaved.any());
     test_cx(&Theme::for_dpi(150), |cx| {
         cx.now += Duration::from_secs(1);
         r.on_tick(cx);
@@ -37,7 +37,7 @@ fn text_settings_errors_survive_rendering_and_retry_without_overwriting_other_se
             cx,
         );
         r.receive(Reply::Page(test_page(2, 0)), cx);
-        assert!(r.settings_save_pending, "page display cannot acknowledge a failed settings save");
+        assert!(r.unsaved.any(), "page display cannot acknowledge a failed settings save");
     });
     assert!(r.on_quit().is_err(), "lifecycle save retries and reports a continuing failure");
     std::fs::remove_dir(&path)?;
@@ -45,10 +45,10 @@ fn text_settings_errors_survive_rendering_and_retry_without_overwriting_other_se
         Settings { orientation: crate::platform::Orientation::Landscape, developer: true, ..Default::default() };
     r.store.save_settings(&settings)?;
     r.on_quit()?;
-    assert!(!r.settings_save_pending);
+    assert!(!r.unsaved.any());
     let saved = r.store.settings();
     assert_eq!(saved.typography.size_pt, r.settings.typography.size_pt);
-    assert!(!saved.page_layout.bottom.on);
+    assert_eq!(saved.page_layout, settings.page_layout, "a layout it didn't change isn't written");
     assert_eq!(saved.orientation, settings.orientation);
     assert!(saved.developer);
     drop(r);
@@ -118,7 +118,7 @@ fn leaving_page_layout_relays_out_once_only_when_the_text_moves() {
     leave_layout_screen(&mut r, &theme);
     assert!(layouts(&commands).is_empty(), "slot picks keep the layout");
     assert_eq!(r.cache.generation, 1);
-    assert!(r.layout.due().is_none() && !r.settings_save_pending);
+    assert!(r.layout.due().is_none() && !r.unsaved.any());
     let saved = r.store.settings().page_layout;
     assert_eq!(saved.bottom.slots[1], Some(verso_core::page_layout::BarItem::Battery));
     assert_eq!(saved, r.settings.page_layout);
@@ -179,6 +179,53 @@ fn flipping_two_pages_relays_out_only_where_the_decision_flips() {
 }
 
 #[test]
+fn a_reader_saves_and_follows_only_its_own_groups_layout() -> anyhow::Result<()> {
+    let (mut r, commands) = test_reader("page-layout-groups");
+    let theme = Theme::for_dpi(150);
+    r.store.update_settings(|s| s.layout_for.set(BookGroup::Comics, LayoutSlot::Second))?;
+    let mut book = verso_core::library::selection_tests::book(1);
+    book.path = "/books/a.cbz".into();
+    r.annotations(book, &BookState::default());
+    r.pdf = Some(PdfView::default());
+    test_cx(&theme, |cx| r.on_return(cx));
+    r.layout = LayoutState::Idle { trying: false };
+    r.shown = Some(test_page(1, 3));
+    let first = r.store.settings().page_layout;
+    // The first edit of Layout 2 makes it one of its own; Layout 1 stays.
+    r.open_layout(&theme, L10n::default());
+    edit_layout(&mut r, |l| l.top.on = true);
+    leave_layout_screen(&mut r, &theme);
+    let sent = layouts(&commands);
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].top.on);
+    let saved = r.store.settings();
+    assert_eq!((saved.page_layout, saved.second_layout), (first, Some(sent[0].clone())));
+    // Layout 1, edited in Settings over the comic, is taken but lays nothing out.
+    r.layout = LayoutState::Idle { trying: false };
+    r.store.update_settings(|s| s.page_layout.bottom.on = true)?;
+    test_cx(&theme, |cx| r.on_background(cx));
+    assert!(r.settings.page_layout.bottom.on && r.layout.due().is_none());
+    // A choice still to be saved keeps this group's slot, and only that; the
+    // save then writes nothing else over what another screen saved.
+    r.settings.layout_for.set(BookGroup::Comics, LayoutSlot::First);
+    r.unsaved.group_slot = true;
+    r.store.update_settings(|s| {
+        s.layout_for.set(BookGroup::Pdfs, LayoutSlot::Second);
+        s.page_layout.margins.sides = 9;
+        s.typography.size_pt = 20.0;
+    })?;
+    test_cx(&theme, |cx| r.on_background(cx));
+    assert_eq!((r.active_layout().margins.sides, r.settings.typography.size_pt), (9, 20.0));
+    r.flush_text_settings()?;
+    let saved = r.store.settings();
+    let slots = [BookGroup::Books, BookGroup::Pdfs, BookGroup::Comics].map(|g| saved.layout_for.get(g));
+    assert_eq!(slots, [LayoutSlot::First, LayoutSlot::Second, LayoutSlot::First]);
+    assert_eq!((saved.page_layout.margins.sides, saved.second_layout), (9, Some(sent[0].clone())));
+    std::fs::remove_dir_all(settings_path(&r).parent().unwrap())?;
+    Ok(())
+}
+
+#[test]
 fn page_layout_save_failures_stay_pending_and_retry() -> anyhow::Result<()> {
     let (mut r, commands) = test_reader("page-layout-retry");
     let theme = Theme::for_dpi(150);
@@ -192,7 +239,7 @@ fn page_layout_save_failures_stay_pending_and_retry() -> anyhow::Result<()> {
     open_layout(&mut r, &theme);
     edit_layout(&mut r, |l| l.top.slots = [None, Some(verso_core::page_layout::BarItem::Author), None]);
     leave_layout_screen(&mut r, &theme);
-    assert!(r.settings_save_pending, "a failed save stays pending");
+    assert!(r.unsaved.any(), "a failed save stays pending");
     assert!(layouts(&commands).is_empty());
     assert!(r.on_quit().is_err(), "exit retries and reports a continuing failure");
     assert_eq!(r.store.book(&r.id).page, 3, "the place is saved all the same");
@@ -202,7 +249,7 @@ fn page_layout_save_failures_stay_pending_and_retry() -> anyhow::Result<()> {
     edit_layout(&mut r, |l| l.margins.bottom = 12);
     r.on_sleep();
     assert!(matches!(r.overlay, Overlay::None));
-    assert!(!r.settings_save_pending);
+    assert!(!r.unsaved.any());
     let saved = r.store.settings().page_layout;
     assert_eq!(saved.top.slots[1], Some(verso_core::page_layout::BarItem::Author));
     assert_eq!(saved.margins.bottom, 12);
