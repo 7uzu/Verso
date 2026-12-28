@@ -13,6 +13,23 @@ use verso_core::gfx::ColorMode;
 /// Panel rows `Writer::check` compares: enough to notice a status bar.
 const CHECK_STRIPS: u32 = 48;
 
+/// `text` in lines of at most `cols` characters, broken between words:
+/// `fbink_print` breaks a long line wherever it is full. A word longer than
+/// a line is left whole, for FBInk to break.
+pub fn wrap_words(text: &str, cols: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match lines.last_mut() {
+            Some(line) if line.chars().count() + 1 + word.chars().count() <= cols => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_owned()),
+        }
+    }
+    lines
+}
+
 /// How a framebuffer pixel is laid out in memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -199,6 +216,12 @@ mod tests {
 
     const W: u32 = 6;
     const H: u32 = 4;
+
+    #[test]
+    fn long_lines_break_between_words() {
+        assert_eq!(wrap_words("tested (device id 383).", 17), ["tested (device id", "383)."]);
+        assert_eq!(wrap_words("a unbreakable b", 5), ["a", "unbreakable", "b"]);
+    }
 
     /// A portrait canvas whose pixel (x, y) is `10 * y + x`.
     fn canvas(orientation: Orientation) -> Canvas {

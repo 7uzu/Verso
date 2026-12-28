@@ -242,6 +242,7 @@ kobo_model() {
         m[393]="Kobo Clara Colour (2024)"; m[389]="Kobo Elipsa 2E (2023)"
         m[388]="Kobo Libra 2 (2021)"; m[386]="Kobo Clara 2E (2022)"; m[376]="Kobo Clara HD (2018)"
         m[377]=m[380]="Kobo Forma (2018)"; m[384]="Kobo Libra H2O (2019)"; m[382]="Kobo Nia (2020)"
+        m[383]="Kobo Sage (2021)"; m[387]="Kobo Elipsa (2021)"
     }
     NR == 1 {
         gsub(/[^[:print:]]/, "")
