@@ -76,6 +76,9 @@ interface VersoCore {
     /** Crash reports and feedback. */
     val reports: Reports
 
+    /** Premade Readaloud sample catalog and downloader. */
+    val samples: Samples
+
     /** The one open reader session; null until a book opens and once it ended. */
     val reader: StateFlow<ReaderSession?>
 

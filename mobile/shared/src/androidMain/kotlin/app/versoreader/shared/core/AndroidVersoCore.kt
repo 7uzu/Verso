@@ -131,6 +131,8 @@ class AndroidVersoCore(
     override val notes: Notes get() = androidNotes
     private val androidReports = AndroidReports(dispatcher) { app?.reports(reportDevice()) }
     override val reports: Reports get() = androidReports
+    private val androidSamples = AndroidSamples(dispatcher) { app?.samples() }
+    override val samples: Samples get() = androidSamples
 
     init {
         dispatcher.post { open() }
@@ -288,6 +290,7 @@ class AndroidVersoCore(
                 androidStats.close()
                 androidNotes.close()
                 androidReports.close()
+                androidSamples.close()
                 androidCredentials.close()
                 lookupsOnline.close()
                 progressSync.close()
@@ -377,6 +380,7 @@ class AndroidVersoCore(
         androidStats.close()
         androidNotes.close()
         androidReports.close()
+        androidSamples.close()
         androidCredentials.close()
         lookupsOnline.close()
         progressSync.close()
@@ -432,7 +436,7 @@ class AndroidVersoCore(
                 Subsystem.SYNC -> progressSync.drain()
                 Subsystem.STORYTELLER -> androidStoryteller.drain()
                 Subsystem.REPORTS -> androidReports.drain()
-                Subsystem.SAMPLES -> Unit
+                Subsystem.SAMPLES -> androidSamples.drain()
             }
         }
     }

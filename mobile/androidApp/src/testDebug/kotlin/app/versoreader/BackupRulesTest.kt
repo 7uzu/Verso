@@ -29,6 +29,7 @@ class BackupRulesTest {
                         "file:verso/settings.json.tmp",
                         "file:verso/reports/",
                         "file:verso/wordforms/",
+                        "file:verso/samples.json",
                     ),
                 ),
             )
