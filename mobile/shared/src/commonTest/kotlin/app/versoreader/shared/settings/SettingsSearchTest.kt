@@ -222,7 +222,7 @@ class SettingsSearchTest {
             "settings-mode-light" to "Light",
             "settings-mode-dark" to "Dark",
             "settings-mode-black" to "Black",
-            "settings-mode-system" to "Follow system",
+            "settings-mode-system" to "System",
             "settings-animations" to "Animations",
             "settings-animations-follow-phone" to "Follow phone",
             "settings-animations-off" to "Off",
