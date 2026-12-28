@@ -25,6 +25,7 @@ import app.versoreader.shared.core.ReadestSignIn
 import app.versoreader.shared.core.ReadingDirection
 import app.versoreader.shared.core.Rotation
 import app.versoreader.shared.core.StatsGoal
+import app.versoreader.shared.core.StorytellerBrowserSignIn
 import app.versoreader.shared.core.StorytellerProblem
 import app.versoreader.shared.core.StorytellerSetup
 import app.versoreader.shared.core.StorytellerSyncOffer
@@ -386,6 +387,7 @@ data class SyncTestResult(
 
 /** How the user signs in to Storyteller. */
 enum class StorytellerAuthMode(val value: String) {
+    Browser("browser"),
     Token("token"),
     Password("password"),
 }
@@ -415,7 +417,7 @@ data class StorytellerPageData(
     val setup: StorytellerSetup? = null,
     val status: StorytellerSyncStatus = StorytellerSyncStatus(),
     val offers: List<StorytellerSyncOffer> = emptyList(),
-    val authMode: StorytellerAuthMode = StorytellerAuthMode.Token,
+    val authMode: StorytellerAuthMode = StorytellerAuthMode.Browser,
     /** Typed server address; null keeps the saved one. */
     val address: String? = null,
     /** Typed username for password sign-in. */
@@ -424,6 +426,8 @@ data class StorytellerPageData(
     val busy: Boolean = false,
     /** Set when the reader opened Settings from a "Sign in again" prompt. */
     val reauthRequested: Boolean = false,
+    /** The browser sign-in that waits for the user's approval. */
+    val browserSignIn: StorytellerBrowserSignIn? = null,
 )
 
 /** The current chosen-folder and discovery state for building and searching its rows. */
@@ -578,6 +582,9 @@ internal object SettingIds {
     const val StorytellerUsername = "storyteller-username"
     const val StorytellerPassword = "storyteller-password"
     const val StorytellerSignIn = "storyteller-sign-in"
+    const val StorytellerWebCode = "storyteller-web-code"
+    const val StorytellerWebOpen = "storyteller-web-open"
+    const val StorytellerWebCancel = "storyteller-web-cancel"
     const val StorytellerServerInfo = "storyteller-server-info"
     const val StorytellerTest = "storyteller-test"
     const val StorytellerSyncOn = "storyteller-sync-on"
@@ -1692,7 +1699,7 @@ private fun storytellerRootValue(storyteller: StorytellerPageData): SettingText 
     return key(if (setup.syncEnabled) "storyteller-connected" else "storyteller-connected-sync-off")
 }
 
-/** The Storyteller page: server setup, API token or password sign-in, test, sync and sign-out. */
+/** The Storyteller page: server setup, browser, API token or password sign-in, test, sync and sign-out. */
 private fun storytellerRows(storyteller: StorytellerPageData): List<SettingRow> {
     val setup = storyteller.setup
     if (setup == null) {
@@ -1767,12 +1774,14 @@ private fun storytellerRows(storyteller: StorytellerPageData): List<SettingRow> 
 }
 
 private fun storytellerSignInRows(storyteller: StorytellerPageData, savedAddress: String): List<SettingRow> {
+    storyteller.browserSignIn?.let { return storytellerWaitingRows(it) }
     val address = storyteller.address ?: savedAddress
     val rows = mutableListOf<SettingRow>(
         SettingChoice(
             id = SettingIds.StorytellerAuthMode,
             name = key("storyteller-auth-mode"),
             options = listOf(
+                SettingChoiceOption(StorytellerAuthMode.Browser.value, key("storyteller-auth-browser")),
                 SettingChoiceOption(StorytellerAuthMode.Token.value, key("storyteller-auth-token")),
                 SettingChoiceOption(StorytellerAuthMode.Password.value, key("storyteller-auth-password")),
             ),
@@ -1788,7 +1797,9 @@ private fun storytellerSignInRows(storyteller: StorytellerPageData, savedAddress
             words = "settings-words-storyteller-address",
         ),
     )
+    val browser = storyteller.authMode == StorytellerAuthMode.Browser
     when (storyteller.authMode) {
+        StorytellerAuthMode.Browser -> Unit
         StorytellerAuthMode.Token -> {
             rows += SettingField(
                 id = SettingIds.StorytellerToken,
@@ -1818,15 +1829,37 @@ private fun storytellerSignInRows(storyteller: StorytellerPageData, savedAddress
     val signInResult = storyteller.tested?.takeIf { it.source == StorytellerTestSource.SignIn }
     rows += SettingAction(
         id = SettingIds.StorytellerSignIn,
-        name = key("storyteller-sign-in"),
-        icon = SettingIcon.CircleCheck,
-        value = signInResult?.let(::storytellerTestText) ?: key("storyteller-sign-in-hint"),
+        name = key(if (browser) "storyteller-web-sign-in" else "storyteller-sign-in"),
+        icon = if (browser) SettingIcon.Globe else SettingIcon.CircleCheck,
+        value = signInResult?.let(::storytellerTestText)
+            ?: key(if (browser) "storyteller-web-sign-in-hint" else "storyteller-sign-in-hint"),
         enabled = !storyteller.busy,
         alert = signInResult?.failed == true,
         words = "settings-words-storyteller-auth",
     )
     return rows
 }
+
+/** In place of the form while the user approves the sign-in in the browser. */
+private fun storytellerWaitingRows(signIn: StorytellerBrowserSignIn): List<SettingRow> = listOf(
+    SettingInfo(
+        id = SettingIds.StorytellerWebCode,
+        name = key("storyteller-web-waiting"),
+        value = key("storyteller-web-code", "code" to signIn.code),
+        icon = SettingIcon.Globe,
+    ),
+    SettingLink(
+        id = SettingIds.StorytellerWebOpen,
+        name = key("storyteller-web-open"),
+        url = signIn.link,
+        icon = SettingIcon.Refresh,
+    ),
+    SettingAction(
+        id = SettingIds.StorytellerWebCancel,
+        name = key("storyteller-web-cancel"),
+        icon = SettingIcon.Close,
+    ),
+)
 
 /** What the last Storyteller sign-in or connection test answered. */
 internal fun storytellerTestText(result: StorytellerTestResult): SettingText = result.message
@@ -1843,6 +1876,9 @@ internal fun storytellerProblemText(problem: StorytellerProblem): SettingText = 
     StorytellerProblem.BadLogin -> key("storyteller-problem-bad-login")
     StorytellerProblem.SignedOut -> key("storyteller-problem-signed-out")
     StorytellerProblem.LoginRejected -> key("storyteller-problem-login")
+    StorytellerProblem.NoBrowserSignIn -> key("storyteller-problem-no-browser")
+    StorytellerProblem.SignInDenied -> key("storyteller-problem-denied")
+    StorytellerProblem.SignInExpired -> key("storyteller-problem-expired")
     StorytellerProblem.NotAllowed -> key("storyteller-problem-not-allowed")
     StorytellerProblem.SyncOff -> key("storyteller-problem-sync-off")
     is StorytellerProblem.Busy -> key("sync-problem-busy")

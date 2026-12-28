@@ -14,6 +14,7 @@ import uniffi.verso_mobile.App
 import uniffi.verso_mobile.MobileException
 import uniffi.verso_mobile.Storyteller as RustStoryteller
 import uniffi.verso_mobile.StorytellerBook as RustStorytellerBook
+import uniffi.verso_mobile.StorytellerBrowserStep as RustStorytellerBrowserStep
 import uniffi.verso_mobile.StorytellerDownload as RustStorytellerDownload
 import uniffi.verso_mobile.StorytellerEdition as RustStorytellerEdition
 import uniffi.verso_mobile.StorytellerEvent as RustStorytellerEvent
@@ -40,6 +41,8 @@ internal class AndroidStoryteller(
     private var handle: RustStoryteller? = null
 
     private val answers = mutableMapOf<ULong, (StorytellerAnswer?) -> Unit>()
+    private val browserStarts = mutableMapOf<ULong, (StorytellerBrowserStart?) -> Unit>()
+    private val browserSteps = mutableMapOf<ULong, (StorytellerBrowserStep?) -> Unit>()
     private val catalogs = mutableMapOf<ULong, (StorytellerCatalogResult?) -> Unit>()
     private val covers = mutableMapOf<ULong, (StorytellerCoverResult?) -> Unit>()
 
@@ -63,6 +66,23 @@ internal class AndroidStoryteller(
 
     override suspend fun signInWithToken(address: String, token: String): StorytellerAnswer =
         askServer(address) { it.signInWithToken(address, token) }
+
+    override suspend fun startBrowserSignIn(address: String): StorytellerBrowserStart {
+        val allowed = localNetwork.ensure(address)
+        val result = request(browserStarts) { it.startBrowserSignIn(address) }
+            ?: StorytellerBrowserStart.Failed(StorytellerProblem.Storage)
+        return if (!allowed && result == StorytellerBrowserStart.Failed(StorytellerProblem.Unreachable)) {
+            StorytellerBrowserStart.Failed(StorytellerProblem.LocalNetworkDenied)
+        } else {
+            result
+        }
+    }
+
+    override suspend fun checkBrowserSignIn(): StorytellerBrowserStep =
+        request(browserSteps) { it.checkBrowserSignIn() }
+            ?: StorytellerBrowserStep.Failed(StorytellerProblem.Storage)
+
+    override suspend fun cancelBrowserSignIn() = tell { it.cancelBrowserSignIn() }
 
     override suspend fun signOut(): StorytellerAnswer = askAnswer { it.signOut() }
 
@@ -135,6 +155,17 @@ internal class AndroidStoryteller(
                     answers.remove(event.requestId)?.invoke(StorytellerAnswer(event.problem?.toModel()))
                 is RustStorytellerEvent.SyncNowDone ->
                     answers.remove(event.requestId)?.invoke(StorytellerAnswer(event.problem?.toModel()))
+                is RustStorytellerEvent.BrowserSignInStarted ->
+                    browserStarts.remove(event.requestId)?.invoke(
+                        StorytellerBrowserStart.Started(
+                            StorytellerBrowserSignIn(event.link, event.code, event.intervalMs.toLong()),
+                        ),
+                    )
+                is RustStorytellerEvent.BrowserSignInFailed ->
+                    browserStarts.remove(event.requestId)
+                        ?.invoke(StorytellerBrowserStart.Failed(event.problem.toModel()))
+                is RustStorytellerEvent.BrowserSignInChecked ->
+                    browserSteps.remove(event.requestId)?.invoke(event.step.toModel())
                 is RustStorytellerEvent.Catalog ->
                     catalogs.remove(event.requestId)
                         ?.invoke(StorytellerCatalogResult.Books(event.books.map { it.toModel() }))
@@ -175,9 +206,13 @@ internal class AndroidStoryteller(
         }
         handle = null
         val waiting = answers.values.map { { it(null) } } +
+            browserStarts.values.map { { it(null) } } +
+            browserSteps.values.map { { it(null) } } +
             catalogs.values.map { { it(null) } } +
             covers.values.map { { it(null) } }
         answers.clear()
+        browserStarts.clear()
+        browserSteps.clear()
         catalogs.clear()
         covers.clear()
         waiting.forEach { it() }
@@ -270,6 +305,9 @@ private fun RustStorytellerProblem.toModel(): StorytellerProblem = when (this) {
     RustStorytellerProblem.BadLogin -> StorytellerProblem.BadLogin
     RustStorytellerProblem.SignedOut -> StorytellerProblem.SignedOut
     RustStorytellerProblem.LoginRejected -> StorytellerProblem.LoginRejected
+    RustStorytellerProblem.NoBrowserSignIn -> StorytellerProblem.NoBrowserSignIn
+    RustStorytellerProblem.SignInDenied -> StorytellerProblem.SignInDenied
+    RustStorytellerProblem.SignInExpired -> StorytellerProblem.SignInExpired
     RustStorytellerProblem.NotAllowed -> StorytellerProblem.NotAllowed
     RustStorytellerProblem.SyncOff -> StorytellerProblem.SyncOff
     is RustStorytellerProblem.Busy -> StorytellerProblem.Busy(retryAfter?.toLong())
@@ -286,6 +324,12 @@ private fun RustStorytellerProblem.toModel(): StorytellerProblem = when (this) {
     RustStorytellerProblem.Unsupported -> StorytellerProblem.Unsupported
     RustStorytellerProblem.Storage -> StorytellerProblem.Storage
     RustStorytellerProblem.Cancelled -> StorytellerProblem.Cancelled
+}
+
+private fun RustStorytellerBrowserStep.toModel(): StorytellerBrowserStep = when (this) {
+    RustStorytellerBrowserStep.Waiting -> StorytellerBrowserStep.Waiting
+    RustStorytellerBrowserStep.SignedIn -> StorytellerBrowserStep.SignedIn
+    is RustStorytellerBrowserStep.Failed -> StorytellerBrowserStep.Failed(problem.toModel())
 }
 
 private fun RustStorytellerSetup.toModel() = StorytellerSetup(

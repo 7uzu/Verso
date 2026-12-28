@@ -1477,6 +1477,13 @@ private fun AppSettingsDestination(
     val marginDraft by settingsViewModel.marginDraft.collectAsState()
     val syncFocus by syncViewModel.focus.collectAsState()
     val storytellerFocus by storytellerViewModel.focus.collectAsState()
+    val storytellerLink by storytellerViewModel.browserLink.collectAsState()
+    LaunchedEffect(storytellerLink) {
+        storytellerLink?.let { link ->
+            storytellerViewModel.browserLinkOpened()
+            if (!linkOpener.open(link)) onLinkFailed()
+        }
+    }
     val settingsOrigin = settingsState.origin.copy(
         readingDirection = readerState.layout?.direction
             ?: settingsState.origin.readingDirection,

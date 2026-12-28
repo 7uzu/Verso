@@ -481,7 +481,7 @@ class SettingsSearchTest {
             storyteller = StorytellerPageData(setup = StorytellerSetup()),
         )
         assertTrue("storyteller|" in searchSettings(storytellerSignedOut, "storyteller").map { it.key })
-        assertTrue("storyteller|storyteller-token" in searchSettings(storytellerSignedOut, "api token").map { it.key })
+        assertTrue("storyteller|storyteller-auth-mode" in searchSettings(storytellerSignedOut, "api token").map { it.key })
         val storytellerSignedIn = settingsSearchEntries(
             TestStrings(), settings, limits = core.settings.textLimits,
             storyteller = StorytellerPageData(

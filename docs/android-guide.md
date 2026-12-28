@@ -391,8 +391,17 @@ If you run a Storyteller server, set it up in **Settings → Storyteller**. Then
 open **Library**, tap **Add** and choose **Browse Storyteller** to
 download ebooks, audiobooks and readalouds. Downloaded books work offline.
 
-Sign in with a username and password, or with an API token that has full
-access. A token that can only read can't list your library.
+The easiest way to sign in is with your browser. Enter your server's address
+and tap **Sign in with browser**. Your server's page opens, where you log in as
+you usually do. Check that it shows the same code as Verso, tap **Approve** and
+come back to Verso. The request ends after 15 minutes.
+
+You can also sign in with a username and password, or with an API token that
+has full access. A token that can only read can't list your library. Use one of
+these if your server is too old to offer browser sign-in.
+
+A browser or password sign-in ends if you don't use it for about 30 days. Verso
+then asks you to sign in again.
 
 Verso can also sync your reading and listening position with the server. When
 another device has a newer position, Verso asks before it moves there.

@@ -103,6 +103,52 @@ fn a_password_buys_a_token_and_any_token_is_checked_by_listing() {
 }
 
 #[test]
+fn a_browser_sign_in_waits_for_the_page_and_its_answer() {
+    let start = |code: &str| {
+        let page = "https://evil.test/device";
+        json(serde_json::json!({
+            "device_code": "dev-secret", "user_code": code, "interval": 7, "expires_in": 900,
+            "verification_uri": page, "verification_uri_complete": page,
+        }))
+    };
+    let next = Arc::new(Mutex::new(start("ABCD-2345")));
+    let served = next.clone();
+    let server = Server::answering(move |_| served.lock_unpoisoned().clone());
+    let sign_in = BrowserSignIn::start(&server.base).ok().unwrap();
+    assert_eq!(sign_in.link(), server.url("/device?user_code=ABCD-2345"), "on the typed server");
+    assert_eq!(sign_in.interval, Duration::from_secs(7));
+
+    let check = |status, body: &str| {
+        *next.lock_unpoisoned() = Reply::Answer(status, String::new(), body.as_bytes().to_vec());
+        match sign_in.check() {
+            Ok(BrowserAnswer::Waiting) => "waiting".to_owned(),
+            Ok(BrowserAnswer::Approved(login)) => format!("{} at {}", login.token, login.address),
+            Ok(BrowserAnswer::Denied) => "denied".to_owned(),
+            Ok(BrowserAnswer::Expired) => "expired".to_owned(),
+            Err(e) => e.kind(),
+        }
+    };
+    assert_eq!(check(400, r#"{"error": "authorization_pending"}"#), "waiting");
+    assert_eq!(check(400, r#"{"error": "slow_down"}"#), "waiting");
+    assert_eq!(check(400, r#"{"error": "access_denied"}"#), "denied");
+    assert_eq!(check(400, r#"{"error": "expired_token"}"#), "expired");
+    assert_eq!(check(400, "proxy"), Error::Request(ClientError::Status(400)).kind());
+    assert_eq!(check(200, "{}"), Error::Malformed.kind());
+    assert_eq!(check(200, r#"{"access_token": "session"}"#), format!("session at {}", server.base));
+    assert_eq!(server.paths()[..2], ["/api/v2/device/start", "/api/v2/device/token"]);
+
+    for (reply, expected) in [
+        (Reply::Status(404), Error::Request(ClientError::NotFound)),
+        (Reply::Redirect("https://evil.test/".into()), Error::Elsewhere),
+        (start("A&next=https://evil.test"), Error::Malformed),
+        (start(""), Error::Malformed),
+    ] {
+        *next.lock_unpoisoned() = reply;
+        assert_eq!(BrowserSignIn::start(&server.base).err(), Some(expected));
+    }
+}
+
+#[test]
 fn nothing_secret_follows_a_redirect_elsewhere() {
     let other = Server::answering(|_| Reply::Ok(PNG.to_vec()));
     let elsewhere = other.url("/x");

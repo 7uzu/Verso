@@ -25,6 +25,7 @@ import app.versoreader.shared.settings.SettingIds
 import app.versoreader.shared.settings.SettingText
 import app.versoreader.shared.settings.SettingsPage
 import app.versoreader.shared.settings.SettingsStore
+import app.versoreader.shared.settings.StorytellerAuthMode
 import app.versoreader.shared.settings.StorytellerSettingsViewModel
 import app.versoreader.shared.settings.settingsPage
 import app.versoreader.shared.settings.storytellerProblemText
@@ -435,6 +436,7 @@ class StorytellerBrowserTest {
 
         // Re-authenticating to the same server clears reauthRequested and refreshes the browser.
         core.storyteller.catalogResult = StorytellerCatalogResult.Books(catalog)
+        settingsVm.setAuthMode(StorytellerAuthMode.Token)
         settingsVm.signIn("full-access-token")
         advanceUntilIdle()
         assertFalse(settingsVm.state.value.reauthRequested)

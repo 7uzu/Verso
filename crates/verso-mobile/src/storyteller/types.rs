@@ -52,6 +52,12 @@ pub enum StorytellerProblem {
     SignedOut,
     /// The server doesn't take the login, or no longer.
     LoginRejected,
+    /// The server has no browser sign-in: it is too old, or no Storyteller.
+    NoBrowserSignIn,
+    /// The browser sign-in was denied on the server's page.
+    SignInDenied,
+    /// The browser sign-in wasn't approved in time.
+    SignInExpired,
     /// The account or token may not do this. A token needs full access.
     NotAllowed,
     /// Storyteller position sync is turned off in settings.
@@ -114,6 +120,15 @@ impl StorytellerProblem {
                 ClientError::Fetch(_) => Self::Unreachable,
                 ClientError::Save(_) => Self::Storage,
             },
+        }
+    }
+
+    /// Whether the same request may work a little later.
+    pub(super) fn may_pass(self) -> bool {
+        match self {
+            Self::Offline | Self::Unreachable | Self::Busy { .. } => true,
+            Self::ServerStatus { code } => code == 429 || code >= 500,
+            _ => false,
         }
     }
 
@@ -315,6 +330,19 @@ impl From<Running> for StorytellerDownload {
     }
 }
 
+/// Where a browser sign-in stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum StorytellerBrowserStep {
+    /// Not approved yet, or the server can't be reached for now: check again
+    /// after the interval.
+    Waiting,
+    /// The login is saved.
+    SignedIn,
+    Failed {
+        problem: StorytellerProblem,
+    },
+}
+
 /// No `Debug` prints a cover's bytes: tests and logs would drown in them.
 #[derive(Clone, PartialEq, uniffi::Enum)]
 pub enum StorytellerEvent {
@@ -322,6 +350,22 @@ pub enum StorytellerEvent {
     Answered {
         request_id: u64,
         problem: Option<StorytellerProblem>,
+    },
+    /// A browser sign-in waits for the user: open `link`, whose page shows
+    /// `code`, and check again every `interval_ms`.
+    BrowserSignInStarted {
+        request_id: u64,
+        link: String,
+        code: String,
+        interval_ms: u64,
+    },
+    BrowserSignInFailed {
+        request_id: u64,
+        problem: StorytellerProblem,
+    },
+    BrowserSignInChecked {
+        request_id: u64,
+        step: StorytellerBrowserStep,
     },
     /// Every book the account may see, in the server's order.
     Catalog {

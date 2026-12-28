@@ -1,6 +1,8 @@
 package app.versoreader.shared.settings
 
 import app.versoreader.shared.core.StorytellerAnswer
+import app.versoreader.shared.core.StorytellerBrowserStart
+import app.versoreader.shared.core.StorytellerBrowserStep
 import app.versoreader.shared.core.StorytellerProblem
 import app.versoreader.shared.core.StorytellerSetup
 import app.versoreader.shared.core.StorytellerSyncOffer
@@ -11,6 +13,7 @@ import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -61,6 +64,56 @@ class StorytellerSettingsTest {
         assertTrue(SettingIds.StorytellerUsername in passwordIds)
         assertTrue(SettingIds.StorytellerPassword in passwordIds)
         assertFalse(SettingIds.StorytellerToken in passwordIds)
+    }
+
+    @Test
+    fun browserSignInOpensThePageAndWaitsForApproval() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val vm = StorytellerSettingsViewModel(core)
+        advanceUntilIdle()
+        assertEquals(StorytellerAuthMode.Browser, vm.state.value.authMode)
+        assertTrue(rows(vm.state.value).none { it is SettingField && it.secret })
+
+        // An older server has no such page.
+        val started = core.storyteller.browserStart
+        core.storyteller.browserStart = StorytellerBrowserStart.Failed(StorytellerProblem.NoBrowserSignIn)
+        vm.fieldEdited(SettingIds.StorytellerAddress, "https://storyteller.example")
+        vm.signIn("")
+        advanceUntilIdle()
+        assertEquals(StorytellerProblem.NoBrowserSignIn, vm.state.value.tested?.problem)
+        assertNull(vm.browserLink.value)
+
+        // The page opens once, and the form makes way until the user cancels.
+        core.storyteller.browserStart = started
+        core.storyteller.browserStep = StorytellerBrowserStep.Waiting
+        vm.signIn("")
+        advanceTimeBy(12_000)
+        assertEquals("https://storyteller.example/device?user_code=ABCD-2345", vm.browserLink.value)
+        vm.browserLinkOpened()
+        assertNull(vm.browserLink.value)
+        assertEquals(2, core.storyteller.browserChecks)
+        assertFalse(vm.state.value.busy, "the rest of the page goes on working")
+        val waiting = rows(vm.state.value).map { it.id }
+        assertTrue(SettingIds.StorytellerWebOpen in waiting)
+        assertFalse(SettingIds.StorytellerSignIn in waiting)
+        vm.onAction(SettingIds.StorytellerWebCancel)
+        advanceUntilIdle()
+        assertEquals(1, core.storyteller.browserCancels)
+        assertEquals(2, core.storyteller.browserChecks)
+        assertNull(vm.state.value.browserSignIn)
+
+        // Denied, then approved.
+        core.storyteller.browserStep = StorytellerBrowserStep.Failed(StorytellerProblem.SignInDenied)
+        vm.signIn("")
+        advanceUntilIdle()
+        assertEquals(StorytellerProblem.SignInDenied, vm.state.value.tested?.problem)
+        core.storyteller.browserStep = StorytellerBrowserStep.SignedIn
+        vm.signIn("")
+        advanceUntilIdle()
+        assertTrue(vm.state.value.setup?.signedIn == true)
+        assertNull(vm.state.value.browserSignIn)
+        assertEquals(1L, vm.signInSuccessToken.value)
+        assertEquals("storyteller-signed-in", (vm.notice.value?.message as SettingText.Key).id)
     }
 
     @Test
@@ -121,6 +174,7 @@ class StorytellerSettingsTest {
         val vm = StorytellerSettingsViewModel(core)
         advanceUntilIdle()
 
+        vm.onChoice(SettingIds.StorytellerAuthMode, StorytellerAuthMode.Token.value)
         // Empty address.
         vm.signIn("tok")
         advanceUntilIdle()
@@ -177,6 +231,7 @@ class StorytellerSettingsTest {
 
         vm.fieldEdited(SettingIds.StorytellerAddress, "https://storyteller.example")
 
+        vm.onChoice(SettingIds.StorytellerAuthMode, StorytellerAuthMode.Token.value)
         // Server rejects Reading-only token with NotAllowed -> focuses Token and shows full-access hint.
         val cases = listOf(
             StorytellerProblem.NotAllowed to ("storyteller-problem-not-allowed" to StorytellerField.Token),
@@ -317,6 +372,7 @@ class StorytellerSettingsTest {
             StorytellerPageData(
                 setup = setup,
                 reauthRequested = true,
+                authMode = StorytellerAuthMode.Token,
                 tested = StorytellerTestResult(
                     problem = StorytellerProblem.NotSecure,
                     field = StorytellerField.Address,
@@ -336,6 +392,7 @@ class StorytellerSettingsTest {
             StorytellerPageData(
                 setup = setup,
                 reauthRequested = true,
+                authMode = StorytellerAuthMode.Token,
                 tested = StorytellerTestResult(
                     problem = null,
                     field = StorytellerField.Token,
@@ -363,6 +420,7 @@ class StorytellerSettingsTest {
         val vm = StorytellerSettingsViewModel(core)
         advanceUntilIdle()
 
+        vm.onChoice(SettingIds.StorytellerAuthMode, StorytellerAuthMode.Token.value)
         vm.testConnection()
         advanceUntilIdle()
         assertEquals(StorytellerTestSource.Test, vm.state.value.tested?.source)

@@ -16,6 +16,11 @@ sealed interface StorytellerProblem {
     data object BadLogin : StorytellerProblem
     data object SignedOut : StorytellerProblem
     data object LoginRejected : StorytellerProblem
+
+    /** The server has no browser sign-in: it is too old, or no Storyteller. */
+    data object NoBrowserSignIn : StorytellerProblem
+    data object SignInDenied : StorytellerProblem
+    data object SignInExpired : StorytellerProblem
     data object NotAllowed : StorytellerProblem
     data object SyncOff : StorytellerProblem
     data class Busy(val retryAfter: Long?) : StorytellerProblem
@@ -115,6 +120,21 @@ data class StorytellerDownload(
 /** Outcome of a Storyteller auth, setting or manual sync request; null [problem] means success. */
 data class StorytellerAnswer(val problem: StorytellerProblem?)
 
+/** A sign-in to approve on the server's page at [link], which shows [code]. */
+data class StorytellerBrowserSignIn(val link: String, val code: String, val intervalMs: Long)
+
+sealed interface StorytellerBrowserStart {
+    data class Started(val signIn: StorytellerBrowserSignIn) : StorytellerBrowserStart
+    data class Failed(val problem: StorytellerProblem) : StorytellerBrowserStart
+}
+
+sealed interface StorytellerBrowserStep {
+    /** Not approved yet, or the server is out of reach for now. */
+    data object Waiting : StorytellerBrowserStep
+    data object SignedIn : StorytellerBrowserStep
+    data class Failed(val problem: StorytellerProblem) : StorytellerBrowserStep
+}
+
 sealed interface StorytellerCatalogResult {
     data class Books(val books: List<StorytellerBook>) : StorytellerCatalogResult
     data class Failed(val problem: StorytellerProblem) : StorytellerCatalogResult
@@ -148,6 +168,13 @@ interface Storyteller {
 
     suspend fun signIn(address: String, username: String, password: String): StorytellerAnswer
     suspend fun signInWithToken(address: String, token: String): StorytellerAnswer
+
+    /** Starts a sign-in on the server's own page, in place of one that waits. */
+    suspend fun startBrowserSignIn(address: String): StorytellerBrowserStart
+
+    /** Asks once whether it was approved, and saves the login then. Wait its interval between two. */
+    suspend fun checkBrowserSignIn(): StorytellerBrowserStep
+    suspend fun cancelBrowserSignIn()
     suspend fun signOut(): StorytellerAnswer
     suspend fun testConnection(): StorytellerAnswer
     suspend fun setSyncEnabled(enabled: Boolean): StorytellerAnswer

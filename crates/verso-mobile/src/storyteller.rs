@@ -4,7 +4,9 @@
 //! The address is in the settings. The token is in the secrets file with the
 //! address it is for, so an address that changed otherwise (a restored backup)
 //! leaves it unused instead of sending it elsewhere. A password goes to the
-//! server once and isn't kept, and no token comes back out.
+//! server once and isn't kept, and no token comes back out. A browser sign-in
+//! waits here, in memory only; the UI times its checks, so nothing runs for one
+//! the user left.
 //!
 //! The core's client blocks, so requests run on a thread of their own, one
 //! after another, and each is answered once with its request id; that takes the
@@ -27,7 +29,7 @@ use verso_core::lock::MutexExt;
 use verso_core::network::Network;
 use verso_core::store::Store;
 use verso_core::storyteller::StorytellerSource;
-use verso_core::storyteller::client::{self, Client, Login, parse_address, parse_token};
+use verso_core::storyteller::client::{self, BrowserAnswer, BrowserSignIn, Client, Login, parse_address, parse_token};
 use verso_core::storyteller::downloads::{Done, Download, Downloads, Refused};
 use verso_core::storyteller::sync::{SyncEvent as CoreSyncEvent, SyncJob as CoreSyncJob};
 
@@ -40,9 +42,9 @@ use crate::settings::SavedSettings;
 
 pub(crate) use sync::StorytellerSyncHub;
 pub use types::{
-    StorytellerBook, StorytellerDownload, StorytellerEdition, StorytellerEvent, StorytellerFile, StorytellerProblem,
-    StorytellerRequest, StorytellerSeries, StorytellerSetup, StorytellerStep, StorytellerSyncOffer,
-    StorytellerSyncStatus,
+    StorytellerBook, StorytellerBrowserStep, StorytellerDownload, StorytellerEdition, StorytellerEvent,
+    StorytellerFile, StorytellerProblem, StorytellerRequest, StorytellerSeries, StorytellerSetup, StorytellerStep,
+    StorytellerSyncOffer, StorytellerSyncStatus,
 };
 
 /// The most taken of a typed address, username, password or token.
@@ -52,6 +54,8 @@ const MAX_TYPED_BYTES: usize = 4096;
 enum Ask {
     SignIn { address: String, username: String, password: String },
     SignInWithToken { address: String, token: String },
+    StartBrowserSignIn { address: String },
+    CheckBrowserSignIn,
     SignOut,
     SetSyncEnabled(bool),
     Check,
@@ -70,9 +74,17 @@ struct CoverJob {
     size: u32,
 }
 
+/// The browser sign-in that waits.
+struct Pending {
+    sign_in: BrowserSignIn,
+    /// Once approved. The server gives it only once, so it is kept until saved.
+    login: Option<Login>,
+}
+
 /// What both threads ask with.
 #[derive(Clone)]
 struct Session {
+    pending: Arc<Mutex<Option<Pending>>>,
     settings: Arc<SavedSettings>,
     secrets: Arc<SecretStore>,
     network: Arc<PhoneNetwork>,
@@ -121,11 +133,74 @@ impl Session {
         Ok(())
     }
 
+    fn start_browser_sign_in(&self, request_id: u64, address: &str) -> StorytellerEvent {
+        match BrowserSignIn::start(address) {
+            Ok(sign_in) => {
+                let (link, code) = (sign_in.link(), sign_in.user_code.clone());
+                let interval_ms = sign_in.interval.as_millis() as u64;
+                *self.pending.lock_unpoisoned() = Some(Pending { sign_in, login: None });
+                StorytellerEvent::BrowserSignInStarted { request_id, link, code, interval_ms }
+            }
+            Err(e) => {
+                let problem = match self.server_problem(e) {
+                    StorytellerProblem::NotStoryteller => StorytellerProblem::NoBrowserSignIn,
+                    problem => problem,
+                };
+                StorytellerEvent::BrowserSignInFailed { request_id, problem }
+            }
+        }
+    }
+
+    /// Asks once. The pending sign-in stays while it may still work.
+    fn check_browser_sign_in(&self) -> StorytellerBrowserStep {
+        let failed = |problem| StorytellerBrowserStep::Failed { problem };
+        let waiting = self.pending.lock_unpoisoned().as_ref().map(|p| (p.sign_in.clone(), p.login.clone()));
+        let Some((sign_in, login)) = waiting else {
+            return failed(StorytellerProblem::Cancelled);
+        };
+        // Never held over a request: cancelling takes it on the bridge thread.
+        let still = |then: &mut dyn FnMut(&mut Option<Pending>)| {
+            let mut pending = self.pending.lock_unpoisoned();
+            let same = pending.as_ref().is_some_and(|p| p.sign_in.is_same(&sign_in));
+            if same {
+                then(&mut pending);
+            }
+            same
+        };
+        let result = match login {
+            Some(login) => Ok(login),
+            None => match sign_in.check() {
+                Ok(BrowserAnswer::Approved(login)) => Ok(login),
+                Ok(BrowserAnswer::Waiting) if sign_in.is_over() => Err(StorytellerProblem::SignInExpired),
+                Ok(BrowserAnswer::Waiting) => return StorytellerBrowserStep::Waiting,
+                Ok(BrowserAnswer::Denied) => Err(StorytellerProblem::SignInDenied),
+                Ok(BrowserAnswer::Expired) => Err(StorytellerProblem::SignInExpired),
+                Err(e) => Err(self.server_problem(e)),
+            },
+        };
+        let result = result.and_then(|login| {
+            // Cancelled meanwhile: the login must not be saved after all.
+            if !still(&mut |pending| pending.as_mut().expect("the same").login = Some(login.clone())) {
+                return Err(StorytellerProblem::Cancelled);
+            }
+            self.save(login)
+        });
+        match result {
+            // The phone may be offline while the browser is in front.
+            Err(problem) if problem.may_pass() && !sign_in.is_over() => StorytellerBrowserStep::Waiting,
+            result => {
+                still(&mut |pending| *pending = None);
+                result.map_or_else(failed, |()| StorytellerBrowserStep::SignedIn)
+            }
+        }
+    }
+
     fn sign_out(&self) -> Result<(), StorytellerProblem> {
         self.secrets.update(|secrets| secrets.storyteller = StorytellerLogin::default()).map_err(|e| {
             log::error!("forgetting the Storyteller login: {e:#}");
             StorytellerProblem::Storage
         })?;
+        *self.pending.lock_unpoisoned() = None;
         self.downloads.cancel_all();
         self.sync.sign_out();
         Ok(())
@@ -146,6 +221,11 @@ impl Session {
                 .map_err(|e| self.server_problem(e))
                 .and_then(|login| self.save(login)),
             Ask::SignInWithToken { address, token } => self.save(Login { address, token }),
+            Ask::StartBrowserSignIn { address } => return self.start_browser_sign_in(request_id, &address),
+            Ask::CheckBrowserSignIn => {
+                let step = self.check_browser_sign_in();
+                return StorytellerEvent::BrowserSignInChecked { request_id, step };
+            }
             Ask::SignOut => self.sign_out(),
             Ask::SetSyncEnabled(enabled) => self.set_sync_enabled(enabled),
             Ask::Check => self.login().and_then(|login| self.check(&login)).map(|_| ()),
@@ -232,7 +312,8 @@ impl Storyteller {
                 Downloads::new(store, network, bridge::core_waker(waker.clone(), dirty::STORYTELLER))
             }
         };
-        let session = Session { settings, secrets, network, downloads, sync };
+        let pending = Arc::default();
+        let session = Session { pending, settings, secrets, network, downloads, sync };
         let bridge = Arc::new(Bridge::new(waker, dirty::STORYTELLER));
         let started = |e| MobileError::Io { message: format!("starting a Storyteller thread: {e}") };
         let gone = StorytellerEvent::WorkerGone;
@@ -387,6 +468,36 @@ impl Storyteller {
             Ok(Ask::SignInWithToken { address, token })
         });
         self.ask("Storyteller::sign_in_with_token", ask)
+    }
+
+    /// Starts a sign-in on the server's own page, which takes any login the
+    /// server does. `BrowserSignInStarted` or `BrowserSignInFailed` follows. It
+    /// takes the place of one that waits.
+    pub fn start_browser_sign_in(&self, address: String) -> Result<u64, MobileError> {
+        self.guarded("Storyteller::start_browser_sign_in", || {
+            let request_id = self.request();
+            match typed(&address, &[]) {
+                Ok(address) => self.jobs.send(Job { request_id, ask: Ask::StartBrowserSignIn { address } })?,
+                Err(problem) => {
+                    self.bridge.post_always(StorytellerEvent::BrowserSignInFailed { request_id, problem });
+                }
+            }
+            Ok(request_id)
+        })
+    }
+
+    /// Asks once whether the sign-in was approved, and saves the login then.
+    /// `BrowserSignInChecked` follows.
+    pub fn check_browser_sign_in(&self) -> Result<u64, MobileError> {
+        self.ask("Storyteller::check_browser_sign_in", Ok(Ask::CheckBrowserSignIn))
+    }
+
+    /// Drops the browser sign-in that waits. A check that runs won't save it.
+    pub fn cancel_browser_sign_in(&self) -> Result<(), MobileError> {
+        self.guarded("Storyteller::cancel_browser_sign_in", || {
+            *self.session.pending.lock_unpoisoned() = None;
+            Ok(())
+        })
     }
 
     /// Forgets the login and cancels the downloads. The address stays.

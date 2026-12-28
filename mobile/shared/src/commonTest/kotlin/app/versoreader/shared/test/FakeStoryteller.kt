@@ -3,6 +3,9 @@ package app.versoreader.shared.test
 import app.versoreader.shared.core.Storyteller
 import app.versoreader.shared.core.StorytellerAnswer
 import app.versoreader.shared.core.StorytellerBook
+import app.versoreader.shared.core.StorytellerBrowserSignIn
+import app.versoreader.shared.core.StorytellerBrowserStart
+import app.versoreader.shared.core.StorytellerBrowserStep
 import app.versoreader.shared.core.StorytellerCatalogResult
 import app.versoreader.shared.core.StorytellerCoverResult
 import app.versoreader.shared.core.StorytellerDownload
@@ -33,6 +36,13 @@ class FakeStoryteller(initial: StorytellerSetup? = StorytellerSetup()) : Storyte
 
     var signInAnswer = StorytellerAnswer(null)
     var signInServerId: String = "fake-server-id"
+    var browserStart: StorytellerBrowserStart = StorytellerBrowserStart.Started(
+        StorytellerBrowserSignIn("https://storyteller.example/device?user_code=ABCD-2345", "ABCD-2345", 5_000),
+    )
+    var browserStep: StorytellerBrowserStep = StorytellerBrowserStep.SignedIn
+    val browserSignIns = mutableListOf<String>()
+    var browserChecks = 0
+    var browserCancels = 0
     var signOutAnswer = StorytellerAnswer(null)
     var testConnectionAnswer = StorytellerAnswer(null)
     var setSyncEnabledAnswer = StorytellerAnswer(null)
@@ -81,6 +91,28 @@ class FakeStoryteller(initial: StorytellerSetup? = StorytellerSetup()) : Storyte
             syncStatus.value = syncStatus.value.copy(authPaused = false, lastProblem = null)
         }
         return signInAnswer
+    }
+
+    override suspend fun startBrowserSignIn(address: String): StorytellerBrowserStart {
+        browserSignIns += address
+        return browserStart
+    }
+
+    override suspend fun checkBrowserSignIn(): StorytellerBrowserStep {
+        browserChecks++
+        if (browserStep == StorytellerBrowserStep.SignedIn) {
+            setup.value = (setup.value ?: StorytellerSetup()).copy(
+                address = browserSignIns.last(),
+                signedIn = true,
+                serverId = signInServerId,
+            )
+            syncStatus.value = syncStatus.value.copy(authPaused = false, lastProblem = null)
+        }
+        return browserStep
+    }
+
+    override suspend fun cancelBrowserSignIn() {
+        browserCancels++
     }
 
     override suspend fun signOut(): StorytellerAnswer {

@@ -2,8 +2,14 @@ package app.versoreader.shared.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.versoreader.shared.core.StorytellerAnswer
+import app.versoreader.shared.core.StorytellerBrowserSignIn
+import app.versoreader.shared.core.StorytellerBrowserStart
+import app.versoreader.shared.core.StorytellerBrowserStep
 import app.versoreader.shared.core.StorytellerProblem
 import app.versoreader.shared.core.VersoCore
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,11 +33,16 @@ internal fun StorytellerProblem.field(mode: StorytellerAuthMode): StorytellerFie
     StorytellerProblem.Redirected,
     StorytellerProblem.NotStoryteller,
     StorytellerProblem.NotSecure,
+    StorytellerProblem.NoBrowserSignIn,
     -> StorytellerField.Address
     StorytellerProblem.NotAllowed -> if (mode == StorytellerAuthMode.Token) StorytellerField.Token else null
     StorytellerProblem.LoginRejected,
     StorytellerProblem.BadLogin,
-    -> if (mode == StorytellerAuthMode.Token) StorytellerField.Token else StorytellerField.Password
+    -> when (mode) {
+        StorytellerAuthMode.Browser -> null
+        StorytellerAuthMode.Token -> StorytellerField.Token
+        StorytellerAuthMode.Password -> StorytellerField.Password
+    }
     else -> null
 }
 
@@ -41,10 +52,11 @@ internal fun StorytellerProblem.field(mode: StorytellerAuthMode): StorytellerFie
  * and the last sign-in or connection test result.
  *
  * API tokens and passwords are never kept here: [SettingsScreen] holds the
- * secret field locally and passes it to [signIn].
+ * secret field locally and passes it to [signIn]. A browser sign-in is timed
+ * here: the page opens, and the core is asked until the user approved it.
  */
 class StorytellerSettingsViewModel(private val core: VersoCore) : ViewModel() {
-    private val _authMode = MutableStateFlow(StorytellerAuthMode.Token)
+    private val _authMode = MutableStateFlow(StorytellerAuthMode.Browser)
     private val _address = MutableStateFlow<String?>(null)
     private val _username = MutableStateFlow("")
     private val _tested = MutableStateFlow<StorytellerTestResult?>(null)
@@ -53,12 +65,18 @@ class StorytellerSettingsViewModel(private val core: VersoCore) : ViewModel() {
     private val _notice = MutableStateFlow<StorytellerNotice?>(null)
     private val _focus = MutableStateFlow<Pair<StorytellerField, Long>?>(null)
     private val _signInSuccessToken = MutableStateFlow(0L)
+    private val _browserSignIn = MutableStateFlow<StorytellerBrowserSignIn?>(null)
+    private val _browserLink = MutableStateFlow<String?>(null)
 
     val focus: StateFlow<Pair<StorytellerField, Long>?> = _focus.asStateFlow()
     val notice: StateFlow<StorytellerNotice?> = _notice.asStateFlow()
     /** Increments after every successful sign-in so callers like the browser can refresh. */
     val signInSuccessToken: StateFlow<Long> = _signInSuccessToken.asStateFlow()
 
+    /** A sign-in page to open now; [browserLinkOpened] takes it back. */
+    val browserLink: StateFlow<String?> = _browserLink.asStateFlow()
+
+    private var browserJob: Job? = null
     private var noticeCounter = 0L
     private var focusCounter = 0L
     private val requests = Mutex()
@@ -82,6 +100,7 @@ class StorytellerSettingsViewModel(private val core: VersoCore) : ViewModel() {
         .combine(_tested) { data, tested -> data.copy(tested = tested) }
         .combine(_busy) { data, busy -> data.copy(busy = busy) }
         .combine(_reauthRequested) { data, reauthRequested -> data.copy(reauthRequested = reauthRequested) }
+        .combine(_browserSignIn) { data, browserSignIn -> data.copy(browserSignIn = browserSignIn) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, StorytellerPageData())
 
     /** Reveals the inline re-authentication form even when sync isn't auth-paused. */
@@ -92,6 +111,12 @@ class StorytellerSettingsViewModel(private val core: VersoCore) : ViewModel() {
     /** Hides an explicitly requested re-authentication form (e.g. on leaving the page). */
     fun clearReauth() {
         _reauthRequested.value = false
+        // A page the user left must not open the browser later. The sign-in itself may go on.
+        _browserLink.value = null
+    }
+
+    fun browserLinkOpened() {
+        _browserLink.value = null
     }
 
     /** A row's switch; false when it isn't one of Storyteller's. */
@@ -114,6 +139,7 @@ class StorytellerSettingsViewModel(private val core: VersoCore) : ViewModel() {
             SettingIds.StorytellerTest -> testConnection()
             SettingIds.StorytellerSyncNow -> syncNow()
             SettingIds.StorytellerSignOut -> signOut()
+            SettingIds.StorytellerWebCancel -> cancelBrowserSignIn()
             else -> return false
         }
         return true
@@ -145,11 +171,12 @@ class StorytellerSettingsViewModel(private val core: VersoCore) : ViewModel() {
     }
 
     /**
-     * Validates the form and signs in with either an API token or username and
-     * password. [secret] comes from the screen's field and is never stored here.
+     * Validates the form and signs in with the browser, an API token or username
+     * and password. [secret] comes from the screen's field and is never stored here.
      */
     fun signIn(secret: String) {
         if (_busy.value) return
+        cancelBrowserSignIn()
         forgetTest()
         val current = attempt
         val mode = _authMode.value
@@ -171,6 +198,17 @@ class StorytellerSettingsViewModel(private val core: VersoCore) : ViewModel() {
                 return@request
             }
             val answer = when (mode) {
+                StorytellerAuthMode.Browser -> {
+                    val start = core.storyteller.startBrowserSignIn(address)
+                    if (current != attempt) return@request
+                    when (start) {
+                        is StorytellerBrowserStart.Started -> {
+                            awaitApproval(start.signIn, typedAddress)
+                            return@request
+                        }
+                        is StorytellerBrowserStart.Failed -> StorytellerAnswer(start.problem)
+                    }
+                }
                 StorytellerAuthMode.Token -> {
                     val token = secret.trim()
                     if (token.isEmpty()) {
@@ -217,18 +255,50 @@ class StorytellerSettingsViewModel(private val core: VersoCore) : ViewModel() {
                 }
             }
             if (current != attempt) return@request
-            val problem = answer.problem
-            val field = problem?.field(mode)
-            if (problem == null) {
-                _reauthRequested.value = false
-                if (_address.value == typedAddress) _address.value = null
-                if (_username.value == typedUsername) _username.value = ""
-                _signInSuccessToken.value += 1L
-            }
-            _tested.value = StorytellerTestResult(problem, field, source = StorytellerTestSource.SignIn)
-            notice(problem?.let(::storytellerProblemText) ?: key("storyteller-signed-in"))
-            focus(field)
+            if (answer.problem == null && _username.value == typedUsername) _username.value = ""
+            signInEnded(answer.problem, mode, typedAddress)
         }
+    }
+
+    private fun signInEnded(problem: StorytellerProblem?, mode: StorytellerAuthMode, typedAddress: String?) {
+        val field = problem?.field(mode)
+        if (problem == null) {
+            _reauthRequested.value = false
+            if (_address.value == typedAddress) _address.value = null
+            _signInSuccessToken.value += 1L
+        }
+        _tested.value = StorytellerTestResult(problem, field, source = StorytellerTestSource.SignIn)
+        notice(problem?.let(::storytellerProblemText) ?: key("storyteller-signed-in"))
+        focus(field)
+    }
+
+    /**
+     * Opens the page and asks until it is approved, outside [request]: the user
+     * may take minutes, and the rest of the page goes on working.
+     */
+    private fun awaitApproval(signIn: StorytellerBrowserSignIn, typedAddress: String?) {
+        _browserSignIn.value = signIn
+        _browserLink.value = signIn.link
+        browserJob = viewModelScope.launch {
+            var step: StorytellerBrowserStep
+            do {
+                delay(signIn.intervalMs)
+                step = core.storyteller.checkBrowserSignIn()
+            } while (step == StorytellerBrowserStep.Waiting)
+            browserJob = null
+            _browserSignIn.value = null
+            _browserLink.value = null
+            signInEnded((step as? StorytellerBrowserStep.Failed)?.problem, StorytellerAuthMode.Browser, typedAddress)
+        }
+    }
+
+    private fun cancelBrowserSignIn() {
+        val job = browserJob ?: return
+        browserJob = null
+        job.cancel()
+        _browserSignIn.value = null
+        _browserLink.value = null
+        viewModelScope.launch { core.storyteller.cancelBrowserSignIn() }
     }
 
     /** Checks the saved Storyteller server and token without syncing. */
@@ -262,6 +332,7 @@ class StorytellerSettingsViewModel(private val core: VersoCore) : ViewModel() {
     /** Signs out of Storyteller, cancelling downloads and clearing sync offers. */
     fun signOut() {
         if (_busy.value) return
+        cancelBrowserSignIn()
         _address.value = null
         _username.value = ""
         _reauthRequested.value = false

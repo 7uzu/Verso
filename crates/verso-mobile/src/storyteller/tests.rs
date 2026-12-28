@@ -172,6 +172,67 @@ fn a_login_is_kept_sealed_for_its_server_and_never_in_the_settings() {
 }
 
 #[test]
+fn a_browser_sign_in_is_saved_once_approved_and_never_after_a_cancel() {
+    let mut bench = Bench::new();
+    let page = Arc::new(Mutex::new("authorization_pending"));
+    let served = page.clone();
+    // The token is given once, like the server does.
+    bench.server = Server::answering(move |request| match request.path.as_str() {
+        "/api/v2/device/start" => Serve::Ok(br#"{"device_code": "dev-secret", "user_code": "ABCD-2345"}"#.to_vec()),
+        "/api/v2/device/token" => {
+            let mut page = served.lock_unpoisoned();
+            if *page == "approved" {
+                *page = "expired_token";
+                return Serve::Ok(format!(r#"{{"access_token": "{TOKEN}"}}"#).into());
+            }
+            Serve::Answer(400, String::new(), format!(r#"{{"error": "{page}"}}"#).into())
+        }
+        _ => answers(request),
+    });
+    let address = bench.server.base.clone();
+    let start = |address: &str| {
+        let id = bench.storyteller.start_browser_sign_in(address.into()).unwrap();
+        bench.event(|event| match event {
+            StorytellerEvent::BrowserSignInStarted { request_id, link, .. } if request_id == id => Some(Ok(link)),
+            StorytellerEvent::BrowserSignInFailed { request_id, problem } if request_id == id => Some(Err(problem)),
+            _ => None,
+        })
+    };
+    let check = || {
+        let id = bench.storyteller.check_browser_sign_in().unwrap();
+        bench.event(|event| match event {
+            StorytellerEvent::BrowserSignInChecked { request_id, step } if request_id == id => Some(step),
+            _ => None,
+        })
+    };
+    let failed = |problem| StorytellerBrowserStep::Failed { problem };
+    let set = |state| *page.lock_unpoisoned() = state;
+
+    assert_eq!(start("books.test"), Err(StorytellerProblem::AddressScheme));
+    let old = Server::answering(|_| Serve::Status(404));
+    assert_eq!(start(&old.base), Err(StorytellerProblem::NoBrowserSignIn));
+    assert_eq!(check(), failed(StorytellerProblem::Cancelled), "none was started");
+
+    assert_eq!(start(&address), Ok(format!("{address}/device?user_code=ABCD-2345")));
+    assert_eq!(check(), StorytellerBrowserStep::Waiting);
+    set("access_denied");
+    assert_eq!(check(), failed(StorytellerProblem::SignInDenied));
+
+    start(&address).unwrap();
+    set("approved");
+    bench.storyteller.cancel_browser_sign_in().unwrap();
+    assert_eq!(check(), failed(StorytellerProblem::Cancelled));
+    assert!(!bench.setup().1);
+
+    start(&address).unwrap();
+    assert_eq!(check(), StorytellerBrowserStep::SignedIn);
+    assert_eq!(bench.setup(), (address, true));
+    assert_eq!(bench.answered(bench.storyteller.test_connection()), None);
+    let log = String::from_utf8(bench.file("files/verso/verso.log")).unwrap();
+    assert!(!log.contains("dev-secret") && !log.contains(TOKEN), "{log}");
+}
+
+#[test]
 fn every_request_is_answered_and_a_download_reaches_the_library() {
     let bench = Bench::new();
     bench.app.library().unwrap();

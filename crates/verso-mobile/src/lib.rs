@@ -105,9 +105,9 @@ pub use stats::{
     StatsRead, StatsSession, StatsSpan, StatsTotals,
 };
 pub use storyteller::{
-    Storyteller, StorytellerBook, StorytellerDownload, StorytellerEdition, StorytellerEvent, StorytellerFile,
-    StorytellerProblem, StorytellerRequest, StorytellerSeries, StorytellerSetup, StorytellerStep, StorytellerSyncOffer,
-    StorytellerSyncStatus,
+    Storyteller, StorytellerBook, StorytellerBrowserStep, StorytellerDownload, StorytellerEdition, StorytellerEvent,
+    StorytellerFile, StorytellerProblem, StorytellerRequest, StorytellerSeries, StorytellerSetup, StorytellerStep,
+    StorytellerSyncOffer, StorytellerSyncStatus,
 };
 pub use strings::{LanguageResolution, LocaleInfo, MessagePart, Strings, resolve_language, supported_locales};
 pub use sync::{

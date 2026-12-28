@@ -1,9 +1,12 @@
 //! Blocking requests to one Storyteller server.
 //!
 //! Everything is sent as `Authorization: Bearer <token>`, whether the token
-//! was made on the server's page or came from a password login: the server
-//! takes Basic only while its OPDS feed is on. The password itself goes out
-//! once, to `/api/v2/token`, and isn't kept.
+//! was made on the server's page or came from a password or browser login: the
+//! server takes Basic only while its OPDS feed is on. The password itself goes
+//! out once, to `/api/v2/token`, and isn't kept.
+//!
+//! A browser login is the server's device flow ([`BrowserSignIn`]): the page is
+//! opened at the address the user typed, never at one the server names.
 //!
 //! Redirects are followed by hand and only within the server's own origin
 //! (covers use one). One that leads elsewhere is [`Error::Elsewhere`] and is
@@ -16,7 +19,7 @@
 
 use std::fmt;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::de::{Deserializer as _, IgnoredAny, SeqAccess, Visitor};
 use serde_json::Value;
@@ -164,6 +167,90 @@ pub fn sign_in(address: &str, username: &str, password: &str) -> Result<Login, E
     let answer: Value = serde_json::from_slice(&answer).map_err(|_| Error::Malformed)?;
     let token = answer["access_token"].as_str().and_then(parse_token).ok_or(Error::Malformed)?;
     Ok(Login { address: address.to_owned(), token })
+}
+
+/// A sign-in that the user approves on the server's page in a browser. No
+/// `Debug`: whoever has the device code gets the login.
+#[derive(Clone)]
+pub struct BrowserSignIn {
+    address: String,
+    device_code: String,
+    /// What the page shows, so the user can tell the request is theirs.
+    pub user_code: String,
+    /// How long to wait between two checks: the server refuses faster ones.
+    pub interval: Duration,
+    expires: Instant,
+}
+
+/// What the server says of a [`BrowserSignIn`].
+pub enum BrowserAnswer {
+    Waiting,
+    /// Given once: the server forgets the sign-in then.
+    Approved(Login),
+    Denied,
+    Expired,
+}
+
+impl BrowserSignIn {
+    /// Asks the server at `address` for one. `NotFound` from a server too old
+    /// to have it.
+    pub fn start(address: &str) -> Result<Self, Error> {
+        let answer = post_device(address, "start", b"{}")?;
+        if !(200..300).contains(&answer.status) {
+            return Err(refused(answer.status));
+        }
+        let answer: Value = serde_json::from_slice(&answer.body).map_err(|_| Error::Malformed)?;
+        let device_code = answer["device_code"].as_str().and_then(parse_token).ok_or(Error::Malformed)?;
+        // It goes into the page's address as it is.
+        let plain = |code: &&str| {
+            (1..=32).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        };
+        let user_code = answer["user_code"].as_str().filter(plain).ok_or(Error::Malformed)?.to_owned();
+        let seconds = |name: &str, default: u64| answer[name].as_u64().unwrap_or(default);
+        Ok(Self {
+            address: address.to_owned(),
+            device_code,
+            user_code,
+            interval: Duration::from_secs(seconds("interval", 5).clamp(1, 60)),
+            expires: Instant::now() + Duration::from_secs(seconds("expires_in", 900).clamp(60, 3600)),
+        })
+    }
+
+    /// The page to approve it on, which asks for a login first when needed.
+    pub fn link(&self) -> String {
+        format!("{}/device?user_code={}", self.address, self.user_code)
+    }
+
+    /// Whether its time is over. The server says so itself when it answers.
+    pub fn is_over(&self) -> bool {
+        Instant::now() >= self.expires
+    }
+
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.device_code == other.device_code
+    }
+
+    pub fn check(&self) -> Result<BrowserAnswer, Error> {
+        let body = serde_json::json!({ "device_code": self.device_code }).to_string();
+        let answer = post_device(&self.address, "token", body.as_bytes())?;
+        let told: Value = serde_json::from_slice(&answer.body).unwrap_or(Value::Null);
+        match (answer.status, told["error"].as_str()) {
+            (200..=299, _) => {
+                let token = told["access_token"].as_str().and_then(parse_token).ok_or(Error::Malformed)?;
+                Ok(BrowserAnswer::Approved(Login { address: self.address.clone(), token }))
+            }
+            (400, Some("authorization_pending" | "slow_down")) => Ok(BrowserAnswer::Waiting),
+            (400, Some("access_denied")) => Ok(BrowserAnswer::Denied),
+            (400, Some("expired_token" | "invalid_grant")) => Ok(BrowserAnswer::Expired),
+            (status, _) => Err(refused(status)),
+        }
+    }
+}
+
+fn post_device(address: &str, step: &str, body: &[u8]) -> Result<Answer, Error> {
+    let http = Http::new(CONNECT, Duration::from_secs(20), !is_plain_http(address));
+    let url = format!("{address}/api/v2/device/{step}");
+    Ok(http.post_json(&url, &[("Accept", "application/json")], body, MAX_REPLY_BYTES)?)
 }
 
 /// One book of the catalogue. An edition the server has no file for is None.
