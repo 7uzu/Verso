@@ -978,6 +978,7 @@ impl Listener {
     /// lives as long as the listener (never a short-lived one). `level` says
     /// how to log each line. `stopped` is sent, and its note logged, if the
     /// child ends or can't start.
+    #[allow(clippy::too_many_arguments)]
     fn start<T: Send + 'static>(
         thread: &str,
         publisher: &'static str,

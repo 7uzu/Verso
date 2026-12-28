@@ -108,7 +108,8 @@ sdkmanager 'ndk;29.0.14206865'
 | `cargo test` | Run workspace unit and integration tests. |
 | `cargo test -p verso <filter>` | Run targeted tests while iterating. |
 | `cargo kindle-build` | Static release build for Kindles (`verso`, `verso-mdns`, `verso-titlebar`). |
-| `cargo clippy --all-targets -- -D warnings` | Lint the desktop build (also check `--no-default-features --features kindle` for Kindle code). |
+| `cargo clippy --all-targets -- -D warnings` | Lint the desktop build. |
+| `cargo-zigbuild clippy -p verso --no-default-features --features verso/kindle --target armv7-unknown-linux-musleabihf -- -D warnings` | Lint the Kindle code (`verso/kobo` for Kobo). It needs the ARM target: FBInk's bindings are empty on others. |
 | `scripts/android-dev.sh run` / `capture [out]` | Start the installed Android app, or take a screenshot of it (`--help` lists scenarios, languages and window sizes). |
 | `cargo fmt --check` | Check formatting against `rustfmt.toml`. |
 | `scripts/check-core-edges.sh` | Check that `verso-core` has no edges back into an app and `test-support` stays dev-only. |
