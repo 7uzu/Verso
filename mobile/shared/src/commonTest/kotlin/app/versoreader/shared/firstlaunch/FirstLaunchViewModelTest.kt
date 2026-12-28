@@ -5,10 +5,12 @@ import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.FirstLaunchStep
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LinkedFolder
+import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.imports.FolderPick
 import app.versoreader.shared.imports.ImportSummary
 import app.versoreader.shared.imports.ImportUiState
 import app.versoreader.shared.settings.SettingsStore
+import app.versoreader.shared.settings.SettingsViewModel
 import app.versoreader.shared.test.FakeImporter
 import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.Dispatchers
@@ -79,7 +81,8 @@ class FirstLaunchViewModelTest {
         val core = newInstall()
         val folder = LinkedFolder("content://books/tree/root", "books", "Books")
         val importer = FakeImporter().apply { folderPick = FolderPick.Linked(folder) }
-        val viewModel = FirstLaunchViewModel(core, importer, SettingsStore(core))
+        val settings = SettingsViewModel(core)
+        val viewModel = FirstLaunchViewModel(core, importer, settings.store)
         advanceUntilIdle()
         viewModel.chooseFolder()
         advanceUntilIdle()
@@ -88,12 +91,20 @@ class FirstLaunchViewModelTest {
             assertEquals(step, viewModel.state.value.step)
             assertEquals(step, core.settings.phoneSettings.firstLaunchStep)
             assertFalse(core.settings.phoneSettings.firstLaunchDone)
+            if (step == FirstLaunchStep.Guide) {
+                settings.setTapZones(TapZone.Mirrored)
+                advanceUntilIdle()
+                assertEquals(TapZone.Mirrored, core.settings.phoneSettings.tapZones)
+                assertEquals(step, core.settings.phoneSettings.firstLaunchStep)
+            }
             viewModel.next()
             advanceUntilIdle()
         }
         assertEquals(false, viewModel.state.value.show)
         assertEquals(true, core.settings.phoneSettings.firstLaunchDone)
         assertNull(core.settings.phoneSettings.firstLaunchStep)
+        assertEquals(TapZone.Mirrored, core.settings.phoneSettings.tapZones)
+        settings.viewModelScope.cancel()
         viewModel.viewModelScope.cancel()
     }
 

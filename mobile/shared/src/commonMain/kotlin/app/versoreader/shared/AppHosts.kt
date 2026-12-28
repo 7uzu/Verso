@@ -745,6 +745,7 @@ internal fun FirstLaunchPageHost(
             onFontSizeStep = settingsViewModel::stepFontSize,
             onVolumeButtons = settingsViewModel::setVolumeButtons,
             onAnimations = settingsViewModel::setAnimations,
+            onTapZones = settingsViewModel::setTapZones,
         ),
         onBack = firstLaunchViewModel::back,
         onNext = firstLaunchViewModel::next,

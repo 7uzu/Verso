@@ -725,7 +725,7 @@ internal fun tapZoneFromSettingValue(value: String): TapZone? = when (value) {
     else -> null
 }
 
-private fun TapZone.nameKey(): String = when (this) {
+internal fun TapZone.nameKey(): String = when (this) {
     TapZone.Standard -> "settings-tap-zones-edges"
     TapZone.Mirrored -> "settings-tap-zones-left-handed"
     TapZone.Halves -> "settings-tap-zones-halves"

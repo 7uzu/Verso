@@ -1,6 +1,5 @@
 package app.versoreader.shared.firstlaunch
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -58,24 +57,24 @@ import app.versoreader.shared.core.AppearancePalette
 import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.FirstLaunchStep
 import app.versoreader.shared.core.PhoneSettings
+import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.TextSettingsLimits
 import app.versoreader.shared.core.Theme
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.PaperPreviewChoices
 import app.versoreader.shared.design.Space
+import app.versoreader.shared.design.TapZonePreviewChoices
 import app.versoreader.shared.design.VersoButton
 import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.design.VersoControlLabel
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoStepper
 import app.versoreader.shared.design.VersoToggle
-import app.versoreader.shared.design.drawTapZone
 import app.versoreader.shared.design.sceneColors
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.reader.TypefaceRow
 import app.versoreader.shared.settings.TextPreview
 import app.versoreader.shared.settings.nameKey
-import app.versoreader.shared.settings.noteKey
 import app.versoreader.shared.settings.readingTheme
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -93,6 +92,7 @@ class FirstLaunchChoices(
     val onFontSizeStep: (Int) -> Unit,
     val onVolumeButtons: (Boolean) -> Unit,
     val onAnimations: (Animations) -> Unit,
+    val onTapZones: (TapZone) -> Unit,
 )
 
 /** Step progress dots shown at the top of every onboarding screen. */
@@ -173,7 +173,7 @@ fun FirstLaunchPage(
                             lookup()
                         }
                         FirstLaunchStep.Readaloud -> PageTitle("first-launch-readaloud-title", "first-launch-readaloud-note")
-                        else -> Guide(settings)
+                        else -> Guide(settings, choices)
                     }
                 }
             }
@@ -181,7 +181,7 @@ fun FirstLaunchPage(
         val bottom = Modifier.align(Alignment.CenterHorizontally).widthIn(max = PAGE_WIDTH).fillMaxWidth()
         val next: @Composable () -> Unit = {
             VersoButton(
-                label = tr(if (step == FirstLaunchStep.entries.last()) "common-done" else "first-launch-next"),
+                label = tr(if (step == FirstLaunchStep.Guide) "first-launch-start-reading" else "first-launch-next"),
                 onClick = onNext,
             )
         }
@@ -359,21 +359,23 @@ private fun ColumnScope.Reading(
     VersoToggle(tr("settings-volume-buttons"), settings.volumeButtons, onChange = choices.onVolumeButtons)
 }
 
-/** Taps as the saved zones have them, the controls and holding a word. */
 @Composable
-private fun ColumnScope.Guide(settings: PhoneSettings?) {
+private fun Guide(settings: PhoneSettings?, choices: FirstLaunchChoices) {
     PageTitle("first-launch-guide-title")
     if (settings == null) return
-    val zone = settings.tapZones
-    val base = MaterialTheme.colorScheme.surface
-    val ink = MaterialTheme.colorScheme.onSurface
-    val accent = MaterialTheme.colorScheme.primary
-    Canvas(Modifier.align(Alignment.CenterHorizontally).padding(vertical = Space.s).size(120.dp, 152.dp)) {
-        drawTapZone(zone, base, ink, accent)
-    }
-    Tip(VersoIcons.BookOpen, tr(zone.noteKey()))
-    Tip(VersoIcons.List, tr("first-launch-guide-menu"))
-    Tip(VersoIcons.BookA, tr("first-launch-guide-hold"))
+    VersoControlLabel(tr("settings-tap-zones"))
+    val labels = TapZone.entries.associateWith { tr(it.nameKey()) }
+    TapZonePreviewChoices(settings.tapZones, labels::getValue, choices.onTapZones)
+    Spacer(Modifier.height(Space.xs))
+    Tip(VersoIcons.List, tr("first-launch-guide-controls"))
+    Tip(VersoIcons.BookA, tr("first-launch-guide-word"))
+    Tip(VersoIcons.Bookmark, tr("first-launch-guide-bookmark"))
+    Text(
+        tr("first-launch-guide-sync"),
+        Modifier.padding(top = Space.s),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable

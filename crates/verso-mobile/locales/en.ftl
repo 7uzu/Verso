@@ -518,8 +518,11 @@ first-launch-download-pack = Download · { $size }
 first-launch-readaloud-title = Meet Readalouds
 first-launch-readaloud-note = Read and listen together with synchronized sentence highlighting.
 first-launch-guide-title = In a book
-first-launch-guide-menu = The controls lead to the contents, search and text settings.
-first-launch-guide-hold = Hold a word to look it up, highlight it or add a note.
+first-launch-guide-controls = Tap the middle for the menu and Aa text settings.
+first-launch-guide-word = Hold a word to highlight it or look it up.
+first-launch-guide-bookmark = Tap the top right corner to bookmark a page.
+first-launch-guide-sync = Find Sync and Storyteller in Settings.
+first-launch-start-reading = Start reading
 first-launch-books =
     { $count ->
         [0] No books found yet

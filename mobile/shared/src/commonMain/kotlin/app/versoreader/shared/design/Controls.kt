@@ -684,14 +684,19 @@ fun TapZonePreviewChoices(
     val base = MaterialTheme.colorScheme.surface
     val ink = MaterialTheme.colorScheme.onSurface
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val columns = if (maxWidth > 560.dp) 4 else 2
+        val minWidth = 96.dp * LocalDensity.current.fontScale.coerceIn(1f, 2f)
+        val columns = when {
+            maxWidth > 560.dp && maxWidth >= minWidth * 4 + 36.dp -> 4
+            maxWidth >= minWidth * 2 + 12.dp -> 2
+            else -> 1
+        }
         Column(
             modifier = Modifier.fillMaxWidth().selectableGroup(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             TapZone.entries.chunked(columns).forEach { rowZones ->
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     rowZones.forEach { zone ->
@@ -700,6 +705,7 @@ fun TapZonePreviewChoices(
                         Column(
                             modifier = Modifier
                                 .weight(1f)
+                                .fillMaxHeight()
                                 .heightIn(min = 112.dp)
                                 .clip(shape)
                                 .background(
