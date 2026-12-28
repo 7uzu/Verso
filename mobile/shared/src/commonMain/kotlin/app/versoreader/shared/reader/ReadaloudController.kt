@@ -11,6 +11,7 @@ import app.versoreader.shared.core.ReaderNarration
 import app.versoreader.shared.core.ReaderEvent
 import app.versoreader.shared.core.ReaderPage
 import app.versoreader.shared.core.ReaderSession
+import app.versoreader.shared.core.WHOLE_CUE
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -64,8 +65,9 @@ data class ReadaloudState(
 
 /**
  * Follows the application player while this reader is bound, sleeping until the next clip begins or
- * ends; a jump, a new speed or track and a change of status wake it at once. The clip index stays stable
- * across layouts. Only a missing shape on a new cue or layout needs the book thread.
+ * ends, or the narrator should reach the next page within a sentence; a jump, a new speed or track and
+ * a change of status wake it at once. The clip index stays stable across layouts. Only a place the page
+ * doesn't hold needs the book thread.
  * The clips come after the book is open, and only once they are wanted: when the player has the
  * book, double-tap to play is enabled, or something here needs a place. What asked for one waits in [waiting].
  * The controls here ask the player, whose state comes back in [ReadaloudState.playback].
@@ -114,6 +116,12 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
     private var starting: ((AudioPoint?) -> Unit)? = null
     private var locatedCue: Int? = null
 
+    /** The page shown when [locatedCue] was asked for: a sentence over several is asked for on each. */
+    private var locatedFrom: Int? = null
+
+    /** The sentence started from a page it only continues on, which stays until its part there is read. */
+    private var keeps: Int? = null
+
     /** Asked for before the clips or the page's sentences came. */
     private var waiting: (() -> Unit)? = null
 
@@ -147,7 +155,9 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         if (event.generation > shapesOf) shapes.clear()
         shapesOf = event.generation
         shapes[event.page] = event.cueRects
-        if (shown?.let { it.generation == event.generation && it.page == event.page } == true) update()
+        if (shown?.let { it.generation == event.generation && it.page == event.page } != true) return
+        update()
+        watch()
     }
 
     /** The page's sentences; null while they aren't known. */
@@ -216,6 +226,7 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         synced = false
         readSince = false
         previewing = false
+        keeps = null
         invalidate()
         mutable.value = null
     }
@@ -238,6 +249,8 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         if (shown?.generation != page.generation) invalidate()
         shown = page
         update()
+        // The page says when to turn it.
+        watch()
     }
 
     internal fun preview(active: Boolean) {
@@ -258,12 +271,18 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
     internal fun browse() {
         browsing = true
         synced = false
+        keeps = null
         invalidate()
         update()
     }
 
     /** Goes to the audio's place and follows it from there. */
     fun syncToAudio() {
+        keeps = null
+        follow()
+    }
+
+    private fun follow() {
         browsing = false
         synced = true
         readSince = false
@@ -284,7 +303,7 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         if (previewing) return false
         invalidate()
         starting = found
-        session.locateCue(page.generation, request, null, position)
+        session.locateCue(page.generation, request, null, null, position)
         return true
     }
 
@@ -293,7 +312,8 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         waiting = null
         at = from
         player?.play(session.bookId, from)
-        syncToAudio()
+        keeps = nearest(from)
+        follow()
     }
 
     /** The sentence at a point of the page, in its pixels. */
@@ -383,7 +403,29 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         }
     }
 
-    private fun ReaderPage.shows(cue: Int?) = cue != null && sentences().orEmpty().any { cue in it.cues }
+    private fun ReaderPage.shape(cue: Int?): CueGeometry? =
+        if (cue == null) null else sentences()?.firstOrNull { cue in it.cues }
+
+    /** Whether the page has the part of [cue] that is read at [point]. */
+    private fun ReaderPage.holds(cue: Int?, point: AudioPoint): Boolean {
+        val shape = shape(cue) ?: return false
+        val from = turnAt(cue!!, shape.from) ?: return true
+        val to = turnAt(cue, shape.to) ?: return true
+        return (shape.from == 0 || point.positionMs >= from || cue == keeps) &&
+            (shape.to == WHOLE_CUE || point.positionMs < to)
+    }
+
+    /** When [share] of [cue] has been read at a constant pace; null for a clip without an end. */
+    private fun turnAt(cue: Int, share: Int): Long? = cues[cue].run {
+        // Rounded up, as [progress] is down: Rust then finds the next page from this moment on.
+        endMs?.let { beginMs + ((it - beginMs) * share + WHOLE_CUE - 1) / WHOLE_CUE }
+    }
+
+    private fun progress(cue: Int, point: AudioPoint): Int? = cues[cue].run {
+        endMs?.let {
+            ((point.positionMs - beginMs) * WHOLE_CUE / (it - beginMs)).coerceIn(0L, WHOLE_CUE.toLong()).toInt()
+        }
+    }
 
     /** The clip that plays at [point]; null between clips. */
     private fun active(point: AudioPoint): Int? = nearest(point)?.takeIf {
@@ -399,10 +441,12 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         return before.takeIf { cues[next].beginMs - end <= HELD_GAP_MS }
     }
 
-    /** How long the player takes from [point] to where another clip begins, or the one heard ends. */
+    /** How long the player takes from [point] to where a clip begins, or the one heard ends or leaves the page. */
     private fun untilChange(point: AudioPoint, speed: Float): Long {
-        val heard = nearest(point)?.let(cues::get)
-        val change = listOfNotNull(heard?.beginMs, heard?.endMs, after(point)?.let { cues[it].beginMs })
+        val cue = nearest(point)
+        val heard = cue?.let(cues::get)
+        val turn = shown?.shape(cue)?.takeIf { it.to < WHOLE_CUE }?.let { turnAt(cue!!, it.to) }
+        val change = listOfNotNull(heard?.beginMs, heard?.endMs, turn, after(point)?.let { cues[it].beginMs })
             .filter { it > point.positionMs }.minOrNull() ?: return LOOK_MS.last
         return ceil((change - point.positionMs) / speed.toDouble()).toLong().coerceIn(LOOK_MS)
     }
@@ -429,13 +473,18 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
         // Until then there is nothing to compare the page with.
         val told = ready()
         if (page != null && (told || browsing)) {
-            heard?.let { place -> if (at == null && !browsing && page.shows(active(place))) at = place }
+            heard?.let { place -> if (at == null && !browsing && page.holds(active(place), place)) at = place }
             heard = null
         }
-        val target = at?.let(::nearest)
-        if (page != null && told && readSince && at != null) {
+        val point = at
+        val target = point?.let(::nearest)
+        if (page != null && told && readSince && point != null) {
             readSince = false
-            if (!page.shows(target)) browsing = true
+            if (!page.holds(target, point)) browsing = true
+        }
+        keeps?.let { cue ->
+            val from = page?.shape(cue)?.let { turnAt(cue, it.from) }
+            if (point == null || cue != target || from != null && point.positionMs >= from) keeps = null
         }
         val cue = at?.let(::active)
         val marked = at?.let(::markedAt)
@@ -450,11 +499,12 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
             return action()
         }
         if (held || starting != null || browsing) return
-        if (target == null || page.shows(target)) {
+        if (target == null || page.holds(target, point)) {
             if (locatedCue != null) invalidate()
-        } else if (locatedCue != target) {
+        } else if (locatedCue != target || locatedFrom != page.page) {
             locatedCue = target
-            session.locateCue(page.generation, ++request, target, null)
+            locatedFrom = page.page
+            session.locateCue(page.generation, ++request, target, progress(target, point), null)
         }
     }
 }

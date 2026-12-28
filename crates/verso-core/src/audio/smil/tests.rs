@@ -41,6 +41,14 @@ pub(crate) fn fixture(path: &Path) -> SmilTimeline {
     compile(file, size, &AtomicBool::new(false)).unwrap().index()
 }
 
+/// The `fixture` at `path`, whose first sentence has a second clip.
+pub(crate) fn with_second_clip(path: &Path) -> SmilTimeline {
+    let mut timeline = fixture(path);
+    timeline.cues.push(timeline.cues[0].clone());
+    timeline.by_id.clear();
+    timeline.index()
+}
+
 #[test]
 fn spine_order_fragmentless_clips_and_shared_zip_track() {
     let dir = tempfile::tempdir().unwrap();

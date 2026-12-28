@@ -178,8 +178,10 @@ internal class AndroidReaderSession(
 
     override fun attachNarration() = run("attach_narration") { it.attachNarration() }
 
-    override fun locateCue(generation: Long, requestId: Long, cue: Int?, position: String?) =
-        run("locate_cue") { it.locateCue(generation.toULong(), requestId.toULong(), cue?.toUInt(), position) }
+    override fun locateCue(generation: Long, requestId: Long, cue: Int?, progress: Int?, position: String?) =
+        run("locate_cue") {
+            it.locateCue(generation.toULong(), requestId.toULong(), cue?.toUInt(), progress?.toUInt(), position)
+        }
 
     override fun followCue(generation: Long, page: Int) =
         run("follow_cue") { it.followCue(generation.toULong(), page.toUInt()) }
@@ -771,6 +773,8 @@ private fun RustCueGeometry.toModel() = CueGeometry(
     rects.map { SelectionRect(it.x, it.y, it.width, it.height) },
     lines.map { line -> line?.let { CueLine(it.baseline, it.xHeight, it.underline) } },
     ends.map { CueEnds(it.left, it.right) },
+    from.toInt(),
+    to.toInt(),
 )
 
 internal fun RustFinishUndo.toModel() = FinishUndo(

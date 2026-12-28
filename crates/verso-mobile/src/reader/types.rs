@@ -432,6 +432,9 @@ pub struct CueGeometry {
     pub lines: Vec<Option<CueLine>>,
     /// For each of `rects`.
     pub ends: Vec<CueEnds>,
+    /// The page's part of the sentence, in millionths of its characters.
+    pub from: u32,
+    pub to: u32,
 }
 
 /// The sides of a sentence's part of a line with no other narrated text

@@ -74,6 +74,8 @@ pub(super) fn shapes(cue_rects: &[ReadaloudCueGeometry], tolerance: i32) -> Vec<
         rects: evened(&shape.rects, tolerance),
         lines: shape.lines.iter().map(|l| l.as_ref().map(line)).collect(),
         ends: shape.rects.iter().map(|rect| ends(rect, cue_rects)).collect(),
+        from: shape.from,
+        to: shape.to,
     };
     cue_rects.iter().map(shape).collect()
 }

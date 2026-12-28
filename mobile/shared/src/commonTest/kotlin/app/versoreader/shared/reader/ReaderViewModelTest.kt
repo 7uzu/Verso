@@ -63,6 +63,7 @@ import app.versoreader.shared.core.StatsTotals
 import app.versoreader.shared.core.SyncOfferForm
 import app.versoreader.shared.core.TapZone
 import app.versoreader.shared.core.Theme
+import app.versoreader.shared.core.WHOLE_CUE
 import app.versoreader.shared.settings.SettingsStore
 import app.versoreader.shared.settings.footerLeftField
 import app.versoreader.shared.settings.footerRightField
@@ -143,6 +144,7 @@ class ReaderViewModelTest {
         )
         val shape = CueGeometry(listOf(0), listOf(SelectionRect(2, 4, 40, 20)), listOf(null))
         first.page.value = first.page.value!!.copy(revision = 1, cueRects = listOf(shape))
+        first.sentences[2] = listOf(shape.copy(cues = listOf(1)))
         first.narration.value = narration
         player.play("book")
         runCurrent()
@@ -427,7 +429,11 @@ class ReaderViewModelTest {
     @Test
     fun aPausedPlayerMovesTheReaderOnlyToWhatWasHeardLastOrWhenAsked() = readaloudTest {
         // Opened again after reading on, after listening on, and from the player.
-        for ((listened, along) in listOf(false to false, true to false, false to true)) {
+        // The last page has only the end of the sentence, which the audio hasn't reached.
+        val end = part(2, 500_000, WHOLE_CUE)
+        for ((listened, along, shown) in listOf(
+            Triple(false, false, null), Triple(true, false, null), Triple(false, true, null), Triple(false, false, end),
+        )) {
             val read = openReadaloud()
             val vm = read.vm
             vm.readaloud.play()
@@ -439,12 +445,95 @@ class ReaderViewModelTest {
             vm.open("book", screen, alongAudio = along)
             runCurrent()
             val again = read.core.reader.value as FakeReaderSession
+            shown?.let { again.page.value = again.page.value!!.copy(revision = 1, cueRects = listOf(it)) }
             again.narration.value = narration(listened)
             runCurrent()
             val stays = !listened && !along
             assertEquals(if (stays) null else 2, again.cueLookup?.cue, "$listened $along")
             assertEquals(stays, vm.readaloud.state.value!!.offersSync)
         }
+    }
+
+    private fun part(cue: Int, from: Int, to: Int) =
+        CueGeometry(listOf(cue), listOf(SelectionRect(0, 0, 400, 100)), listOf(null), from = from, to = to)
+
+    /** Pages 0 to 2 have the first sentence, read in 10 s: a quarter, a quarter and a half of it. */
+    private fun FakeReaderSession.splitFirstSentence() {
+        sentences[0] = listOf(part(0, 0, 250_000))
+        sentences[1] = listOf(part(0, 250_000, 500_000))
+        sentences[2] = listOf(part(0, 500_000, WHOLE_CUE))
+        page.value = pageAt(0)!!.copy(revision = 1)
+    }
+
+    @Test
+    fun aSentenceOverSeveralPagesIsFollowedFromPageToPage() = readaloudTest {
+        val read = openReadaloud()
+        val session = read.session
+        session.splitFirstSentence()
+        read.vm.readaloud.play()
+        runCurrent()
+        fun located(progress: Int, page: Int) {
+            val ask = assertNotNull(session.cueLookup)
+            assertEquals(0 to progress, ask.cue to session.cueProgress)
+            session.emit(ask.copy(page = page))
+            runCurrent()
+            assertEquals(page, session.pageJumps.last())
+        }
+
+        read.player.seekTo(AudioPoint(0, 2_000))
+        runCurrent()
+        read.backend.playTo(2_500)
+        advanceTimeBy(499)
+        assertNull(session.cueLookup, "its part of the page is still read")
+        advanceTimeBy(2)
+        located(progress = 250_000, page = 1)
+
+        read.player.seekTo(AudioPoint(0, 4_600))
+        runCurrent()
+        read.backend.playTo(5_000)
+        advanceTimeBy(401)
+        located(progress = 500_000, page = 2)
+
+        read.player.seekTo(AudioPoint(0, 1_000))
+        runCurrent()
+        located(progress = 100_000, page = 0)
+
+        // The answer to an earlier place comes after another seek.
+        read.player.seekTo(AudioPoint(0, 6_000))
+        runCurrent()
+        val late = assertNotNull(session.cueLookup)
+        read.player.seekTo(AudioPoint(0, 4_600))
+        runCurrent()
+        session.emit(late.copy(page = 2))
+        runCurrent()
+        located(progress = 460_000, page = 1)
+        // The page that came has little left to read.
+        read.backend.playTo(5_000)
+        advanceTimeBy(401)
+        located(progress = 500_000, page = 2)
+        assertEquals(listOf(1, 2, 0, 2, 1, 2), session.pageJumps)
+    }
+
+    @Test
+    fun aSentenceStartedFromItsSecondPageStaysThereUntilItsPartIsRead() = readaloudTest {
+        val read = openReadaloud()
+        val session = read.session
+        session.splitFirstSentence()
+        read.vm.turn(true)
+        runCurrent()
+        read.vm.readaloud.playFromHere()
+        val ask = assertNotNull(session.cueLookup)
+        session.emit(ask.copy(cue = 0))
+        runCurrent()
+        assertEquals(AudioPoint(0, 0), read.backend.at)
+        for (at in listOf(1_000L, 3_000L)) {
+            read.backend.playTo(at)
+            advanceTimeBy(1_001)
+            assertEquals(ask, session.cueLookup, "at $at")
+        }
+        read.backend.playTo(5_000)
+        advanceTimeBy(1_001)
+        assertEquals(500_000, session.cueProgress)
     }
 
     @Test

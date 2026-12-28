@@ -431,6 +431,11 @@ int verso_cre_annotation_geometry(VersoCreDoc *doc, int page, int kept);
 int verso_cre_resolve_id(VersoCreDoc *doc, int spine, const char *id, int *last);
 // Like annotation_geometry, leaves rectangles and lines in the selection.
 int verso_cre_id_geometry(VersoCreDoc *doc, int page, int spine, const char *id);
+// The share of the element's characters before the screen, up to
+// VERSO_CRE_ID_WHOLE, also past the last screen. -1 for a missing id and for a
+// screen without a range, such as a cover.
+enum { VERSO_CRE_ID_WHOLE = 1000000 };
+int verso_cre_id_share(VersoCreDoc *doc, int page, int spine, const char *id);
 // The innermost enclosing id that `wanted` takes, or the first following one,
 // up to spine item `last`. A fragment's own (empty) id comes after those in it.
 typedef int (*VersoCreIdFilter)(const void *context, int spine, const char *id);

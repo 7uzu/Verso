@@ -5,7 +5,7 @@
 #[cfg(feature = "audio")]
 mod epub;
 #[cfg(feature = "audio")]
-pub use epub::ResolvedId;
+pub use epub::{ID_WHOLE, ResolvedId};
 #[cfg(feature = "audio")]
 use std::os::raw::c_void;
 use std::os::raw::{c_char, c_int, c_longlong};
@@ -164,6 +164,8 @@ unsafe extern "C" {
     pub fn verso_cre_resolve_id(doc: *mut VersoCreDoc, spine: c_int, id: *const c_char, last: *mut c_int) -> c_int;
     #[cfg(feature = "audio")]
     pub fn verso_cre_id_geometry(doc: *mut VersoCreDoc, page: c_int, spine: c_int, id: *const c_char) -> c_int;
+    #[cfg(feature = "audio")]
+    pub fn verso_cre_id_share(doc: *mut VersoCreDoc, page: c_int, spine: c_int, id: *const c_char) -> c_int;
     #[cfg(feature = "audio")]
     pub fn verso_cre_nearest_id(
         doc: *mut VersoCreDoc,
