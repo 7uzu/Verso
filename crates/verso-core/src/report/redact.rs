@@ -71,6 +71,7 @@ impl Redactor {
                 spans.push((offset + at.start, offset + at.end, "<redacted>"));
             }
             paths(&lower, offset, &mut spans);
+            engine_names(&lower, offset, &mut spans);
             offset += raw.len();
         }
         spans.sort_unstable_by_key(|&(start, end, _)| (start, Reverse(end)));
@@ -214,6 +215,29 @@ fn paths(line: &str, offset: usize, spans: &mut Vec<Span>) {
         // trailing diagnostics to exposing an unquoted filename.
         skip = value_end(at);
         spans.push((offset + start, offset + skip - kept_extension(&line[at..skip]), "<path>"));
+    }
+}
+
+/// crengine's errors name the book's layout cache after the book
+/// (`Some_Ti-thor.epub.571d7876.0.cr3`, never with a space), and name files
+/// inside a book at the end of the line.
+fn engine_names(line: &str, offset: usize, spans: &mut Vec<Span>) {
+    for (at, found) in line.match_indices(".cr3") {
+        let start = line[..at].rfind([' ', '\t', '/', '"']).map_or(0, |i| i + 1);
+        spans.push((offset + start, offset + at + found.len(), "<cache>"));
+    }
+    for message in [
+        "cannot open stream by name ",
+        "cannot read archive contents from ",
+        "cannot open archive file ",
+        "cannot open coverpage image from ",
+        "document type is not xml/xhtml for fragment ",
+        "go to link: cannot find file ",
+        "zip stream ",
+    ] {
+        if let Some(at) = line.find(message) {
+            spans.push((offset + at + message.len(), offset + line.len(), "<redacted>"));
+        }
     }
 }
 

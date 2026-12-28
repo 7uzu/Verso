@@ -228,6 +228,18 @@ fn paths_keep_only_known_book_extensions() {
     );
 }
 
+#[test]
+fn engine_errors_keep_no_names() {
+    assert_eq!(
+        Redactor::default().redact(
+            "ERROR crengine: ldomDocCache::openExisting - File Private_Ti-thor.epub.571d7876.0.cr3 is not found\n\
+             ERROR crengine: Cannot open stream by name images/Private name.jpg\nnext"
+        ),
+        "ERROR crengine: ldomDocCache::openExisting - File <cache> is not found\n\
+         ERROR crengine: Cannot open stream by name <redacted>\nnext"
+    );
+}
+
 /// Made by the Rust that builds this, so that a new wording is noticed.
 #[test]
 fn slicing_panics_keep_nothing_of_their_text() {
