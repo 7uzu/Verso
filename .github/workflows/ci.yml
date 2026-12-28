@@ -200,7 +200,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: verso-release
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
           save-if: 'false'
       - uses: actions/download-artifact@v8
         with:
