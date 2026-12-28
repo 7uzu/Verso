@@ -861,6 +861,7 @@ mod tests {
 
     /// A port that refuses connections: a socket is bound to it but never
     /// listens. A released port could go to another test's server meanwhile.
+    #[cfg(not(target_os = "macos"))]
     fn refusing_port() -> (std::os::fd::OwnedFd, u16) {
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
         let error = std::io::Error::last_os_error;
@@ -878,6 +879,14 @@ mod tests {
             assert_eq!(libc::getsockname(fd.as_raw_fd(), ptr, &mut len), 0, "getsockname: {}", error());
             (fd, u16::from_be(addr.sin_port))
         }
+    }
+
+    /// macOS drops connections to a bound socket that doesn't listen, and
+    /// refuses them only on a free port.
+    #[cfg(target_os = "macos")]
+    fn refusing_port() -> ((), u16) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        ((), listener.local_addr().unwrap().port())
     }
 
     #[test]
