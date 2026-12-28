@@ -139,6 +139,7 @@ class FirstLaunchViewModel(
     /** A new install goes to the pages; any other is done. */
     private suspend fun afterFolder() {
         val saved = settings.load()
+        if (_state.value.show == false) return
         if (saved?.firstLaunchDone == false && saved.firstLaunchStep != null) {
             goTo(FirstLaunchStep.Look)
         } else {
@@ -147,8 +148,17 @@ class FirstLaunchViewModel(
     }
 
     private suspend fun goTo(step: FirstLaunchStep) {
-        _state.update { it.copy(show = true, step = step, temporaryFolder = null) }
-        settings.edit { it.copy(firstLaunchStep = step) }
+        var moved = false
+        _state.update {
+            if (it.show == false) {
+                it
+            } else {
+                moved = true
+                it.copy(show = true, step = step, temporaryFolder = null)
+            }
+        }
+        if (!moved) return
+        settings.edit { if (it.firstLaunchDone) it else it.copy(firstLaunchStep = step) }
     }
 
     private suspend fun complete() {

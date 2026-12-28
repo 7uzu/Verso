@@ -12,7 +12,8 @@ use verso_core::net::Timeouts;
 use verso_core::net::test_server::{Gate, Reply, Server};
 
 use super::catalog::{
-    MAX_MANIFEST_BYTES, MAX_SAMPLE_BYTES, MAX_SAMPLE_ID_BYTES, MAX_SAMPLES, MAX_URL_BYTES, SampleSource, parse_manifest,
+    MAX_MANIFEST_BYTES, MAX_SAMPLE_BYTES, MAX_SAMPLE_DURATION_SECONDS, MAX_SAMPLE_ID_BYTES, MAX_SAMPLES, MAX_URL_BYTES,
+    SampleSource, parse_manifest,
 };
 use super::*;
 use crate::app::NetworkLink;
@@ -199,6 +200,20 @@ fn manifest_validation_enforces_origin_url_and_field_bounds() {
     for bad_size in [0, MAX_SAMPLE_BYTES + 1] {
         let body = manifest_json(serde_json::json!([valid_entry(good_url, bad_size, &hash)]));
         assert!(matches!(parse_manifest(&body, &source), Err(SampleError::CatalogInvalid { .. })));
+    }
+
+    // duration_seconds bounded to MAX_SAMPLE_DURATION_SECONDS
+    let mut max_dur = valid_entry(good_url, 1024, &hash);
+    max_dur["duration_seconds"] = serde_json::json!(MAX_SAMPLE_DURATION_SECONDS);
+    assert!(parse_manifest(&manifest_json(serde_json::json!([max_dur])), &source).is_ok());
+    for bad_dur in [MAX_SAMPLE_DURATION_SECONDS + 1, u64::MAX] {
+        let mut entry = valid_entry(good_url, 1024, &hash);
+        entry["duration_seconds"] = serde_json::json!(bad_dur);
+        let body = manifest_json(serde_json::json!([entry]));
+        assert!(
+            matches!(parse_manifest(&body, &source), Err(SampleError::CatalogInvalid { .. })),
+            "expected rejection for duration_seconds: {bad_dur}"
+        );
     }
 
     // Bad filenames (non-epub, hidden, traversal)
@@ -500,21 +515,28 @@ fn cancel_deletes_part_file_and_allows_immediate_retry_and_ignores_duplicate() {
     samples.download("speckled-band".into()).unwrap();
     assert_eq!(downloads_started.load(Ordering::SeqCst), 1);
 
-    // Cancel while still blocked on `gate`: part file is deleted immediately
-    // and immediate retry finishes without waiting for `gate` or idle timeout
+    // Cancel while still blocked on `gate`: reservation is released immediately
+    // while the abandoned thread retains its own part file until exit, so an
+    // immediate retry safely gets a separate part file without truncation.
+    let imports_dir = app.paths.imports.as_ref().unwrap();
     samples.cancel("speckled-band".into()).unwrap();
     let (cancelled_snap, _) = wait_snapshot(&samples, |s| s.working.is_none());
     assert_eq!(cancelled_snap.failed.unwrap().error, SampleError::Cancelled);
-    assert!(part_files_in(app.paths.imports.as_ref().unwrap()).is_empty());
+    assert_eq!(part_files_in(imports_dir).len(), 1);
 
-    // Immediate retry succeeds while first socket is still gated
+    // Immediate retry succeeds while first socket is still gated (using a second part file)
     samples.download("speckled-band".into()).unwrap();
     let (done_snap, _) = wait_snapshot(&samples, |s| s.working.is_none() && s.installed.len() == 1);
     assert!(done_snap.failed.is_none());
     assert_eq!(downloads_started.load(Ordering::SeqCst), 2);
 
-    // Unblock abandoned thread so test server shuts down cleanly
+    // Unblock abandoned thread and verify all `.part` files are deleted once it exits
     gate.open();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !part_files_in(imports_dir).is_empty() {
+        assert!(Instant::now() < deadline, "abandoned part file was not cleaned up");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]
@@ -554,7 +576,12 @@ fn existing_matching_book_deduplicates_without_downloading_again() {
         .unwrap();
 
     samples.refresh().unwrap();
-    wait_snapshot(&samples, |s| !s.fetching && s.samples.len() == 1);
+    let (refreshed, _) = wait_snapshot(&samples, |s| !s.fetching && s.samples.len() == 1);
+    // Pre-existing fingerprinted book matches immediately in reconcile_installed.
+    assert_eq!(
+        refreshed.installed,
+        vec![InstalledSample { sample_id: "speckled-band".into(), book_id: existing_id.clone() }]
+    );
 
     samples.download("speckled-band".into()).unwrap();
     let (snap, _) = wait_snapshot(&samples, |s| s.working.is_none() && s.installed.len() == 1);
@@ -615,4 +642,197 @@ fn app_samples_is_lazy_and_reuses_live_instance() {
     let s1 = app.samples().unwrap();
     let s2 = app.samples().unwrap();
     assert!(Arc::ptr_eq(&s1, &s2));
+}
+
+#[test]
+fn invalid_book_frozen_store_and_not_found_fail_cleanly() {
+    let epub = fixture_epub_bytes();
+    let epub_hash = sha256_hex(&epub);
+    let epub_len = epub.len() as u64;
+
+    // 1. InvalidBook (non-EPUB / corrupt bytes with matching SHA-256)
+    {
+        let garbage = b"not a zip or epub at all, just plain text bytes".to_vec();
+        let garbage_hash = sha256_hex(&garbage);
+        let garbage_len = garbage.len() as u64;
+        let body = garbage.clone();
+        let server = Server::answering(move |req| match req.path.as_str() {
+            "/samples/catalog.json" => {
+                let url = format!("http://{}/samples/bad.epub", req.header("host").unwrap());
+                Reply::Ok(manifest_json(serde_json::json!([valid_entry(&url, garbage_len, &garbage_hash)])))
+            }
+            "/samples/bad.epub" => Reply::Ok(body.clone()),
+            _ => Reply::Status(404),
+        });
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker.clone());
+        app.set_network_link(NetworkLink::Connected).unwrap();
+        let (library, samples) = open_test_samples(&app, waker, &server.url(""));
+        samples.refresh().unwrap();
+        wait_snapshot(&samples, |s| !s.fetching && s.samples.len() == 1);
+        samples.download("speckled-band".into()).unwrap();
+        let (snap, _) = wait_snapshot(&samples, |s| s.working.is_none() && s.failed.is_some());
+        assert!(matches!(snap.failed.unwrap().error, SampleError::InvalidBook { .. }));
+        assert!(part_files_in(app.paths.imports.as_ref().unwrap()).is_empty());
+        assert_eq!(library.worker().current().books.len(), 0);
+    }
+
+    // 2. Frozen store aborts without writing book or samples.json
+    {
+        let body = epub.clone();
+        let hash = epub_hash.clone();
+        let server = Server::answering(move |req| match req.path.as_str() {
+            "/samples/catalog.json" => {
+                let url = format!("http://{}/samples/book.epub", req.header("host").unwrap());
+                Reply::Ok(manifest_json(serde_json::json!([valid_entry(&url, epub_len, &hash)])))
+            }
+            "/samples/book.epub" => Reply::Ok(body.clone()),
+            _ => Reply::Status(404),
+        });
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker.clone());
+        app.set_network_link(NetworkLink::Connected).unwrap();
+        let (library, samples) = open_test_samples(&app, waker, &server.url(""));
+        samples.refresh().unwrap();
+        wait_snapshot(&samples, |s| !s.fetching && s.samples.len() == 1);
+        app.store.freeze();
+        samples.download("speckled-band".into()).unwrap();
+        let (snap, _) = wait_snapshot(&samples, |s| s.working.is_none() && s.failed.is_some());
+        assert_eq!(snap.failed.unwrap().error, SampleError::Frozen);
+        assert!(!app.paths.data.join("samples.json").exists());
+        assert_eq!(library.worker().current().books.len(), 0);
+    }
+
+    // 3. NotFound for unknown sample ID
+    {
+        let server = Server::start(vec![]);
+        let waker = TestWaker::new();
+        let (_dir, app) = test_app(waker.clone());
+        let (_lib, samples) = open_test_samples(&app, waker, &server.url(""));
+        samples.download("unknown-id".into()).unwrap();
+        let (snap, _) = wait_snapshot(&samples, |s| s.failed.is_some());
+        assert_eq!(snap.failed, Some(SampleFailure { sample_id: "unknown-id".into(), error: SampleError::NotFound }));
+    }
+}
+
+#[test]
+fn valid_samples_json_reloads_across_fresh_instance_reconciled_with_library() {
+    let epub = fixture_epub_bytes();
+    let hash = sha256_hex(&epub);
+    let epub_len = epub.len() as u64;
+    let epub_s = epub.clone();
+    let server = Server::answering(move |req| match req.path.as_str() {
+        "/samples/catalog.json" => {
+            let url = format!("http://{}/samples/book.epub", req.header("host").unwrap());
+            Reply::Ok(manifest_json(serde_json::json!([valid_entry(&url, epub_len, &hash)])))
+        }
+        "/samples/book.epub" => Reply::Ok(epub_s.clone()),
+        _ => Reply::Status(404),
+    });
+
+    let waker = TestWaker::new();
+    let (_dir, app) = test_app(waker.clone());
+    app.set_network_link(NetworkLink::Connected).unwrap();
+    let (library, samples1) = open_test_samples(&app, waker.clone(), &server.url(""));
+    samples1.refresh().unwrap();
+    wait_snapshot(&samples1, |s| !s.fetching && s.samples.len() == 1);
+    samples1.download("speckled-band".into()).unwrap();
+    let (done, _) = wait_snapshot(&samples1, |s| s.working.is_none() && s.installed.len() == 1);
+    let book_id = done.installed[0].book_id.clone();
+    drop(samples1);
+
+    // Open a fresh Samples instance without refreshing the catalog: it loads
+    // verso/samples.json and reconciles against the live library index.
+    let samples2 = Samples::open_with_timeouts(
+        app.store.worker_clone(),
+        library.worker().clone(),
+        app.network().clone(),
+        SampleSource::for_test(&server.url("")),
+        test_timeouts(),
+        waker,
+    )
+    .unwrap();
+    let (reloaded, _) = wait_snapshot(&samples2, |s| s.installed.len() == 1);
+    assert_eq!(reloaded.installed, vec![InstalledSample { sample_id: "speckled-band".into(), book_id }]);
+}
+
+#[test]
+fn cancel_queued_download_and_cancel_when_idle() {
+    let epub = fixture_epub_bytes();
+    let hash = sha256_hex(&epub);
+    let epub_len = epub.len() as u64;
+    let gate = Gate::new();
+    let (gate_s, epub_s) = (gate.clone(), epub.clone());
+    let server = Server::answering(move |req| match req.path.as_str() {
+        "/samples/catalog.json" => {
+            let host = req.header("host").unwrap();
+            let mut first = valid_entry(&format!("http://{host}/samples/first.epub"), epub_len, &hash);
+            first["id"] = serde_json::json!("first-sample");
+            let mut second = valid_entry(&format!("http://{host}/samples/second.epub"), epub_len, &hash);
+            second["id"] = serde_json::json!("second-sample");
+            Reply::Ok(manifest_json(serde_json::json!([first, second])))
+        }
+        "/samples/first.epub" => Reply::Gated(epub_s.clone(), 1024, gate_s.clone()),
+        "/samples/second.epub" => Reply::Ok(epub_s.clone()),
+        _ => Reply::Status(404),
+    });
+
+    let waker = TestWaker::new();
+    let (_dir, app) = test_app(waker.clone());
+    app.set_network_link(NetworkLink::Connected).unwrap();
+    let (_lib, samples) = open_test_samples(&app, waker, &server.url(""));
+
+    // Cancel when idle is a no-op (no failure emitted)
+    let (before_idle, _) = wait_snapshot(&samples, |s| s.revision >= 1);
+    samples.cancel("speckled-band".into()).unwrap();
+    assert!(samples.drain().unwrap().is_empty());
+    assert!(samples.snapshot().unwrap().failed.is_none());
+    assert_eq!(samples.snapshot().unwrap().revision, before_idle.revision);
+
+    // Refresh, start first (gated), queue second, then cancel the queued second
+    samples.refresh().unwrap();
+    wait_snapshot(&samples, |s| !s.fetching && s.samples.len() == 2);
+    samples.download("first-sample".into()).unwrap();
+    wait_snapshot(
+        &samples,
+        |s| matches!(s.working, Some(SampleWorking { ref id, step: SampleStep::Downloading { .. } }) if id == "first-sample"),
+    );
+    samples.download("second-sample".into()).unwrap();
+    samples.cancel("second-sample".into()).unwrap();
+
+    let (snap, _) = wait_snapshot(&samples, |s| {
+        s.failed.as_ref().is_some_and(|f| f.sample_id == "second-sample" && f.error == SampleError::Cancelled)
+    });
+    assert_eq!(snap.working.as_ref().map(|w| w.id.as_str()), Some("first-sample"));
+
+    // Unblock first and let it finish; second must never have been requested
+    gate.open();
+    wait_snapshot(&samples, |s| s.working.is_none() && s.installed.iter().any(|i| i.sample_id == "first-sample"));
+    assert!(!server.paths().iter().any(|p| p == "/samples/second.epub"));
+}
+
+#[test]
+fn connectivity_transition_wakes_samples_and_clears_offline() {
+    let server = Server::start(vec![]);
+    let waker = TestWaker::new();
+    let (_dir, app) = test_app(waker.clone());
+    app.set_network_link(NetworkLink::Off).unwrap();
+
+    let (_lib, samples) = open_test_samples(&app, waker.clone(), &server.url(""));
+    let (offline_snap, _) = wait_snapshot(&samples, |s| s.offline);
+    assert!(offline_snap.offline);
+    waker.take();
+
+    // Transition Off -> Connected wakes via dirty::NETWORK and clears snapshot.offline
+    app.set_network_link(NetworkLink::Connected).unwrap();
+    let wakes = waker.take();
+    assert!(
+        wakes.iter().any(|bits| (*bits & (Subsystem::Samples as u32)) != 0),
+        "expected dirty::NETWORK wake covering Subsystem::Samples; got {wakes:?}"
+    );
+    let events = samples.drain().unwrap();
+    assert!(
+        events.iter().any(|ev| matches!(ev, SamplesEvent::Snapshot { snapshot } if !snapshot.offline)),
+        "expected snapshot with offline=false; got {events:?}"
+    );
 }

@@ -157,12 +157,38 @@ class FirstLaunchViewModelTest {
         advanceUntilIdle()
         assertEquals(true, viewModel.state.value.show)
         assertEquals(FirstLaunchStep.Welcome, viewModel.state.value.step)
+
         viewModel.next()
         advanceUntilIdle()
         assertEquals(false, viewModel.state.value.show)
         assertEquals(true, core.settings.phoneSettings.firstLaunchDone)
         assertNull(core.settings.phoneSettings.firstLaunchStep)
+
+        val next = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
+        advanceUntilIdle()
+        assertEquals(false, next.state.value.show)
         viewModel.viewModelScope.cancel()
+        next.viewModelScope.cancel()
+    }
+
+    @Test
+    fun bookImportedRacingWithNextKeepsFirstLaunchClosedWithoutOverwritingStep() = runTest(dispatcher) {
+        for (startStep in listOf(FirstLaunchStep.Welcome, FirstLaunchStep.Look)) {
+            val core = newInstall(startStep)
+            val viewModel = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
+            advanceUntilIdle()
+            assertEquals(true, viewModel.state.value.show)
+
+            // Queue next() and bookImported() before either coroutine runs.
+            viewModel.next()
+            viewModel.bookImported()
+            advanceUntilIdle()
+
+            assertEquals(false, viewModel.state.value.show, "$startStep")
+            assertEquals(true, core.settings.phoneSettings.firstLaunchDone, "$startStep")
+            assertNull(core.settings.phoneSettings.firstLaunchStep, "$startStep")
+            viewModel.viewModelScope.cancel()
+        }
     }
 
     @Test
@@ -208,29 +234,6 @@ class FirstLaunchViewModelTest {
             assertEquals(shown, core.settings.phoneSettings.firstLaunchStep)
             viewModel.viewModelScope.cancel()
         }
-    }
-
-    @Test
-    fun freshInstallShowsWelcomeAndNextCompletesLegacyInstall() = runTest(dispatcher) {
-        val core = FakeVersoCore().apply {
-            library.librarySnapshot.value = LibrarySnapshot(revision = 0, partial = false, cached = false, books = emptyList())
-        }
-        val importer = FakeImporter()
-        val store = SettingsStore(core)
-        val viewModel = FirstLaunchViewModel(core, importer, store)
-        advanceUntilIdle()
-        assertEquals(true, viewModel.state.value.show)
-
-        viewModel.next()
-        advanceUntilIdle()
-        assertFalse(viewModel.state.value.show == true)
-        assertEquals(true, core.settings.phoneSettings.firstLaunchDone)
-
-        val next = FirstLaunchViewModel(core, FakeImporter(), SettingsStore(core))
-        advanceUntilIdle()
-        assertEquals(false, next.state.value.show)
-        viewModel.viewModelScope.cancel()
-        next.viewModelScope.cancel()
     }
 
     @Test

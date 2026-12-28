@@ -9,9 +9,11 @@
 //!   `library_worker.current_nowait()`. All network I/O and `verso/samples.json`
 //!   reads/writes run on the sample worker thread.
 //! - **Non-blocking cancel & immediate retry.** Cancelling while reading from
-//!   the socket releases `StrideReservation` and drops `PartFile` immediately
-//!   and abandons the blocked socket thread, so an immediate retry starts on a
-//!   fresh worker thread without waiting for the 20 s idle timeout.
+//!   the socket releases `StrideReservation` immediately and abandons the
+//!   blocked socket thread, while `PartFile` stays owned on that thread until
+//!   it exits. An immediate retry starts on a fresh worker thread with a
+//!   separate part file without waiting for the 20 s idle timeout or racing on
+//!   truncation.
 //!
 //! Children: `types` (flat UniFFI records and enums), `catalog` (manifest
 //! parsing and strict origin/URL/field validation), `tests`.
@@ -30,7 +32,7 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use verso_core::download::Pacer;
 use verso_core::library::format::BookFormat;
-use verso_core::library::intake::{self, PartFile, StrideReservation};
+use verso_core::library::intake::{self, StrideReservation};
 use verso_core::library::worker::Worker as CoreLibraryWorker;
 use verso_core::library::{LibraryIndex, fingerprint};
 use verso_core::lock::MutexExt;
@@ -72,7 +74,6 @@ enum Task {
 
 struct ReadingGuard {
     room: Arc<Mutex<StrideReservation>>,
-    part: Arc<Mutex<Option<PartFile>>>,
 }
 
 struct Working {
@@ -80,7 +81,7 @@ struct Working {
     step: SampleStep,
     cancel: Arc<AtomicBool>,
     /// Held while reading from the socket so `cancel()` can release the
-    /// reservation, unlink the part file, and abandon the thread immediately.
+    /// reservation and abandon the thread immediately.
     reading: Option<ReadingGuard>,
 }
 
@@ -204,7 +205,7 @@ impl Samples {
         let state = self.runner.state.lock_unpoisoned();
         let offline = self.runner.network.is_off();
         let index = self.runner.library.current_nowait();
-        let installed = reconcile_installed(&state.saved, index.as_deref());
+        let installed = reconcile_installed(&state.saved, &state.catalog, index.as_deref());
         Self::snapshot_from_state(&state, revision, offline, installed)
     }
 }
@@ -287,7 +288,8 @@ impl Samples {
     }
 
     /// Cancels an active or queued download for `id`. Releases its space
-    /// reservation and part file immediately so a retry does not stall.
+    /// reservation immediately and abandons the blocked socket thread so a
+    /// retry does not stall.
     pub fn cancel(&self, id: String) -> Result<(), MobileError> {
         self.guarded("Samples::cancel", || {
             if !catalog::is_valid_sample_id(&id) {
@@ -301,10 +303,10 @@ impl Samples {
             if let Some(working) = state.working.take_if(|w| w.id == id) {
                 working.cancel.store(true, Ordering::Relaxed);
                 if let Some(reading) = working.reading {
-                    // Release reservation and unlink part file immediately,
-                    // then abandon the blocked socket thread.
+                    // Release reservation immediately and abandon the blocked
+                    // socket thread; its local PartFile stays on that thread
+                    // until exit so an immediate retry gets a distinct part file.
                     reading.room.lock_unpoisoned().release();
-                    drop(reading.part.lock_unpoisoned().take());
                     state.thread = None;
                     cancelled = true;
                 } else {
@@ -333,7 +335,7 @@ impl Samples {
             let worker_gone = state.worker_gone;
             let offline = self.runner.network.is_off();
             let index = self.runner.library.current_nowait();
-            let installed = reconcile_installed(&state.saved, index.as_deref());
+            let installed = reconcile_installed(&state.saved, &state.catalog, index.as_deref());
 
             let changed = match told.as_ref() {
                 None => true,
@@ -358,10 +360,15 @@ impl Samples {
     }
 }
 
-/// Reconciles persisted sample records against the live library index.
-/// Deleting the book from the library removes it from the installed list so
-/// the sample resets to downloadable.
-fn reconcile_installed(saved: &BTreeMap<String, SavedSample>, index: Option<&LibraryIndex>) -> Vec<InstalledSample> {
+/// Reconciles persisted sample records and catalog entries against the live
+/// library index with zero disk I/O. Deleting the book from the library removes
+/// it from the installed list so the sample resets to downloadable, and
+/// pre-existing fingerprinted copies show as installed immediately.
+fn reconcile_installed(
+    saved: &BTreeMap<String, SavedSample>,
+    catalog: &[catalog::CatalogEntry],
+    index: Option<&LibraryIndex>,
+) -> Vec<InstalledSample> {
     let Some(index) = index else {
         return Vec::new();
     };
@@ -374,6 +381,18 @@ fn reconcile_installed(saved: &BTreeMap<String, SavedSample>, index: Option<&Lib
         });
         if let Some(book) = found {
             out.push(InstalledSample { sample_id: sample_id.clone(), book_id: book.id.clone() });
+        }
+    }
+    for entry in catalog {
+        if out.iter().any(|item| item.sample_id == entry.info.id) {
+            continue;
+        }
+        let found = index
+            .books
+            .iter()
+            .find(|book| book.available && !book.fingerprint.is_empty() && book.fingerprint == entry.info.sha256);
+        if let Some(book) = found {
+            out.push(InstalledSample { sample_id: entry.info.id.clone(), book_id: book.id.clone() });
         }
     }
     out
@@ -624,6 +643,9 @@ impl Runner {
         if self.frozen() {
             return Err(SampleError::Frozen);
         }
+        if self.library.is_stopped() {
+            return Err(SampleError::Other { detail: "library worker stopped".into() });
+        }
         // Pre-check existing available books against entry.sha256 before downloading.
         let index = self.library.current();
         if let Some((book_id, fp)) = find_existing_book(&index, &entry.info.sha256, entry.info.size_bytes, cancel) {
@@ -640,22 +662,19 @@ impl Runner {
         let room = Arc::new(Mutex::new(
             StrideReservation::new(self.store.space(), &dir, entry.info.size_bytes).map_err(map_intake_error)?,
         ));
-        let part_file = intake::create_part(&dir, intake::UPLOAD_PART)
+        let mut part_file = intake::create_part(&dir, intake::UPLOAD_PART)
             .map_err(|e| SampleError::Storage { detail: e.to_string() })?;
-        let part_path = part_file.path().to_path_buf();
-        let part = Arc::new(Mutex::new(Some(part_file)));
 
         // Enter the reading phase under lock so `cancel()` can release `room`
-        // and unlink `part` immediately.
+        // immediately; `part_file` stays owned on this thread until exit.
         {
             let mut state = self.state.lock_unpoisoned();
             if state.thread != Some(number) || cancel.load(Ordering::Relaxed) {
                 room.lock_unpoisoned().release();
-                drop(part.lock_unpoisoned().take());
                 return Err(SampleError::Cancelled);
             }
             if let Some(working) = &mut state.working {
-                working.reading = Some(ReadingGuard { room: room.clone(), part: part.clone() });
+                working.reading = Some(ReadingGuard { room: room.clone() });
             }
             state.pacer = Pacer::default();
         }
@@ -672,7 +691,7 @@ impl Runner {
         let saved = client.save_chunked(
             &entry.url,
             &[],
-            &part_path,
+            part_file.path(),
             cap,
             &mut |bytes, next_total| {
                 if cancel.load(Ordering::Relaxed) {
@@ -722,21 +741,18 @@ impl Runner {
             return Err(SampleError::HttpStatus { status: answer.status });
         }
 
-        // Transition to Finishing under lock and reclaim PartFile.
-        let mut part_file = {
+        // Transition to Finishing under lock.
+        {
             let mut state = self.state.lock_unpoisoned();
             if state.thread != Some(number) || cancel.load(Ordering::Relaxed) {
-                drop(part.lock_unpoisoned().take());
                 return Err(SampleError::Cancelled);
             }
             if let Some(working) = &mut state.working {
                 working.step = SampleStep::Finishing;
                 working.reading = None;
             }
-            let taken = part.lock_unpoisoned().take();
             self.changed(state);
-            taken.ok_or(SampleError::Cancelled)?
-        };
+        }
 
         if written != expected_size {
             return Err(SampleError::IntegrityMismatch);
@@ -770,6 +786,9 @@ impl Runner {
         check_cancel()?;
         if self.frozen() {
             return Err(SampleError::Frozen);
+        }
+        if self.library.is_stopped() {
+            return Err(SampleError::Other { detail: "library worker stopped".into() });
         }
 
         let target = intake::finish_book_part(&mut part_file, &dir, &entry.info.filename)

@@ -21,6 +21,8 @@ pub const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 pub const MAX_SAMPLES: usize = 16;
 /// Maximum sample EPUB size (64 MiB).
 pub const MAX_SAMPLE_BYTES: u64 = 64 * 1024 * 1024;
+/// Maximum sample audio duration (30 days), well within `i64::MAX`.
+pub const MAX_SAMPLE_DURATION_SECONDS: u64 = 30 * 24 * 60 * 60;
 /// Maximum length of a sample slug ID, in bytes.
 pub const MAX_SAMPLE_ID_BYTES: usize = 64;
 /// Maximum length of a sample download URL, in bytes.
@@ -281,6 +283,9 @@ pub(crate) fn parse_manifest(bytes: &[u8], source: &SampleSource) -> Result<Vec<
         let description = sanitize_text(&raw.description, MAX_DESCRIPTION_CHARS);
         let language = sanitize_text(&raw.language, MAX_LANGUAGE_CHARS);
         let filename = validate_filename(&raw.filename).map_err(|detail| SampleError::CatalogInvalid { detail })?;
+        if raw.duration_seconds > MAX_SAMPLE_DURATION_SECONDS {
+            return Err(SampleError::CatalogInvalid { detail: format!("sample {} duration out of bounds", raw.id) });
+        }
         if raw.size_bytes == 0 || raw.size_bytes > MAX_SAMPLE_BYTES {
             return Err(SampleError::CatalogInvalid { detail: format!("sample {} size out of bounds", raw.id) });
         }

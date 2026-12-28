@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -15,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -270,62 +270,61 @@ private fun PaletteSwatches(
     selected: AppearancePalette,
     onSelect: (AppearancePalette) -> Unit,
 ) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val gap = Space.s
-        val columns = 2
-        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(gap)) {
-            AppearancePalette.entries.chunked(columns).forEach { rowPalettes ->
-                Row(
-                    Modifier.fillMaxWidth().height(IntrinsicSize.Max),
-                    horizontalArrangement = Arrangement.spacedBy(gap),
-                ) {
-                    rowPalettes.forEach { palette ->
-                        val isSelected = palette == selected
-                        val colors = sceneColors(palette)
-                        val shape = Layout.itemShape
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(shape)
-                                .background(
-                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                    shape,
-                                )
-                                .border(
-                                    width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant
-                                    },
-                                    shape = shape,
-                                )
-                                .selectable(isSelected, role = Role.RadioButton, onClick = { onSelect(palette) })
-                                .padding(horizontal = Space.m, vertical = Space.s),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Space.s),
-                        ) {
-                            Row(
-                                Modifier.size(width = 18.dp, height = 18.dp).clip(CircleShape),
-                            ) {
-                                Box(Modifier.width(6.dp).fillMaxHeight().background(colors.sky))
-                                Box(Modifier.width(6.dp).fillMaxHeight().background(colors.mid))
-                                Box(Modifier.width(6.dp).fillMaxHeight().background(colors.deep))
-                            }
-                            Text(
-                                tr(palette.nameKey()),
-                                style = MaterialTheme.typography.labelLarge,
+    val gap = Space.s
+    val columns = 2
+    Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(gap)) {
+        AppearancePalette.entries.chunked(columns).forEach { rowPalettes ->
+            Row(
+                Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                rowPalettes.forEach { palette ->
+                    val isSelected = palette == selected
+                    val colors = sceneColors(palette)
+                    val shape = Layout.itemShape
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .heightIn(min = Layout.touchTarget)
+                            .clip(shape)
+                            .background(
+                                if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                shape,
+                            )
+                            .border(
+                                width = if (isSelected) 2.dp else 1.dp,
                                 color = if (isSelected) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
-                                    MaterialTheme.colorScheme.onSurface
+                                    MaterialTheme.colorScheme.outlineVariant
                                 },
+                                shape = shape,
                             )
+                            .selectable(isSelected, role = Role.RadioButton, onClick = { onSelect(palette) })
+                            .padding(horizontal = Space.m, vertical = Space.s),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Space.s),
+                    ) {
+                        Row(
+                            Modifier.size(width = 18.dp, height = 18.dp).clip(CircleShape),
+                        ) {
+                            Box(Modifier.width(6.dp).fillMaxHeight().background(colors.sky))
+                            Box(Modifier.width(6.dp).fillMaxHeight().background(colors.mid))
+                            Box(Modifier.width(6.dp).fillMaxHeight().background(colors.deep))
                         }
+                        Text(
+                            tr(palette.nameKey()),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
                     }
-                    repeat(columns - rowPalettes.size) { Spacer(Modifier.weight(1f)) }
                 }
+                repeat(columns - rowPalettes.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
