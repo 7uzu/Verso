@@ -27,7 +27,7 @@ mod search;
 mod selection;
 mod server_sync;
 mod sync_pill;
-use crate::app_store::{BookGroup, LayoutSlot, Settings, Store};
+use crate::app_store::{BookGroup, LayoutSlot, PageLayouts, Settings, Store};
 use crate::gfx::{HAlign, Icon};
 #[cfg(test)]
 use crate::i18n::L10n;
@@ -139,8 +139,8 @@ pub struct Reader {
     overlay: Overlay,
     layout: LayoutState,
     /// Where layouts keep the reader's place: the page shown last, except
-    /// that it stays put while text settings are tried, so steps back and
-    /// forth don't drift.
+    /// that a book of text's stays put through relayouts, so steps back and
+    /// forth don't drift. A turn or jump moves it on.
     anchor: Position,
     turn_pending: bool,
     /// The way the pending turn goes, for its animation; `None` for a jump.

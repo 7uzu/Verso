@@ -1,6 +1,6 @@
 //! The menu and the sheets that change how the book reads: `menu`, `kind`,
 //! `text`, `page_view`, `saved_pdf_view`, `pdf_changed`, `leave_layout`,
-//! `apply_layout`, `edit_active_layout`; saving and applying text settings:
+//! `apply_layouts`; saving and applying text settings:
 //! `changed`, `text_changed`, `contrast_changed`, `apply_contrast`,
 //! `send_contrast`, `draw_pages_again`, `contrast`, `hinting`, `relayout`,
 //! `flush_text_settings`, `sync_settings`.
@@ -170,44 +170,47 @@ impl Reader {
             self.relayout();
         }
     }
-    /// Closes the Page layout screen, if open, and applies what it changed:
-    /// one re-layout when margins or bars moved the text, otherwise only a
-    /// save and a redraw.
+    /// Closes the Page layout screen, if open, and applies what it changed.
+    /// The layout it was left on becomes the one this kind of book uses.
     pub(super) fn leave_layout(&mut self) -> bool {
         if !matches!(self.overlay, Overlay::Layout(_)) {
             return false;
         }
         let Overlay::Layout(view) = std::mem::replace(&mut self.overlay, Overlay::None) else { unreachable!() };
-        self.apply_layout(view.layout);
+        let (layouts, slot) = view.into_parts();
+        self.apply_layouts(layouts, slot);
         true
     }
-    fn apply_layout(&mut self, layout: PageLayout) {
+    /// Takes both page layouts and the one this kind of book uses from now
+    /// on, and saves what changed: one re-layout when the text or page moves,
+    /// otherwise the caller's redraw is enough. To only switch, pass
+    /// `self.settings.page_layouts()` with the other slot.
+    pub(super) fn apply_layouts(&mut self, layouts: PageLayouts, slot: LayoutSlot) {
         let before = self.active_layout();
-        if layout == before {
+        let first = layouts.first != self.settings.page_layout;
+        let second = layouts.second != self.settings.second_layout;
+        let switched = slot != self.settings.layout_for.get(self.group);
+        if !(first || second || switched) {
             return;
         }
-        let moves = if self.pdf.is_some() {
-            layout.moves_fixed(&before)
-        } else {
-            layout.moves_text(&before, self.screen.w, self.screen.h, self.font_px(), self.book_rtl())
-        };
-        self.edit_active_layout(layout);
-        if moves {
+        self.settings.page_layout = layouts.first;
+        self.settings.second_layout = layouts.second;
+        self.settings.layout_for.set(self.group, slot);
+        self.unsaved.first_layout |= first;
+        self.unsaved.second_layout |= second;
+        self.unsaved.group_slot |= switched;
+        if self.layout_moved(&before) {
             self.relayout();
         }
         let _ = self.flush_text_settings();
     }
-    /// Puts `layout` in the slot this book uses, to be saved there alone.
-    fn edit_active_layout(&mut self, layout: PageLayout) {
-        match self.settings.layout_for.get(self.group) {
-            LayoutSlot::First => {
-                self.settings.page_layout = layout;
-                self.unsaved.first_layout = true;
-            }
-            LayoutSlot::Second => {
-                self.settings.second_layout = Some(layout);
-                self.unsaved.second_layout = true;
-            }
+    /// Whether going from `before` to the layout in use moves this book's pages.
+    fn layout_moved(&self, before: &PageLayout) -> bool {
+        let layout = self.active_layout();
+        if self.pdf.is_some() {
+            layout.moves_fixed(before)
+        } else {
+            layout.moves_text(before, self.screen.w, self.screen.h, self.font_px(), self.book_rtl())
         }
     }
     /// The text settings changed: lays out again and saves them at once.
@@ -405,12 +408,7 @@ impl Reader {
             self.settings.layout_for.set(self.group, own_slot);
         }
         // Only the layout this book uses matters to its pages.
-        let layout = self.active_layout();
-        needs_relayout |= if self.pdf.is_some() {
-            layout.moves_fixed(&before)
-        } else {
-            layout.moves_text(&before, self.screen.w, self.screen.h, self.font_px(), self.book_rtl())
-        };
+        needs_relayout |= self.layout_moved(&before);
         if saved.text_shaping != self.settings.text_shaping {
             let before = self.effective_shaping();
             self.settings.text_shaping = saved.text_shaping;

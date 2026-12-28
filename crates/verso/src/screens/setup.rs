@@ -36,7 +36,7 @@ use crate::reader::{BOOKMARK_CORNER_MM, Zone, tap_zone};
 use crate::screens::folder_choice::FolderChoice;
 use crate::screens::folders::FolderPicker;
 use crate::screens::koreader_import::{self, Flow};
-use crate::screens::reader::layout::{LayoutView, sample_data, sample_toc};
+use crate::screens::reader::layout::{LayoutView, LayoutVisual, sample_data, sample_toc};
 use crate::screens::settings::{draw_zones, switch_row};
 use crate::screens::transfer::TransferScreen;
 use crate::screens::{Action, EventCx, RelayoutState, Screen, untested};
@@ -273,7 +273,7 @@ impl SetupScreen {
         finish.place(nav.split_right(nav_w).0, t);
         let count = Rect { x: nav.x + nav_w, w: nav.w - 2 * nav_w, ..nav };
         let body = body_rect(t, screen);
-        let layout = LayoutView::embedded(t, screen, body, &settings.page_layout, &settings.typography, l10n);
+        let layout = LayoutView::embedded(t, screen, body, &settings.page_layouts(), &settings.typography, l10n);
 
         // Welcome: globe language selector top-right; Start + Skip setup stacked
         // in portrait (capture compat) or side-by-side at nav.y in landscape.
@@ -646,9 +646,9 @@ impl SetupScreen {
     fn layout_gesture(&mut self, g: &Gesture, cx: &mut EventCx) {
         self.layout.on_gesture(g, cx.theme, &sample_data(&self.sample_toc, cx.l10n));
         let layout = self.layout.layout.clone();
-        let saved = self.store.settings().page_layout;
-        if layout != saved && !self.save(cx, "settings-what-page-layout", |s| s.page_layout = layout) {
-            self.layout.reset(&saved);
+        let saved = self.store.settings().page_layouts();
+        if layout != saved.first && !self.save(cx, "settings-what-page-layout", |s| s.page_layout = layout) {
+            self.layout.reset(saved);
         }
     }
 
@@ -786,14 +786,7 @@ impl SetupScreen {
         usize,
         bool,
         bool,
-        (
-            Option<(usize, usize, Option<usize>)>,
-            bool,
-            Option<(usize, usize)>,
-            bool,
-            verso_core::page_layout::PageLayout,
-            Vec<Option<crate::ui::widgets::Step>>,
-        ),
+        LayoutVisual,
         bool,
         bool,
     ) {
@@ -1060,6 +1053,7 @@ mod tests {
         assert_eq!(s.current(), Page::Layout);
         tap(&mut s, &t, |s| s.layout.bar_toggle(0));
         assert!(store.settings().page_layout.top.on, "saved at once");
+        assert_eq!(store.settings().second_layout, None);
         // The top bar's empty centre slot opens the picker; a tap on Next
         // while it is open only closes it.
         tap(&mut s, &t, |s| s.layout.slot(&t, 0, 1));

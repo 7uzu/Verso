@@ -473,7 +473,11 @@ impl Reader {
                 if anchor_page != Some(page.number) {
                     self.anchor = pdf::position(page.number, 0);
                 }
-            } else {
+            } else if !(layout_changed && self.pdf.is_none() && self.shown.is_some()) {
+                // A relayout keeps the anchor: the page it shows can start
+                // earlier, so relayouts there and back would drift back
+                // through the book. The opening page still sets it, as a new
+                // book has none and a lost place isn't one. PDF pages don't move.
                 self.anchor = page.position.clone();
             }
         }

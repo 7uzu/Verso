@@ -767,14 +767,15 @@ impl Reader {
         let footer = geometry.bottom_bar.is_some() || geometry.progress_line.is_some_and(|line| line.y >= band);
         footer && p.y >= band
     }
-    /// Opens the in-book Layout panel: the fixed-page variant for PDFs and
-    /// comics.
+    /// Opens the in-book Layout panel on the layout this book uses: the
+    /// fixed-page variant for PDFs and comics.
     pub(super) fn open_layout(&mut self, t: &Theme, l10n: crate::i18n::L10n) {
-        let (layout, typography) = (&self.active_layout(), &self.settings.typography);
+        let (layouts, typography) = (&self.settings.page_layouts(), &self.settings.typography);
+        let slot = self.settings.layout_for.get(self.group);
         let view = if self.pdf.is_some() {
-            LayoutView::for_fixed_page(t, self.screen, layout, typography, l10n)
+            LayoutView::for_fixed_page(t, self.screen, layouts, slot, typography, l10n)
         } else {
-            LayoutView::new(t, self.screen, layout, typography, l10n)
+            LayoutView::new(t, self.screen, layouts, slot, typography, l10n)
         };
         // The progress line follows flip-page-turns; the sketch's two-page
         // decision follows the book's own direction.

@@ -70,7 +70,14 @@ fn open_layout(r: &mut Reader, theme: &Theme) {
 
 fn edit_layout(r: &mut Reader, f: impl FnOnce(&mut PageLayout)) {
     let Overlay::Layout(view) = &mut r.overlay else { panic!("layout screen is not open") };
-    f(&mut view.layout);
+    view.edit(f);
+}
+
+/// Taps the open Page layout screen's `1 | 2` selector.
+fn select_layout(r: &mut Reader, theme: &Theme, slot: LayoutSlot) {
+    let Overlay::Layout(view) = &r.overlay else { panic!("layout screen is not open") };
+    let p = view.selector_rect(slot).unwrap().center();
+    tap_at(r, theme, p);
 }
 
 /// Taps the back arrow, then lets any debounced layout start.
@@ -140,6 +147,114 @@ fn leaving_page_layout_relays_out_once_only_when_the_text_moves() {
     assert_eq!((sent[0].margins.sides, sent[0].margins.top, sent[0].top.on), (5, 9, true));
     assert_eq!(r.cache.generation, 2);
     assert_eq!(r.store.settings().page_layout, sent[0]);
+    let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
+}
+
+#[test]
+fn leaving_on_the_other_layout_switches_this_kind_of_book() -> anyhow::Result<()> {
+    use LayoutSlot::{First, Second};
+    let (mut r, commands) = test_reader("page-layout-switch");
+    let theme = Theme::for_dpi(150);
+    r.layout = LayoutState::Idle { trying: false };
+    r.pages = 20;
+    r.shown = Some(test_page(1, 3));
+    let choices = |r: &Reader| {
+        let l = r.store.settings().layout_for;
+        [l.books, l.pdfs, l.comics]
+    };
+    // Layout 1 has no bars here, so an unedited Layout 2 equals it: nothing
+    // moves, but the choice is saved, and Layout 2 still isn't.
+    open_layout(&mut r, &theme);
+    select_layout(&mut r, &theme, Second);
+    leave_layout_screen(&mut r, &theme);
+    assert!(layouts(&commands).is_empty() && r.layout.due().is_none());
+    assert_eq!((choices(&r), r.store.settings().second_layout), ([Second, First, First], None));
+    // It opens on the layout in use. Edits of both in one visit are saved,
+    // the unused one's too, with one relayout for the one left on.
+    open_layout(&mut r, &theme);
+    edit_layout(&mut r, |l| l.margins.sides = 7);
+    select_layout(&mut r, &theme, First);
+    edit_layout(&mut r, |l| l.margins.sides = 9);
+    leave_layout_screen(&mut r, &theme);
+    let sides = |r: &Reader| {
+        let s = r.store.settings();
+        [s.page_layout, s.second_layout.unwrap()].map(|l| l.margins.sides)
+    };
+    assert_eq!(layouts(&commands).iter().map(|l| l.margins.sides).collect::<Vec<_>>(), [9]);
+    assert_eq!((sides(&r), choices(&r)), ([9, 7], [First; 3]));
+    // Editing only the unused one, and coming back, lays nothing out.
+    r.layout = LayoutState::Idle { trying: false };
+    open_layout(&mut r, &theme);
+    select_layout(&mut r, &theme, Second);
+    edit_layout(&mut r, |l| l.margins.sides = 5);
+    select_layout(&mut r, &theme, First);
+    leave_layout_screen(&mut r, &theme);
+    assert!(layouts(&commands).is_empty() && r.layout.due().is_none());
+    assert_eq!((sides(&r), choices(&r)), ([9, 5], [First; 3]));
+    std::fs::remove_dir_all(settings_path(&r).parent().unwrap())?;
+    Ok(())
+}
+
+#[test]
+fn switching_there_and_back_returns_to_the_same_page() {
+    use LayoutSlot::{First, Second};
+    let (mut r, commands) = test_reader("page-layout-anchor");
+    let theme = Theme::for_dpi(150);
+    r.store.update_settings(|s| s.page_layout.top.on = true).unwrap();
+    test_cx(&theme, |cx| r.on_return(cx));
+    commands.try_iter().for_each(drop);
+    r.layout = LayoutState::Running { trying: false, notice: Notice::Hidden };
+    // The layout under way lands on `number`, whose top is `position`.
+    let land = |r: &mut Reader, number: usize, position: &str| {
+        let generation = r.cache.generation;
+        let opened = Reply::Opened {
+            columns: 1,
+            contents_pending: false,
+            generation,
+            metadata: Metadata::default(),
+            toc: Default::default(),
+            page_map: Default::default(),
+            pages: 20,
+            current: number,
+            part: 0,
+            pdf: None,
+            lost: false,
+            flows: vec![],
+            starts: vec![],
+        };
+        let page = Page { position: Position(position.into()), ..(*test_page(generation, number)).clone() };
+        test_cx(&theme, |cx| {
+            r.receive(opened, cx);
+            r.receive(Reply::Page(Arc::new(page)), cx);
+        });
+        assert_eq!(r.shown.as_ref().unwrap().position.0, position);
+    };
+    // Switches, and returns the position the relayout is sent.
+    let switch = |r: &mut Reader, slot| {
+        r.apply_layouts(r.settings.page_layouts(), slot);
+        test_cx(&theme, |cx| {
+            cx.now += Duration::from_secs(1);
+            r.on_tick(cx);
+        });
+        let sent = commands.try_iter().filter_map(|c| match c {
+            Command::Layout { position, .. } => Some(position.0),
+            _ => None,
+        });
+        sent.last().expect("a relayout")
+    };
+    // A new book has no place yet: its opening page gives it one.
+    land(&mut r, 0, "opening");
+    assert_eq!(switch(&mut r, Second), "opening");
+    // The other layout's page starts earlier; back asks for the first place.
+    land(&mut r, 0, "earlier");
+    assert_eq!(switch(&mut r, First), "opening");
+    land(&mut r, 0, "opening");
+    // A turn moves the place on.
+    assert_eq!(switch(&mut r, Second), "opening");
+    land(&mut r, 0, "earlier");
+    r.target = 1;
+    test_cx(&theme, |cx| r.display(test_page(r.cache.generation, 1), cx));
+    assert_eq!(switch(&mut r, First), "page-1");
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
 }
 

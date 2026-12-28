@@ -418,16 +418,17 @@ impl Settings {
     /// The page layout in `slot`. Until Layout 2 is edited it is Layout 1
     /// with both bars and the progress line off.
     pub fn page_layout_in(&self, slot: LayoutSlot) -> PageLayout {
-        match (slot, &self.second_layout) {
-            (LayoutSlot::First, _) => self.page_layout.clone(),
-            (LayoutSlot::Second, Some(second)) => second.clone(),
-            (LayoutSlot::Second, None) => {
-                let mut layout = self.page_layout.clone();
-                layout.top.on = false;
-                layout.bottom.on = false;
-                layout.progress = ProgressLine::Off;
-                layout
-            }
+        layout_in(&self.page_layout, self.second_layout.as_ref(), slot)
+    }
+    /// Both page layouts, for an editor to change its own copy.
+    pub fn page_layouts(&self) -> PageLayouts {
+        PageLayouts { first: self.page_layout.clone(), second: self.second_layout.clone() }
+    }
+    /// Saves an edited layout in `slot`.
+    pub fn set_page_layout(&mut self, slot: LayoutSlot, layout: PageLayout) {
+        match slot {
+            LayoutSlot::First => self.page_layout = layout,
+            LayoutSlot::Second => self.second_layout = Some(layout),
         }
     }
     /// The page layout books of `group` use. Opening, the reader, background
@@ -566,6 +567,37 @@ pub enum LayoutSlot {
     First,
     /// `Settings::second_layout`.
     Second,
+}
+/// Both page layouts, as `Settings` holds them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PageLayouts {
+    pub first: PageLayout,
+    /// `None` until it is edited: it follows `first`.
+    pub second: Option<PageLayout>,
+}
+impl PageLayouts {
+    pub fn get(&self, slot: LayoutSlot) -> PageLayout {
+        layout_in(&self.first, self.second.as_ref(), slot)
+    }
+    pub fn set(&mut self, slot: LayoutSlot, layout: PageLayout) {
+        match slot {
+            LayoutSlot::First => self.first = layout,
+            LayoutSlot::Second => self.second = Some(layout),
+        }
+    }
+}
+fn layout_in(first: &PageLayout, second: Option<&PageLayout>, slot: LayoutSlot) -> PageLayout {
+    match (slot, second) {
+        (LayoutSlot::First, _) => first.clone(),
+        (LayoutSlot::Second, Some(second)) => second.clone(),
+        (LayoutSlot::Second, None) => {
+            let mut layout = first.clone();
+            layout.top.on = false;
+            layout.bottom.on = false;
+            layout.progress = ProgressLine::Off;
+            layout
+        }
+    }
 }
 /// The kinds of book that each choose a page layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
