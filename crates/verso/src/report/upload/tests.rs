@@ -55,6 +55,8 @@ fn damaged_secrets_block_sending_without_mutating_the_files() {
     for (file, bytes) in [
         ("settings.json", "{"),
         ("settings.json", "[]"),
+        ("settings.json", &" ".repeat(256 * 1024 + 1)),
+        ("settings.json.bad", "broken"),
         ("settings.json", r#"{"progress_sync":{"key":4}}"#),
         ("catalogs.json", "{"),
         ("catalogs.json", r#"{"version":2,"catalogs":[]}"#),
@@ -91,6 +93,15 @@ fn kobo_uses_only_firmware_and_attaches_both_logs_from_adds() {
     assert_eq!(r.files[0].content, "oops�\n");
     assert_eq!(r.files[1].content, "current");
     assert_eq!(r.files[2].content, "old");
+}
+
+#[test]
+fn old_crash_reports_omit_partially_scrubbed_titles() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("crash-1.txt");
+    let header = "Verso crash report - format 1\nEnded: old";
+    fs::write(&path, format!("{header}\n== Last 300 log lines ==\nopened <book 1>'s Guide.epub\n")).unwrap();
+    assert_eq!(attachment(&path, false, &Redactor::default()).unwrap().content, header);
 }
 
 #[test]

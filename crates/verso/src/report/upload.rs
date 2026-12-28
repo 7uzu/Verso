@@ -121,7 +121,10 @@ fn bounded(path: &Path, limit: usize) -> std::io::Result<Vec<u8>> {
 fn redactor(data: &Path) -> Result<Redactor> {
     const LIMIT: usize = 256 * 1024;
     let settings: Secrets = match bounded(&data.join("settings.json"), LIMIT) {
-        Err(e) if e.kind() == ErrorKind::NotFound => Secrets::default(),
+        // Startup sets damaged settings aside before the reader can send.
+        Err(e) if e.kind() == ErrorKind::NotFound && !data.join("settings.json.bad").try_exists()? => {
+            Secrets::default()
+        }
         bytes => {
             let bytes = bytes?;
             // Serde also accepts positional arrays for structs. Only
@@ -190,6 +193,14 @@ fn attachment(path: &Path, manual: bool, redactor: &Redactor) -> Result<Attachme
     if manual && let Some(start) = body.find("\n== 4. Logs") {
         let end = body[start..].rfind("\n== 5. Hardware diagnostics ==").map_or(body.len(), |i| start + i);
         body.replace_range(start..end, "");
+    }
+    // Like report.sh, omit format 1's log tail. Its path substitutions
+    // left partial titles without a recognizable path prefix.
+    if !manual
+        && body.lines().next().is_some_and(|line| line.ends_with(" format 1"))
+        && let Some(start) = body.find("\n== Last ")
+    {
+        body.truncate(start);
     }
     if body.len() > HEAD {
         truncate_lines(&mut body, HEAD);
