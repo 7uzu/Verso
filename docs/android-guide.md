@@ -307,8 +307,11 @@ Audiobooks sit in your library next to your books. In the player you can:
 - skip back and forward, and move between chapters;
 - change the speed, for this book or for all books;
 - set a **Sleep timer**, by minutes or to the end of the chapter;
-- add bookmarks;
+- add bookmarks, which also appear in the **Notes** tab;
 - keep listening while you browse or use other apps.
+
+When you close the player, a small player stays above the tabs, so you can
+pause or go back to the book from Home, Library or Notes.
 
 **Settings → Audio** has **Skip silence**, **Volume boost**, **Rewind after a
 pause**, the skip lengths and **Shake to extend** for the sleep timer.
@@ -386,8 +389,13 @@ Only EPUB books sync with Readest.
 
 If you run a Storyteller server, set it up in **Settings → Storyteller**. Then
 open **Library**, tap **Add** and choose **Browse Storyteller** to
-download ebooks, audiobooks and readalouds. Verso can also sync your reading
-and listening position with it.
+download ebooks, audiobooks and readalouds. Downloaded books work offline.
+
+Sign in with a username and password, or with an API token that has full
+access. A token that can only read can't list your library.
+
+Verso can also sync your reading and listening position with the server. When
+another device has a newer position, Verso asks before it moves there.
 
 ---
 

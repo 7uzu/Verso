@@ -435,6 +435,15 @@ presentation, sleep, scrolling and gestures differ.
   dictionary and report requests. The library object stays and restarts its
   threads instead. A lost operation may still have been saved. Closing settles
   waiters too. Kindle and Kobo builds abort on a panic.
+- **Listening.** The app has one player. `SessionAudioPlayer` (common Kotlin)
+  holds the playback rules and `AudioBackend` (Media3) only makes sound. The
+  book's `AudioSession` saves a place only for audio that really played or a
+  jump reached. A readaloud's reader and player may be open together and share
+  one position writer (`turns.rs`): never give a session a second one.
+- **Storyteller and sync servers** at home need Android 17's local network
+  permission. Ask only from a request the user made (`AndroidLocalNetwork`);
+  background sync never prompts. A Storyteller token is used only with the
+  address it was issued for.
 - **Linked books** in chosen Android folders have no real filesystem path: core
   code opens books through `library::source`, never direct file paths.
 - **Sample downloads** (`samples.rs`, `Subsystem::Samples`) start only when a
