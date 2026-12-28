@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import app.versoreader.shared.core.AppLanguageState
 import app.versoreader.shared.core.BookFont
 import app.versoreader.shared.core.OnlineLanguage
 import app.versoreader.shared.core.PackCategory
@@ -107,7 +108,7 @@ internal fun LookupPage(
     settings: PhoneSettings,
     dark: Boolean,
     fonts: List<BookFont>,
-    language: String,
+    language: AppLanguageState,
     languages: List<OnlineLanguage>,
     packs: PacksSnapshot?,
     onLanguage: (String) -> Unit,
@@ -138,7 +139,7 @@ internal fun LookupPage(
             }
         }
         Text(word.word, style = MaterialTheme.typography.titleMedium)
-        val target = translationTarget(settings.translateLanguage, languages, language)
+        val target = translationTarget(settings.translateLanguage, languages, language.effective)
         val result = word.preview(tool, target)
         if (tool == LookupTool.Translate) {
             var picking by rememberSaveable { mutableStateOf(false) }
@@ -170,7 +171,7 @@ internal fun LookupPage(
     }
     Column(Modifier.fillMaxWidth().padding(top = Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         Text(tr("first-launch-offline-dictionary"), style = MaterialTheme.typography.titleMedium)
-        DictionaryOffer(dictionaryOffer(packs, language), onRefresh, onInstall)
+        DictionaryOffer(dictionaryOffer(packs, language.dictionaryLanguage), onRefresh, onInstall)
     }
 }
 
@@ -198,6 +199,8 @@ internal sealed interface Offer {
 
 internal fun dictionaryOffer(packs: PacksSnapshot?, language: String): Offer {
     if (packs == null) return Offer.Loading
+    // The bridge publishes the saved snapshot before starting the first fetch.
+    if (packs.catalog == null && packs.catalogError == null) return Offer.Loading
     val pack = suggestedDictionary(packs.catalog.orEmpty(), language)
     if (pack == null) {
         return if (packs.fetching) Offer.Loading else Offer.Unavailable(packs.catalogError ?: PackError.NotOffered)

@@ -751,7 +751,7 @@ class SettingsViewModelTest {
         val core = FakeVersoCore().apply {
             locales = listOf(LocaleInfo("en", "English"), LocaleInfo("es", "Español"))
         }
-        val platform = FakeLanguagePlatform(storesChoice = true, phoneTags = listOf("en"))
+        val platform = FakeLanguagePlatform(storesChoice = true, phoneTags = listOf("de-AT", "en"))
         val settings = SettingsViewModel(core, platform)
         advanceUntilIdle()
 
@@ -766,6 +766,7 @@ class SettingsViewModelTest {
         advanceUntilIdle()
         assertEquals("es", recreated.language.value.choice)
         assertEquals("es", recreated.language.value.effective)
+        assertEquals("es", recreated.language.value.dictionaryLanguage)
         val languagePage = settingsPage(SettingsPage.Language, core.settings.phoneSettings, language = recreated.language.value)
         val choice = languagePage.rows.filterIsInstance<SettingChoice>().first { it.id == SettingIds.AppLanguage }
         assertEquals("es", choice.selected)
@@ -776,6 +777,7 @@ class SettingsViewModelTest {
         platform.refresh()
         advanceUntilIdle()
         assertEquals(FOLLOW_PHONE, settings.language.value.choice)
+        assertEquals("de-AT", settings.language.value.dictionaryLanguage)
         assertEquals("en", settings.language.value.effective)
 
         settings.onChoice(SettingIds.AppLanguage, "es")
@@ -803,6 +805,7 @@ class SettingsViewModelTest {
         assertEquals(FOLLOW_PHONE, state.choice)
         assertEquals("en", state.effective)
         assertTrue(state.phoneUnsupported)
+        assertEquals("de", state.dictionaryLanguage)
         assertEquals("Deutsch", state.phoneName)
         val page = settingsPage(SettingsPage.Language, core.settings.phoneSettings, language = state)
         val row = page.rows.filterIsInstance<SettingChoice>().first { it.id == SettingIds.AppLanguage }

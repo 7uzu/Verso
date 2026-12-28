@@ -713,7 +713,7 @@ internal fun FirstLaunchPageHost(
     LaunchedEffect(Unit) { settingsViewModel.store.refreshFonts() }
     FirstLaunchPage(
         lookup = {
-            val language by settingsViewModel.language.collectPart { it.effective }
+            val language by settingsViewModel.language.collectAsState()
             val packs by dictionaries.packs.collectAsState()
             val languages by dictionaries.state.collectPart { it.translationLanguages }
             LaunchedEffect(dictionaries) {

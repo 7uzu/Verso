@@ -49,6 +49,8 @@ interface LanguagePlatform {
 data class AppLanguageState(
     val choice: String = FOLLOW_PHONE,
     val effective: String = "en",
+    /** Follow phone can suggest a dictionary even when the interface falls back to English. */
+    val dictionaryLanguage: String = effective,
     val resolvedName: String = "English",
     /** The language Follow phone resolves to, or the unsupported phone language's name. */
     val phoneName: String = "English",
@@ -98,6 +100,7 @@ suspend fun resolveAppLanguage(
     return AppLanguageState(
         choice = choice,
         effective = effective.code,
+        dictionaryLanguage = if (followingPhone) phoneTags.firstOrNull() ?: effective.code else effective.code,
         resolvedName = effective.name,
         phoneName = phoneName,
         phoneUnsupported = phoneUnsupported,
