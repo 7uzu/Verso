@@ -427,14 +427,19 @@ usb-keep-reading = Keep reading
 sleep-refused-downloading = Can't sleep while an update downloads
 sleep-refused-kept-awake = Can't sleep while Keep awake is on
 sleep-refused-failed = Couldn't put the { $device } to sleep
-report-saved = Report saved: { $name }
 report-failed = Couldn't create problem report
 report-sheet-title = Problem report saved
-report-sheet-saved =
+report-sheet-details =
     Saved to:
     { $path }
 
-    Copy it with Wi-Fi transfer → Files → Reports (or over USB) and attach it to a bug report. Book names have been removed.
+    Send the report and recent logs to Verso, or copy the file over USB or Wi-Fi transfer. Book names are removed.
+report-send = Send report
+report-sending = Sending…
+report-sent = Report sent
+report-send-offline = Connect to Wi-Fi and try again.
+report-send-private = Can’t remove private details. Send canceled.
+report-send-failed = Couldn’t send the report. Try again.
 screenshot-countdown =
     { $count ->
         [one] Screenshot in { $count } second — tap to cancel

@@ -31,6 +31,13 @@ pub struct Sending {
 }
 
 impl Sending {
+    #[cfg(test)]
+    pub fn done(outcome: Result<(), SendError>) -> Self {
+        let (tx, result) = channel();
+        tx.send(outcome).unwrap();
+        Self { cancel: Arc::new(AtomicBool::new(false)), result }
+    }
+
     pub fn start(store: &Store, filename: String, waker: Waker) -> Self {
         let data = store.root();
         let model = store.model_name().unwrap_or_else(|| "unknown".into());

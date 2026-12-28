@@ -414,14 +414,8 @@ usb-keep-reading = Okumaya devam et
 sleep-refused-downloading = Güncelleme indirilirken uyku moduna geçilemez
 sleep-refused-kept-awake = Uyanık tut açıkken uyku moduna geçilemez
 sleep-refused-failed = { $device } uyku moduna geçirilemedi
-report-saved = Rapor kaydedildi: { $name }
 report-failed = Sorun raporu oluşturulamadı
 report-sheet-title = Sorun raporu kaydedildi
-report-sheet-saved =
-    Kaydedildi:
-    { $path }
-
-    Bunu Wi-Fi aktarımı → Dosyalar → Raporlar yoluyla (ya da USB ile) kopyalayıp bir hata raporuna ekleyin. Kitap adları kaldırıldı.
 screenshot-countdown =
     { $count ->
        *[other] { $count } saniye içinde ekran görüntüsü — iptal için dokunun

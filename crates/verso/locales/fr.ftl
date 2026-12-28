@@ -424,14 +424,8 @@ usb-keep-reading = Continuer la lecture
 sleep-refused-downloading = Impossible de mettre l’appareil en veille pendant le téléchargement d’une mise à jour
 sleep-refused-kept-awake = Impossible de mettre l’appareil en veille tant que le maintien en éveil est activé
 sleep-refused-failed = Impossible de mettre { $device } en veille
-report-saved = Rapport enregistré : { $name }
 report-failed = Impossible de créer un rapport de problème
 report-sheet-title = Rapport de problème enregistré
-report-sheet-saved =
-    Enregistré dans :
-    { $path }
-
-    Copiez le rapport via Transfert Wi-Fi → Fichiers → Rapports (ou par USB), puis joignez-le à un signalement de bug. Les titres des livres ont été retirés.
 screenshot-countdown =
     { $count ->
         [one] Capture d’écran dans { $count } seconde — touchez pour annuler

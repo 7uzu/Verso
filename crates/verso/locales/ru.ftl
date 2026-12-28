@@ -419,12 +419,8 @@ usb-keep-reading = Продолжить чтение
 sleep-refused-downloading = Нельзя уснуть во время загрузки обновления
 sleep-refused-kept-awake = Нельзя уснуть при включённом режиме «Не засыпать»
 sleep-refused-failed = Не удалось перевести { $device } в сон
-report-saved = Отчёт сохранён: { $name }
 report-failed = Не удалось создать отчёт
 report-sheet-title = Отчёт об ошибке сохранён
-report-sheet-saved =
-    Сохранено в:
-    { $path }
 screenshot-countdown =
     { $count ->
         [one] Снимок экрана через { $count } секунду — нажмите для отмены

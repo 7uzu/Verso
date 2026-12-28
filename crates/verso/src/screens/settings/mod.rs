@@ -36,6 +36,7 @@ mod progress_sync;
 mod reading;
 mod refresh;
 mod report;
+pub(crate) use report::ReportSheet;
 mod screen;
 mod search;
 mod sleep;

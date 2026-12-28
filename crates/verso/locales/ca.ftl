@@ -425,14 +425,8 @@ usb-keep-reading = Continua llegint
 sleep-refused-downloading = No pot entrar en repòs mentre es baixa una actualització
 sleep-refused-kept-awake = No pot entrar en repòs amb «Mantén el dispositiu actiu» activat
 sleep-refused-failed = No s’ha pogut posar el { $device } en repòs
-report-saved = Informe desat: { $name }
 report-failed = No s’ha pogut crear l’informe de problemes
 report-sheet-title = Informe del problema desat
-report-sheet-saved =
-    S’ha desat a:
-    { $path }
-
-    Copia’l des de Transferència per Wi-Fi → Fitxers → Informes (o per USB) i adjunta’l a un informe d’error. S’han eliminat els títols dels llibres.
 screenshot-countdown =
     { $count ->
         [one] Captura d’aquí a { $count } segon: toca per cancel·lar
