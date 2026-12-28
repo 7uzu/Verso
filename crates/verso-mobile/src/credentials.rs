@@ -8,7 +8,9 @@
 //! or new phone, a lost key, damage) means signed out, and the next save
 //! replaces it. One that only failed to open for now is never replaced: changes
 //! fail until it opens, or until it has failed on [`GIVE_UP_DAYS`] different
-//! days with no success between, when it counts as lost.
+//! days with no success between, when it counts as lost. A lost file
+//! can still hold secrets needed to redact diagnostics, which must wait
+//! until we can read or replace it.
 //!
 //! A login's username is saved with its key: one write replaces a whole login,
 //! so a failed one leaves the old login working. The server's address and
@@ -133,9 +135,10 @@ enum Known {
     /// for now. Nothing may overwrite it.
     #[default]
     No,
-    /// Missing or lost for good, so a save may replace it. What is held can
-    /// still be old secrets that couldn't be moved into it.
+    /// Missing. We may still hold old secrets from settings.
     NoFile,
+    /// Signed out and replaceable, but unreadable for redaction.
+    Lost,
     /// It has what is held.
     InStep,
 }
@@ -150,6 +153,7 @@ struct Held {
 enum Stored {
     Opened(Box<Secrets>),
     Nothing,
+    Lost,
     FailedForNow,
 }
 
@@ -186,6 +190,13 @@ impl SecretStore {
         self.held.lock_unpoisoned().known != Known::No
     }
 
+    /// Take the snapshot and check readiness under one lock. A login
+    /// can be considered signed out while its file is still unreadable.
+    pub(crate) fn report_secrets(&self) -> Option<Secrets> {
+        let held = self.held.lock_unpoisoned();
+        matches!(held.known, Known::InStep | Known::NoFile).then(|| held.secrets.clone())
+    }
+
     /// The saved DeepL key; the outer None while the secrets aren't known.
     pub(crate) fn deepl_key(&self) -> Option<Option<String>> {
         let held = self.held.lock_unpoisoned();
@@ -200,10 +211,10 @@ impl SecretStore {
         }
     }
 
-    /// Reads the secrets unless they are known, only this store changing them.
+    /// Retry unreadable files even when sign-in has given up on them.
     pub(crate) fn load(&self) {
         let _write = self.write.lock_unpoisoned();
-        if self.held.lock_unpoisoned().known == Known::No {
+        if matches!(self.held.lock_unpoisoned().known, Known::No | Known::Lost) {
             self.load_locked();
         }
     }
@@ -221,7 +232,7 @@ impl SecretStore {
     /// file that isn't lost wins over them: what is still there then is a
     /// leftover of an interrupted move.
     fn load_locked(&self) {
-        match self.read() {
+        let fallback = match self.read() {
             Stored::Opened(secrets) => {
                 self.hold(*secrets, Known::InStep);
                 self.settings.forget_secrets();
@@ -231,11 +242,12 @@ impl SecretStore {
                 self.held.lock_unpoisoned().known = Known::No;
                 return;
             }
-            Stored::Nothing => {}
-        }
+            Stored::Nothing => Known::NoFile,
+            Stored::Lost => Known::Lost,
+        };
         match self.settings.old_secrets() {
             Ok(old) if old.is_empty() => {
-                self.hold(old, Known::NoFile);
+                self.hold(old, fallback);
                 self.settings.forget_secrets();
             }
             Ok(old) => match self.write(&old, true) {
@@ -246,7 +258,7 @@ impl SecretStore {
                 }
                 Err(e) => {
                     log::error!("moving the saved logins out of the settings: {e:#}");
-                    self.hold(old, Known::NoFile);
+                    self.hold(old, fallback);
                 }
             },
             Err(e) => {
@@ -268,7 +280,7 @@ impl SecretStore {
         anyhow::ensure!(known != Known::No, "the saved ones can't be read for now");
         let mut secrets = self.get();
         edit(&mut secrets);
-        self.write(&secrets, known == Known::NoFile)?;
+        self.write(&secrets, matches!(known, Known::NoFile | Known::Lost))?;
         self.hold(secrets, Known::InStep);
         self.settings.forget_secrets();
         Ok(())
@@ -289,6 +301,10 @@ impl SecretStore {
         let storyteller = secrets.storyteller.clone();
         *self.held.lock_unpoisoned() = Held { secrets, known };
         self.settings.set_logins(logins, storyteller);
+        // A successful retry can come from a save outside Credentials.
+        if let Some(bridge) = self.events.lock_unpoisoned().as_ref() {
+            bridge.wake_others(dirty::REPORTS);
+        }
     }
 
     fn read(&self) -> Stored {
@@ -306,9 +322,9 @@ impl SecretStore {
         let stored = match unsealed {
             // serde's message can quote the text it stopped at, so it isn't logged.
             Unsealed::Opened { plain } => {
-                serde_json::from_slice(&plain).map_or(Stored::Nothing, |s| Stored::Opened(Box::new(s)))
+                serde_json::from_slice(&plain).map_or(Stored::Lost, |s| Stored::Opened(Box::new(s)))
             }
-            Unsealed::Lost => Stored::Nothing,
+            Unsealed::Lost => Stored::Lost,
             Unsealed::FailedForNow if self.count_failure() < GIVE_UP_DAYS => {
                 log::warn!("the saved logins can't be opened for now");
                 return Stored::FailedForNow;
@@ -316,10 +332,10 @@ impl SecretStore {
             // The count stays, so the next save may still replace the file.
             Unsealed::FailedForNow => {
                 log::warn!("the saved logins haven't opened for {GIVE_UP_DAYS} days: starting signed out");
-                return Stored::Nothing;
+                return Stored::Lost;
             }
         };
-        if matches!(stored, Stored::Nothing) {
+        if matches!(stored, Stored::Lost) {
             log::warn!("the saved logins are lost: starting signed out");
         }
         self.forget_failures();

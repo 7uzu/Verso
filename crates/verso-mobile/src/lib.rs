@@ -21,10 +21,13 @@ mod mp4_index;
 mod notes;
 mod online;
 mod reader;
+mod reports;
 mod settings;
 #[cfg(test)]
 mod settings_tests;
 mod source;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+mod stack;
 mod stats;
 mod storyteller;
 mod strings;
@@ -75,6 +78,9 @@ pub use reader::{
     ReaderScreen, ReaderSelection, ReaderSession, ReaderSyncOffer, ReaderTap, ReadingDirection, ReturnHistory,
     SearchHitMark, SearchMatch, SearchSnapshot, SelectionAdjust, SelectionHandle, SelectionHandleGeometry,
     SelectionRect, SyncOfferForm, note_limit,
+};
+pub use reports::{
+    CapturedBuild, ExitReport, PendingPrompt, ReportDevice, ReportFailure, ReportFile, Reports, ReportsEvent,
 };
 pub use settings::{
     Animations, AppearanceMode, AppearancePalette, BarItem, BarSettings, CollectionPreviews, FirstLaunchStep,

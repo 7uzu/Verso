@@ -2,14 +2,25 @@
 //! Android, to logcat under the `Verso` tag. The Kotlin side appends its own
 //! lines to the same file. One append handle is opened in `init` and kept
 //! for the process; Kotlin rotates the file before the Rust App opens.
+//! The first panic also leaves a marker in the current data folder. The
+//! next launch can report it even when only a background worker died. The
+//! marker starts with the build that panicked (`CapturedBuild::marker_line`)
+//! and on Android ends with the stack's addresses (`stack.rs`).
+//!
+//! First means of this run: an earlier run's `pending-panic.txt` is
+//! overwritten. So the next launch renames that file before reading it, and
+//! deletes only the renamed one: a panic in the meantime leaves a new marker.
 
 use std::fs::File;
 use std::io::Write;
-use std::path::Path;
+use std::panic::PanicHookInfo;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, Once};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use log::{LevelFilter, Log, Metadata, Record};
+
+use crate::reports::CapturedBuild;
 
 static LOG_FILE: Mutex<Option<File>> = Mutex::new(None);
 static INSTALL: Once = Once::new();
@@ -40,7 +51,8 @@ impl Log for PhoneLogger {
 }
 
 /// Opens `data_dir/verso.log` for appending and installs the process logger.
-pub(crate) fn init(data_dir: &Path) {
+pub(crate) fn init(data_dir: &Path, build: &CapturedBuild) {
+    with_marker(|marker| marker.activate(data_dir, build));
     let path = data_dir.join("verso.log");
     let file = std::fs::OpenOptions::new().create(true).append(true).open(path).ok();
     *LOG_FILE.lock().unwrap_or_else(|e| e.into_inner()) = file;
@@ -52,10 +64,109 @@ pub(crate) fn init(data_dir: &Path) {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             let thread = std::thread::current();
-            log::error!("thread {} {info}", thread.name().unwrap_or("unnamed"));
+            let name = thread.name().unwrap_or("unnamed");
+            if let Some((dir, build_line)) = with_marker(PanicMarker::claim) {
+                write_marker(&dir, build_line, name, info);
+            }
+            log::error!("thread {name} {info}");
             previous(info);
         }));
     });
+}
+
+const MARKER_LIMIT: usize = 64 * 1024;
+
+#[derive(Default)]
+struct PanicMarker {
+    /// The folder, and the marker's first line, made before anything fails.
+    target: Option<(PathBuf, String)>,
+    captured: bool,
+}
+
+#[cfg(not(test))]
+fn with_marker<T: Default>(f: impl FnOnce(&mut PanicMarker) -> T) -> T {
+    static MARKER: Mutex<PanicMarker> = Mutex::new(PanicMarker { target: None, captured: false });
+    f(&mut MARKER.lock().unwrap_or_else(|err| err.into_inner()))
+}
+
+// The hook is process-wide. A test panicking on another thread must never
+// write to the directory selected by this test.
+#[cfg(test)]
+fn with_marker<T: Default>(f: impl FnOnce(&mut PanicMarker) -> T) -> T {
+    thread_local! { static MARKER: std::cell::RefCell<PanicMarker> = Default::default(); }
+    MARKER.try_with(|marker| f(&mut marker.borrow_mut())).unwrap_or_default()
+}
+
+impl PanicMarker {
+    fn activate(&mut self, data_dir: &Path, build: &CapturedBuild) {
+        self.target = Some((data_dir.join("reports"), build.marker_line()));
+    }
+
+    fn claim(&mut self) -> Option<(PathBuf, String)> {
+        if self.captured {
+            return None;
+        }
+        let target = self.target.take()?;
+        self.captured = true;
+        Some(target)
+    }
+}
+
+fn write_marker(dir: &Path, build_line: String, name: &str, info: &PanicHookInfo<'_>) {
+    let mut text = build_line;
+    if info.payload_as_str().is_some_and(|message| message.len() > MARKER_LIMIT / 2) {
+        // Don't expose a partial secret in a clipped panic message.
+        text.push_str(&format!(
+            "thread {name} panicked at {} (message too long)",
+            info.location().map(|location| location.to_string()).unwrap_or_default()
+        ));
+    } else {
+        text.push_str(&format!("thread {name} {info}"));
+    }
+    text.push_str(&format!("\nBacktrace:\n{}", backtrace()));
+    text.truncate(text.floor_char_boundary(MARKER_LIMIT));
+    let _ = verso_core::store::atomic_bytes(&dir.join("pending-panic.txt"), text.as_bytes());
+}
+
+#[cfg(target_os = "android")]
+fn backtrace() -> String {
+    crate::stack::capture()
+}
+
+#[cfg(not(target_os = "android"))]
+fn backtrace() -> std::backtrace::Backtrace {
+    std::backtrace::Backtrace::force_capture()
+}
+
+#[test]
+fn first_panic_records_a_bounded_backtrace_in_the_active_folder() {
+    let old = tempfile::tempdir().unwrap();
+    let active = tempfile::tempdir().unwrap();
+    let build = CapturedBuild::running("7:abc");
+    init(old.path(), &build);
+    init(active.path(), &build);
+    let path = active.path().join("reports/pending-panic.txt");
+    let _ = std::panic::catch_unwind(|| panic!("first panic"));
+    let first = std::fs::read_to_string(&path).unwrap();
+    assert!(first.contains("first panic") && first.contains("logging.rs"));
+    let (named, rest) = CapturedBuild::split_marker(first.clone());
+    assert_eq!(named, Some(build.clone()));
+    assert!(rest.starts_with("thread "));
+    assert!(first.contains(std::thread::current().name().unwrap()));
+    assert!(first.contains("Backtrace:\n   0:"));
+    assert!(!old.path().join("reports").exists());
+    let _ = std::panic::catch_unwind(|| panic!("again"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), first);
+
+    // The next run sets the marker aside to read it, and panics meanwhile.
+    let reading = path.with_file_name("reading");
+    std::fs::rename(&path, &reading).unwrap();
+    with_marker(|marker| marker.captured = false);
+    init(active.path(), &build);
+    let _ = std::panic::catch_unwind(|| panic!("{}", "長".repeat(MARKER_LIMIT)));
+    let long = std::fs::read_to_string(&path).unwrap();
+    assert!(long.len() <= MARKER_LIMIT && long.contains("message too long") && long.contains("Backtrace:"));
+    assert_eq!(std::fs::read_to_string(&reading).unwrap(), first);
 }
 
 fn timestamp_millis() -> String {

@@ -85,6 +85,7 @@ class AndroidSettingsTest {
             appMode = pick(AppearanceMode.entries),
             animations = pick(Animations.entries),
             language = "language $seed",
+            crashReports = flag(),
             firstLaunchDone = flag(),
             firstLaunchStep = pick(FirstLaunchStep.entries),
             showReadingStats = flag(),

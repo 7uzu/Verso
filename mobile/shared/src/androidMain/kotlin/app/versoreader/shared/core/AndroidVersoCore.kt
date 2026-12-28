@@ -1,6 +1,7 @@
 package app.versoreader.shared.core
 
 import android.content.res.AssetManager
+import android.os.Build
 import app.versoreader.shared.traced
 import java.io.File
 import java.io.IOException
@@ -21,6 +22,7 @@ import uniffi.verso_mobile.BookFont as RustBookFont
 import uniffi.verso_mobile.LanguageResolution as RustLanguageResolution
 import uniffi.verso_mobile.LocaleInfo as RustLocaleInfo
 import uniffi.verso_mobile.MobileException
+import uniffi.verso_mobile.ReportDevice
 import uniffi.verso_mobile.Strings as RustStrings
 import uniffi.verso_mobile.Subsystem
 import uniffi.verso_mobile.Waker
@@ -46,6 +48,12 @@ class AndroidVersoCore(
     private val secretCipher: KeystoreCipher = KeystoreCipher(),
     /** Android's `isLowRamDevice`. */
     private val lowRam: Boolean = false,
+    /** Names the build in reports and panic markers, to find its symbols. */
+    private val buildId: String = "unknown",
+    /** Whether a fresh install sends crash reports until the reader chooses. */
+    private val defaultCrashReports: Boolean = false,
+    /** Where a debug build sends reports instead; always null in a release. */
+    private val reportUrl: String? = null,
 ) : VersoCore {
     private val stringsFlow = MutableStateFlow<Strings?>(null)
     private val openErrorFlow = MutableStateFlow<String?>(null)
@@ -121,6 +129,8 @@ class AndroidVersoCore(
     override val stats: Stats get() = androidStats
     private val androidNotes = AndroidNotes(dispatcher) { app }
     override val notes: Notes get() = androidNotes
+    private val androidReports = AndroidReports(dispatcher) { app?.reports(reportDevice()) }
+    override val reports: Reports get() = androidReports
 
     init {
         dispatcher.post { open() }
@@ -277,6 +287,7 @@ class AndroidVersoCore(
                 androidDictionaries.close()
                 androidStats.close()
                 androidNotes.close()
+                androidReports.close()
                 androidCredentials.close()
                 lookupsOnline.close()
                 progressSync.close()
@@ -326,7 +337,13 @@ class AndroidVersoCore(
                 "EngineFiles",
                 if (extracted) "extracted engine files in ${elapsedMs}ms" else "engine files up to date in ${elapsedMs}ms",
             )
-            val app = App(AppConfig(filesDir = filesDir, cacheDir = cacheDir), waker)
+            val config = AppConfig(
+                filesDir = filesDir,
+                cacheDir = cacheDir,
+                defaultCrashReports = defaultCrashReports,
+                buildId = buildId,
+            )
+            val app = App(config, waker)
             this.app = app
             app.setBookSource(bookSource)
             app.setLowRam(lowRam)
@@ -359,6 +376,7 @@ class AndroidVersoCore(
         androidDictionaries.close()
         androidStats.close()
         androidNotes.close()
+        androidReports.close()
         androidCredentials.close()
         lookupsOnline.close()
         progressSync.close()
@@ -413,9 +431,18 @@ class AndroidVersoCore(
                 Subsystem.ONLINE -> lookupsOnline.drain()
                 Subsystem.SYNC -> progressSync.drain()
                 Subsystem.STORYTELLER -> androidStoryteller.drain()
+                Subsystem.REPORTS -> androidReports.drain()
             }
         }
     }
+
+    private fun reportDevice() = ReportDevice(
+        model = Build.MODEL,
+        os = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+        abi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty(),
+        lowRam = lowRam,
+        debugUrl = reportUrl,
+    )
 
     private fun drainFonts() {
         if (!fontsRequested.get() || fontsReady.value.isNotEmpty()) return

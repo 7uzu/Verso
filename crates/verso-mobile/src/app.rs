@@ -29,6 +29,7 @@ use crate::library::{AudioKind, Library};
 use crate::notes::{Notes, OpenReader};
 use crate::online::Online;
 use crate::reader::{BookThread, OpenBook, ReaderScreen, ReaderSession};
+use crate::reports::{CapturedBuild, Inputs, ReportDevice, Reports};
 use crate::settings::{PhoneSettings, ReadingReset, SavedSettings, settings_error};
 use crate::source::{BookSource, Links};
 use crate::stats::Stats;
@@ -37,13 +38,17 @@ use crate::strings::Strings;
 use crate::sync::ProgressSync;
 use crate::turns::Turns;
 
-/// The folders the Android app hands over on first open.
+/// Folders and defaults the Android app hands over on first open.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct AppConfig {
     /// The app's `filesDir`.
     pub files_dir: String,
     /// The app's `cacheDir`.
     pub cache_dir: String,
+    /// Applies only to a fresh install.
+    pub default_crash_reports: bool,
+    /// Names the build in reports and panic markers, to find its symbols.
+    pub build_id: String,
 }
 
 /// Android connectivity as the core's network sees it.
@@ -217,6 +222,12 @@ pub struct App {
     pub(crate) waker: Arc<dyn Waker>,
     library: Mutex<Option<Arc<Library>>>,
     dictionary: DictionarySlot,
+    reports: Mutex<Option<Arc<Reports>>>,
+    /// The running build, for reports.
+    build: CapturedBuild,
+    /// The reader sent or dismissed a crash prompt in this run. Kept here
+    /// so that a new Reports object doesn't offer another one.
+    prompt_answered: Arc<AtomicBool>,
     stats: Mutex<Option<Arc<Stats>>>,
     notes: Mutex<Option<Arc<Notes>>>,
     online: Mutex<Option<Arc<Online>>>,
@@ -258,10 +269,13 @@ impl App {
     /// progress sync's options, and returns the normalized result.
     pub fn update_settings(&self, settings: PhoneSettings) -> Result<PhoneSettings, MobileError> {
         self.guarded("App::update_settings", || {
-            let sync_before = self.settings.get().storyteller_sync;
+            let before = self.settings.get();
             self.settings.update(|file| file.apply(&settings)).map_err(settings_error)?;
             let saved = self.settings.get();
-            if saved.storyteller_sync != sync_before {
+            if before.crash_reports != saved.crash_reports {
+                self.refresh_reports();
+            }
+            if saved.storyteller_sync != before.storyteller_sync {
                 self.storyteller_sync.send(verso_core::storyteller::sync::SyncJob::CredentialsChanged);
             }
             if let Some(library) = self.library.lock_unpoisoned().as_ref() {
@@ -317,6 +331,7 @@ impl App {
             if !connected {
                 return Ok(());
             }
+            self.refresh_reports();
             // The open book is checked before anything is sent: sending first
             // would go over a position another device left meanwhile.
             let service = self.store.sync();
@@ -372,6 +387,28 @@ impl App {
                 .secrets
                 .get_or_init(|| Arc::new(SecretStore::new(PathBuf::from(dir), cipher, self.settings.clone())));
             self.made(Credentials::open(store.clone(), self.waker.clone())?)
+        })
+    }
+
+    /// One worker per app, opened only for capture, retry or feedback.
+    pub fn reports(&self, device: ReportDevice) -> Result<Arc<Reports>, MobileError> {
+        self.guarded("App::reports", || {
+            let mut slot = self.reports.lock_unpoisoned();
+            if let Some(active) = slot.as_ref().filter(|r| !r.is_closed()) {
+                return Ok(active.clone());
+            }
+            let inputs = Inputs {
+                data: self.paths.data.clone(),
+                network: self.network.clone(),
+                links: self.links.clone(),
+                settings: self.settings.clone(),
+                secrets: self.secrets.clone(),
+                build: self.build.clone(),
+                prompt_answered: self.prompt_answered.clone(),
+            };
+            let reports = Reports::open(inputs, device, self.waker.clone())?;
+            *slot = Some(reports.clone());
+            self.made(reports)
         })
     }
 
@@ -583,11 +620,18 @@ impl App {
 }
 
 impl App {
+    fn refresh_reports(&self) {
+        if let Some(reports) = self.reports.lock_unpoisoned().as_ref() {
+            let _ = reports.flush_if_enabled();
+        }
+    }
+
     fn open(config: AppConfig, waker: Arc<dyn Waker>) -> Result<Arc<Self>, MobileError> {
         let paths = phone_paths(&config)?;
         create_dirs(&paths)?;
-        crate::logging::init(&paths.data);
-        let settings = Arc::new(SavedSettings::load(paths.clone()));
+        let build = CapturedBuild::running(&config.build_id);
+        crate::logging::init(&paths.data, &build);
+        let settings = Arc::new(SavedSettings::load_with_defaults(paths.clone(), config.default_crash_reports));
         let network = Arc::new(PhoneNetwork::new());
         let secrets = Arc::new(OnceLock::new());
         let host = Arc::new(AppHost { network: network.clone(), settings: settings.clone(), secrets: secrets.clone() });
@@ -605,6 +649,9 @@ impl App {
             waker,
             library: Mutex::new(None),
             dictionary: Arc::new(Mutex::new(None)),
+            reports: Mutex::new(None),
+            build,
+            prompt_answered: Arc::default(),
             stats: Mutex::new(None),
             notes: Mutex::new(None),
             online: Mutex::new(None),

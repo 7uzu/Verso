@@ -68,6 +68,11 @@ class SettingsPagesTest {
         val about = settingsPage(SettingsPage.HelpAndAbout, settings = null, version = "1.2.3")
         val version = about.rows.filterIsInstance<SettingInfo>().single { it.id == SettingIds.Version }
         assertEquals("1.2.3", (version.value as SettingText.Raw).value)
+        // A fixed row, there before the settings are read.
+        assertEquals(
+            SettingsTarget.Page(SettingsPage.Feedback),
+            about.rows.filterIsInstance<SettingPageRow>().single { it.id == SettingsPage.Feedback.id }.target,
+        )
 
         for (page in listOf(SettingsPage.License, SettingsPage.Credits)) {
             val data = settingsPage(page, settings = null)
@@ -79,6 +84,19 @@ class SettingsPagesTest {
         val guide = settingsPage(SettingsPage.Guide, settings = null)
         assertTrue(guide.rows.count { it is SettingHeading } >= 3)
         assertTrue(guide.rows.count { it is SettingParagraph } >= 3)
+    }
+
+    @Test
+    fun helpOffersTheCrashReportSwitchOnceSettingsAreRead() {
+        fun switches(settings: PhoneSettings?) =
+            settingsPage(SettingsPage.HelpAndAbout, settings).rows.filterIsInstance<SettingSwitch>()
+
+        assertEquals(emptyList(), switches(null))
+        val settings = FakeVersoCore().settings.phoneSettings
+        for (on in listOf(false, true)) {
+            val row = switches(settings.copy(crashReports = on)).single()
+            assertEquals(SettingIds.CrashReports to on, row.id to row.checked)
+        }
     }
 
     @Test

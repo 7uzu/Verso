@@ -37,6 +37,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -146,6 +147,10 @@ fun HomeScreen(
     onChooseFolder: () -> Unit,
     onOpenDiscovery: () -> Unit = {},
     onDismissUnreadable: () -> Unit = {},
+    crash: CrashPromptState = CrashPromptState(),
+    onSendCrash: (String) -> Unit = {},
+    onDismissCrash: (String) -> Unit = {},
+    onCrashNoticeShown: (Long) -> Unit = {},
 ) {
     val appearance = palette.toAppearancePalette()
     val strings = LocalStrings.current
@@ -153,6 +158,12 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     var addBooksOpen by remember { mutableStateOf(false) }
     var readingMenuOpen by remember { mutableStateOf(false) }
+    var crashDetailsOpen by remember(crash.prompt?.id) { mutableStateOf(false) }
+    LaunchedEffect(crash.notice?.id) {
+        val notice = crash.notice ?: return@LaunchedEffect
+        scope.launch { snackbar.showSnackbar(strings.t(notice.messageId)) }
+        onCrashNoticeShown(notice.id)
+    }
     // Each time Home is come to, and on return to the app: the day or week may have changed.
     val shown = LocalPageShown.current
     LifecycleResumeEffect(showReadingStats, shown) {
@@ -201,6 +212,15 @@ fun HomeScreen(
                     onOpenDictionaries = onOpenDictionaries,
                     syncRejected = syncRejected,
                 )
+                crash.prompt?.let { prompt ->
+                    CrashPromptCard(
+                        state = crash,
+                        onDetails = { crashDetailsOpen = true },
+                        onDismiss = { onDismissCrash(prompt.id) },
+                        onSend = { onSendCrash(prompt.id) },
+                        modifier = Modifier.padding(top = Space.xs, bottom = Space.s),
+                    )
+                }
                 if (wide) {
                     Spacer(Modifier.height(rowGap))
                     if (state.current == null) {
@@ -356,6 +376,10 @@ fun HomeScreen(
             snackbar,
             Modifier.align(Alignment.BottomCenter).padding(horizontal = Space.l, vertical = Space.m),
         )
+    }
+
+    crash.prompt?.takeIf { crashDetailsOpen }?.let { prompt ->
+        CrashReportSheet(prompt, onDismiss = { crashDetailsOpen = false })
     }
 
     if (addBooksOpen) {

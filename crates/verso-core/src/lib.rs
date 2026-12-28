@@ -32,6 +32,7 @@ pub mod page_layout;
 pub mod paths;
 pub mod perf;
 pub mod reader;
+pub mod report;
 pub mod stats;
 pub mod store;
 pub mod storyteller;

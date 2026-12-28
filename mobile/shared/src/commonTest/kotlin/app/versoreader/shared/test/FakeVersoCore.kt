@@ -69,6 +69,7 @@ class FakeVersoCore : VersoCore {
     override val online = FakeOnlineLookups()
     override val sync = FakeProgressSync()
     override val storyteller = FakeStoryteller()
+    override val reports = FakeReports()
 
     /** The session [openReader] opened last; null once it ended. */
     override val reader = MutableStateFlow<ReaderSession?>(null)

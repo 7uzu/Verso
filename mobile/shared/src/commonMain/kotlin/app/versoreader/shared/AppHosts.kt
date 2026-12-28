@@ -279,6 +279,7 @@ internal fun HomeTabHost(
     onOpenDictionaries: () -> Unit,
 ) {
     val state by homeViewModel.state.collectAsState()
+    val crash by homeViewModel.crash.state.collectAsState()
     val importStatus by discoveryViewModel.state.collectPart { it.importStatus }
     val showReadingStats by settingsViewModel.settings.collectPart { it?.showReadingStats ?: true }
     val syncRejected by syncViewModel.state.collectPart { it.status.loginRejected }
@@ -309,6 +310,10 @@ internal fun HomeTabHost(
         },
         onDismissUnreadable = discoveryViewModel::dismissUnreadable,
         syncRejected = syncRejected || storytellerRejected,
+        crash = crash,
+        onSendCrash = homeViewModel.crash::send,
+        onDismissCrash = homeViewModel.crash::dismiss,
+        onCrashNoticeShown = homeViewModel.crash::noticeShown,
     )
 }
 

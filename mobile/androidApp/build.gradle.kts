@@ -1,3 +1,7 @@
+import com.android.build.api.artifact.SingleArtifact
+import com.android.build.api.variant.BuildConfigField
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -13,6 +17,9 @@ val repoRoot: File = rootProject.projectDir.parentFile
 val engineAssetsDir = layout.buildDirectory.dir("generated/engineAssets")
 val appVersion = Regex("(?m)^version\\s*=\\s*\"([^\"]+)\"")
     .find(repoRoot.resolve("Cargo.toml").readText())?.groupValues?.get(1) ?: "0"
+val pinnedNdk = Regex("(?m)^ANDROID_NDK_VERSION=(\\S+)")
+    .find(rootProject.projectDir.resolve("toolchain.env").readText())?.groupValues?.get(1)
+    ?: error("mobile/toolchain.env has no ANDROID_NDK_VERSION")
 val minifyEnabled = providers.gradleProperty("verso.minify").map { raw ->
     when (raw.lowercase()) {
         "true" -> true
@@ -24,6 +31,38 @@ val minifyEnabled = providers.gradleProperty("verso.minify").map { raw ->
 // `-Pverso.checkApp=true`: a second app, "Verso check", with data of its own, for checks and device tests on a
 // phone that also holds someone's real library.
 val checkApp = providers.gradleProperty("verso.checkApp").map { it.toBooleanStrict() }.getOrElse(false)
+
+// Whether a fresh install sends crash reports until the reader chooses; F-Droid builds with `false`.
+// A debug build or a check app doesn't unless asked to: its crashes are a developer's.
+val defaultCrashReports = providers.gradleProperty("verso.defaultCrashReports").map { it.toBooleanStrict() }.orNull
+
+/** The cargo profile of a release's native code; shared/build.gradle.kts has the same default. */
+val nativeProfile = providers.gradleProperty("verso.rustProfile").getOrElse("mobile")
+
+// Where a debug build's scenarios send their reports. A release build has no such field.
+val reportUrl = providers.gradleProperty("verso.reportUrl").getOrElse("")
+
+/** The commit, or "nogit" for a build from a source archive or without git. */
+abstract class GitCommit : ValueSource<String, GitCommit.Parameters> {
+    interface Parameters : ValueSourceParameters {
+        val root: DirectoryProperty
+    }
+
+    override fun obtain(): String {
+        val root = parameters.root.get().asFile
+        // Git would look further up, and could name the commit of another repository.
+        if (!root.resolve(".git").exists()) return "nogit"
+        return try {
+            val git = ProcessBuilder("git", "rev-parse", "--short=12", "HEAD").directory(root)
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start()
+            val commit = git.inputStream.bufferedReader().readText().trim()
+            if (git.waitFor(10, TimeUnit.SECONDS) && git.exitValue() == 0 && commit.isNotEmpty()) commit else "nogit"
+        } catch (_: IOException) {
+            "nogit"
+        }
+    }
+}
+val gitCommit = providers.of(GitCommit::class) { parameters.root = repoRoot }
 
 // The source is committed, so this needs no network beyond what cargo already does.
 val buildWordForms = tasks.register<Exec>("buildWordForms") {
@@ -102,11 +141,16 @@ android {
         }
     }
 
+    // Its llvm-strip takes the symbols out of the packaged library. When the plugin finds no NDK of
+    // the version it wants, it only warns and packages the library whole.
+    ndkVersion = pinnedNdk
+
     defaultConfig {
         applicationId = "app.versoreader"
         if (checkApp) applicationIdSuffix = ".check"
         manifestPlaceholders["appLabel"] = if (checkApp) "Verso check" else "@string/app_name"
         versionName = appVersion
+        buildConfigField("boolean", "DEFAULT_CRASH_REPORTS", "${defaultCrashReports ?: !checkApp}")
         minSdk = 26
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -116,9 +160,15 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            buildConfigField("boolean", "DEFAULT_CRASH_REPORTS", "${defaultCrashReports ?: false}")
+            buildConfigField("String", "REPORT_URL", "\"$reportUrl\"")
+        }
         getByName("release") {
             isMinifyEnabled = minifyEnabled
             isShrinkResources = minifyEnabled
+            // Puts the native symbols into an app bundle, for Play's own crash reports.
+            ndk.debugSymbolLevel = "FULL"
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -134,6 +184,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {
@@ -150,6 +201,31 @@ android {
 
 androidComponents {
     onVariants { variant ->
+        // Names the build in reports, to find its symbols: <versionCode>:<commit>.
+        // Without a versionCode Gradle says -1 here and Android 0.
+        val versionCode = variant.outputs.first().versionCode.orElse(0).map { maxOf(it, 0) }
+        val buildIdText = versionCode.zip(gitCommit) { code, commit -> "$code:$commit" }
+        val buildId = buildIdText.map { BuildConfigField("String", "\"$it\"", null) }
+        variant.buildConfigFields?.put("BUILD_ID", buildId)
+        // Crash reports carry addresses, and scripts/symbolicate-android.sh reads them with these files,
+        // so whoever publishes a build keeps its folder. The quick native profile has no symbols to keep.
+        if (variant.buildType != "debug" && nativeProfile == "mobile") {
+            val type = variant.buildType!!
+            val taskName = type.replaceFirstChar(Char::uppercase)
+            val archive = tasks.register<Sync>("archive${taskName}Symbols") {
+                group = "build"
+                description = "Files the $type build's native library with symbols and R8 mapping under its build ID"
+                // A colon isn't allowed in every file name.
+                into(layout.buildDirectory.dir(buildIdText.map { "outputs/symbols/${it.replace(':', '-')}/$type" }))
+                from(sharedJniLibsRelease) { include("*/libverso_mobile.so") }
+                if (minifyEnabled) from(variant.artifacts.get(SingleArtifact.OBFUSCATION_MAPPING_FILE))
+                dependsOn(":shared:buildRustAndroidRelease")
+                // Only a warning says that the package has the unstripped library, with paths of this machine.
+                val ndk = sdkComponents.sdkDirectory.map { it.dir("ndk/$pinnedNdk").asFile }
+                doFirst { check(ndk.get().isDirectory) { "Stripping the native library needs the NDK at ${ndk.get()}" } }
+            }
+            tasks.matching { it.name == "assemble$taskName" || it.name == "bundle$taskName" }.configureEach { dependsOn(archive) }
+        }
         val jniLibs = if (variant.buildType == "debug") sharedJniLibsDebug else sharedJniLibsRelease
         variant.sources.jniLibs?.addStaticSourceDirectory(jniLibs.get().asFile.absolutePath)
         variant.sources.assets?.addStaticSourceDirectory(engineAssetsDir.get().asFile.absolutePath)
@@ -196,7 +272,7 @@ dependencies {
 
 tasks.register("verifyReleaseHygiene") {
     group = "verification"
-    description = "Verifies that the release and optimized APKs contain no debug scenario controls or sample fixtures"
+    description = "Verifies that the release and optimized APKs contain no debug scenario controls, sample fixtures or native symbols"
     dependsOn("assembleRelease", "assembleOptimized")
     doLast {
         val buildTypes = listOf("release", "optimized")
@@ -206,6 +282,8 @@ tasks.register("verifyReleaseHygiene") {
             "DebugScenarioSeeder",
             "verso.debug.scenario",
             "debug-fixtures",
+            "verso.debug.report_url",
+            "10.0.2.2",
         )
         val requiredXmlResources = listOf(
             "backup_rules",
@@ -240,6 +318,10 @@ tasks.register("verifyReleaseHygiene") {
                     val text = zip.getInputStream(entry).use { String(it.readBytes(), Charsets.ISO_8859_1) }
                     // "Continue reading" in the Spanish test locale.
                     if (text.contains("Seguir leyendo")) error("$buildType ${entry.name} must not contain the fixture locale")
+                    if (text.contains("\u0000.symtab\u0000")) error("$buildType ${entry.name} must be stripped")
+                    // Without them no crash report's frames can be named (see verso-mobile's build.rs).
+                    if (!text.contains("\u0000${entry.name.substringAfterLast('/')}\u0000")) error("$buildType ${entry.name} must have a soname")
+                    if (!text.contains(".note.gnu.build-id\u0000")) error("$buildType ${entry.name} must have a build ID")
                 }
                 for (entry in entries.filter { it.name.endsWith(".dex") }) {
                     val bytes = zip.getInputStream(entry).use { it.readBytes() }

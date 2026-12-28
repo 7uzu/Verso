@@ -84,6 +84,12 @@ impl<J: Send + 'static> JobWorker<J> {
 }
 
 impl<J> JobWorker<J> {
+    /// For workers with bounded network I/O that may outlive the bridge.
+    /// Dropping the sender still closes the channel.
+    pub(crate) fn detach(&self) {
+        self.join.lock_unpoisoned().take();
+    }
+
     /// Takes no more jobs and waits until the thread has done those it has. A
     /// dead thread has none.
     fn finish(&self) {

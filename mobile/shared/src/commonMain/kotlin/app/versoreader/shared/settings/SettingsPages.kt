@@ -64,6 +64,7 @@ enum class SettingsPage(val id: String) {
     Appearance("appearance"),
     Language("language"),
     HelpAndAbout("about"),
+    Feedback("feedback"),
     Guide("guide"),
     License("license"),
     Credits("credits"),
@@ -87,7 +88,7 @@ enum class ChoiceLook { Chips, List, ThemeCards, PaperPreviews, TapZones, Highli
 enum class SettingIcon {
     BookOpen, Typeface, BookText, BookA, Palette, Languages, HelpCircle, Info, ScrollText, Heart,
     Sun, Moon, Smartphone, Monitor, ExternalLink, Library, Folder, File, Refresh, Trash, Close, Chart,
-    ArrowRight, ArrowDownUp, Highlighter, Goal, Cloud, Globe, CircleCheck, Headphones, Settings,
+    ArrowRight, ArrowDownUp, Highlighter, Goal, Cloud, Globe, CircleCheck, Headphones, Settings, Message,
 }
 
 /** A localized message, or a proper name such as a font family that is not translated. */
@@ -444,6 +445,7 @@ data class SettingsPageData(
 /** Stable row ids used by the pages, actions and tests. */
 internal object SettingIds {
     const val Dictionaries = "dictionaries"
+    const val CrashReports = "crash-reports"
     const val TextSize = "text-size"
     const val Paper = "paper"
     const val PaperDark = "paper-dark"
@@ -1066,7 +1068,9 @@ fun settingsPage(
             page, key("settings-appearance"), settings?.let { appearanceRows(it, language) }.orEmpty(),
         )
         SettingsPage.Language -> SettingsPageData(page, key("settings-language"), languageRows(language))
-        SettingsPage.HelpAndAbout -> SettingsPageData(page, key("settings-help-about"), helpRows(version))
+        SettingsPage.HelpAndAbout -> SettingsPageData(page, key("settings-help-about"), helpRows(version, settings))
+        // Drawn by FeedbackScreen: its draft is no setting.
+        SettingsPage.Feedback -> SettingsPageData(page, key("settings-feedback"), emptyList())
         SettingsPage.Guide -> SettingsPageData(page, key("settings-guide"), guideRows())
         SettingsPage.License -> SettingsPageData(page, key("settings-license"), licenseRows())
         SettingsPage.Credits -> SettingsPageData(page, key("settings-credits"), creditsRows())
@@ -2478,7 +2482,7 @@ private fun languageRows(language: AppLanguageState): List<SettingRow> {
     )
 }
 
-private fun helpRows(version: String): List<SettingRow> = listOf(
+private fun helpRows(version: String, settings: PhoneSettings?): List<SettingRow> = listOfNotNull(
     SettingPageRow(
         id = SettingsPage.Guide.id,
         name = key("settings-guide"),
@@ -2494,6 +2498,24 @@ private fun helpRows(version: String): List<SettingRow> = listOf(
         icon = SettingIcon.Info,
         words = "settings-words-version",
     ),
+    SettingPageRow(
+        id = SettingsPage.Feedback.id,
+        name = key("settings-feedback"),
+        hint = key("settings-feedback-hint"),
+        icon = SettingIcon.Message,
+        words = "settings-words-feedback",
+        target = SettingsTarget.Page(SettingsPage.Feedback),
+    ),
+    settings?.let {
+        SettingSwitch(
+            id = SettingIds.CrashReports,
+            name = key("settings-crash-reports"),
+            checked = it.crashReports,
+            hint = key("settings-crash-reports-hint"),
+            icon = SettingIcon.Cloud,
+            words = "settings-words-crash-reports",
+        )
+    },
     SettingPageRow(
         id = SettingsPage.License.id,
         name = key("settings-license"),

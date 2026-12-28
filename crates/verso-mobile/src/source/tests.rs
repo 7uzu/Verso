@@ -188,6 +188,8 @@ fn overlapping_grants_reconnect_and_legacy_deletes_leave_managed_and_linked_book
     assert!(source::open(&linked.path).is_err());
     let app = App::new(
         AppConfig {
+            default_crash_reports: false,
+            build_id: "test".into(),
             files_dir: dir.path().join("files").display().to_string(),
             cache_dir: dir.path().join("cache").display().to_string(),
         },
@@ -299,7 +301,12 @@ fn a_large_epub_has_one_fingerprint_however_it_arrives_and_keeps_a_stored_whole_
         .unwrap();
     std::fs::write(saved, serde_json::to_vec(&index).unwrap()).unwrap();
     let app = App::new(
-        AppConfig { files_dir: json.display().to_string(), cache_dir: dir.path().join("cache").display().to_string() },
+        AppConfig {
+            default_crash_reports: false,
+            build_id: "test".into(),
+            files_dir: json.display().to_string(),
+            cache_dir: dir.path().join("cache").display().to_string(),
+        },
         TestWaker::new(),
     )
     .unwrap();
@@ -423,6 +430,8 @@ fn interrupted_rename_with_a_duplicate_recovers_from_the_older_library_index() {
     verso_core::store::atomic_bytes(&data.join("library.json"), &old_index).unwrap();
     let app = App::new(
         AppConfig {
+            default_crash_reports: false,
+            build_id: "test".into(),
             files_dir: dir.path().join("files").display().to_string(),
             cache_dir: dir.path().join("cache").display().to_string(),
         },
@@ -965,6 +974,8 @@ fn reading_is_tried_again_after_timeouts_and_goes_on_after_a_stop_or_a_restart()
 
     // The next start reads on without a listing.
     let config = AppConfig {
+        default_crash_reports: false,
+        build_id: "test".into(),
         files_dir: dir.path().join("files").display().to_string(),
         cache_dir: dir.path().join("cache").display().to_string(),
     };
@@ -1293,6 +1304,8 @@ fn an_unlink_cut_short_between_linked_json_and_library_json_retires_the_book_on_
 
     let app = App::new(
         AppConfig {
+            default_crash_reports: false,
+            build_id: "test".into(),
             files_dir: dir.path().join("files").display().to_string(),
             cache_dir: dir.path().join("cache").display().to_string(),
         },
@@ -1331,6 +1344,8 @@ fn a_chosen_folder_is_saved_before_its_first_batch_and_its_permission_is_kept() 
 
     let app = App::new(
         AppConfig {
+            default_crash_reports: false,
+            build_id: "test".into(),
             files_dir: dir.path().join("files").display().to_string(),
             cache_dir: dir.path().join("cache").display().to_string(),
         },
@@ -1375,6 +1390,8 @@ fn an_unlink_whose_index_save_fails_is_done_once_linked_json_is_saved() {
 
     let app = App::new(
         AppConfig {
+            default_crash_reports: false,
+            build_id: "test".into(),
             files_dir: dir.path().join("files").display().to_string(),
             cache_dir: dir.path().join("cache").display().to_string(),
         },

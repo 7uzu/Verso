@@ -11,6 +11,7 @@ import app.versoreader.shared.core.LibraryQuerySource
 import app.versoreader.shared.core.LibrarySnapshot
 import app.versoreader.shared.core.LibrarySort
 import app.versoreader.shared.core.LinkedScan
+import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.StatsHome
 import app.versoreader.shared.core.VersoCore
 import app.versoreader.shared.library.MergedRefresh
@@ -56,7 +57,11 @@ class HomeViewModel(
     listened: Flow<String> = emptyFlow(),
     /** [SettingsStore.goalCounting][app.versoreader.shared.settings.SettingsStore.goalCounting]. */
     goalCounting: Flow<Boolean> = emptyFlow(),
+    /** [SettingsStore.settings][app.versoreader.shared.settings.SettingsStore.settings]. */
+    settings: Flow<PhoneSettings?> = emptyFlow(),
 ) : ViewModel() {
+    val crash = CrashPrompt(core.reports, settings, viewModelScope)
+
     private val _state = MutableStateFlow(
         HomeUiState(
             current = core.library.homeSnapshot.value?.current,

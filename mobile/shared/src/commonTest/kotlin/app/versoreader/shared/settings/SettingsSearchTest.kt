@@ -242,7 +242,11 @@ class SettingsSearchTest {
             "settings-advanced-audio-offload-hint" to "Lets the phone’s audio chip decode audiobooks while the screen is off to save battery (when skip silence, volume boost and the sleep timer are off). Some phones advertise offload but go silent, stutter or lose your place; turn this off if playback misbehaves.",
             "settings-words-audio-offload" to "offload, dsp, hardware, battery, screen off, audio, playback, silent, experimental",
             "settings-help-about" to "Help and About",
-            "settings-help-about-hint" to "User guide, version, licenses and credits",
+            "settings-help-about-hint" to "User guide, version, feedback, crash reports, licenses and credits",
+            "settings-feedback" to "Send feedback",
+            "settings-words-feedback" to "feedback, contact, problem, bug",
+            "settings-crash-reports" to "Send crash reports",
+            "settings-words-crash-reports" to "crash, report, privacy",
             "settings-words-help-about" to "version, support, credits, licenses, guide, help, about",
             "settings-guide" to "User guide",
             "settings-guide-hint" to "How to read and find your way around Verso.",
@@ -393,7 +397,7 @@ class SettingsSearchTest {
                 "dictionaries|", "sync|", "sync-server|", "sync-server|sync-service",
                 "storyteller|",
                 "advanced|", "advanced|audio-offload",
-                "about|", "guide|", "about|version", "license|", "license|source",
+                "about|", "guide|", "about|version", "feedback|", "about|crash-reports", "license|", "license|source",
                 "credits|", "credits|source",
             ),
             entries.map { it.key },
@@ -461,12 +465,13 @@ class SettingsSearchTest {
                 "dictionaries|", "sync|", "sync-server|", "sync-server|sync-service",
                 "storyteller|",
                 "advanced|",
-                "about|", "guide|", "about|version",
+                "about|", "guide|", "about|version", "feedback|",
                 "license|", "license|source", "credits|", "credits|source",
             ),
             loading.map { it.key },
         )
         assertTrue(searchSettings(loading, "size").isEmpty())
+        assertEquals("about|crash-reports", searchSettings(entries, "crash").first().key)
 
         // Storyteller settings entries are searchable both signed out and signed in.
         val storytellerSignedOut = settingsSearchEntries(

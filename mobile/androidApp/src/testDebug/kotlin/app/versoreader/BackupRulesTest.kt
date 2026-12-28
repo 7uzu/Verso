@@ -10,8 +10,8 @@ import org.w3c.dom.Element
 /**
  * Backups and phone-to-phone transfers take only `files/verso/`, so the secrets file, in Android's
  * no-backup folder, is in neither; nor are the copies of a damaged or half-written settings file,
- * which may hold a login from before the secrets had their own file. The word forms come with the
- * app, so they are left out too.
+ * which may hold a login from before the secrets had their own file. Reports can include raw
+ * panic markers before ingestion. Word forms come with the app, so they are left out too.
  */
 class BackupRulesTest {
     @Test
@@ -23,8 +23,14 @@ class BackupRulesTest {
         for (section in sections) {
             assertEquals(listOf("file:verso/"), section.paths("include"))
             assertTrue(
-                section.paths("exclude")
-                    .containsAll(listOf("file:verso/settings.json.bad", "file:verso/settings.json.tmp", "file:verso/wordforms/")),
+                section.paths("exclude").containsAll(
+                    listOf(
+                        "file:verso/settings.json.bad",
+                        "file:verso/settings.json.tmp",
+                        "file:verso/reports/",
+                        "file:verso/wordforms/",
+                    ),
+                ),
             )
         }
     }

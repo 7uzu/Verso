@@ -55,7 +55,16 @@ fn open_waking(
     waker: Arc<TestWaker>,
 ) -> (Arc<App>, Arc<Storyteller>) {
     let folder = |name: &str| dir.path().join(name).display().to_string();
-    let app = App::new(AppConfig { files_dir: folder("files"), cache_dir: folder("cache") }, waker).unwrap();
+    let app = App::new(
+        AppConfig {
+            default_crash_reports: false,
+            build_id: "test".into(),
+            files_dir: folder("files"),
+            cache_dir: folder("cache"),
+        },
+        waker,
+    )
+    .unwrap();
     assert_eq!(app.storyteller().err(), Some(MobileError::NotReady), "no login was read yet");
     let credentials = app.open_credentials(folder("no_backup"), cipher.clone()).unwrap();
     next_event(&credentials);

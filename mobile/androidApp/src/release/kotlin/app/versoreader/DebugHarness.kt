@@ -13,6 +13,9 @@ internal object DebugHarness {
     fun resolveStorage(context: Context): StorageDirs =
         StorageDirs(context.filesDir, context.cacheDir, context.noBackupFilesDir, isolated = false)
 
+    /** Null: a release always sends to the real server. */
+    fun reportUrl(context: Context): String? = null
+
     fun displayOverrides(context: Context): DisplayOverrides = DisplayOverrides()
 
     fun onLaunchIntent(context: Context, intent: Intent?): LaunchResult = LaunchResult()

@@ -47,8 +47,8 @@ class AndroidSharing(context: Context) : Sharing {
         val file = try {
             val dir = File(appContext.cacheDir, "share").apply { mkdirs() }
             File(dir, safeName(name)).apply { writeText(text) }
-        } catch (e: Exception) {
-            VersoLog.w("Sharing", "writing the file to share failed: $e")
+        } catch (_: Exception) {
+            VersoLog.w("Sharing", "writing the file to share failed")
             return false
         }
         return shareFile(file.path)
@@ -58,8 +58,8 @@ class AndroidSharing(context: Context) : Sharing {
         val file = File(path)
         val uri = try {
             FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", file)
-        } catch (e: RuntimeException) {
-            VersoLog.w("Sharing", "no shareable URI for $path: $e")
+        } catch (_: RuntimeException) {
+            VersoLog.w("Sharing", "no shareable URI for file")
             return false
         }
         return try {
@@ -73,11 +73,11 @@ class AndroidSharing(context: Context) : Sharing {
                 Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
             true
-        } catch (e: TransactionTooLargeException) {
-            VersoLog.w("Sharing", "sharing ${file.name} failed: $e")
+        } catch (_: TransactionTooLargeException) {
+            VersoLog.w("Sharing", "sharing file failed")
             false
-        } catch (e: RuntimeException) {
-            VersoLog.w("Sharing", "sharing ${file.name} failed: $e")
+        } catch (_: RuntimeException) {
+            VersoLog.w("Sharing", "sharing file failed")
             false
         }
     }

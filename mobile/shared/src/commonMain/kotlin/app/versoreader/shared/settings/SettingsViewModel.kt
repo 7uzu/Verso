@@ -488,6 +488,7 @@ class SettingsViewModel(
     /** Inline switches in search results and settings pages. */
     fun onToggle(rowId: String, value: Boolean) {
         when (rowId) {
+            SettingIds.CrashReports -> setCrashReports(value)
             SettingIds.ShowReadingStats -> setShowReadingStats(value)
             SettingIds.CountListening -> edit { it.copy(countListeningInGoal = value) }
             SettingIds.StretchCovers -> setStretchCovers(value)
@@ -515,6 +516,14 @@ class SettingsViewModel(
     }
 
     fun setShowReadingStats(value: Boolean) = edit { it.copy(showReadingStats = value) }
+
+    /** Turned on, the reports that wait go out, and Home's crash prompt goes with them. */
+    private fun setCrashReports(value: Boolean) {
+        viewModelScope.launch {
+            val saved = store.edit { it.copy(crashReports = value) }
+            if (saved?.crashReports == true) core.reports.flushIfEnabled()
+        }
+    }
 
     /** The automatic-move switch. */
     fun setSyncAuto(value: Boolean) = edit { it.withSyncAuto(value) }

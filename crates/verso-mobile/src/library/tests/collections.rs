@@ -163,6 +163,8 @@ fn collection_edits_are_single_changes_undo_latest_and_survive_restart_without_m
     let waker = TestWaker::new();
     let dir = tempfile::tempdir().unwrap();
     let config = crate::app::AppConfig {
+        default_crash_reports: false,
+        build_id: "test".into(),
         files_dir: dir.path().join("files").display().to_string(),
         cache_dir: dir.path().join("cache").display().to_string(),
     };

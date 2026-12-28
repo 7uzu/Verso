@@ -26,6 +26,9 @@ internal object DebugHarness {
     const val EXTRA_THEME = "verso.debug.theme"
     const val EXTRA_REDUCED_MOTION = "verso.debug.reduced_motion"
 
+    /** With a scenario only: where it sends its reports. */
+    const val EXTRA_REPORT_URL = "verso.debug.report_url"
+
     const val isScenarioControlAvailable: Boolean = true
 
     private const val DEBUG_DIR = "verso-debug"
@@ -37,6 +40,7 @@ internal object DebugHarness {
     private const val KEY_LOCALE = "locale"
     private const val KEY_THEME = "theme"
     private const val KEY_REDUCED_MOTION = "reduced_motion"
+    private const val KEY_REPORT_URL = "report_url"
 
     fun resolveStorage(context: Context): StorageDirs {
         val state = readState(debugRoot(context))
@@ -46,6 +50,17 @@ internal object DebugHarness {
         }
         val dir = scenarioDir(debugRoot(context), scenario.canonicalName)
         return StorageDirs(File(dir, "files"), File(dir, "cache"), File(dir, "no_backup"), isolated = true)
+    }
+
+    /**
+     * The server for the active scenario's reports, from [EXTRA_REPORT_URL] or `-Pverso.reportUrl`.
+     * Always null for the real library: any app can start MainActivity with extras, and its crashes
+     * must not go to a server of that app's choice.
+     */
+    fun reportUrl(context: Context): String? {
+        val state = readState(debugRoot(context))
+        if (state.scenario?.let(::parseScenario) == null) return null
+        return state.reportUrl ?: BuildConfig.REPORT_URL.takeIf { it.isNotBlank() }
     }
 
     fun displayOverrides(context: Context): DisplayOverrides {
@@ -73,6 +88,7 @@ internal object DebugHarness {
         var nextLocale = previous.localeTag
         var nextTheme = previous.theme
         var nextReducedMotion = previous.reducedMotion
+        var nextReportUrl = previous.reportUrl
         var storageChanged = false
 
         if (hasScenario) {
@@ -80,6 +96,7 @@ internal object DebugHarness {
             if (raw.isEmpty() || raw == "normal" || raw == "none" || raw == "off") {
                 storageChanged = previous.scenario != null
                 nextScenario = null
+                nextReportUrl = null
                 if (!hasLocale) nextLocale = null
                 if (!hasTheme) nextTheme = null
                 if (!hasReducedMotion) nextReducedMotion = null
@@ -98,6 +115,9 @@ internal object DebugHarness {
                         storageChanged = true
                     }
                     nextScenario = parsed.canonicalName
+                    nextReportUrl = intent.getStringExtra(EXTRA_REPORT_URL)?.trim()?.takeIf { it.isNotEmpty() }
+                    // The core takes the address when it opens.
+                    if (nextReportUrl != previous.reportUrl) storageChanged = true
                 }
             }
         }
@@ -124,6 +144,7 @@ internal object DebugHarness {
             localeTag = nextLocale,
             theme = nextTheme,
             reducedMotion = nextReducedMotion,
+            reportUrl = nextReportUrl,
         )
         writeState(root, next)
         val displayChanged = next.localeTag != previous.localeTag ||
@@ -160,6 +181,7 @@ internal object DebugHarness {
             localeTag = props.getProperty(KEY_LOCALE)?.takeIf { it.isNotBlank() },
             theme = props.getProperty(KEY_THEME)?.takeIf { it.isNotBlank() },
             reducedMotion = props.getProperty(KEY_REDUCED_MOTION)?.toBooleanStrictOrNull(),
+            reportUrl = props.getProperty(KEY_REPORT_URL)?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -175,6 +197,7 @@ internal object DebugHarness {
         state.localeTag?.let { props.setProperty(KEY_LOCALE, it) }
         state.theme?.let { props.setProperty(KEY_THEME, it) }
         state.reducedMotion?.let { props.setProperty(KEY_REDUCED_MOTION, it.toString()) }
+        state.reportUrl?.let { props.setProperty(KEY_REPORT_URL, it) }
         val tmp = File(root, "$ACTIVE_FILE.tmp")
         tmp.outputStream().use { props.store(it, "Verso debug scenario state") }
         if (!tmp.renameTo(file)) {
@@ -188,9 +211,10 @@ internal object DebugHarness {
         val localeTag: String? = null,
         val theme: String? = null,
         val reducedMotion: Boolean? = null,
+        val reportUrl: String? = null,
     ) {
         val isEmpty: Boolean
-            get() = scenario == null && localeTag == null && theme == null && reducedMotion == null
+            get() = scenario == null && localeTag == null && theme == null && reducedMotion == null && reportUrl == null
     }
 }
 

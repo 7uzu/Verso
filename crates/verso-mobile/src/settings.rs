@@ -720,6 +720,7 @@ pub struct PhoneSettings {
     /// Turns the app's movement off, page turns included, or leaves it to the phone.
     pub animations: Animations,
     pub language: String,
+    pub crash_reports: bool,
     pub first_launch_done: bool,
     /// Where a new install stopped. None outside first launch, also on every
     /// install that predates the steps, so those never see its pages.
@@ -866,7 +867,7 @@ impl ReadingSettings {
     /// Puts back the fields the reset changed whose current value is still the
     /// fresh default; true when it changed anything. Contrast is not covered.
     fn restore(&self, file: &mut SettingsFile) -> bool {
-        let defaults = SettingsFile::new_install();
+        let defaults = SettingsFile::new_install(false);
         let mut changed = false;
         {
             let t = &mut file.typography;
@@ -936,7 +937,7 @@ fn restore_field<T: PartialEq + Clone>(changed: &mut bool, current: &mut T, befo
 /// contrast (the prototype has no control for it) and everything a reset
 /// doesn't cover.
 fn apply_reading_defaults(file: &mut SettingsFile) {
-    let defaults = SettingsFile::new_install();
+    let defaults = SettingsFile::new_install(false);
     {
         let t = &mut file.typography;
         let d = &defaults.typography;
@@ -1040,6 +1041,7 @@ pub(crate) struct SettingsFile {
     pub app_mode: AppearanceMode,
     pub animations: Animations,
     pub language: String,
+    pub crash_reports: bool,
     pub first_launch_done: bool,
     pub first_launch_step: Option<FirstLaunchStep>,
     pub show_reading_stats: bool,
@@ -1136,7 +1138,7 @@ impl SettingsFile {
     /// reset goes back to. [`Default`] keeps the older values, which a saved
     /// file's missing and invalid keys read as, so an update never moves the
     /// pages of a book someone is reading.
-    pub(crate) fn new_install() -> Self {
+    pub(crate) fn new_install(default_crash_reports: bool) -> Self {
         let mut settings = Self::default();
         settings.typography.font = NEW_INSTALL_FONT.into();
         settings.typography.book_margins = false;
@@ -1146,6 +1148,7 @@ impl SettingsFile {
         settings.volume_buttons = true;
         settings.stretch_covers = true;
         settings.first_launch_step = Some(FirstLaunchStep::Welcome);
+        settings.crash_reports = default_crash_reports;
         settings
     }
 }
@@ -1164,6 +1167,7 @@ impl Default for SettingsFile {
             app_mode: AppearanceMode::default(),
             animations: Animations::default(),
             language: crate::strings::FOLLOW_PHONE.to_owned(),
+            crash_reports: false,
             first_launch_done: false,
             first_launch_step: None,
             show_reading_stats: true,
@@ -1296,6 +1300,7 @@ impl From<&SettingsFile> for PhoneSettings {
             app_mode: settings.app_mode,
             animations: settings.animations,
             language: settings.language.clone(),
+            crash_reports: settings.crash_reports,
             first_launch_done: settings.first_launch_done,
             first_launch_step: settings.first_launch_step,
             show_reading_stats: settings.show_reading_stats,
@@ -1357,6 +1362,7 @@ impl SettingsFile {
         self.app_mode = settings.app_mode;
         self.animations = settings.animations;
         self.language = settings.language.clone();
+        self.crash_reports = settings.crash_reports;
         self.first_launch_done = settings.first_launch_done;
         self.first_launch_step = settings.first_launch_step;
         self.show_reading_stats = settings.show_reading_stats;
@@ -1407,7 +1413,7 @@ const MAX_PAGE_CHARS: u32 = 5_000;
 const BRIGHTNESS: Steps = Steps::new(25, 100, 1);
 const MAX_BRIGHTNESS: u32 = BRIGHTNESS.max as u32;
 
-const KNOWN_KEYS: [&str; 55] = [
+const KNOWN_KEYS: [&str; 56] = [
     "typography",
     "page_layout",
     "brightness",
@@ -1419,6 +1425,7 @@ const KNOWN_KEYS: [&str; 55] = [
     "app_mode",
     "animations",
     "language",
+    "crash_reports",
     "first_launch_done",
     "first_launch_step",
     "show_reading_stats",
@@ -1470,12 +1477,12 @@ const KNOWN_KEYS: [&str; 55] = [
 ///
 /// Reads settings field by field when the whole file doesn't parse, keeping
 /// unknown top-level keys so a newer phone's settings survive a rollback.
-pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFile> {
+pub(crate) fn read_settings(path: &std::path::Path, default_crash_reports: bool) -> anyhow::Result<SettingsFile> {
     let Some(mut fields) = read_to_edit::<Map<String, Value>>(path)? else {
         // A broken file was set aside just now or earlier, or stays in a
         // frozen data folder; the books of a restored backup count too.
         let before = installed_before(path.parent().unwrap_or(path))?;
-        return Ok(if before { SettingsFile::default() } else { SettingsFile::new_install() });
+        return Ok(if before { SettingsFile::default() } else { SettingsFile::new_install(default_crash_reports) });
     };
     // Removed settings, which would otherwise be kept in `extra`.
     for removed in ["definition_position", "readaloud_docked_bar"] {
@@ -1516,6 +1523,9 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
                     "app_mode" => serde_json::from_value(value.clone()).map(|v| settings.app_mode = v).is_ok(),
                     "animations" => serde_json::from_value(value.clone()).map(|v| settings.animations = v).is_ok(),
                     "language" => serde_json::from_value(value.clone()).map(|v| settings.language = v).is_ok(),
+                    "crash_reports" => {
+                        serde_json::from_value(value.clone()).map(|v| settings.crash_reports = v).is_ok()
+                    }
                     "first_launch_done" => {
                         serde_json::from_value(value.clone()).map(|v| settings.first_launch_done = v).is_ok()
                     }
@@ -1651,9 +1661,9 @@ pub(crate) fn read_settings(path: &std::path::Path) -> anyhow::Result<SettingsFi
 /// [`read_settings`] for the running app. A new install's values are saved at
 /// once: the first book record would otherwise make the next start read the
 /// older ones.
-fn read_and_keep(path: &std::path::Path) -> anyhow::Result<SettingsFile> {
+fn read_and_keep(path: &std::path::Path, default_crash_reports: bool) -> anyhow::Result<SettingsFile> {
     let new = matches!(installed_before(path.parent().unwrap_or(path)), Ok(false));
-    let settings = read_settings(path)?.normalize();
+    let settings = read_settings(path, default_crash_reports)?.normalize();
     if new && let Err(e) = atomic(path, &settings) {
         log::warn!("saving a new install's settings: {e:#}");
     }
@@ -1668,6 +1678,7 @@ struct SavedLogins {
 
 /// Phone settings cached and written under one lock, pushing [`CoreConfig`].
 pub(crate) struct SavedSettings {
+    default_crash_reports: bool,
     paths: Arc<CorePaths>,
     config: SharedConfig,
     cache: Mutex<Option<SettingsFile>>,
@@ -1683,8 +1694,13 @@ pub(crate) struct SavedSettings {
 }
 
 impl SavedSettings {
+    #[cfg(test)]
     pub(crate) fn load(paths: Arc<CorePaths>) -> Self {
-        let read = read_and_keep(&paths.data.join("settings.json"));
+        Self::load_with_defaults(paths, false)
+    }
+
+    pub(crate) fn load_with_defaults(paths: Arc<CorePaths>, default_crash_reports: bool) -> Self {
+        let read = read_and_keep(&paths.data.join("settings.json"), default_crash_reports);
         let (settings, cached) = match read {
             Ok(settings) => (settings.clone(), Some(settings)),
             Err(e) => {
@@ -1693,6 +1709,7 @@ impl SavedSettings {
             }
         };
         Self {
+            default_crash_reports,
             config: SharedConfig::new(core_config(&paths, &settings, &SavedLogins::default())),
             paths,
             cache: Mutex::new(cached),
@@ -1759,7 +1776,7 @@ impl SavedSettings {
         if let Some(cached) = slot.as_ref() {
             return Ok(cached.clone());
         }
-        let settings = read_and_keep(&self.paths.data.join("settings.json"))?;
+        let settings = read_and_keep(&self.paths.data.join("settings.json"), self.default_crash_reports)?;
         self.cache_settings(&mut slot, settings.clone());
         Ok(settings)
     }
