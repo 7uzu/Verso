@@ -81,6 +81,9 @@ class SettingsPagesTest {
             assertEquals(SOURCE_URL, link.url)
             assertEquals("https://github.com/ShaderCompilation/Verso", link.url)
         }
+        val credits = settingsPage(SettingsPage.Credits, settings = null)
+        val creditParagraphs = credits.rows.filterIsInstance<SettingParagraph>().map { (it.name as SettingText.Key).id }
+        assertTrue("settings-credits-readaloud" in creditParagraphs, "Credits names the demo's book and reader")
         val guide = settingsPage(SettingsPage.Guide, settings = null)
         assertTrue(guide.rows.count { it is SettingHeading } >= 3)
         assertTrue(guide.rows.count { it is SettingParagraph } >= 3)

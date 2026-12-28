@@ -1554,7 +1554,7 @@ settings-words-version = build, release, update, version
 settings-license = License
 settings-words-license = licenses, open source, agpl, fonts, icons, themes, palettes, license
 settings-credits = Credits
-settings-words-credits = fonts, lora, dm sans, literata, lucide, credits
+settings-words-credits = fonts, lora, dm sans, literata, lucide, credits, jekyll, hyde, stevenson, librivox, barnes, public domain
 
 settings-guide-reading-title = Reading
 settings-guide-reading = Tap the side of a page to turn it, or swipe. Tap the middle to show the controls. Hold a word to look it up, or select a passage to highlight it or add a note.
@@ -1583,6 +1583,7 @@ settings-credits-fonts = DM Sans, Lora and Literata typefaces.
 settings-credits-icons = Lucide icons.
 settings-credits-wordforms = Russian word forms from OpenCorpora.
 settings-credits-color-themes = Color themes from Nord, Dracula, GitHub (Primer) and Tokyo Night (Enkia).
+settings-credits-readaloud = The Readaloud demo in onboarding is from The Strange Case of Dr Jekyll and Mr Hyde by Robert Louis Stevenson, a public-domain text, read by David Barnes for LibriVox.
 settings-credits-source = Verso's source code is available under the GNU Affero General Public License.
 settings-words-source = source code, agpl, github, repository, license
 

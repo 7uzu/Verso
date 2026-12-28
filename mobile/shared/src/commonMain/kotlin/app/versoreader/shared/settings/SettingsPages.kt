@@ -2574,6 +2574,7 @@ private fun creditsRows(): List<SettingRow> = listOf(
     SettingParagraph("credits-icons", key("settings-credits-icons")),
     SettingParagraph("credits-wordforms", key("settings-credits-wordforms")),
     SettingParagraph("credits-themes", key("settings-credits-color-themes")),
+    SettingParagraph("credits-readaloud", key("settings-credits-readaloud")),
     SettingParagraph("credits-source", key("settings-credits-source")),
     sourceLink(),
 )
