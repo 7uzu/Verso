@@ -128,6 +128,7 @@ internal fun FirstLaunchStepDots(
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun FirstLaunchPage(
+    lookup: @Composable () -> Unit,
     step: FirstLaunchStep,
     hasLinkedFolder: Boolean,
     settings: PhoneSettings?,
@@ -167,7 +168,10 @@ fun FirstLaunchPage(
                     when (step) {
                         FirstLaunchStep.Look -> Look(settings, appDark, choices)
                         FirstLaunchStep.Reading -> Reading(settings, appDark, fonts, limits, choices)
-                        FirstLaunchStep.Lookup -> PageTitle("first-launch-lookup-title", "first-launch-lookup-note")
+                        FirstLaunchStep.Lookup -> {
+                            PageTitle("first-launch-lookup-title", "first-launch-lookup-try")
+                            lookup()
+                        }
                         FirstLaunchStep.Readaloud -> PageTitle("first-launch-readaloud-title", "first-launch-readaloud-note")
                         else -> Guide(settings)
                     }

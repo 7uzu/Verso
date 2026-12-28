@@ -523,7 +523,7 @@ private fun packFacts(pack: PackInfo): String {
 
 /** What a running job is doing, in one line. */
 @Composable
-private fun jobLabel(step: PackStep): String = when (step) {
+internal fun jobLabel(step: PackStep): String = when (step) {
     PackStep.Preparing -> tr("dictionaries-preparing")
     is PackStep.Downloading -> tr(
         "dictionaries-downloading",
@@ -996,7 +996,7 @@ internal fun Note(text: String) {
 }
 
 @Composable
-private fun ErrorText(spec: MessageSpec?) {
+internal fun ErrorText(spec: MessageSpec?) {
     if (spec == null) return
     Text(
         text = if (spec.args.isEmpty()) tr(spec.id) else tr(spec.id, spec.args),

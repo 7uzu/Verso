@@ -183,6 +183,12 @@ class DictionariesViewModel(
             val languages = core.dictionaries.languages()
             _state.update { it.copy(languages = languages) }
         }
+        loadTranslationLanguages()
+    }
+
+    val packs get() = core.dictionaries.packs
+
+    fun loadTranslationLanguages() {
         viewModelScope.launch {
             val languages = core.online.translationLanguages()
             _state.update { it.copy(translationLanguages = languages) }
@@ -421,11 +427,6 @@ class DictionariesViewModel(
                 downloads = emptyList(),
             )
         }
-        fun jobOf(id: String): PackJob? = when {
-            working?.id == id -> PackJob.Working(working.step)
-            id in queued -> PackJob.Queued
-            else -> failed.firstOrNull { it.id == id && it.error != PackError.Cancelled }?.let { PackJob.Failed(it.error) }
-        }
         // The main list is the dictionaries in their saved order, with the
         // packs whose dictionaries aren't read yet after them.
         val packs = installed.associateBy { it.id }
@@ -562,4 +563,10 @@ private fun fallbackName(id: String): String {
         }
     }
     return name
+}
+
+internal fun PacksSnapshot.jobOf(id: String): PackJob? = when {
+    working?.id == id -> PackJob.Working(working.step)
+    id in queued -> PackJob.Queued
+    else -> failed.firstOrNull { it.id == id && it.error != PackError.Cancelled }?.let { PackJob.Failed(it.error) }
 }

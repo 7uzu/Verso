@@ -66,6 +66,17 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun translationTargetPersistsEvenWithoutAnOfflineSample() = runTest(dispatcher) {
+        val core = FakeVersoCore()
+        val settings = SettingsViewModel(core)
+        advanceUntilIdle()
+        settings.setTranslateLanguage("hy")
+        advanceUntilIdle()
+        assertEquals("hy", core.settings.phoneSettings.translateLanguage)
+        settings.viewModelScope.cancel()
+    }
+
+    @Test
     fun turningCrashReportsOnSendsWhatWaitsOnceItIsSaved() = runTest(dispatcher) {
         val core = FakeVersoCore()
         val settings = SettingsViewModel(core)

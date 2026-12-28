@@ -42,6 +42,7 @@ import app.versoreader.shared.firstlaunch.FirstLaunchChoices
 import app.versoreader.shared.firstlaunch.FirstLaunchPage
 import app.versoreader.shared.firstlaunch.FirstLaunchScreen
 import app.versoreader.shared.firstlaunch.FirstLaunchViewModel
+import app.versoreader.shared.firstlaunch.LookupPage
 import app.versoreader.shared.firstlaunch.shouldShowBooksFound
 import app.versoreader.shared.home.HomeScreen
 import app.versoreader.shared.home.HomeSearchScreen
@@ -694,6 +695,7 @@ private fun rememberDictionariesActions(
 /** A screen of first launch after the welcome one. */
 @Composable
 internal fun FirstLaunchPageHost(
+    dictionaries: DictionariesViewModel,
     step: FirstLaunchStep,
     dark: Boolean,
     library: Library,
@@ -710,6 +712,21 @@ internal fun FirstLaunchPageHost(
     val booksFound = if (shouldShowBooksFound(hasLinkedFolder, scanRunning, booksCount)) booksCount else null
     LaunchedEffect(Unit) { settingsViewModel.store.refreshFonts() }
     FirstLaunchPage(
+        lookup = {
+            val language by settingsViewModel.language.collectPart { it.effective }
+            val packs by dictionaries.packs.collectAsState()
+            val languages by dictionaries.state.collectPart { it.translationLanguages }
+            LaunchedEffect(dictionaries) {
+                dictionaries.refresh()
+                dictionaries.loadTranslationLanguages()
+            }
+            settings?.let {
+                LookupPage(
+                    it, dark, fonts, language, languages, packs,
+                    settingsViewModel::setTranslateLanguage, dictionaries::refresh, dictionaries::install,
+                )
+            }
+        },
         step = step,
         hasLinkedFolder = hasLinkedFolder,
         settings = settings,

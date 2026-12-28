@@ -635,6 +635,7 @@ private fun AppContent(
     val onMiniPlayerHeight: (Dp) -> Unit = remember { { miniPlayerHeight = it } }
     when {
         route.showsFirstLaunch && route.firstLaunchStep != FirstLaunchStep.Welcome -> FirstLaunchPageHost(
+            dictionaries = dictionariesViewModel,
             step = route.firstLaunchStep,
             dark = dark,
             library = core.library,

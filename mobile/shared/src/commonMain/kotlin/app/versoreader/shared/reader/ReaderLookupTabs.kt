@@ -97,7 +97,7 @@ internal fun LookupTabs(
 }
 
 @Composable
-private fun LookupTab(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun LookupTab(label: String, selected: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val reveal = remember { BringIntoViewRequester() }
     val source = remember { MutableInteractionSource() }

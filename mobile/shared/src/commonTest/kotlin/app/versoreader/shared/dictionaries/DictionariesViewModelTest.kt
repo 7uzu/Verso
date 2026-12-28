@@ -22,6 +22,9 @@ import app.versoreader.shared.core.PacksSnapshot
 import app.versoreader.shared.core.SavedDeepLKey
 import app.versoreader.shared.core.SetDictionary
 import app.versoreader.shared.core.TranslationProvider
+import app.versoreader.shared.firstlaunch.Offer
+import app.versoreader.shared.firstlaunch.dictionaryOffer
+import app.versoreader.shared.firstlaunch.suggestedDictionary
 import app.versoreader.shared.test.FakeReaderSession
 import app.versoreader.shared.test.FakeVersoCore
 import kotlinx.coroutines.Dispatchers
@@ -597,6 +600,44 @@ class DictionariesViewModelTest {
         advanceUntilIdle()
         assertEquals(DictionaryManageError.NotChanged, viewModel.state.value.notice?.error)
         viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun onboardingOffersOneMonolingualDictionary() {
+        val small = pack("de-small", category = PackCategory.Monolingual).copy(languageFrom = "de", downloadBytes = 1)
+        val full = small.copy(id = "de-full", downloadBytes = 10)
+        val compact = full.copy(id = "de-compact", variant = PackVariant.Compact)
+        val english = small.copy(id = "en", languageFrom = "en", languageTo = "en")
+        val wordnet = english.copy(id = "en-wordnet", downloadBytes = 20)
+        val invalid = listOf(
+            small.copy(kind = PackKind.Thesaurus), small.copy(category = PackCategory.ToEnglish),
+            small.copy(languageTo = "en"),
+        )
+        assertNull(suggestedDictionary(invalid, "de"))
+        val catalog = invalid + listOf(full, small, english, wordnet)
+        assertEquals(compact, suggestedDictionary(catalog + compact, "DE-AT"))
+        assertEquals(small, suggestedDictionary(catalog, "de_CH"))
+        assertEquals(wordnet, suggestedDictionary(catalog, "en-US"))
+        assertEquals(wordnet, suggestedDictionary(catalog, "hy"))
+        assertEquals(english, suggestedDictionary(catalog - wordnet, "hy"))
+    }
+
+    @Test
+    fun onboardingDistinguishesCatalogRetryFromInstallRetryAndFollowsProgress() {
+        val pack = pack("en-wordnet", category = PackCategory.EnglishExplanations).copy(languageTo = "en")
+        val ready = snapshot(catalog = listOf(pack))
+        assertEquals(Offer.Loading, dictionaryOffer(null, "en"))
+        val offline = snapshot(catalog = null).copy(catalogError = PackError.NoNetwork)
+        assertEquals(Offer.Unavailable(PackError.NoNetwork), dictionaryOffer(offline, "en"))
+        assertEquals(Offer.Download(pack, null), dictionaryOffer(ready, "en"))
+        val step = PackStep.Downloading(5, 10)
+        val active = ready.copy(working = PackWorking(pack.id, step))
+        assertEquals(Offer.Download(pack, PackJob.Working(step)), dictionaryOffer(active, "en"))
+        for (error in listOf(PackError.NoNetwork, PackError.LowBattery(2, 10), PackError.NotEnoughSpace(10, 2))) {
+            val failed = ready.copy(failed = listOf(PackFailure(pack.id, error)))
+            assertEquals(Offer.Download(pack, PackJob.Failed(error)), dictionaryOffer(failed, "en"))
+        }
+        assertEquals(Offer.Installed(pack.name), dictionaryOffer(ready.copy(installed = listOf(pack)), "en"))
     }
 
     private fun snapshot(
