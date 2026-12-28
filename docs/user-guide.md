@@ -627,9 +627,9 @@ settings. While Verso is open, only Verso's Auto counts. The Kindle's setting
 comes back when you leave Verso.
 
 **Orientation** (also in **Settings → Display**) shows four arrows: tap the one
-on the side that should be the top. Oasis Kindles and the Kindle Scribe 2
-also have **Auto-rotate**, which turns the screen to follow the way you hold
-the Kindle. It has four choices:
+on the side that should be the top. Oasis Kindles, the Kindle Scribe (2022)
+and the Kindle Scribe 2 also have **Auto-rotate**, which turns the screen to
+follow the way you hold the Kindle. It has four choices:
 
   - **Off** (the default) keeps the screen the way the arrows set it.
   - **Portrait** keeps the screen tall and only turns it upside down. Use it
