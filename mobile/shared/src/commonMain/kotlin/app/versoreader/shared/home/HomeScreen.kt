@@ -228,7 +228,8 @@ fun HomeScreen(
                             hasBooks = state.hasBooks,
                             appearance = appearance,
                             sceneHeight = emptySceneHeight,
-                            onAddBooks = { addBooksOpen = true },
+                            onChooseFolder = onChooseFolder,
+                            onOpenBookFile = onOpenBookFile,
                             onOpenLibrary = onOpenLibrary,
                         )
                         if (state.others.isNotEmpty()) {
@@ -313,7 +314,8 @@ fun HomeScreen(
                             hasBooks = state.hasBooks,
                             appearance = appearance,
                             sceneHeight = emptySceneHeight,
-                            onAddBooks = { addBooksOpen = true },
+                            onChooseFolder = onChooseFolder,
+                            onOpenBookFile = onOpenBookFile,
                             onOpenLibrary = onOpenLibrary,
                         )
                     } else {
@@ -787,12 +789,16 @@ private fun HeroTitle(title: String, maxLines: Int, color: Color) {
     }
 }
 
+internal fun emptyHomeAction(hasBooks: Boolean, onChooseFolder: () -> Unit, onOpenLibrary: () -> Unit): () -> Unit =
+    if (hasBooks) onOpenLibrary else onChooseFolder
+
 @Composable
 private fun EmptyHomeSection(
     hasBooks: Boolean?,
     appearance: AppearancePalette,
     sceneHeight: Dp,
-    onAddBooks: () -> Unit,
+    onChooseFolder: () -> Unit,
+    onOpenBookFile: () -> Unit,
     onOpenLibrary: () -> Unit,
 ) {
     if (hasBooks == null) return
@@ -809,15 +815,19 @@ private fun EmptyHomeSection(
         )
         Spacer(Modifier.height(Space.xs))
         Text(
-            text = tr(if (hasBooks) "home-nothing-in-progress" else "home-open-one-file"),
+            text = tr(if (hasBooks) "home-nothing-in-progress" else "home-folder-body"),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
         Spacer(Modifier.height(Space.l))
         VersoButton(
-            label = tr(if (hasBooks) "home-open-library" else "home-add-books"),
-            onClick = if (hasBooks) onOpenLibrary else onAddBooks,
+            label = tr(if (hasBooks) "home-open-library" else "first-launch-choose-folder"),
+            onClick = emptyHomeAction(hasBooks, onChooseFolder, onOpenLibrary),
         )
+        if (!hasBooks) {
+            Spacer(Modifier.height(Space.s))
+            VersoButton(tr("home-open-file"), secondary = true, onClick = onOpenBookFile)
+        }
     }
 }
 

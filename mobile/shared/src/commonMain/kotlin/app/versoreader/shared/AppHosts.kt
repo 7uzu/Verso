@@ -343,6 +343,7 @@ internal fun HomeSearchHost(
 
 @Composable
 internal fun LibraryTabHost(
+    sampleCard: @Composable () -> Unit,
     libraryViewModel: LibraryViewModel,
     homeViewModel: HomeViewModel,
     settingsViewModel: SettingsViewModel,
@@ -364,6 +365,7 @@ internal fun LibraryTabHost(
         LibraryTileActions(libraryViewModel, bookActionsViewModel)
     }
     LibraryScreen(
+        sampleCard = sampleCard,
         state = state,
         importStatus = importStatus,
         imageLoader = imageLoader,

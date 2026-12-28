@@ -5,10 +5,13 @@ import app.versoreader.shared.core.BookAudio
 import app.versoreader.shared.core.BookItem
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.core.LibraryBrowse
+import app.versoreader.shared.core.LibraryMediaFilter
 import app.versoreader.shared.core.SyncOffer
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class LibraryBadgesTest {
     @Test
@@ -76,6 +79,27 @@ class LibraryBadgesTest {
         assertEquals(0.42f, bookCoverProgress(BookStatus.Reading, 4_200))
         assertEquals(0.25f, bookCoverProgress(BookStatus.Unread, 2_500))
         assertEquals(1f, bookCoverProgress(BookStatus.Reading, 25_000))
+    }
+
+    @Test
+    fun sampleIsOfferedOnlyAtTheEmptyRootForAllBooksOrAudiobooks() {
+        val all = LibraryUiState(browse = LibraryBrowse.AllBooks, books = emptyList())
+        val audio = all.copy(media = LibraryMediaFilter.Audiobooks)
+        for (tab in LibraryBrowse.entries) {
+            assertEquals(tab == LibraryBrowse.AllBooks, all.copy(browse = tab).showSampleReadaloud())
+            assertTrue(audio.copy(browse = tab).showSampleReadaloud())
+        }
+        assertFalse(all.copy(media = LibraryMediaFilter.Books).showSampleReadaloud())
+        val imported = book("EPUB").copy(audio = BookAudio(AudioKind.Readaloud))
+        for (state in listOf(all, audio)) {
+            assertFalse(state.copy(books = null).showSampleReadaloud())
+            assertFalse(state.copy(searchActive = true).showSampleReadaloud())
+            assertFalse(state.copy(books = listOf(imported)).showSampleReadaloud())
+            for (tab in listOf(LibraryBrowse.Folders, LibraryBrowse.Collections)) {
+                val nested = state.copy(browse = tab, path = listOf(LibrarySegment("key", "name")))
+                assertFalse(nested.showSampleReadaloud())
+            }
+        }
     }
 
     @Test

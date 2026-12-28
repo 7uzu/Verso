@@ -40,6 +40,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -146,6 +147,7 @@ internal fun booksAcross(wide: Boolean, fontScale: Float): Int = (if (wide) 4 el
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
+    sampleCard: (@Composable () -> Unit)? = null,
     state: LibraryUiState,
     importStatus: ImportStatus?,
     imageLoader: ImageLoader,
@@ -350,6 +352,9 @@ fun LibraryScreen(
                             TracedComposition(trace.compose) {
                                 LibraryContent(
                                     state = pageState,
+                                    sampleCard = if (pageShown && onScreen && pagerState?.settledPage == pageState.browse.ordinal) {
+                                        sampleCard
+                                    } else null,
                                     onScreen = onScreen,
                                     fill = fill,
                                     sortResets = sortResets,
@@ -811,6 +816,7 @@ private fun CrumbButton(label: String, onClick: () -> Unit) {
 
 @Composable
 private fun LibraryContent(
+    sampleCard: (@Composable () -> Unit)?,
     state: LibraryUiState,
     /** False for a pager page beside the one in view. */
     onScreen: Boolean,
@@ -845,6 +851,7 @@ private fun LibraryContent(
         }
         books.isEmpty() && (state.searchActive || state.groups.isEmpty()) -> EmptyLibrary(
             state = state,
+            sampleCard = sampleCard,
             onImport = onImport,
             onShowAll = onShowAll,
         )
@@ -1146,15 +1153,24 @@ internal fun emptyLibrarySpec(state: LibraryUiState): EmptyLibrarySpec = when {
     else -> EmptyLibrarySpec("library-empty-group")
 }
 
+internal fun LibraryUiState.showSampleReadaloud(): Boolean =
+    books?.isEmpty() == true && !searchActive && path.isEmpty() &&
+        ((browse == LibraryBrowse.AllBooks && media == LibraryMediaFilter.All) || media == LibraryMediaFilter.Audiobooks)
+
 @Composable
-private fun EmptyLibrary(state: LibraryUiState, onImport: () -> Unit, onShowAll: () -> Unit) {
+private fun EmptyLibrary(
+    state: LibraryUiState,
+    sampleCard: (@Composable () -> Unit)?,
+    onImport: () -> Unit,
+    onShowAll: () -> Unit,
+) {
     val filtered = state.media != LibraryMediaFilter.All
     val spec = emptyLibrarySpec(state)
     val title = tr(spec.titleId)
     val body = spec.bodyId?.let { tr(it) }
     val showImport = spec.showImport
     Box(
-        modifier = Modifier.fillMaxSize().padding(Space.l),
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.l),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -1194,6 +1210,10 @@ private fun EmptyLibrary(state: LibraryUiState, onImport: () -> Unit, onShowAll:
                     Spacer(Modifier.width(Space.s))
                     Text(tr("import-books"))
                 }
+            }
+            if (state.showSampleReadaloud() && sampleCard != null) {
+                Spacer(Modifier.height(Space.s))
+                sampleCard()
             }
         }
     }

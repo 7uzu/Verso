@@ -219,10 +219,13 @@ class HomeViewModelTest {
         assertEquals(null, viewModel.state.value.hasBooks, "a partial empty listing doesn't say the library is empty")
         core.library.librarySnapshot.value = LibrarySnapshot(1, partial = false, cached = false, books = listOf(book("a", "A")))
         advanceUntilIdle()
-        assertEquals(true, viewModel.state.value.hasBooks)
+        val actions = mutableListOf<String>()
+        fun tapPrimary() = emptyHomeAction(checkNotNull(viewModel.state.value.hasBooks), { actions += "folder" }, { actions += "library" })()
+        tapPrimary()
         core.library.librarySnapshot.value = LibrarySnapshot(2, partial = false, cached = false, books = emptyList())
         advanceUntilIdle()
-        assertEquals(false, viewModel.state.value.hasBooks)
+        tapPrimary()
+        assertEquals(listOf("library", "folder"), actions)
         viewModel.viewModelScope.cancel()
     }
 

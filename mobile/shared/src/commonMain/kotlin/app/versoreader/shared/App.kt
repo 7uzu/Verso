@@ -83,6 +83,7 @@ import app.versoreader.shared.discovery.DiscoveryViewModel
 import app.versoreader.shared.design.VersoConfirmation
 import app.versoreader.shared.core.FirstLaunchStep
 import app.versoreader.shared.firstlaunch.FirstLaunchViewModel
+import app.versoreader.shared.firstlaunch.SampleReadaloudCard
 import app.versoreader.shared.home.HomeViewModel
 import app.versoreader.shared.i18n.DisplayStrings
 import app.versoreader.shared.i18n.LocalStrings
@@ -857,6 +858,7 @@ private fun AppContent(
                                 onOpenDictionaries = dictionariesViewModel::open,
                             )
                             Tab.Library -> LibraryTabHost(
+                                sampleCard = { SampleReadaloudCard(core.samples) },
                                 libraryViewModel = libraryViewModel,
                                 homeViewModel = homeViewModel,
                                 settingsViewModel = settingsViewModel,
