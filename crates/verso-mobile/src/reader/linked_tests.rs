@@ -264,7 +264,7 @@ fn only_the_very_file_the_library_read_opens_without_a_drm_check() {
     let original = folder.original("reader.epub");
     let local = shelf.id("local.epub");
     encrypted_epub(&original, false, date(100));
-    let linked = list_dated(&library, &folder, 100, false);
+    let linked = list_dated(&library, &folder, 100, true);
     assert!(!linked.metadata_pending);
     for (id, path) in [(&local, shelf.dir.path().join("files/books/local.epub")), (&linked.id, original.clone())] {
         assert_eq!(open_failure(&shelf, id), None, "{}", path.display());

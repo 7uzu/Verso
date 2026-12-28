@@ -265,12 +265,19 @@ fn out_of_sight_only_the_shown_page_is_kept_and_drawn() {
         let s = session.state.lock_unpoisoned();
         (0..s.pages).filter(|page| s.cache.get(*page, 0).is_some()).collect::<Vec<_>>()
     };
-    let neighbour = |number| move |event: &ReaderEvent| matches!(event, ReaderEvent::NeighbourReady { page } if page.page == number);
+    // Neighbours come in any order, and an event may have come with the page's own.
+    let wait_cached = |pages: &[usize]| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while cached() != pages {
+            assert!(Instant::now() < deadline, "timed out waiting for {pages:?}; got {:?}", cached());
+            session.drain().unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
     assert!(session.go_to_page(2).unwrap());
     let page = page_shown(&session, 2);
     assert!(present(&session, &page));
-    wait(&session, neighbour(3));
-    assert_eq!(cached(), [1, 2, 3]);
+    wait_cached(&[1, 2, 3]);
 
     // Short of memory in front: nothing on the screen or beside it goes.
     session.trim_memory().unwrap();
@@ -300,8 +307,8 @@ fn out_of_sight_only_the_shown_page_is_kept_and_drawn() {
     assert!(lent.rgba() == before, "a page lent before isn't drawn over");
 
     session.keep_neighbours(true).unwrap();
-    wait(&session, neighbour(page.page - 1));
-    assert_eq!(cached().len(), 3);
+    let shown = page.page as usize;
+    wait_cached(&[shown - 1, shown, shown + 1]);
 }
 
 #[test]
