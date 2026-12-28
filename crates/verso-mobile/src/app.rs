@@ -764,9 +764,10 @@ impl App {
     }
 }
 
-/// The app version the core's release and pack checks compare against.
+/// The version the core's pack checks compare against. A pack's `min_app` names
+/// the shared code's version, never the phone app's own.
 pub(crate) fn app_version() -> Result<verso_update::Version, MobileError> {
-    env!("CARGO_PKG_VERSION").parse().map_err(|e| MobileError::InvalidInput { message: format!("app version: {e}") })
+    verso_core::VERSION.parse().map_err(|e| MobileError::InvalidInput { message: format!("app version: {e}") })
 }
 
 fn create_dirs(paths: &CorePaths) -> Result<(), MobileError> {

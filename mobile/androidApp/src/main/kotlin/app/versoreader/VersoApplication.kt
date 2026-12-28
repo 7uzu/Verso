@@ -112,7 +112,7 @@ class VersoApplication : Application(), AudioPlaybackHost {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    /** As Rust names it in its own markers: the version there is Cargo.toml's too. */
+    /** As Rust names it in its own markers: the version there is verso-mobile's Cargo.toml's too. */
     private val runningBuild = CapturedBuild(BuildConfig.VERSION_NAME, BuildConfig.BUILD_ID)
     private lateinit var crashHandler: CrashHandler
     private val reportsChecked = AtomicBoolean(false)

@@ -1,7 +1,9 @@
 [package]
 name = "verso-mobile"
 description = "Verso's phone apps: the UniFFI bridge, phone settings and library orchestration over verso-core."
-version.workspace = true
+# The Android app's own version, apart from the e-readers' in the workspace's
+# Cargo.toml. scripts/android-publish.sh releases it as android-v<version>.
+version = "1.0.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

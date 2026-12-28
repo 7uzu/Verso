@@ -4,6 +4,10 @@
 //!
 //! This crate never names an app, a platform or a screen.
 
+/// The version of the shared code, which is the e-reader app's. The phone app
+/// has one of its own.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub mod annotations;
 /// Playback rules every app that plays audiobooks shares.
 #[cfg(feature = "audio")]

@@ -16,7 +16,20 @@ val sharedJniLibsRelease = project(":shared").layout.buildDirectory.dir("generat
 val repoRoot: File = rootProject.projectDir.parentFile
 val engineAssetsDir = layout.buildDirectory.dir("generated/engineAssets")
 val appVersion = Regex("(?m)^version\\s*=\\s*\"([^\"]+)\"")
-    .find(repoRoot.resolve("Cargo.toml").readText())?.groupValues?.get(1) ?: "0"
+    .find(repoRoot.resolve("crates/verso-mobile/Cargo.toml").readText())?.groupValues?.get(1)
+    ?: error("crates/verso-mobile/Cargo.toml has no version")
+
+/**
+ * What Android compares to tell an update from a downgrade, worked out from the version so that no release can forget
+ * it: 1.2.3 is 1020399 and 1.2.3-beta.4 is 1020304. Published numbers can't go down, so don't change the rule.
+ */
+fun versionCodeOf(version: String): Int {
+    val (major, minor, patch, beta) = Regex("""(\d+)\.(\d{1,2})\.(\d{1,2})(?:-beta\.(\d{1,2}))?""").matchEntire(version)
+        ?.destructured ?: error("no versionCode rule for version '$version'")
+    val last = if (beta.isEmpty()) 99 else beta.toInt()
+    check(beta.isEmpty() || last < 99) { "beta $beta is too high for a versionCode" }
+    return major.toInt() * 1_000_000 + minor.toInt() * 10_000 + patch.toInt() * 100 + last
+}
 val pinnedNdk = Regex("(?m)^ANDROID_NDK_VERSION=(\\S+)")
     .find(rootProject.projectDir.resolve("toolchain.env").readText())?.groupValues?.get(1)
     ?: error("mobile/toolchain.env has no ANDROID_NDK_VERSION")
@@ -201,6 +214,8 @@ android {
 
 androidComponents {
     onVariants { variant ->
+        // Only a published build has one: with it, a phone would refuse a development build of an older commit.
+        if (variant.buildType == "release") variant.outputs.forEach { it.versionCode.set(versionCodeOf(appVersion)) }
         // Names the build in reports, to find its symbols: <versionCode>:<commit>.
         // Without a versionCode Gradle says -1 here and Android 0.
         val versionCode = variant.outputs.first().versionCode.orElse(0).map { maxOf(it, 0) }
