@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,7 +38,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -63,14 +63,13 @@ import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoChoices
 import app.versoreader.shared.design.VersoControlLabel
 import app.versoreader.shared.design.VersoIcons
-import app.versoreader.shared.design.highlightLine
-import app.versoreader.shared.design.narrationFill
 import app.versoreader.shared.design.narrationInk
 import app.versoreader.shared.design.paperPreviewColors
 import app.versoreader.shared.design.rememberBookFontFamily
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.reader.LINE_CORNER_DP
 import app.versoreader.shared.reader.LineShapePath
+import app.versoreader.shared.reader.NarrationPaint
 import app.versoreader.shared.settings.effectiveTypeface
 import app.versoreader.shared.settings.readingTheme
 
@@ -166,18 +165,18 @@ internal fun ReadaloudPage(
     samples: Samples,
     onHighlight: (ReadaloudHighlight) -> Unit,
 ) {
-    val playback by player.state.collectAsState()
+    val playback = player.state.collectAsState()
     val reducedMotion = LocalReducedMotion.current
     DemoAudioLifecycle(player)
 
-    val activeIndex = activeCueIndex(playback.positionMs)
+    // The position changes many times a second; the page only when the sentence does.
+    val activeIndex by remember(playback) { derivedStateOf { activeCueIndex(playback.value.positionMs) } }
+    val playing by remember(playback) { derivedStateOf { playback.value.playing } }
     val paper = paperPreviewColors(settings.readingTheme(dark))
-    val paperDark = paper.background.luminance() < 0.5f
     val accent = MaterialTheme.colorScheme.primary
     val highlight = settings.readaloudHighlight
     val color = settings.readaloudColor
-    val fill = narrationFill(color, accent, dark = paperDark)
-    val lineColor = color?.let { highlightLine(it, dark = paperDark) } ?: accent
+    val paint = remember(color, accent, paper) { NarrationPaint(color, accent, paper.background, paper.text) }
     val targetInk = if (highlight == ReadaloudHighlight.Text) {
         narrationInk(color, accent, paper.background)
     } else {
@@ -237,17 +236,18 @@ internal fun ReadaloudPage(
                             }
                             return lineShape.build(cornerPx)
                         }
-                        if (highlight == ReadaloudHighlight.Tint && boxes.isNotEmpty()) {
-                            drawPath(mergedPath(2.dp.toPx()), fill)
-                        }
                         drawContent()
                         when (highlight) {
+                            // Blended over the letters, as the reader does.
+                            ReadaloudHighlight.Tint -> if (boxes.isNotEmpty()) {
+                                drawPath(mergedPath(2.dp.toPx()), paint.fill, blendMode = paint.fillBlend)
+                            }
                             ReadaloudHighlight.Underline -> if (boxes.isNotEmpty()) {
                                 val thickness = 2.5.dp.toPx()
                                 boxes.forEach { box ->
                                     val top = (box.bottom - thickness).coerceAtLeast(box.top)
                                     drawRoundRect(
-                                        color = lineColor,
+                                        color = paint.line,
                                         topLeft = Offset(box.left, top),
                                         size = Size(box.right - box.left, thickness),
                                         cornerRadius = CornerRadius(thickness / 2f),
@@ -278,7 +278,7 @@ internal fun ReadaloudPage(
             horizontalArrangement = Arrangement.spacedBy(Space.s),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val playLabel = tr(if (playback.playing) "audio-pause" else "audio-play")
+            val playLabel = tr(if (playing) "audio-pause" else "audio-play")
             Surface(
                 modifier = Modifier
                     .heightIn(min = Layout.touchTarget)
@@ -294,7 +294,7 @@ internal fun ReadaloudPage(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        if (playback.playing) VersoIcons.Pause else VersoIcons.Play,
+                        if (playing) VersoIcons.Pause else VersoIcons.Play,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
                     )
