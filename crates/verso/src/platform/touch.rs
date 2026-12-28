@@ -852,6 +852,8 @@ mod tests {
         assert_eq!(feed(&mut d, &[(EV_ABS, ID, 4), SYN, (EV_ABS, ID, -1), SYN]), []);
         // A finger in the pen's slot counts again.
         assert_eq!(feed(&mut d, &[(EV_ABS, ID, 5), (EV_ABS, TOOL, 0), SYN]), [(5, Down, 50, 200)]);
+        // A type that comes after the Down ends that touch.
+        assert_eq!(feed(&mut d, &[(EV_ABS, TOOL, 1), SYN, (EV_ABS, X, 60), SYN]), [(5, Up, 50, 200)]);
         // Without the filter (every other model) the type changes nothing.
         let mut d = decoder(Protocol::MtB);
         let tap = [&finger(1, 100, 200)[..], &[(EV_ABS, TOOL, 1), SYN]].concat();

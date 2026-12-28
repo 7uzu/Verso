@@ -295,20 +295,31 @@ unsafe fn set_mode(fd: i32, cfg: &fb::FBInkConfig, rotate: Option<u32>, bpp: Opt
     unsafe { fb::fbink_set_fb_info(fd, or_keep_rotate(rotate), or_keep_bpp(bpp), KEEP_CURRENT_GRAYSCALE, cfg) }
 }
 
-/// Mounts debugfs, where the Allwinner display's wake switch is, if it
-/// isn't mounted. It stays mounted.
+/// Where debugfs belongs; the Allwinner display's wake switch is in it.
+const DEBUGFS: &CStr = c"/sys/kernel/debug";
+
+/// Mounts debugfs if it isn't mounted. It stays mounted.
 fn mount_debugfs() {
-    const DIR: &CStr = c"/sys/kernel/debug";
     let mounted = std::fs::read_to_string("/proc/mounts")
-        .is_ok_and(|m| m.lines().any(|l| l.split(' ').nth(1).is_some_and(|at| at.as_bytes() == DIR.to_bytes())));
+        .is_ok_and(|m| m.lines().any(|l| l.split(' ').nth(1).is_some_and(|at| at.as_bytes() == DEBUGFS.to_bytes())));
     if mounted {
         return;
     }
     let kind = c"debugfs".as_ptr();
     // SAFETY: NUL-terminated strings that outlive the call; debugfs takes no data.
-    if unsafe { libc::mount(kind, DIR.as_ptr(), kind, 0, std::ptr::null()) } != 0 {
+    if unsafe { libc::mount(kind, DEBUGFS.as_ptr(), kind, 0, std::ptr::null()) } != 0 {
         log::warn!("couldn't mount debugfs: {}", std::io::Error::last_os_error());
     }
+}
+
+/// Wakes the Allwinner display, with KOReader's three writes. Not
+/// `fbink_wakeup_epdc`: its `WRITE_TO_SYSFS` macro returns from the function
+/// after the first write, so it only names the display and wakes nothing.
+fn wake_sunxi_display() -> std::io::Result<()> {
+    for (file, value) in [("name", "lcd0"), ("command", "enable"), ("start", "1")] {
+        std::fs::write(format!("{}/dispdbg/{file}", DEBUGFS.to_string_lossy()), value)?;
+    }
+    Ok(())
 }
 
 /// Hands back the rotation and depth found at launch that differ, and drops
@@ -880,10 +891,8 @@ impl Display {
         if !self.wake_epdc {
             return;
         }
-        // SAFETY: plain FFI call; FBInk writes to debugfs.
-        let rc = unsafe { fb::fbink_wakeup_epdc() };
-        if rc < 0 {
-            log::warn!("couldn't wake the display, not trying again: {rc}");
+        if let Err(e) = wake_sunxi_display() {
+            log::warn!("couldn't wake the display, not trying again: {e}");
             self.wake_epdc = false;
         }
     }
