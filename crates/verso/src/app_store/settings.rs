@@ -589,9 +589,18 @@ impl BookGroup {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LayoutFor {
+    #[serde(deserialize_with = "read_slot")]
     pub books: LayoutSlot,
+    #[serde(deserialize_with = "read_slot")]
     pub pdfs: LayoutSlot,
+    #[serde(deserialize_with = "read_slot")]
     pub comics: LayoutSlot,
+}
+/// A choice this build doesn't know reads as Layout 1 and leaves the other
+/// groups' choices alone.
+fn read_slot<'de, D: serde::Deserializer<'de>>(d: D) -> Result<LayoutSlot, D::Error> {
+    let name = serde_json::Value::deserialize(d)?;
+    Ok(LayoutSlot::deserialize(name).unwrap_or_default())
 }
 impl LayoutFor {
     pub fn get(self, group: BookGroup) -> LayoutSlot {
@@ -1007,17 +1016,7 @@ mod tests {
         // A known-good base document: the default, with a few fields set so
         // the salvage of their neighbours is observable.
         fn base_map() -> serde_json::Map<String, serde_json::Value> {
-            let s = Settings {
-                page_flash: 7,
-                developer: true,
-                hostname: "verso".into(),
-                library_sort: verso_core::library::sort::Sort::Author,
-                daily_reading_goal_mins: 30,
-                daily_goal_kind: GoalKind::Pages,
-                daily_reading_goal_pages: 50,
-                ..Settings::default()
-            };
-            match serde_json::to_value(&s).unwrap() {
+            match serde_json::to_value(base_settings()).unwrap() {
                 serde_json::Value::Object(map) => map,
                 _ => unreachable!(),
             }
@@ -1031,6 +1030,8 @@ mod tests {
                 daily_reading_goal_mins: 30,
                 daily_goal_kind: GoalKind::Pages,
                 daily_reading_goal_pages: 50,
+                second_layout: Some(PageLayout { two_pages: true, ..PageLayout::default() }),
+                layout_for: LayoutFor { comics: LayoutSlot::Second, ..LayoutFor::default() },
                 ..Settings::default()
             }
         }
@@ -1541,8 +1542,8 @@ mod tests {
         std::fs::write(&path, r#"{"page_layout":{"top":{"on":true},"margins":{"sides":9},"standalone_line":true}}"#)?;
         let old = load().settings();
         assert!(old.page_layout.top.on && old.page_layout.margins.sides == 9);
-        for file in ["a.epub", "a.fb2.zip", "a.txt", "a.md", "a.pdf", "a.cbz", "a.cbt", "unknown"] {
-            assert_eq!(old.page_layout_for(BookGroup::of(Path::new(file))), old.page_layout, "{file}");
+        for group in [BookGroup::Books, BookGroup::Pdfs, BookGroup::Comics] {
+            assert_eq!(old.page_layout_for(group), old.page_layout, "{group:?}");
         }
         // Unedited, it isn't written and still follows after a save and reload.
         load().update_settings(|s| s.layout_for.set(BookGroup::Pdfs, Second))?;
@@ -1594,6 +1595,10 @@ mod tests {
             layout_for.set(group, LayoutSlot::First);
             assert_eq!(layout_for, LayoutFor::default(), "only {group:?} changed");
         }
+        // An unknown choice resets its own group alone.
+        layout_for.set(BookGroup::Books, LayoutSlot::Second);
+        let read: LayoutFor = serde_json::from_str(r#"{"books":"second","pdfs":7,"comics":"third"}"#).unwrap();
+        assert_eq!(read, layout_for);
     }
     #[test]
     fn old_atkinson_choices_move_to_next_only_once_it_replaced_the_old_font() -> Result<()> {
