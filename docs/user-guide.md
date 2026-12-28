@@ -1234,11 +1234,12 @@ While connected, calibre can also:
 - list the books it sent, and mark them as on the device in its library;
 - send a book again after you change its details, which replaces the file and
   keeps your reading position;
-- delete books from the Kindle, from calibre's **Device** view.
+- delete books from the Kindle, from calibre's **Device** view. A subfolder
+  that this leaves empty is deleted too.
 
 Books calibre sent to the Kindle earlier over USB or an MTP app are
-recognised too, as long as they're in the folder Verso sends books to. Calibre
-then won't send them again as copies.
+recognised too, as long as they're in the folder Verso sends books to or in one
+of its subfolders. Calibre then won't send them again as copies.
 
 The **Calibre** settings page has these options:
 
@@ -1250,9 +1251,11 @@ The **Calibre** settings page has these options:
 - **Password:** if you set a password in calibre's wireless connection
   settings, type the same one here.
 - **Send books to:** the folder that new books go into. By default it's a
-  folder called **Calibre** in your first library folder. Every book goes
-  straight into this folder, without author folders. When a file of the same
-  name is already there, the new book gets a number after its name.
+  folder called **Calibre** in your first library folder. Books go into
+  subfolders of it, such as one for each author, as calibre arranges them. To
+  send every book straight into this folder, turn off **Use sub-folders** in
+  calibre's settings for the wireless device. When a file of the same name is
+  already there, the new book gets a number after its name.
 
 Calibre sends only the kinds of book Verso can open. If a book is too large
 for the free space, calibre shows that it wasn't sent. The connection isn't

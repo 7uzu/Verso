@@ -42,7 +42,7 @@ pub struct Record {
     /// next [`Records::prune`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<Identity>,
-    /// Calibre's metadata, without its thumbnail (`session::strip`).
+    /// Calibre's metadata, without its bulk (`session::strip`).
     pub metadata: Value,
 }
 
@@ -100,7 +100,7 @@ impl Records {
     }
 
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
-        verso_core::store::atomic_bytes(path, &serde_json::to_vec_pretty(self)?)
+        verso_core::store::atomic_bytes(path, &serde_json::to_vec(self)?)
     }
 
     /// Drops the records whose file is gone or [`Record::replaced`], and

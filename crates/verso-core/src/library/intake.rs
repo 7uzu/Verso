@@ -558,6 +558,24 @@ pub fn is_book_folder(name: &str) -> bool {
     plain_name(name) && !name.to_ascii_lowercase().ends_with(".sdr")
 }
 
+/// `raw` as the name of a folder the library looks into ([`is_book_folder`]),
+/// changing what doesn't fit: for folders another program names, where
+/// refusing the name would refuse the book.
+pub fn fit_folder_name(raw: &str) -> String {
+    let unsafe_char = |c: char| c.is_control() || matches!(c, '/' | '\\') || WINDOWS_UNSAFE.contains(&c);
+    let mut name: String = raw.trim().chars().map(|c| if unsafe_char(c) { '_' } else { c }).collect();
+    if name.starts_with('.') {
+        name.replace_range(..1, "_");
+    }
+    name.truncate(name.floor_char_boundary(MAX_FILENAME_BYTES));
+    // FAT drops these from the end.
+    name.truncate(name.trim_end_matches(['.', ' ']).len());
+    if name.is_empty() || !is_book_folder(&name) {
+        name.push('_');
+    }
+    name
+}
+
 /// One visible path component, without control characters.
 fn plain_name(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\']) && !name.chars().any(char::is_control)
@@ -1028,6 +1046,19 @@ mod tests {
         assert_eq!(sanitize_book_name("Dune: Messiah?.epub").unwrap(), "Dune_ Messiah_.epub");
         assert_eq!(sanitize_book_name("Граф Монте-Кристо.EPUB").unwrap(), "Граф Монте-Кристо.EPUB");
         assert_eq!(sanitize_book_name("Notes: Draft?.md").unwrap(), "Notes_ Draft_.md");
+        for (raw, folder) in [
+            ("Дюма", "Дюма"),
+            (" J. R. R. ", "J. R. R"),
+            (".hidden", "_hidden"),
+            ("..", "_"),
+            ("", "_"),
+            ("Book.SDR", "Book.SDR_"),
+            ("A: B?\\C", "A_ B__C"),
+        ] {
+            assert_eq!(fit_folder_name(raw), folder, "{raw:?}");
+            assert!(is_book_folder(folder), "{folder:?}");
+        }
+        assert_eq!(fit_folder_name(&"ж".repeat(200)), "ж".repeat(MAX_FILENAME_BYTES / 2));
         assert_eq!(sanitize_book_name("Заметки.MARKDOWN").unwrap(), "Заметки.MARKDOWN");
         assert_eq!(sanitize_book_name("Paper: v2.PDF").unwrap(), "Paper_ v2.PDF");
         assert_eq!(sanitize_book_name("Saga: 1?.CBZ").unwrap(), "Saga_ 1_.CBZ");

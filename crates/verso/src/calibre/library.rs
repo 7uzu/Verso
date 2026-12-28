@@ -1,9 +1,11 @@
 //! The library as calibre's device: books arrive through `library::intake`
-//! into one folder (`Config::folder`, `Calibre` in the first library folder
-//! by default), each under its file name alone, and become library books
-//! without a scan. Calibre's `lpath` (`Author/Title - Author.epub`) is cut
-//! to its file name; when calibre accepts a new `lpath`, it's the name the
-//! file got, otherwise calibre's own is kept in [`Records`].
+//! under one folder (`Config::folder`, `Calibre` in the first library folder
+//! by default) and become library books without a scan. Calibre's `lpath`
+//! (`Author/Title - Author.epub`, or the file name alone when its option to
+//! use subfolders is off) is the path below that folder, with names that
+//! don't fit changed ([`LibraryDevice::place`]). When calibre accepts a new
+//! `lpath`, it's told the path the file got, otherwise calibre's own is kept
+//! in [`Records`].
 //!
 //! A book calibre sends again under the same `lpath` and `uuid` (it updated
 //! its metadata) replaces the file in place, if it's still the one calibre
@@ -84,22 +86,57 @@ impl LibraryDevice {
         }
     }
 
-    /// Whether `name` is free for a new book: no file or sidecar takes it
-    /// in the folder, and no record (in any folder) is kept under it.
-    fn name_free(&self, candidate: &Path) -> anyhow::Result<bool> {
-        let name = candidate.file_name().unwrap_or_default().to_string_lossy();
-        Ok(!self.records.books.contains_key(name.as_ref()) && files::target_free(candidate, true)?)
+    /// Where a new book calibre calls `lpath` goes: its folder, which may not
+    /// exist yet, and its file name.
+    fn place(&self, lpath: &str) -> Result<(PathBuf, String), String> {
+        let mut parts: Vec<_> = lpath.split(['/', '\\']).filter(|part| !part.trim().is_empty()).collect();
+        let name = intake::sanitize_book_name(parts.pop().unwrap_or_default()).map_err(|e| intake_error_plain(&e))?;
+        let mut dir = self.folder.clone();
+        for part in parts {
+            dir = subfolder(&dir, part);
+        }
+        if files::in_store_books(&dir) {
+            return Err(intake_error_plain(&intake::Error::DestinationHidden));
+        }
+        Ok((dir, name))
     }
 
-    /// `name` in the folder, or `Name (2).<ext>` and so on when it's taken.
-    fn free_name(&self, name: &str) -> Result<String, String> {
+    /// Whether `candidate` is free for a new book: no file or sidecar takes
+    /// it, and no record (in any destination) is kept under its `lpath`.
+    fn name_free(&self, candidate: &Path) -> anyhow::Result<bool> {
+        Ok(!self.records.books.contains_key(&lpath_in(&self.folder, candidate)) && files::target_free(candidate, true)?)
+    }
+
+    /// `name` in `dir`, or `Name (2).<ext>` and so on when it's taken.
+    fn free_name(&self, dir: &Path, name: &str) -> Result<String, String> {
         let error = |e: anyhow::Error| say(&self.store, "calibre-err-file-name", &[("error", format!("{e:#}"))]);
-        if self.name_free(&self.folder.join(name)).map_err(error)? {
+        if self.name_free(&dir.join(name)).map_err(error)? {
             return Ok(name.to_owned());
         }
-        let next =
-            files::next_free_name_where(&self.folder, name.as_ref(), true, |c| self.name_free(c)).map_err(error)?;
+        let next = files::next_free_name_where(dir, name.as_ref(), true, |c| self.name_free(c)).map_err(error)?;
         Ok(next.file_name().unwrap_or_default().to_string_lossy().into_owned())
+    }
+
+    /// Removes the subfolders that deleting `file` left empty, as calibre does
+    /// over USB: it made them for its books.
+    fn remove_emptied(&self, file: &Path) {
+        let mut changes = Vec::new();
+        let mut dir = file.parent();
+        while let Some(emptied) = dir.filter(|dir| *dir != self.folder && dir.starts_with(&self.folder)) {
+            if std::fs::remove_dir(emptied).is_err() {
+                break;
+            }
+            changes.push(PathChange::Remove(emptied.to_owned()));
+            dir = emptied.parent();
+        }
+        if let Some(kept) = dir.filter(|dir| !changes.is_empty() && files::is_empty(dir)) {
+            changes.push(PathChange::AddEmpty(kept.to_owned()));
+        }
+        if !changes.is_empty()
+            && let Some(worker) = self.store.running_library_worker()
+        {
+            worker.apply_sync(changes);
+        }
     }
 
     /// The record under `lpath`, unless another file took its book's path
@@ -123,6 +160,53 @@ impl LibraryDevice {
         let uuid = metadata.get("uuid").and_then(Value::as_str)?;
         let same = record.metadata.get("uuid").and_then(Value::as_str) == Some(uuid);
         (same && record.file.is_file()).then(|| record.file.clone())
+    }
+}
+
+/// The path of `file` below the destination `folder`, as an `lpath`.
+fn lpath_in(folder: &Path, file: &Path) -> String {
+    file.strip_prefix(folder).unwrap_or(file).to_string_lossy().into_owned()
+}
+
+/// The folder in `dir` for calibre's folder `name`: one already there, as it
+/// is spelled there (storage that ignores case would open it under calibre's
+/// spelling too, and the library would then know its books by two paths), or
+/// a name nothing takes. Symlinks and FAT short names count as taken, since
+/// the library doesn't look into them.
+fn subfolder(dir: &Path, name: &str) -> PathBuf {
+    let mut name = intake::fit_folder_name(name);
+    let entries: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().collect();
+    loop {
+        let key = files::name_key(&name);
+        let same = |e: &&std::fs::DirEntry| files::name_key(&e.file_name().to_string_lossy()) == key;
+        let is_dir = |e: &&std::fs::DirEntry| e.file_type().is_ok_and(|kind| kind.is_dir());
+        let exact = entries.iter().filter(is_dir).find(|e| e.file_name() == name.as_str());
+        if let Some(found) = exact.or_else(|| entries.iter().filter(is_dir).find(same)) {
+            return found.path();
+        }
+        let path = dir.join(&name);
+        if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) || name.len() >= 250 {
+            return path;
+        }
+        name.push('_');
+    }
+}
+
+/// Adds the book files in `dir` and its subfolders to `found`, looking where
+/// a library scan does.
+fn books_under(dir: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => {
+                if intake::is_book_folder(&entry.file_name().to_string_lossy()) && !files::is_store_books_folder(&path)
+                {
+                    books_under(&path, found);
+                }
+            }
+            Ok(kind) if kind.is_file() && BookFormat::from_path(&path).is_some() => found.push(path),
+            _ => {}
+        }
     }
 }
 
@@ -164,10 +248,10 @@ const USB_METADATA: &str = "metadata.calibre";
 
 /// Adopts the books calibre sent to `folder` over USB or MTP, listed in its
 /// `metadata.calibre`, so calibre sees them on the device rather than
-/// sending them again. Only books directly in `folder` that no record holds
-/// yet; the MTP driver lowercases `lpath`s, so they match regardless of
-/// case. The file is only read, and again only once it changed. Whether
-/// any record changed.
+/// sending them again. Only books in `folder` and its subfolders that no
+/// record holds yet; the MTP driver lowercases `lpath`s, so they match
+/// regardless of case. The file is only read, and again only once it
+/// changed. Whether any record changed.
 fn adopt_usb(records: &mut Records, folder: &Path) -> bool {
     let Some(root) = folder.ancestors().find(|dir| dir.join(USB_METADATA).is_file()) else {
         return false;
@@ -177,17 +261,20 @@ fn adopt_usb(records: &mut Records, folder: &Path) -> bool {
     // destination.
     let stamp = std::fs::metadata(&path).ok().map(|m| {
         let modified = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
-        format!("{}:{}:{}", folder.display(), m.len(), modified.map_or(0, |d| d.as_secs()))
+        // "tree": 0.6.8 and earlier adopted only books directly in the folder,
+        // so what they noted must not match.
+        format!("tree:{}:{}:{}", folder.display(), m.len(), modified.map_or(0, |d| d.as_secs()))
     });
     if stamp.is_none() || records.usb_adopted == stamp {
         return false;
     }
     let held: std::collections::HashSet<_> = records.books.values().map(|r| r.file.clone()).collect();
     let mut wanted = std::collections::HashMap::new();
-    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-        let found = entry.path();
+    let mut books = Vec::new();
+    books_under(folder, &mut books);
+    for found in books {
         let file = collections::normalize(&found);
-        if held.contains(&file) || !file.is_file() || BookFormat::from_path(&file).is_none() {
+        if held.contains(&file) {
             continue;
         }
         if let Ok(relative) = found.strip_prefix(root) {
@@ -205,7 +292,7 @@ fn adopt_usb(records: &mut Records, folder: &Path) -> bool {
         let lpath = metadata.get("lpath").and_then(Value::as_str).unwrap_or_default().to_lowercase();
         let has_uuid = metadata.get("uuid").and_then(Value::as_str).is_some_and(|u| !u.is_empty());
         let Some(file) = wanted.remove(&lpath).filter(|_| has_uuid) else { return };
-        let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let name = lpath_in(folder, &file);
         if records.books.contains_key(&name) {
             return;
         }
@@ -257,6 +344,8 @@ fn each_book(path: &Path, book: impl FnMut(Value)) -> anyhow::Result<()> {
 /// and stays in step; [`Device::finish`] reports it.
 pub struct Part {
     file: PartFile,
+    /// Where a new book goes; made only once the book is in.
+    dir: PathBuf,
     name: String,
     format: BookFormat,
     /// The file it replaces.
@@ -328,19 +417,20 @@ impl Device for LibraryDevice {
         self.persist_or_tell();
     }
 
-    fn books(&mut self) -> Vec<Value> {
+    fn books(&mut self) -> Vec<String> {
         if self.records.prune() {
             self.dirty = true;
             self.persist_or_tell();
         }
-        let books = self.records.books.iter().map(|(lpath, record)| {
-            let mut metadata = record.metadata.clone();
-            if let Some(map) = metadata.as_object_mut() {
-                map.insert("lpath".into(), lpath.clone().into());
-            }
-            metadata
-        });
-        books.collect()
+        self.records.books.keys().cloned().collect()
+    }
+
+    fn book(&self, lpath: &str) -> Option<Value> {
+        let mut metadata = self.records.books.get(lpath)?.metadata.clone();
+        if let Some(map) = metadata.as_object_mut() {
+            map.insert("lpath".into(), lpath.into());
+        }
+        Some(metadata)
     }
 
     fn begin(&mut self, book: &Incoming) -> Result<(Part, String), String> {
@@ -351,13 +441,24 @@ impl Device for LibraryDevice {
                 &[("device", crate::platform::device_name().to_owned())],
             ));
         }
-        let replaces = self.resent(book.lpath, book.metadata);
-        let (name, lpath) = match &replaces {
-            Some(file) => (file.file_name().unwrap_or_default().to_string_lossy().into_owned(), book.lpath.to_owned()),
-            None => {
-                let base = book.lpath.rsplit(['/', '\\']).next().unwrap_or_default();
-                let name = intake::sanitize_book_name(base).map_err(|e| intake_error_plain(&e))?;
-                let name = self.free_name(&name)?;
+        let mut lpath = book.lpath.to_owned();
+        let mut replaces = self.resent(&lpath, book.metadata);
+        let mut new = None;
+        if replaces.is_none() {
+            let (dir, name) = self.place(book.lpath)?;
+            // Calibre asks for its own path again, also when names in it
+            // were changed to fit.
+            let fitted = lpath_in(&self.folder, &dir.join(&name));
+            if book.may_rename
+                && let Some(file) = self.resent(&fitted, book.metadata)
+            {
+                (replaces, lpath) = (Some(file), fitted);
+            }
+            new = Some((dir, name));
+        }
+        let (dir, name) = match (&replaces, new) {
+            (None, Some((dir, name))) => {
+                let name = self.free_name(&dir, &name)?;
                 if !book.may_rename && self.records.books.contains_key(book.lpath) {
                     return Err(say(
                         &self.store,
@@ -365,8 +466,15 @@ impl Device for LibraryDevice {
                         &[("device", crate::platform::device_name().to_owned())],
                     ));
                 }
-                let lpath = if book.may_rename { name.clone() } else { book.lpath.to_owned() };
-                (name, lpath)
+                if book.may_rename {
+                    lpath = lpath_in(&self.folder, &dir.join(&name));
+                }
+                (dir, name)
+            }
+            (file, _) => {
+                let file = file.as_deref().unwrap_or(&self.folder);
+                let dir = file.parent().unwrap_or(&self.folder).to_path_buf();
+                (dir, file.file_name().unwrap_or_default().to_string_lossy().into_owned())
             }
         };
         let format =
@@ -388,6 +496,7 @@ impl Device for LibraryDevice {
         let head_len = intake::header_bytes(format, &name);
         let part = Part {
             file,
+            dir,
             name,
             format,
             replaces,
@@ -401,9 +510,9 @@ impl Device for LibraryDevice {
     }
 
     fn finish(&mut self, part: Part, lpath: &str, metadata: Value) -> Result<(), String> {
-        let Part { mut file, name, format, replaces, hasher, head, error, .. } = part;
+        let Part { mut file, dir, name, format, replaces, hasher, head, error, .. } = part;
         // Logged rooted, so problem reports hide the book's name.
-        let shown = replaces.clone().unwrap_or_else(|| self.folder.join(&name));
+        let shown = replaces.clone().unwrap_or_else(|| dir.join(&name));
         if let Some(e) = error {
             log::warn!("calibre: writing {}: {e}", shown.display());
             return Err(say(&self.store, "calibre-err-write", &[("error", e.to_string())]));
@@ -422,7 +531,7 @@ impl Device for LibraryDevice {
         }
         let placed = match replaces {
             Some(old) => file.finish(&old).map(|()| old),
-            None => intake::finish_book_part(&mut file, &self.folder, &name),
+            None => std::fs::create_dir_all(&dir).and_then(|()| intake::finish_book_part(&mut file, &dir, &name)),
         };
         let target = placed.map_err(|e| {
             log::warn!("calibre: saving {}: {e}", shown.display());
@@ -470,7 +579,7 @@ impl Device for LibraryDevice {
         };
         let worker = self.store.running_library_worker();
         let book = worker.as_ref().and_then(|worker| worker.current().books.iter().find(|b| b.path == file).cloned());
-        match (worker, book) {
+        match (&worker, book) {
             (Some(worker), Some(book)) => {
                 let deletion = files::delete_book(&book, &self.store).map_err(|e| failed(format!("{e:#}")))?;
                 worker.apply_sync(deletion.changes);
@@ -482,6 +591,7 @@ impl Device for LibraryDevice {
                 _ => {}
             },
         }
+        self.remove_emptied(&file);
         self.records.books.remove(lpath);
         self.dirty = true;
         self.persist_or_tell();
