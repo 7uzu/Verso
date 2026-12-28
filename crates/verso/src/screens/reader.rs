@@ -139,9 +139,12 @@ pub struct Reader {
     overlay: Overlay,
     layout: LayoutState,
     /// Where layouts keep the reader's place: the page shown last, except
-    /// that a book of text's stays put through relayouts, so steps back and
-    /// forth don't drift. A turn or jump moves it on.
+    /// that relayouts leave it put (a PDF's only when they change the page
+    /// layout), so steps back and forth don't drift. A turn or jump moves it on.
     anchor: Position,
+    /// The page layout a PDF's `anchor` names a part of, since a switch to
+    /// another one; None when that is the layout on screen.
+    anchor_layout: Option<PageLayout>,
     turn_pending: bool,
     /// The way the pending turn goes, for its animation; `None` for a jump.
     turn_direction: Option<TurnDirection>,
@@ -509,6 +512,7 @@ impl Reader {
             overlay: Overlay::None,
             layout: LayoutState::Running { trying: false, notice: Notice::Hidden },
             anchor,
+            anchor_layout: None,
             turn_pending: false,
             turn_direction: None,
             batching: false,

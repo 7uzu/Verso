@@ -475,12 +475,15 @@ impl Reader {
                 if anchor_page != Some(page.number) {
                     self.anchor = pdf::position(page.number, 0);
                 }
-            } else if !(layout_changed && self.pdf.is_none() && self.shown.is_some()) {
+            } else if !(layout_changed && self.shown.is_some() && (self.pdf.is_none() || self.anchor_layout.is_some()))
+            {
                 // A relayout keeps the anchor: the page it shows can start
                 // earlier, so relayouts there and back would drift back
                 // through the book. The opening page still sets it, as a new
-                // book has none and a lost place isn't one. PDF pages don't move.
+                // book has none and a lost place isn't one. A PDF's pages don't
+                // move, but their parts do when the page layout changes.
                 self.anchor = page.position.clone();
+                self.anchor_layout = None;
             }
         }
         if let Some((request, _, rects)) = self.highlight_found.take_if(|(r, at, _)| {
@@ -635,6 +638,7 @@ impl Reader {
             page: self.active_layout(),
             colors: None,
             position: self.anchor.clone(),
+            position_layout: self.anchor_layout.clone(),
             pdf: self.pdf.clone(),
             preview,
             shaping: Some(self.effective_shaping()),

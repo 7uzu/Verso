@@ -146,6 +146,14 @@ impl Reader {
     pub(super) fn pdf_changed(&mut self, view: PdfView) {
         let contrast_only =
             self.pdf.as_ref().is_some_and(|old| *old == PdfView { contrast: old.contrast, ..view.clone() });
+        // A new view cuts pages its own way: go on from the part shown, not
+        // the one kept from another page layout.
+        if !contrast_only
+            && let Some(shown) = self.shown.as_ref().filter(|p| p.generation == self.cache.generation)
+            && self.anchor_layout.take().is_some()
+        {
+            self.anchor = shown.position.clone();
+        }
         // Switching Panels, Grid or direction re-anchors to the page's
         // first part: a Width part 2 must not land on panel 2 or the third
         // quarter. (A page drawn in the other mode that lands after this is
@@ -199,9 +207,17 @@ impl Reader {
         self.unsaved.second_layout |= second;
         self.unsaved.group_slot |= switched;
         if self.layout_moved(&before) {
+            self.keep_part(before);
             self.relayout();
         }
         let _ = self.flush_text_settings();
+    }
+    /// The page layout is changing from `before`: a PDF's place stays the part
+    /// it was read at there, through any number of changes until the next turn.
+    fn keep_part(&mut self, before: PageLayout) {
+        if self.pdf.is_some() {
+            self.anchor_layout.get_or_insert(before);
+        }
     }
     /// Puts this kind of book on the other page layout.
     pub(super) fn switch_layout(&mut self, cx: &mut EventCx) {
@@ -418,7 +434,10 @@ impl Reader {
             self.settings.layout_for.set(self.group, own_slot);
         }
         // Only the layout this book uses matters to its pages.
-        needs_relayout |= self.layout_moved(&before);
+        if self.layout_moved(&before) {
+            self.keep_part(before);
+            needs_relayout = true;
+        }
         if saved.text_shaping != self.settings.text_shaping {
             let before = self.effective_shaping();
             self.settings.text_shaping = saved.text_shaping;
