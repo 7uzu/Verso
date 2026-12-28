@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds Verso's optimized Android app and installs it on your phone.
 #
-#   scripts/android-deploy.sh [--full] [--no-build] [--no-launch] [--serial <serial>]
+#   scripts/android-deploy.sh [--full] [--no-build] [--no-launch] [--check-app] [--serial <serial>]
 #
 # The app is the `optimized` build type: release code, not debuggable, signed
 # with the debug key, so it installs over the debug app and keeps its data.
@@ -13,6 +13,8 @@
 #                      use it to measure speed
 #   --no-build         install the last built APK instead of building it
 #   --no-launch        install only; don't start the app
+#   --check-app        deploy "Verso check" (app.versoreader.check), the second
+#                      app with its own data, instead of Verso
 #   --serial <serial>  install on this device (default: the one phone
 #                      attached; same as setting ANDROID_SERIAL)
 #
@@ -26,10 +28,11 @@ DEV="$ROOT/scripts/android-dev.sh"
 BUILD=1
 FULL=0
 LAUNCH=1
+CHECK_APP=0
 SERIAL="${ANDROID_SERIAL:-}"
 
 usage() {
-    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -46,6 +49,7 @@ while [ $# -gt 0 ]; do
         --full) FULL=1; shift ;;
         --no-build) BUILD=0; shift ;;
         --no-launch) LAUNCH=0; shift ;;
+        --check-app) CHECK_APP=1; shift ;;
         --serial)
             [ $# -ge 2 ] || die "--serial requires a value"
             SERIAL="$2"
@@ -87,16 +91,23 @@ if [ "$BUILD" -eq 1 ]; then
     [ -n "$abi" ] || die "could not read the ABI of $SERIAL (check: adb devices)"
     build_args=(--optimized --abi "$abi")
     [ "$FULL" -eq 1 ] || build_args+=(--fast)
+    [ "$CHECK_APP" -eq 0 ] || build_args+=(--check-app)
     echo "==> Building the optimized APK for $abi"
     "$DEV" build "${build_args[@]}"
 fi
 
 echo "==> Installing on $SERIAL"
-"$DEV" install --optimized
+install_args=(--optimized)
+[ "$CHECK_APP" -eq 0 ] || install_args+=(--check-app)
+"$DEV" install "${install_args[@]}"
 
 if [ "$LAUNCH" -eq 1 ]; then
     echo "==> Launching Verso"
-    "$DEV" run
+    if [ "$CHECK_APP" -eq 1 ]; then
+        "$DEV" run --check-app
+    else
+        "$DEV" run
+    fi
 fi
 
 echo "==> Done."
