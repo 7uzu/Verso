@@ -10,7 +10,7 @@ use crate::home_card::HomeItem;
 use crate::i18n::L10n;
 use crate::screens::format;
 use crate::screens::reader::bars::{BarStyle, slots};
-use crate::stats::aggregate::{Goal, Measure};
+use verso_core::stats::aggregate::{Goal, Measure};
 
 pub(super) const HOME_RECENT_LABELS_MM: f32 = 8.0;
 /// The no-books line above its buttons, which it is centred over.
@@ -143,9 +143,9 @@ impl Books {
     /// so it is current only once the reader is dropped.
     pub(super) fn reload_stats_card(&mut self) {
         if self.reader.is_none() && self.home_reading_stats {
-            let summary = crate::stats::store::read_summary(&self.store.root());
-            let goal = Goal::from_settings(&self.store.settings());
-            let (subtitle, short) = stats_subtitles(summary.as_ref(), crate::stats::Day::today(), goal, self.l10n);
+            let summary = verso_core::stats::store::read_summary(&self.store.root());
+            let goal = self.store.settings().goal();
+            let (subtitle, short) = stats_subtitles(summary.as_ref(), verso_core::stats::Day::today(), goal, self.l10n);
             self.home_view.stats_subtitle = subtitle;
             self.home_view.stats_subtitle_short = short;
         }
@@ -432,7 +432,7 @@ impl Books {
         let Some(text) = read.take() else { return };
         let (id, stamp) = (read.id.clone(), read.stamp.clone());
         self.synopsis_read = None;
-        self.home_synopsis = Some(crate::store::Synopsis { id, stamp, text });
+        self.home_synopsis = Some(verso_core::store::Synopsis { id, stamp, text });
         if self.is_home() && self.reader.is_none() && self.resume_synopsis().is_some() {
             self.refresh(cx.theme);
             cx.redraw();
@@ -673,7 +673,11 @@ pub(super) fn continue_cover_rect(r: Rect) -> Rect {
 }
 
 pub(super) fn continue_cover_fit(rect: Rect) -> Fit {
-    if crate::library::covers::needs_hero(rect.w.max(1) as u32, rect.h.max(1) as u32) { Fit::Hero } else { Fit::Cover }
+    if verso_core::library::covers::needs_hero(rect.w.max(1) as u32, rect.h.max(1) as u32) {
+        Fit::Hero
+    } else {
+        Fit::Cover
+    }
 }
 
 /// Shared vertical rhythm for the portrait solo Continue reading showcase,
@@ -827,8 +831,8 @@ pub(super) fn draw_home_card(
 /// week's. A summary from an earlier day or week counts for nothing there.
 #[cfg(test)]
 pub(super) fn stats_subtitle(
-    summary: Option<&crate::stats::store::StatsSummary>,
-    today: Option<crate::stats::Day>,
+    summary: Option<&verso_core::stats::store::StatsSummary>,
+    today: Option<verso_core::stats::Day>,
     l10n: L10n,
 ) -> String {
     stats_subtitles(summary, today, Goal::default(), l10n).0
@@ -841,13 +845,13 @@ pub(super) fn stats_subtitle(
 /// A page goal with a summary that has no page counts yet (one from before
 /// pages were kept) shows the no-goal texts.
 pub(super) fn stats_subtitles(
-    summary: Option<&crate::stats::store::StatsSummary>,
-    today: Option<crate::stats::Day>,
+    summary: Option<&verso_core::stats::store::StatsSummary>,
+    today: Option<verso_core::stats::Day>,
     goal: Goal,
     l10n: L10n,
 ) -> (String, String) {
     use crate::screens::stats::{short_duration, short_pages};
-    use crate::stats::Day;
+    use verso_core::stats::Day;
     let Some(summary) = summary else {
         let text = l10n.t("home-stats-none-yet").into_owned();
         return (text.clone(), text);
@@ -892,7 +896,7 @@ fn pages_text(n: u64, l10n: L10n) -> String {
     l10n.fmt("stats-pages", &[("count", n.into()), ("formatted", grouped(n, l10n).into())])
 }
 
-fn goal_texts(summary: &crate::stats::store::StatsSummary, goal: Goal, l10n: L10n) -> (String, String) {
+fn goal_texts(summary: &verso_core::stats::store::StatsSummary, goal: Goal, l10n: L10n) -> (String, String) {
     use crate::screens::stats::{grouped, short_duration, short_mins};
     let met = |amount: String| {
         (
@@ -900,14 +904,10 @@ fn goal_texts(summary: &crate::stats::store::StatsSummary, goal: Goal, l10n: L10
             l10n.t("home-stats-goal-met-short").into_owned(),
         )
     };
-    let today = crate::stats::Totals {
-        secs: summary.today_secs,
-        pages: summary.today_pages.unwrap_or(0),
-        ..Default::default()
-    };
+    let today = summary.today();
     match goal.measure {
         Measure::Time => {
-            let done_mins = crate::stats::aggregate::mins(summary.today_secs);
+            let done_mins = verso_core::stats::aggregate::mins(summary.today_secs);
             if goal.met(&today) {
                 return met(short_duration(summary.today_secs, l10n));
             }
@@ -973,41 +973,13 @@ pub(super) fn draw_notice(cx: &mut DrawCx, offer: &Offer, from_file: bool, r: Re
     draw_notice_bar(cx, &msg, &cx.l10n.t("home-update-action"), r, pressed);
 }
 
-/// Explanation sheet shown when tapping Home's crash notice.
-pub(super) struct CrashSheet {
-    pub sheet: Sheet,
-    pub notice: crate::report::CrashNotice,
-    pub body: Rect,
-    pub ok: Button,
-    l10n: L10n,
-}
-
-impl CrashSheet {
-    pub(super) fn new(t: &Theme, screen: Rect, notice: crate::report::CrashNotice, l10n: L10n) -> Self {
-        let sheet = Sheet::open(l10n.t("home-crash-title"), t.mm(68.0).min(screen.h), screen, t);
-        let c = sheet.content(t);
-        let mut ok = Button::new(l10n.t("common-ok"), ButtonKind::Primary);
-        ok.place(Rect::new(c.x, c.bottom() - t.margin - t.button_h, c.w, t.button_h), t);
-        let body = Rect { h: (ok.rect().y - c.y - t.mm(3.0)).max(0), ..c };
-        Self { sheet, notice, body, ok, l10n }
-    }
-
-    pub(super) fn message(&self) -> String {
-        format!(
-            "{}\n{}\n\n{}",
-            self.l10n.t("home-crash-saved-to"),
-            self.notice.display_path(),
-            self.l10n.t("home-crash-help"),
-        )
-    }
-
-    pub(super) fn draw(&self, cx: &mut DrawCx) {
-        self.sheet.draw(cx);
-        cx.paragraph(&self.message(), cx.theme.small.gray(INK2), self.body, HAlign::Left);
-        self.ok.draw(cx);
-    }
-
-    pub(super) fn on_gesture(&mut self, g: &Gesture) -> bool {
-        self.sheet.on_gesture(g) || self.ok.on_gesture(g)
+impl Books {
+    pub(super) fn dismiss_crash(&mut self) {
+        self.overlay = None;
+        if let Some(notice) = self.crash_notice.take()
+            && let Err(e) = crate::report::dismiss_crash(&self.store.root(), &notice.filename)
+        {
+            log::warn!("dismissing crash notice: {e:#}");
+        }
     }
 }

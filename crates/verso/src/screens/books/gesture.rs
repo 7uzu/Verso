@@ -71,7 +71,7 @@ impl Books {
 
     /// Pushes one catalogue's page, flushing pending navigation first as
     /// the other screens pushed from here do.
-    fn open_catalog(&mut self, cx: &mut EventCx, catalog: crate::store::Catalog) -> Action {
+    fn open_catalog(&mut self, cx: &mut EventCx, catalog: verso_core::store::Catalog) -> Action {
         self.flush_navigation();
         Action::Push(Box::new(crate::screens::catalog::Catalog::new(
             cx.theme,
@@ -116,7 +116,7 @@ impl Books {
             && let Some(PressEvent::Tap) = self.home_view.notice_press.on_gesture(g, self.home_view.notice_rect)
         {
             if let Some(crash) = self.crash_notice.clone() {
-                self.overlay = Some(Overlay::Crash(CrashSheet::new(cx.theme, self.screen, crash, cx.l10n)));
+                self.overlay = Some(Overlay::Crash(ReportSheet::crash(cx.theme, self.screen, crash.filename, cx.l10n)));
             } else if let Some((offer, file)) = &self.notice {
                 let sheet = OfferSheet::new(cx.theme, self.screen, offer.clone(), file.clone(), cx.l10n);
                 self.overlay = Some(Overlay::Offer(sheet));
@@ -362,19 +362,12 @@ impl Books {
             return Action::None;
         }
         if let Some(Overlay::Crash(sheet)) = &mut self.overlay {
-            let before = (sheet.sheet.is_pressed(), sheet.ok.is_pressed());
-            let closed = sheet.on_gesture(&g);
-            if closed {
-                if let Some(Overlay::Crash(done)) = self.overlay.take()
-                    && let Err(e) = crate::report::dismiss_crash(&self.store.root(), &done.notice.filename)
-                {
-                    log::warn!("dismissing crash notice: {e:#}");
-                }
-                self.crash_notice = None;
-                cx.redraw();
-            } else if (sheet.sheet.is_pressed(), sheet.ok.is_pressed()) != before {
-                cx.redraw();
+            match sheet.on_gesture(&g, &self.store, &self.worker.waker()) {
+                Some(ReportClose::Secondary) => self.dismiss_crash(),
+                Some(ReportClose::Back) => self.overlay = None,
+                None => {}
             }
+            cx.redraw();
         } else if let Some(Overlay::Offer(offer)) = &mut self.overlay {
             let before = offer.visual_state();
             if let Some(event) = offer.on_gesture(&g) {
@@ -542,9 +535,9 @@ impl Books {
                 self.overlay = None;
                 if let MenuEvent::Chosen(i) = event {
                     match target {
-                        MenuTarget::Book(id, actions) => {
+                        MenuTarget::Book(id, since, actions) => {
                             if let Some(&action) = actions.get(i) {
-                                self.book_menu_chosen(id, action, cx);
+                                self.book_menu_chosen(id, action, since, cx);
                             }
                         }
                         MenuTarget::Folder(path, actions) => {

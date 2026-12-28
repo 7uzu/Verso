@@ -247,6 +247,7 @@ bar-item-pages-left = Pages left in chapter
 bar-item-page-in-chapter = Page in chapter
 bar-item-time-left-chapter = Time left in chapter
 bar-item-percent = Percent
+bar-item-page = Page
 bar-item-page-total = Page / total
 bar-item-book-page = Book page
 bar-item-time-left-book = Time left in book
@@ -370,6 +371,7 @@ dict-dl-err-download = The download stopped. Try again to continue where it left
 dict-dl-err-damaged = The download was damaged, so nothing was installed. Try again.
 dict-dl-err-storage = Couldn’t save the dictionary: { $error }
 dict-dl-err-not-installed = This dictionary isn’t installed.
+dict-dl-err-not-set-aside = There’s nothing left to put back.
 dict-dl-err-cancelled = Cancelled.
 sync-err-unauthorized = Wrong username or password
 sync-err-forbidden = The server refused access
@@ -425,14 +427,19 @@ usb-keep-reading = Keep reading
 sleep-refused-downloading = Can't sleep while an update downloads
 sleep-refused-kept-awake = Can't sleep while Keep awake is on
 sleep-refused-failed = Couldn't put the { $device } to sleep
-report-saved = Report saved: { $name }
 report-failed = Couldn't create problem report
 report-sheet-title = Problem report saved
-report-sheet-saved =
+report-sheet-details =
     Saved to:
     { $path }
 
-    Copy it with Wi-Fi transfer → Files → Reports (or over USB) and attach it to a bug report. Book names have been removed.
+    Send the report and recent logs to Verso, or copy the file over USB or Wi-Fi transfer. Book names are removed.
+report-send = Send report
+report-sending = Sending…
+report-sent = Report sent
+report-send-offline = Connect to Wi-Fi and try again.
+report-send-private = Can’t remove private details. Send canceled.
+report-send-failed = Couldn’t send the report. Try again.
 screenshot-countdown =
     { $count ->
         [one] Screenshot in { $count } second — tap to cancel
@@ -1922,6 +1929,7 @@ setup-start = Start
 setup-add-folder = Add another folder…
 setup-welcome-subtitle = A few choices before you start. Each one can be changed later in Settings.
 setup-library-intro = Verso shows EPUB, PDF, FB2, comic, Markdown and text books in the folders switched on here, and in their subfolders.
+setup-library-store-books = DRM-free books from the { $device } store are included automatically.
 setup-turning-hint-portrait = Tap the page above to try it. Swiping left or right also turns pages.
 setup-turning-hint-landscape = Tap the page on the left to try it. Swiping left or right also turns pages.
 setup-zone-back = Back: the previous page.
@@ -2786,9 +2794,8 @@ home-card-stats-short = Stats
 home-choose-folders = Choose folders
 home-continue-reading = Continue reading
 home-crash-details = Details
-home-crash-help = Copy it with Wi-Fi transfer → Files → Reports (or over USB) and attach it to a bug report. For full device details, use Settings → Help → Create problem report.
+home-crash-dismiss = Dismiss
 home-crash-notice = Verso closed unexpectedly. A report was saved.
-home-crash-saved-to = A problem report was saved to:
 home-crash-title = Verso closed unexpectedly
 home-finding-books = Finding your books
 home-finding-books-ellipsis = Finding your books…

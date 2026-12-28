@@ -2,6 +2,12 @@
 //! Hand-written: the interface is small. See that header for what each
 //! function does. Use crengine from one thread at a time.
 
+#[cfg(feature = "audio")]
+mod epub;
+#[cfg(feature = "audio")]
+pub use epub::{ID_WHOLE, ResolvedId};
+#[cfg(feature = "audio")]
+use std::os::raw::c_void;
 use std::os::raw::{c_char, c_int, c_longlong};
 
 // `verso_cre_selection_text` fields.
@@ -10,6 +16,7 @@ pub const VERSO_CRE_SELECTION_END: c_int = 1;
 pub const VERSO_CRE_SELECTION_TEXT: c_int = 2;
 pub const VERSO_CRE_SELECTION_ENDPOINTS: c_int = 3;
 pub const VERSO_CRE_SELECTION_PAGE: c_int = 4;
+pub const VERSO_CRE_SELECTION_END_PAGE: c_int = 5;
 
 // `verso_cre_link_text` fields.
 pub const VERSO_CRE_LINK_TARGET: c_int = 0;
@@ -119,6 +126,13 @@ unsafe extern "C" {
         start: *const c_char,
         end: *const c_char,
     ) -> c_int;
+    pub fn verso_cre_page_words(
+        doc: *mut VersoCreDoc,
+        page: c_int,
+        max_words: c_int,
+        buf: *mut c_char,
+        len: c_int,
+    ) -> c_int;
     pub fn verso_cre_annotation_clear(doc: *mut VersoCreDoc) -> c_int;
     pub fn verso_cre_annotation_check(doc: *mut VersoCreDoc, start: *const c_char, end: *const c_char) -> c_int;
     pub fn verso_cre_annotation_checked_text(doc: *mut VersoCreDoc, buf: *mut c_char, len: c_int) -> c_int;
@@ -146,6 +160,33 @@ unsafe extern "C" {
         capacity: c_int,
     ) -> c_int;
     pub fn verso_cre_annotation_geometry(doc: *mut VersoCreDoc, page: c_int, kept: c_int) -> c_int;
+    #[cfg(feature = "audio")]
+    pub fn verso_cre_resolve_id(doc: *mut VersoCreDoc, spine: c_int, id: *const c_char, last: *mut c_int) -> c_int;
+    #[cfg(feature = "audio")]
+    pub fn verso_cre_id_geometry(doc: *mut VersoCreDoc, page: c_int, spine: c_int, id: *const c_char) -> c_int;
+    #[cfg(feature = "audio")]
+    pub fn verso_cre_id_share(doc: *mut VersoCreDoc, page: c_int, spine: c_int, id: *const c_char) -> c_int;
+    #[cfg(feature = "audio")]
+    pub fn verso_cre_nearest_id(
+        doc: *mut VersoCreDoc,
+        position: *const c_char,
+        last: c_int,
+        wanted: unsafe extern "C" fn(*const c_void, c_int, *const c_char) -> c_int,
+        context: *const c_void,
+        spine: *mut c_int,
+        buf: *mut c_char,
+        len: c_int,
+    ) -> c_int;
+    #[cfg(feature = "audio")]
+    pub fn verso_cre_page_ids(doc: *mut VersoCreDoc, page: c_int) -> c_int;
+    #[cfg(feature = "audio")]
+    pub fn verso_cre_page_id(
+        doc: *mut VersoCreDoc,
+        index: c_int,
+        spine: *mut c_int,
+        buf: *mut c_char,
+        len: c_int,
+    ) -> c_int;
     pub fn verso_cre_page_opening(doc: *mut VersoCreDoc, start: *const c_char, max_chars: c_int) -> c_int;
     pub fn verso_cre_page_opening_text(doc: *mut VersoCreDoc, field: c_int, buf: *mut c_char, len: c_int) -> c_int;
     pub fn verso_cre_page_opening_offset(doc: *mut VersoCreDoc) -> c_longlong;
@@ -228,8 +269,21 @@ unsafe extern "C" {
     pub fn verso_cre_set_line_spacing(doc: *mut VersoCreDoc, percent: c_int);
     pub fn verso_cre_set_size(doc: *mut VersoCreDoc, width: c_int, height: c_int);
     pub fn verso_cre_set_hanging_punctuation(doc: *mut VersoCreDoc, on: c_int);
+    pub fn verso_cre_set_colors(
+        doc: *mut VersoCreDoc,
+        text: u32,
+        background: u32,
+        override_book: c_int,
+        link: u32,
+    ) -> c_int;
 
     pub fn verso_cre_load(doc: *mut VersoCreDoc, path: *const c_char, fallback_lang: *const c_char) -> c_int;
+    pub fn verso_cre_load_fd(
+        doc: *mut VersoCreDoc,
+        fd: c_int,
+        file_name: *const c_char,
+        fallback_lang: *const c_char,
+    ) -> c_int;
     pub fn verso_cre_load_html(
         doc: *mut VersoCreDoc,
         html: *const c_char,
@@ -310,6 +364,7 @@ unsafe extern "C" {
     pub fn verso_cre_font_count() -> c_int;
     pub fn verso_cre_font_file(index: c_int, buf: *mut c_char, len: c_int) -> c_int;
     pub fn verso_cre_font_name(index: c_int, buf: *mut c_char, len: c_int) -> c_int;
+    pub fn verso_cre_font_index(index: c_int) -> c_int;
     pub fn verso_cre_fonts_clear();
 }
 
@@ -996,6 +1051,77 @@ mod tests {
             verso_cre_free(doc);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// epub.css's indent on every `<p>` yields to one the book set on a block
+    /// around it, except a reset on `body` (GitHub #162), and a centered line's
+    /// box isn't widened by the indent the line doesn't get.
+    #[test]
+    fn default_indent_yields_to_the_books_inherited_one() {
+        let _guard = CRE_LOCK.lock().unwrap();
+        init_cre();
+
+        let (w, h, margin, px) = (400, 600, 20, 20);
+        let css =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../third_party/crengine/cr3gui/data/epub.css");
+        let css = CString::new(css.to_str().unwrap()).unwrap();
+        let dir = CString::new(std::env::temp_dir().to_str().unwrap()).unwrap();
+        let (name, lang) = (CString::new("indent.xhtml").unwrap(), CString::new("en").unwrap());
+        // Backgrounds measure the boxes; a paragraph's inline span shows where
+        // its text starts.
+        let (plain, title, title_text) = ([220, 40, 40], [40, 180, 40], [40, 80, 220]);
+        let (flush, indented) = ([200, 150, 20], [150, 40, 200]);
+        let default_indent = px * 12 / 10;
+        for (body, indent) in [("", default_indent), ("text-indent: 0", default_indent), ("text-indent: 3em", 3 * px)] {
+            let rgb = |c: [u8; 3]| format!("background-color: rgb({}, {}, {})", c[0], c[1], c[2]);
+            let html = format!(
+                "<html><head><style>body {{ margin: 0; {body} }} .t {{ text-indent: 0 }}\
+                 .box {{ display: inline-block; padding: 5px }} .c {{ text-align: center }}</style></head><body>\
+                 <p><span style=\"{}\">plain</span></p>\
+                 <div class=\"t\"><div class=\"box\" style=\"{}\"><p><span style=\"{}\">title</span></p></div></div>\
+                 <div class=\"t c\"><div class=\"box\" style=\"{}\"><p>center</p></div></div>\
+                 <div class=\"t c\"><div class=\"box\" style=\"{}\"><p style=\"text-indent: 3em\">center</p></div></div>\
+                 </body></html>",
+                rgb(plain),
+                rgb(title),
+                rgb(title_text),
+                rgb(flush),
+                rgb(indented),
+            );
+            let mut rgba = vec![0u8; (w * h * 4) as usize];
+            unsafe {
+                let doc = verso_cre_new(w, h, 96);
+                assert!(!doc.is_null());
+                assert_eq!(verso_cre_set_stylesheet_file(doc, css.as_ptr()), 0);
+                verso_cre_set_font_size(doc, px);
+                verso_cre_set_margins(doc, margin, 10, margin, 10);
+                let loaded = verso_cre_load_html(
+                    doc,
+                    html.as_ptr().cast(),
+                    html.len() as c_int,
+                    dir.as_ptr(),
+                    name.as_ptr(),
+                    lang.as_ptr(),
+                );
+                assert_eq!(loaded, 0);
+                assert_eq!(verso_cre_draw_rgba(doc, rgba.as_mut_ptr(), w, h, w * 4, 0), 0);
+                verso_cre_free(doc);
+            }
+            // The first and last column with the color.
+            let columns = |c: [u8; 3]| {
+                let xs = (0..w * h).filter(|i| {
+                    let p = &rgba[(i * 4) as usize..];
+                    (0..3).all(|k| p[k].abs_diff(c[k]) <= 4)
+                });
+                xs.fold((w, -1), |(lo, hi), i| (lo.min(i % w), hi.max(i % w)))
+            };
+            // Within a pixel: 1.2em rounds down.
+            assert!((columns(plain).0 - margin - indent).abs() <= 1, "a plain paragraph's indent (body {body:?})");
+            assert_eq!(columns(title).0, margin, "the title's box (body {body:?})");
+            let padding = columns(title_text).0 - margin;
+            assert!((5..10).contains(&padding), "only padding before the title's text: {padding} (body {body:?})");
+            assert_eq!(columns(indented), columns(flush), "centered boxes match (body {body:?})");
+        }
     }
 
     /// With the book's line spacing off, a paragraph with its own line height

@@ -1,6 +1,7 @@
 //! Kobo backend, written so far up to input (the kobo-support plan, Phase
 //! 4). `open` identifies the device through FBInk and names it; a model
-//! Verso refuses (sunxi, or older than 2018) gets the Unsupported screen.
+//! Verso refuses (`kobo_profiles::refusal`: older than 2018, or Allwinner
+//! without the opt-in file) gets the Unsupported screen.
 //! Otherwise the display switches to 8 bpp (32 on color panels) at the
 //! canonical upright rotation and follows Kobo's waveform rules
 //! (`eink::display`).
@@ -30,8 +31,8 @@
 //! rule itself reads sysfs first (`kobo_power::plugged`).
 //!
 //! The light (`kobo_light.rs`, `light.rs`) starts at Nickel's level until
-//! main sets the one Verso kept in its settings. It ramps off when a sleep
-//! starts, back on in `resume`, and goes off at power-off.
+//! main sets the one Verso kept in its settings. It ramps off once the
+//! sleep screen is up, back on in `resume`, and goes off at power-off.
 //!
 //! Wi-Fi (`wifi/mod.rs`, `kobo_wifi.rs`) is the keeper's; the keeper turns
 //! it off when the app goes to sleep, and the first suspend of a sleep and
@@ -61,11 +62,9 @@ use super::kobo_sleep::{Action, Sleeper, Timeouts};
 use super::remote::Gate;
 use super::touch::Mapping;
 use super::waveform::{Column, GRAYSCALE_8BIT_INVERTED};
-use super::{
-    Battery, DeviceInfo, DeviceModel, Event, FrameCheck, Frontlight, Orientation, Platform, Update, Waker,
-    kobo_profiles,
-};
+use super::{DeviceInfo, DeviceModel, Event, FrameCheck, Frontlight, Orientation, Platform, Update, kobo_profiles};
 use crate::gfx::Canvas;
+use verso_core::device::{Battery, Waker};
 
 /// FBInk's canonical upright rotation (`FB_ROTATE_UR`), which keeps the
 /// touch transform the same on every model.
@@ -142,18 +141,30 @@ pub fn restore_fb_grayscale(value: u8) {
 /// `moal` and on models without `sdio_wifi_pwr.ko`. As KOReader's
 /// `ntx_io.lua` does it (unchecked on a device). False when it failed.
 pub fn wifi_chip(on: bool) -> bool {
-    use std::os::unix::fs::OpenOptionsExt;
     const CM_WIFI_CTRL: libc::c_ulong = 208;
+    ntx_io("wifi-chip", CM_WIFI_CTRL, on)
+}
+
+/// Powers an Allwinner Kobo's Bluetooth chip off, for the launcher (`verso
+/// --bluetooth-chip-off`), with KOReader's `koreader.sh`'s request
+/// (unchecked on a device). False when it failed.
+pub fn bluetooth_chip_off() -> bool {
+    ntx_io("bluetooth-chip-off", 126, false)
+}
+
+/// Switches something through `/dev/ntx_io`; `what` names it in an error.
+fn ntx_io(what: &str, request: libc::c_ulong, on: bool) -> bool {
+    use std::os::unix::fs::OpenOptionsExt;
     let device = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open("/dev/ntx_io");
     let result = device.and_then(|f| {
         // SAFETY: an ioctl with an int argument on an fd we own.
-        match unsafe { libc::ioctl(f.as_raw_fd(), CM_WIFI_CTRL as _, libc::c_int::from(on)) } {
+        match unsafe { libc::ioctl(f.as_raw_fd(), request as _, libc::c_int::from(on)) } {
             0 => Ok(()),
             _ => Err(std::io::Error::last_os_error()),
         }
     });
     if let Err(e) = &result {
-        eprintln!("wifi-chip: /dev/ntx_io: {e}");
+        eprintln!("{what}: /dev/ntx_io: {e}");
     }
     result.is_ok()
 }
@@ -173,16 +184,21 @@ impl Kobo {
                 st.has_color_panel,
                 st.bpp,
             );
-            if let Some(reason) = kobo_profiles::refusal(id, st.is_sunxi) {
+            let opted_in = kobo_profiles::opted_in(super::storage::paths().app());
+            if let Some(reason) = kobo_profiles::refusal(id, st.is_sunxi, opted_in) {
                 return Err(reason);
             }
+            let column = kobo_profiles::column(id, st.is_mtk, st.is_sunxi);
+            // Sunxi's framebuffer state means nothing: `Display::open` locks
+            // FBInk upright instead, and there's nothing to hand back.
+            let sunxi = column == Column::Sunxi;
             // SAFETY: FBInk is initialised, so its rotation map is set.
-            let upright = unsafe { fb::fbink_rota_canonical_to_native(CANONICAL_UPRIGHT) };
+            let upright = (!sunxi).then(|| unsafe { fb::fbink_rota_canonical_to_native(CANONICAL_UPRIGHT) });
             let profile = kobo_profiles::lookup(id);
             Ok(Setup {
-                rotate: Some(upright),
-                bpp: Some(if st.has_color_panel { 32 } else { 8 }),
-                column: kobo_profiles::column(id, st.is_mtk),
+                rotate: upright,
+                bpp: (!sunxi).then_some(if st.has_color_panel { 32 } else { 8 }),
+                column,
                 unreliable_wait_for: profile.map_or(st.unreliable_wait_for, |p| p.unreliable_wait_for),
                 eclipse_needs_32bpp: kobo_profiles::eclipse_needs_32bpp(id),
             })
@@ -207,9 +223,9 @@ impl Kobo {
             None => format!("model: not in the profile table, {} (untested), {:?}", model.name, caps.column),
         };
         let color = if display.session.has_color_panel && display.session.bpp == 32 {
-            crate::gfx::ColorMode::Color32
+            verso_core::gfx::ColorMode::Color32
         } else {
-            crate::gfx::ColorMode::Gray8
+            verso_core::gfx::ColorMode::Gray8
         };
         let info = DeviceInfo {
             name: display.name.clone(),
@@ -230,7 +246,10 @@ impl Kobo {
             orientation: Orientation::Portrait,
             cold_spots: &[],
         };
-        let (touch, keys) = input::open_kobo(mapping, profile.map(|p| p.touch), profile.and_then(|p| p.gyro))?;
+        let (mut touch, keys) = input::open_kobo(mapping, profile.map(|p| p.touch), profile.and_then(|p| p.gyro))?;
+        if profile.is_some_and(|p| p.drop_pen) {
+            touch.drop_pen();
+        }
         log::debug!("startup stage: kobo open input_us={}", t0.elapsed().as_micros());
         let mtk = display.session.is_mtk;
         let conf = nickel_conf();
@@ -307,6 +326,10 @@ impl Kobo {
                     self.queue.push_back(Event::Wake);
                     None
                 }
+                Action::Darken => {
+                    self.darken();
+                    self.sleeper.darkened(Instant::now())
+                }
                 Action::Prepare { first } => {
                     if first {
                         self.start_sleep();
@@ -331,19 +354,23 @@ impl Kobo {
         }
     }
 
-    /// The first suspend of a sleep: the light and Wi-Fi off, the power-off
-    /// alarm, and no key repeat from a closed cover. The light goes first:
-    /// the Wi-Fi off may wait for a switch that's running.
-    fn start_sleep(&mut self) {
+    /// The sleep screen is up: the light off, and no key repeat from a closed
+    /// cover, also when a cable then keeps a MediaTek device from suspending.
+    fn darken(&mut self) {
         if let Some(light) = &mut self.light {
             light.ramp_off();
         }
+        for source in self.keys.iter_mut().filter(|s| s.has_cover()) {
+            source.set_repeat(false);
+        }
+    }
+
+    /// The first suspend of a sleep: Wi-Fi off (after the light, since it may
+    /// wait for a switch that's running) and the power-off alarm.
+    fn start_sleep(&mut self) {
         super::wifi::off_before_sleep();
         if let Some(after) = self.sleeper.timeouts().power_off {
             self.alarm = suspend::set_alarm(after).inspect_err(|e| log::warn!("setting the power-off alarm: {e}")).ok();
-        }
-        for source in self.keys.iter_mut().filter(|s| s.has_cover()) {
-            source.set_repeat(false);
         }
     }
 
@@ -397,7 +424,8 @@ impl Kobo {
             light.off();
         }
         super::wifi::off_before_sleep();
-        if let Err(e) = suspend::power_off(self.mtk) {
+        let force = kobo_profiles::forced_poweroff(self.display.caps().column, self.mtk);
+        if let Err(e) = suspend::power_off(force) {
             log::error!("powering off: {e}");
             self.sleeper.power_off_failed();
         }
@@ -703,7 +731,7 @@ impl Platform for Kobo {
                 l.due()
             });
             if std::mem::take(&mut self.sleep_screen) && self.sleeper.drawing() {
-                let action = self.sleeper.screen_shown(Instant::now());
+                let action = self.sleeper.screen_shown();
                 self.act(action);
             }
             if let Some(e) = self.queue.pop_front() {
@@ -771,7 +799,9 @@ impl Platform for Kobo {
     }
 
     fn check_frame(&mut self, canvas: &Canvas) -> Option<FrameCheck> {
-        Some(self.display.check_frame(canvas))
+        // On sunxi Verso draws in a buffer of its own, which can't show what
+        // another app drew.
+        (self.display.caps().column != Column::Sunxi).then(|| self.display.check_frame(canvas))
     }
 
     fn failed_refreshes(&self) -> u32 {

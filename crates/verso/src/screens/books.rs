@@ -8,39 +8,19 @@
 //! `opening` (books and the reader's replies), `actions` (menus, naming,
 //! deleting), `gesture`, `screen` (`impl Screen`, `draw`), `sheets`, `text` and
 //! `cover_draw`; `rg -n '^//!'` lists the rest.
-use crate::document::{
-    FontFace, Layout, Typography,
-    thread::{Command, Reply, Worker},
+use crate::app_store::{
+    LibraryView, ProgressStyle, SleepOrder, SleepShow, Store,
+    navigation::{Choices, Writer as NavigationWriter},
 };
-use crate::geom::{Point, Rect};
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
 use crate::i18n::L10n;
-use crate::library::{
-    self, Book, Cover, LibraryIndex, PathChange,
-    collections::{self, Collections, Navigation},
-    covers, files,
-    groups::{Browse, Groups},
-    home::Summary,
-    previews::Previews,
-    search::{self, Scope, SearchCache},
-    sleep,
-    sort::{self, Ranks, Sort},
-    worker::{
-        DeleteOperation, DeleteRequest, DeleteResult, LISTED_STATES, MarkFinishedRequest, MarkFinishedResult, Snapshot,
-        WarmRequest, WarmResult, WarmTile, Worker as LibraryWorker,
-    },
-};
-use crate::page_layout::PageLayout;
+use crate::library::sleep;
 use crate::platform::{RefreshMode, TextInput};
 use crate::screens::reader::{Leave, Reader};
 use crate::screens::styled_sheet::StyledSheet;
 use crate::screens::update::{OfferEvent, OfferSheet, UpdateScreen};
 use crate::screens::{
     Action, EventCx, RelayoutState, SEARCH_DEBOUNCE, Screen, SleepArt, TopDrawerBook, TopDrawerBookAction,
-};
-use crate::store::{
-    BookState, FolderPreview, LibraryView, ProgressStyle, SleepOrder, SleepShow, Store,
-    navigation::{Choices, Writer as NavigationWriter},
 };
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
@@ -53,6 +33,29 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use verso_core::document::typography::Typography;
+use verso_core::document::{
+    FontFace, Layout,
+    thread::{Command, Reply, Worker},
+};
+use verso_core::geom::{Point, Rect};
+use verso_core::library::preview::FolderPreview;
+use verso_core::library::{
+    self, Book, Cover, LibraryIndex, PathChange,
+    collections::{self, Collections, Navigation},
+    covers, files,
+    groups::{Browse, Groups},
+    home::Summary,
+    previews::Previews,
+    search::{self, Scope, SearchCache},
+    sort::{self, Ranks, Sort},
+    worker::{
+        DeleteOperation, DeleteRequest, DeleteResult, LISTED_STATES, MarkFinishedRequest, MarkFinishedResult, Snapshot,
+        WarmRequest, WarmResult, WarmTile, Worker as LibraryWorker,
+    },
+};
+use verso_core::page_layout::PageLayout;
+use verso_core::store::BookState;
 use verso_update::check::Offer;
 
 mod actions;
@@ -75,6 +78,7 @@ mod sheets;
 mod synopsis;
 mod text;
 mod thumbnails;
+use crate::screens::settings::{ReportClose, ReportSheet};
 use browse::GroupTile;
 pub(crate) use cover_draw::cover_title_style;
 use cover_draw::{
@@ -82,7 +86,7 @@ use cover_draw::{
     draw_finished_badge, draw_number_badge, draw_pinned_badge, folder_title_style, format_tag, grid_cover_rect,
     grid_folder_rect, top_title_style,
 };
-use home::{CrashSheet, HomeMessage, HomeView, home_recent_cover_rect};
+use home::{HomeMessage, HomeView, home_recent_cover_rect};
 use moving::{Carry, ClashSheet, PasteEnd};
 pub use navigation::relayout_stack;
 pub use opening::KeptReader;
@@ -197,7 +201,9 @@ enum GroupAction {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum MenuTarget {
-    Book(String, Vec<BookAction>),
+    /// The book, and `Store::book_saves` when its menu opened: an edit chosen
+    /// from it must not bring back a book deleted since.
+    Book(String, u64, Vec<BookAction>),
     Folder(PathBuf, Vec<FolderAction>),
     Group(String, Option<String>, Vec<GroupAction>),
 }
@@ -212,7 +218,7 @@ enum Overlay {
     Sort(PopupMenu),
     Browse(PopupMenu),
     /// Which catalogue to open, when several exist.
-    Catalogs(Vec<crate::store::Catalog>, PopupMenu),
+    Catalogs(Vec<verso_core::store::Catalog>, PopupMenu),
     Jump(PageJump),
     Details(Details),
     /// A book's synopsis, opened from its menu.
@@ -221,7 +227,7 @@ enum Overlay {
     Clash(ClashSheet),
     Name(NameSheet),
     Offer(OfferSheet),
-    Crash(CrashSheet),
+    Crash(ReportSheet),
 }
 
 /// The books currently shown in the grid: Home holds its summary's copies,
@@ -304,7 +310,7 @@ pub struct Books {
     home_card: crate::home_card::HomeCard,
     /// The saved synopsis excerpt for the card (`home-synopsis.json`),
     /// loaded at startup so Home's first frame can show it.
-    home_synopsis: Option<crate::store::Synopsis>,
+    home_synopsis: Option<verso_core::store::Synopsis>,
     /// The synopsis read running on its thread; one at a time.
     synopsis_read: Option<synopsis::Read>,
     /// Show the Reading stats card on Home (Settings → Library → Home).
@@ -469,7 +475,7 @@ pub struct Books {
 }
 impl Books {
     pub fn new(t: &Theme, screen: Rect, worker: Rc<Worker>) -> Self {
-        Self::with_store(t, screen, worker, Store::new())
+        Self::with_store(t, screen, worker, crate::platform::storage::open_store())
     }
     /// Screens sharing one Store also share its dictionary service.
     pub fn with_store(t: &Theme, screen: Rect, worker: Rc<Worker>, store: Store) -> Self {
@@ -494,7 +500,7 @@ impl Books {
             started.elapsed().as_micros()
         );
         let mut home = home.unwrap_or_default();
-        let library_counts_scanning = home.library_counts_stale(&settings.library_scope(&roots));
+        let library_counts_scanning = home.library_counts_stale(&store.library_scope(&roots));
         if library_counts_scanning {
             home.set_library_counts((0, 0, 0));
         }
@@ -710,7 +716,7 @@ impl Books {
         log::debug!(
             "startup stage: books init nav_us={nav_us} worker_us={worker_us} updates_us={updates_us} crash_us={crash_us} refresh_us={refresh_us} prefetch_us={prefetch_us}"
         );
-        s.library.prepare_last_sleep_cover();
+        s.library.request_last_read_job();
         s
     }
     fn is_home(&self) -> bool {

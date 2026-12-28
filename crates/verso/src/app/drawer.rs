@@ -6,14 +6,15 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::App;
-use crate::geom::Rect;
-use crate::platform::{RefreshMode, SleepRefusal, Update, Waker, wifi};
+use crate::app_store::{AutoRotate, Store};
+use crate::platform::{RefreshMode, SleepRefusal, Update, wifi};
 use crate::screens::TopDrawerBookAction;
 use crate::screens::top_drawer::{self, DrawerEvent, DrawerWorker, NetOps, TopDrawer};
-use crate::store::{AutoRotate, Store};
-use crate::sync::service::{Ask, Asker};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::widgets::Toast;
+use verso_core::device::Waker;
+use verso_core::geom::Rect;
+use verso_core::sync::service::{Ask, Asker};
 
 /// What the Top Drawer needs from the rest of Verso: settings, screens to
 /// open, Wi-Fi, and a way to wake the UI when Wi-Fi or SSH finishes switching.
@@ -95,6 +96,7 @@ impl App {
     /// Opens the Top Drawer over the top screen, unless a prompt is up.
     pub(super) fn open_drawer(&mut self) {
         if self.drawer.is_some()
+            || self.report_sheet.is_some()
             || self.asleep
             || self.exit_prompt.is_some()
             || self.usb_prompt.is_some()
@@ -184,7 +186,7 @@ impl App {
         if !services.store.keeps_light() {
             return;
         }
-        let kept = crate::store::KeptLight { brightness: light.brightness, warmth: light.warmth };
+        let kept = crate::app_store::KeptLight { brightness: light.brightness, warmth: light.warmth };
         if let Err(e) = services.store.update_settings(|s| s.light = Some(kept)) {
             log::error!("saving the light: {e:#}");
         }
@@ -543,8 +545,13 @@ pub(super) mod tests {
     }
     pub(in crate::app) fn drawer_app(allows: bool, open_on_tap: bool) -> DrawerApp {
         let (taps, cancels, swipes) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
-        let info =
-            DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        let info = DeviceInfo {
+            name: "test".into(),
+            width: 600,
+            height: 800,
+            dpi: 150,
+            color: verso_core::gfx::ColorMode::Gray8,
+        };
         let under = Under { allows, taps: taps.clone(), cancels: cancels.clone(), swipes: swipes.clone(), open_on_tap };
         let mut app = App::new(&info, Theme::for_dpi(150), Box::new(under));
         let dir = tempfile::tempdir().unwrap();
@@ -559,13 +566,13 @@ pub(super) mod tests {
         app.frame();
         DrawerApp { app, taps, cancels, swipes, ops, store, _dir: dir }
     }
-    fn swipe(app: &mut App, from: crate::geom::Point, to: crate::geom::Point) {
+    fn swipe(app: &mut App, from: verso_core::geom::Point, to: verso_core::geom::Point) {
         app.on_gesture(Gesture::Down(from));
         app.on_gesture(Gesture::Move(to));
         let dir = if to.y > from.y { Direction::Down } else { Direction::Up };
         app.on_gesture(Gesture::Swipe { dir, from, to });
     }
-    fn tile(app: &App, kind: top_drawer::Tile) -> crate::geom::Point {
+    fn tile(app: &App, kind: top_drawer::Tile) -> verso_core::geom::Point {
         let drawer = app.drawer.as_ref().expect("drawer open");
         let i = drawer.tile_kinds().iter().position(|&k| k == kind).unwrap();
         drawer.layout().tiles[i].center()
@@ -578,7 +585,7 @@ pub(super) mod tests {
         }
         app.on_background();
     }
-    use crate::geom::Point;
+    use verso_core::geom::Point;
 
     #[test]
     fn top_edge_swipe_down_opens_the_drawer_and_cancels_the_touch_below() {
@@ -689,7 +696,7 @@ pub(super) mod tests {
         assert_eq!(store.settings().light, None, "not saved while the drawer is open");
         let light = d.app.frontlight.unwrap();
         d.app.on_sleep();
-        let kept = crate::store::KeptLight { brightness: light.brightness, warmth: Some(4) };
+        let kept = crate::app_store::KeptLight { brightness: light.brightness, warmth: Some(4) };
         assert_eq!(store.settings().light, Some(kept));
     }
 
@@ -710,7 +717,7 @@ pub(super) mod tests {
         tap(&mut d.app, p);
         assert_eq!(d.app.light_request(), Some(Frontlight { brightness: 0, warmth: Some(4) }));
         d.app.close_drawer();
-        let kept = crate::store::KeptLight { brightness: 9, warmth: Some(4) };
+        let kept = crate::app_store::KeptLight { brightness: 9, warmth: Some(4) };
         assert_eq!(d.store.settings().light_on, Some(kept));
         tap(&mut d.app, Point::new(300, 600));
         let p = label(&d.app);
@@ -1006,7 +1013,7 @@ pub(super) mod tests {
         assert!(d.app.exit_prompt.is_none() && d.app.wants_exit());
         d.app.exit = false;
         // With Confirm before exiting on it asks about a running SSH server…
-        d.store.save_settings(&crate::store::Settings { confirm_exit: true, ..d.store.settings() }).unwrap();
+        d.store.save_settings(&crate::app_store::Settings { confirm_exit: true, ..d.store.settings() }).unwrap();
         open_and_tap(&mut d, Tile::Exit);
         assert!(d.app.exit_prompt.as_ref().is_some_and(|p| p.ssh) && !d.app.wants_exit());
         assert!(d.app.on_text_input(&TextInput::Dismiss));
@@ -1018,20 +1025,61 @@ pub(super) mod tests {
         tap(&mut d.app, exit);
         assert!(d.app.wants_exit() && !d.app.stop_ssh_on_exit);
         d.app.exit = false;
-        // A finished report says where it went.
+        // Supply a completed build without launching the device collector.
         d.app.report = Some(crate::report::Building::done(Ok("report-20261201-120000.txt".into())));
+        open_and_tap(&mut d, Tile::Report);
+        assert_eq!(d.app.toast.take().unwrap().text, "Creating problem report…");
+        struct BehindReport(Rc<Cell<bool>>, Rc<Cell<usize>>);
+        impl Screen for BehindReport {
+            fn draw(&mut self, _: &mut DrawCx) {}
+            fn on_gesture(&mut self, g: Gesture, _: &mut EventCx) -> Action {
+                if matches!(g, Gesture::Cancel(_)) {
+                    self.1.set(self.1.get() + 1);
+                }
+                Action::None
+            }
+            fn on_key(&mut self, _: KeyAction, _: &mut EventCx) -> Action {
+                panic!("page turn reached underlying screen")
+            }
+            fn set_covered(&mut self, covered: bool) {
+                self.0.set(covered);
+            }
+            fn can_auto_turn(&self) -> bool {
+                true
+            }
+        }
+        let covered = Rc::new(Cell::new(false));
+        d.app.push_screen(Box::new(BehindReport(covered.clone(), d.cancels.clone())));
+        assert!(d.app.can_auto_turn());
         assert!(d.app.busy());
+        let before = d.cancels.get();
+        d.app.on_gesture(Gesture::Down(Point::new(300, 600)));
         d.app.on_background();
+        assert_eq!(d.cancels.get(), before + 1);
+        d.app.on_gesture(Gesture::Tap(Point::new(300, 600)));
         assert!(d.app.report.is_none());
-        assert_eq!(d.app.toast.take().unwrap().text, "Report saved: report-20261201-120000.txt");
-        // One that finishes during sleep waits for the wake, so its toast is seen.
+        assert!(!d.app.can_auto_turn());
+        d.app.after_present();
+        assert!(covered.get());
+        d.app.on_key(KeyAction::PageNext, KeyFrom::Button);
+        d.app.report_sheet.as_mut().unwrap().simulate_send(Ok(()));
+        assert!(d.app.busy());
+        d.app.on_sleep();
+        d.app.on_wake();
+        d.app.report_sheet.as_ref().unwrap().assert_ready(None);
+        assert!(d.app.on_text_input(&TextInput::Dismiss));
+        assert!(d.app.report_sheet.is_none());
+        // One that finishes during sleep waits for the wake.
         d.app.report = Some(crate::report::Building::done(Ok("report-20261201-120100.txt".into())));
         d.app.on_sleep();
         d.app.on_background();
         assert!(d.app.report.is_some() && d.app.toast.is_none());
         d.app.on_wake();
         assert!(d.app.report.is_none());
-        assert_eq!(d.app.toast.take().unwrap().text, "Report saved: report-20261201-120100.txt");
+        d.app.report_sheet.as_mut().unwrap().simulate_send(Ok(()));
+        d.app.on_background();
+        assert!(d.app.report_sheet.is_none());
+        assert_eq!(d.app.toast.take().unwrap().text, "Report sent");
     }
 
     #[test]
@@ -1068,8 +1116,13 @@ pub(super) mod tests {
             }
         }
         let (returns, covered) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
-        let info =
-            DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        let info = DeviceInfo {
+            name: "test".into(),
+            width: 600,
+            height: 800,
+            dpi: 150,
+            color: verso_core::gfx::ColorMode::Gray8,
+        };
         let under = Rc::new(Cell::new(None));
         let lower = Lower { returns: returns.clone(), covered: covered.clone(), under: under.clone() };
         let mut app = App::new(&info, Theme::for_dpi(150), Box::new(lower));
@@ -1079,7 +1132,7 @@ pub(super) mod tests {
         // The drawer reads its tiles as it opens, so they are chosen before
         // the swipe below.
         store
-            .save_settings(&crate::store::Settings {
+            .save_settings(&crate::app_store::Settings {
                 drawer_tiles: vec![top_drawer::Tile::DarkMode, top_drawer::Tile::Settings],
                 ..store.settings()
             })
@@ -1169,7 +1222,7 @@ pub(super) mod tests {
             width: 1272,
             height: 1696,
             dpi: 300,
-            color: crate::gfx::ColorMode::Gray8,
+            color: verso_core::gfx::ColorMode::Gray8,
         };
         let screen = InBook { closed: closed.clone(), searched: searched.clone() };
         let mut app = App::new(&info, Theme::for_dpi(300), Box::new(screen));
@@ -1206,8 +1259,13 @@ pub(super) mod tests {
         assert!(d.store.settings().dark_mode);
         assert!(d.app.canvas.is_dark());
         assert_eq!(d.app.frame(), vec![Update { rect: Rect::new(0, 0, 600, 800), mode: RefreshMode::Full }]);
-        let landscape =
-            DeviceInfo { name: "test".into(), width: 800, height: 600, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        let landscape = DeviceInfo {
+            name: "test".into(),
+            width: 800,
+            height: 600,
+            dpi: 150,
+            color: verso_core::gfx::ColorMode::Gray8,
+        };
         d.app.relayout(&landscape, Orientation::Landscape, |_, _| {
             vec![Box::new(Under {
                 allows: true,
@@ -1259,8 +1317,9 @@ pub(super) mod tests {
     /// drawer and toasts *Sync now*'s result.
     #[test]
     fn sync_tile_shows_unless_off_and_toasts_the_result() {
-        use crate::sync::{Config, Direction, service::tests::setup_with};
         use top_drawer::Tile;
+        use verso_core::sync::config::{Config, Direction};
+        use verso_core::sync::service::tests::setup_with;
         let mut d = drawer_app(true, true);
         let sync = setup_with(Some(Direction::Manual), Box::new(|_, _, _| Ok(None)));
         let store = d.store.clone().with_sync(sync.service.clone());
@@ -1458,8 +1517,13 @@ pub(super) mod tests {
                 self.waiting.get()
             }
         }
-        let info =
-            DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        let info = DeviceInfo {
+            name: "test".into(),
+            width: 600,
+            height: 800,
+            dpi: 150,
+            color: verso_core::gfx::ColorMode::Gray8,
+        };
         let waiting = Rc::new(Cell::new(true));
         let calls = Rc::new(std::cell::RefCell::new(Vec::new()));
         let mut app = App::new(
@@ -1547,8 +1611,13 @@ pub(super) mod tests {
                 self.waiting
             }
         }
-        let info =
-            DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+        let info = DeviceInfo {
+            name: "test".into(),
+            width: 600,
+            height: 800,
+            dpi: 150,
+            color: verso_core::gfx::ColorMode::Gray8,
+        };
         let buried = Rc::new(std::cell::RefCell::new(Vec::new()));
         let top = Rc::new(std::cell::RefCell::new(Vec::new()));
         let mut app = App::new(
@@ -1586,7 +1655,7 @@ pub(super) mod tests {
                 false
             }
         }
-        let battery = |percent| Some(crate::platform::Battery { percent, charging: false });
+        let battery = |percent| Some(verso_core::device::Battery { percent, charging: false });
         // The Library header and the other screens show it by default.
         let mut d = drawer_app(true, true);
         d.app.set_battery(battery(80));

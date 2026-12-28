@@ -2,7 +2,7 @@
 //! into redraws, and works out which parts of the display to refresh.
 //!
 //! App-wide overlays draw in fixed z-order over the active screen: `TopDrawer`,
-//! queued startup `Notice`s (rollback, what's new, untested model), `UsbPrompt`,
+//! the drawer’s report sheet, queued startup `Notice`s (rollback, what's new, untested model), `UsbPrompt`,
 //! `ExitPrompt` (only with Confirm before exiting on) and `Toast`. `fast_debt` queues areas last refreshed with
 //! `RefreshMode::Fast` (1-bit DU) for an automatic `Ui` pass once the finger
 //! lifts. Live orientation changes save screens via `prepare_orientation`, drop
@@ -10,24 +10,26 @@
 
 use std::time::{Duration, Instant};
 
-use crate::geom::Rect;
+use crate::app_store::{AutoRotate, SleepBackground};
 use crate::gfx::{Canvas, HAlign, IconRenderer, TextRenderer};
 use crate::platform::ambient::{Sample, Window};
 use crate::platform::{
-    Battery, DarkRefresh, DeviceInfo, Frontlight, KeyAction, KeyFrom, LightRange, Orientation, RefreshMode,
-    SleepRefusal, StartupLight, TextInput, TurnDirection, Update,
+    DarkRefresh, DeviceInfo, Frontlight, KeyAction, KeyFrom, LightRange, Orientation, RefreshMode, SleepRefusal,
+    StartupLight, TextInput, TurnDirection, Update,
 };
 use crate::screens::prompts::{ExitChoice, ExitPrompt};
+use crate::screens::settings::ReportSheet;
 use crate::screens::top_drawer::{DrawerWorker, TopDrawer};
 use crate::screens::untested::UntestedSheet;
 use crate::screens::update::{RollbackSheet, WhatsNewSheet};
 use crate::screens::{Action, EventCx, RelayoutState, Screen, SleepArt};
-use crate::store::{AutoRotate, SleepBackground};
 use crate::ui::damage::{self, FrameDiff};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Toast;
+use verso_core::device::Battery;
+use verso_core::geom::Rect;
 
 mod drawer;
 mod screenshot;
@@ -159,7 +161,7 @@ pub struct App {
     /// A screen asked to turn the display; see `prepare_orientation`.
     orientation_request: Option<Orientation>,
     /// A saved interface font to apply; see `prepare_rebuild`.
-    ui_font_request: Option<Option<crate::store::UiFont>>,
+    ui_font_request: Option<Option<crate::app_store::UiFont>>,
     /// A saved language to show; see `prepare_rebuild`.
     language_request: bool,
     /// The language the screens were built in (`Store::l10n` when they were).
@@ -187,6 +189,7 @@ pub struct App {
     sleep_drawer: Option<Rect>,
     /// A problem report the drawer's Report tile is building.
     report: Option<crate::report::Building>,
+    report_sheet: Option<ReportSheet>,
     /// The drawer's Sync tile sent *Sync now* and waits for the answer
     /// with this id.
     syncing: Option<u64>,
@@ -261,6 +264,7 @@ impl App {
             sleep_request: false,
             sleep_drawer: None,
             report: None,
+            report_sheet: None,
             syncing: None,
             screenshot_pending: false,
             screenshot: None,
@@ -283,7 +287,7 @@ impl App {
     /// its file can't be read and Inter stays, which the store notes for
     /// Settings → Display. Call before screens measure text: at startup
     /// (after `set_services`), before the first frame, or in `prepare_rebuild`.
-    pub fn set_ui_font(&mut self, font: Option<&crate::store::UiFont>) -> bool {
+    pub fn set_ui_font(&mut self, font: Option<&crate::app_store::UiFont>) -> bool {
         let loaded = self.text.set_ui_font(font.map(|f| (f.name.as_str(), f.file.as_path())));
         if let Some(services) = &self.services {
             services.store.set_ui_font_failed(!loaded);
@@ -385,7 +389,7 @@ impl App {
     ///
     /// This is the only place the shown language changes: screens take it
     /// when they're built and never re-sync it. A language change waits
-    /// while the exit prompt or a notice is up (they aren't rebuilt), and
+    /// while a fixed overlay is up (it isn't rebuilt), and
     /// drops a toast already shown in the old language.
     pub fn prepare_rebuild(&mut self) -> Option<RelayoutState> {
         let saved = self.services.as_ref().map_or(self.l10n, |s| s.store.l10n());
@@ -393,7 +397,8 @@ impl App {
             // Switched back before the rebuild, or saved again unchanged.
             self.language_request = false;
         }
-        let language_waits = self.language_request && (self.exit_prompt.is_some() || !self.notices.is_empty());
+        let language_waits = self.language_request
+            && (self.exit_prompt.is_some() || self.report_sheet.is_some() || !self.notices.is_empty());
         if self.relayout_blocked || language_waits || (self.ui_font_request.is_none() && !self.language_request) {
             return None;
         }
@@ -430,6 +435,7 @@ impl App {
     fn can_auto_turn(&self) -> bool {
         !self.touch_down
             && self.exit_prompt.is_none()
+            && self.report_sheet.is_none()
             && self.notices.is_empty()
             && self.stack.iter().all(|s| s.can_auto_turn())
     }
@@ -523,7 +529,7 @@ impl App {
         if let Some((dark, _)) = self.dark_pending.take() {
             self.commit_dark_switch(dark);
         }
-        self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
+        self.on_gesture(Gesture::Cancel(verso_core::geom::Point::default()));
         self.drop_drawer();
         for s in &mut self.stack {
             if let Err(e) = s.on_quit() {
@@ -599,6 +605,8 @@ impl App {
                 Notice::WhatsNew(_) => "WhatsNewNotice",
                 Notice::Untested(_) => "UntestedNotice",
             }
+        } else if self.report_sheet.is_some() {
+            "ReportSheet"
         } else if self.drawer.is_some() {
             "TopDrawer"
         } else {
@@ -671,7 +679,7 @@ impl App {
     }
 
     fn show_exit_prompt(&mut self, ssh: bool) {
-        self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
+        self.on_gesture(Gesture::Cancel(verso_core::geom::Point::default()));
         self.toast = None;
         self.toast_touch = false;
         self.exit_prompt = Some(ExitPrompt::new(&self.theme, self.canvas.bounds(), ssh, self.l10n));
@@ -705,6 +713,7 @@ impl App {
         self.pace_screen_flash(&mut forced, bounds);
         let keeps = self.stack.last().is_some_and(|s| s.keeps_canvas());
         let overlays = self.drawer.is_some()
+            || self.report_sheet.is_some()
             || !self.notices.is_empty()
             || self.usb_prompt.is_some()
             || self.exit_prompt.is_some()
@@ -758,6 +767,9 @@ impl App {
             }
             if let Some(drawer) = &mut self.drawer {
                 drawer.draw(&mut cx);
+            }
+            if let Some(sheet) = &self.report_sheet {
+                sheet.draw(&mut cx);
             }
             if let Some(notice) = self.notices.front_mut() {
                 notice.draw(&mut cx);
@@ -931,6 +943,13 @@ impl App {
             }
             return;
         }
+        if let (Some(sheet), Some(services)) = (&mut self.report_sheet, &self.services) {
+            if sheet.on_gesture(&g, &services.store, &services.waker).is_some() {
+                self.report_sheet = None;
+            }
+            self.needs_redraw = true;
+            return;
+        }
         if self.drawer_takes(g) {
             return;
         }
@@ -946,12 +965,13 @@ impl App {
             || self.exit_prompt.is_some()
             || self.usb_prompt.is_some()
             || self.drawer.is_some()
+            || self.report_sheet.is_some()
             || self.touch_down
         {
             return;
         }
         let settings = self.services.as_ref().map(|s| s.store.settings());
-        let setting = |pick: fn(&crate::store::Settings) -> bool| settings.as_ref().is_some_and(pick);
+        let setting = |pick: fn(&crate::app_store::Settings) -> bool| settings.as_ref().is_some_and(pick);
         let key = match from {
             KeyFrom::Button if setting(|s| s.swap_page_buttons) => key.reversed(),
             KeyFrom::FrameTap if !setting(|s| s.double_tap_turn) => return,
@@ -980,6 +1000,13 @@ impl App {
         if self.usb_prompt.is_some() {
             if matches!(input, TextInput::Dismiss) {
                 self.usb_prompt = None;
+                self.needs_redraw = true;
+            }
+            return true;
+        }
+        if self.report_sheet.is_some() {
+            if matches!(input, TextInput::Dismiss) {
+                self.report_sheet = None;
                 self.needs_redraw = true;
             }
             return true;
@@ -1061,6 +1088,7 @@ impl App {
     pub fn busy(&self) -> bool {
         self.dark_pending.is_some()
             || self.report.is_some()
+            || self.report_sheet.as_ref().is_some_and(ReportSheet::busy)
             || self.screenshot.is_some()
             || self.screenshot_due.is_some()
             || self.stack.last().is_some_and(|s| s.busy())
@@ -1079,7 +1107,7 @@ impl App {
     pub fn on_background(&mut self) {
         // Asleep, nothing is picked up: a finished report's toast would run
         // out unseen. `on_wake` calls this right after clearing `asleep`, so
-        // a report that finished meanwhile shows its toast on waking.
+        // a report built meanwhile opens its sheet on waking.
         if self.asleep {
             return;
         }
@@ -1100,6 +1128,7 @@ impl App {
 
     pub fn after_present(&mut self) {
         let covered = self.drawer.is_some()
+            || self.report_sheet.is_some()
             || self.exit_prompt.is_some()
             || self.usb_prompt.is_some()
             || !self.notices.is_empty();
@@ -1369,25 +1398,41 @@ impl App {
         self.needs_redraw = true;
     }
 
-    /// The drawer's problem report, once built: a toast names the file, in
-    /// `verso/reports/` (the path doesn't fit a 6" toast).
     fn finish_report(&mut self) {
+        if let Some(sent) = self.report_sheet.as_mut().and_then(ReportSheet::poll) {
+            if sent {
+                self.report_sheet = None;
+                self.toast = Some(Toast::new(self.l10n.t("report-sent"), None, Instant::now()));
+            }
+            self.needs_redraw = true;
+        }
         let Some(result) = self.report.as_ref().and_then(crate::report::Building::finished) else { return };
         self.report = None;
-        let message = match result {
-            Ok(filename) => self.l10n.fmt("report-saved", &[("name", filename.into())]),
+        match result {
+            Ok(filename) => {
+                // The build can finish mid-drag. The sheet will take the
+                // release, so cancel the capture on the screen below.
+                if self.touch_down && self.exit_prompt.is_none() && self.usb_prompt.is_none() && self.notices.is_empty()
+                {
+                    self.on_gesture(Gesture::Cancel(verso_core::geom::Point::default()));
+                }
+                self.toast = None;
+                self.report_sheet = Some(ReportSheet::new(&self.theme, self.canvas.bounds(), filename, self.l10n));
+            }
             Err(e) => {
                 log::error!("creating problem report: {e:#}");
-                self.l10n.t("report-failed").into_owned()
+                self.toast = Some(Toast::new(self.l10n.t("report-failed"), None, Instant::now()));
             }
-        };
-        self.toast = Some(Toast::new(message, None, Instant::now()));
+        }
         self.needs_redraw = true;
     }
 
     pub fn on_sleep(&mut self) {
         // Cancel captures before dropping raw touch state, including overlays.
-        self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
+        self.on_gesture(Gesture::Cancel(verso_core::geom::Point::default()));
+        if let Some(sheet) = &mut self.report_sheet {
+            sheet.on_sleep();
+        }
         self.drop_drawer();
         self.sleep_drawer = None;
         // The requested frame never drew; the wake frame is a different screen.
@@ -1552,7 +1597,7 @@ impl App {
         }
         self.usb_connected = connected;
         if !self.asleep {
-            self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
+            self.on_gesture(Gesture::Cancel(verso_core::geom::Point::default()));
         }
         self.usb_prompt = connected.then(|| {
             Box::new(crate::screens::prompts::UsbPrompt::new(&self.theme, self.canvas.bounds(), self.l10n))
@@ -1581,7 +1626,7 @@ impl App {
             && services.store.settings().progress_sync.sends_automatically()
             && services.store.sync().open().is_none()
         {
-            use crate::sync::service::{Job, Trigger};
+            use verso_core::sync::service::{Job, Trigger};
             services.store.sync().send(Job::Flush { trigger: Trigger::Wake, battery: self.battery });
         }
         // Sleep turned Wi-Fi off and its holds stopped counting; a running SSH
@@ -1638,7 +1683,7 @@ impl App {
     /// can't open (it's gone, or its saved state couldn't be read), the
     /// catalogue comes back on top with the gone message, and its sheet
     /// offers *Download* again.
-    fn open_downloaded(&mut self, book: crate::library::Book) {
+    fn open_downloaded(&mut self, book: verso_core::library::Book) {
         if self.stack.len() < 2 {
             return;
         }
