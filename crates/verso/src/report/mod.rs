@@ -3,6 +3,10 @@
 //! Reports are built by `verso/tools/report.sh` (POSIX sh + BusyBox awk) so the
 //! same script works from Settings, from KUAL when Verso can't start, and from
 //! the launcher after a crash.
+//! Uploads are separate one-shot jobs started only by the reader.
+
+#[allow(dead_code)] // Used by the report sheets in the next phase.
+pub mod upload;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

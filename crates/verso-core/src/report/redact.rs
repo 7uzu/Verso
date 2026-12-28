@@ -198,10 +198,18 @@ fn paths(line: &str, offset: usize, spans: &mut Vec<Span>) {
         }
         let rest = &line[at..];
         // JSON writers may escape each slash as `\/`.
-        let Some((folder, _)) = rest[1..].split_once('/') else { break };
+        let Some((folder, tail)) = rest[1..].split_once('/') else { break };
         let before = line[..at].strip_suffix('\\').unwrap_or(&line[..at]);
         let start = match folder.strip_suffix('\\').unwrap_or(folder) {
             "" if before.ends_with("content:") => before.len() - "content:".len(),
+            // E-readers mount personal storage under /mnt/<volume>/.
+            "mnt"
+                if tail.split_once('/').is_some_and(|(volume, _)| {
+                    !volume.trim_end_matches('\\').is_empty() && !volume.contains(['"', ' ', '\t'])
+                }) =>
+            {
+                before.len()
+            }
             "storage" | "sdcard" | "verso-linked" => before.len(),
             "share" if !before.ends_with("/cache") => continue,
             // Verso's own fonts and the system's name nothing private.

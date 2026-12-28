@@ -186,6 +186,11 @@ fn scrubs_json_values_and_headers_without_known_secrets() {
 fn paths_keep_only_known_book_extensions() {
     for (path, expected) in [
         ("content://provider/Private%20Title.epub", "<path>.epub"),
+        ("/mnt/us/documents/My Book.epub", "<path>.epub"),
+        ("/mnt/base-us/Private/Title.PDF", "<path>.PDF"),
+        (r#"\/mnt\/onboard\/Private\/Book.epub"#, r#"<path>.epub"#),
+        ("/mnt/sd/Private", "<path>"),
+        ("/etc/foo /tmp/bar /proc/version /usr/bin", "/etc/foo /tmp/bar /proc/version /usr/bin"),
         ("/storage/emulated/0/My Book.PDF", "<path>.PDF"),
         (r#"/storage/A\"Private.epub"#, "<path>.epub"),
         ("/sdcard/Secret.folder", "<path>"),
