@@ -72,7 +72,11 @@ object Layout {
     fun sheetGutter(width: Dp) = minOf(width * 0.06f, 26.dp)
 }
 
-private data class Colors(val base: Color, val ink: Color, val accent: Color, val dye: Color, val shade: Color)
+/** [fill] and [onFill] are for an accent whose own fill can't carry the text wanted on it; null is the accent and the base. */
+private data class Colors(
+    val base: Color, val ink: Color, val accent: Color, val dye: Color, val shade: Color,
+    val fill: Color? = null, val onFill: Color? = null,
+)
 
 private val modern = Colors(Color(0xFFFFFFFF), Color(0xFF111935), Color(0xFF2148BC), Color(0xFFE2EAFF), Color(0xFF515973))
 private val warm = Colors(Color(0xFFFCF5E6), Color(0xFF382519), Color(0xFF913819), Color(0xFFF5DFC4), Color(0xFF745641))
@@ -85,7 +89,11 @@ private val nordDark = Colors(Color(0xFF2E3440), Color(0xFFECEFF4), Color(0xFF88
 private val dracula = Colors(Color(0xFFFFFBEB), Color(0xFF1F1F1F), Color(0xFFA3144D), Color(0xFFCFCFDE), Color(0xFF595440))
 private val draculaDark = Colors(Color(0xFF282A36), Color(0xFFF8F8F2), Color(0xFF8BE9FD), Color(0xFF44475A), Color(0xFFBCC2D3))
 private val github = Colors(Color(0xFFFFFFFF), Color(0xFF1F2328), Color(0xFF0969DA), Color(0xFFEEF0F2), Color(0xFF59636E))
-private val githubDark = Colors(Color(0xFF0D1117), Color(0xFFF0F6FC), Color(0xFF4493F8), Color(0xFF191F26), Color(0xFF9198A1))
+// White is only 3.1:1 on the accent, and the deeper blue it reads on is too dim for text on the base.
+private val githubDark = Colors(
+    Color(0xFF0D1117), Color(0xFFF0F6FC), Color(0xFF4493F8), Color(0xFF191F26), Color(0xFF9198A1),
+    fill = Color(0xFF1F6FEB), onFill = Color.White,
+)
 // Tokyo Night Light's muted #707280 is under 4.5:1 on its own paper; this is it darkened.
 private val tokyoNight = Colors(Color(0xFFE6E7ED), Color(0xFF343B59), Color(0xFF2959AA), Color(0xFFD6D8DF), Color(0xFF5A5B66))
 private val tokyoNightDark = Colors(Color(0xFF1A1B26), Color(0xFFA9B1D6), Color(0xFF7AA2F7), Color(0xFF242635), Color(0xFF9699A8))
@@ -107,6 +115,13 @@ internal fun Palette.toAppearancePalette(): AppearancePalette = when (this) {
     Palette.GitHub -> AppearancePalette.GitHub
     Palette.TokyoNight -> AppearancePalette.TokyoNight
 }
+
+/**
+ * The fill of a control that stands out: a main button, a chosen chip, a switch that is on. What is
+ * written on it is [onAccentFill]. Accent text, icons and lines use `primary`, which can be lighter.
+ */
+internal val ColorScheme.accentFill: Color get() = primaryFixed
+internal val ColorScheme.onAccentFill: Color get() = onPrimaryFixed
 
 internal fun interfaceScheme(palette: Palette, mode: InterfaceMode, systemDark: Boolean): ColorScheme {
     val dark = when (mode) {
@@ -132,6 +147,7 @@ internal fun interfaceScheme(palette: Palette, mode: InterfaceMode, systemDark: 
             surfaceContainerHigh = dye, surfaceContainerHighest = dye,
             surfaceBright = dye, surfaceDim = base,
             primary = accent, onPrimary = base, primaryContainer = dye, onPrimaryContainer = accent,
+            primaryFixed = fill ?: accent, onPrimaryFixed = onFill ?: base,
             secondary = accent, onSecondary = base, secondaryContainer = dye, onSecondaryContainer = accent,
             tertiary = accent, onTertiary = base, tertiaryContainer = dye, onTertiaryContainer = accent,
             outline = shade, outlineVariant = ink.copy(alpha = 0.12f),

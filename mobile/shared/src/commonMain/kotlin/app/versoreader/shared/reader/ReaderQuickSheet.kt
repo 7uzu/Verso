@@ -54,6 +54,8 @@ import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoRange
 import app.versoreader.shared.design.VersoStepper
+import app.versoreader.shared.design.accentFill
+import app.versoreader.shared.design.onAccentFill
 import app.versoreader.shared.design.paperPreviewColors
 import app.versoreader.shared.design.paperRows
 import app.versoreader.shared.design.rememberBookFontFamily
@@ -247,8 +249,8 @@ private fun TypefaceChoice(font: BookFont, selected: Boolean, onFont: (String) -
         onClick = { onFont(font.name) },
         modifier = Modifier.heightIn(min = Layout.controlHeight).semantics { role = Role.RadioButton },
         shape = Layout.controlShape,
-        color = if (selected) colors.primary else colors.primaryContainer,
-        contentColor = if (selected) colors.onPrimary else colors.onPrimaryContainer,
+        color = if (selected) colors.accentFill else colors.primaryContainer,
+        contentColor = if (selected) colors.onAccentFill else colors.onPrimaryContainer,
     ) {
         Box(Modifier.padding(horizontal = Space.l), contentAlignment = Alignment.Center) {
             Text(

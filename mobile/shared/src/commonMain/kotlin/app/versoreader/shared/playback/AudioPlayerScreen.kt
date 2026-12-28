@@ -93,7 +93,9 @@ import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoNoticeHost
+import app.versoreader.shared.design.accentFill
 import app.versoreader.shared.design.excludeSystemGestures
+import app.versoreader.shared.design.onAccentFill
 import app.versoreader.shared.design.showUndo
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.isolateBidi
@@ -730,8 +732,8 @@ private fun PlayerTransport(view: PlayerView, options: PlayerOptions, actions: A
                 onClick = actions.onPlayOrPause,
                 modifier = Modifier.size(72.dp),
                 colors = IconButtonDefaults.iconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    containerColor = MaterialTheme.colorScheme.accentFill,
+                    contentColor = MaterialTheme.colorScheme.onAccentFill,
                 ),
             ) {
                 Icon(

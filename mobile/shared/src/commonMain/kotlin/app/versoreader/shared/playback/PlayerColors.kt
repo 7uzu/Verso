@@ -78,6 +78,7 @@ internal fun coverScheme(base: ColorScheme, colors: CoverColors?): ColorScheme {
         surfaceContainerLowest = background, surfaceContainerLow = background, surfaceContainer = background,
         surfaceContainerHigh = fill, surfaceContainerHighest = fill, surfaceBright = fill, surfaceDim = background,
         primary = accent, onPrimary = background, primaryContainer = fill, onPrimaryContainer = accent,
+        primaryFixed = accent, onPrimaryFixed = background,
         secondary = accent, onSecondary = background, secondaryContainer = fill, onSecondaryContainer = accent,
         tertiary = accent, onTertiary = background, tertiaryContainer = fill, onTertiaryContainer = accent,
         outline = quiet, outlineVariant = text.copy(alpha = 0.12f),

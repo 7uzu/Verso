@@ -224,6 +224,8 @@ class ThemeContrastTest {
         assertContrast(scheme.primary, scheme.surface, 4.5, "$label primary/surface")
         assertContrast(scheme.primary, scheme.primaryContainer, 4.5, "$label primary/primaryContainer")
         assertContrast(scheme.onPrimary, scheme.primary, 4.5, "$label onPrimary/primary")
+        assertContrast(scheme.onAccentFill, scheme.accentFill, 4.5, "$label onAccentFill/accentFill")
+        assertContrast(scheme.accentFill, scheme.surface, 3.0, "$label accentFill/surface")
         assertContrast(scheme.onPrimaryContainer, scheme.primaryContainer, 4.5, "$label onPrimaryContainer/primaryContainer")
         assertContrast(scheme.inverseOnSurface, scheme.inverseSurface, 4.5, "$label inverseOnSurface/inverseSurface")
     }

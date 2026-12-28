@@ -54,6 +54,8 @@ import app.versoreader.shared.blockHorizontalScrollConnection
 import app.versoreader.shared.core.LibraryBrowse
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Space
+import app.versoreader.shared.design.accentFill
+import app.versoreader.shared.design.onAccentFill
 import app.versoreader.shared.design.versoControlBounds
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.pagerTabPosition
@@ -220,7 +222,7 @@ internal fun LibraryTabs(
                     cornerRadius = CornerRadius(Layout.controlCorner.toPx()),
                 )
                 places.forEach { chip(it, colors.surface) }
-                chip(tabHighlight(places, position), colors.primary)
+                chip(tabHighlight(places, position), colors.accentFill)
             },
         horizontalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
@@ -247,7 +249,7 @@ internal fun LibraryTabs(
                     // Read while drawing, so a swipe doesn't recompose the chips.
                     color = {
                         val under = (1f - abs(position - index)).coerceIn(0f, 1f)
-                        lerp(colors.onSurfaceVariant, colors.onPrimary, under)
+                        lerp(colors.onSurfaceVariant, colors.onAccentFill, under)
                     },
                 )
             }

@@ -97,7 +97,9 @@ import app.versoreader.shared.design.VersoFilterChip
 import app.versoreader.shared.design.VersoRow
 import app.versoreader.shared.design.VersoScreenHeader
 import app.versoreader.shared.design.VersoSwap
+import app.versoreader.shared.design.accentFill
 import app.versoreader.shared.design.motionMillis
+import app.versoreader.shared.design.onAccentFill
 import app.versoreader.shared.design.versoControlBounds
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.tr
@@ -1134,7 +1136,7 @@ private fun DayCell(
     val future = today != null && day.day > today
     val amount = day.totals.calendarAmount(unit)
     val number = CivilDay.parse(day.day)?.day ?: return
-    val foreground = if (day.shade >= 3) colors.onPrimary else colors.onSurface
+    val foreground = if (day.shade >= 3) colors.onAccentFill else colors.onSurface
     val shape = Layout.itemShape
     Box(
         modifier = modifier
@@ -1269,7 +1271,7 @@ private fun shadeColor(shade: Int): Color {
         0 -> colors.onSurface.copy(alpha = 0.05f)
         1 -> colors.surfaceVariant
         2 -> colors.primary.copy(alpha = 0.32f)
-        else -> colors.primary
+        else -> colors.accentFill
     }
 }
 

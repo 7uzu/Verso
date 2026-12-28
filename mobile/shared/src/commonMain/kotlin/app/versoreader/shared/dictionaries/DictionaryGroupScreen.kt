@@ -19,11 +19,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,6 +46,9 @@ import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoSheet
 import app.versoreader.shared.design.VersoRow
 import app.versoreader.shared.design.VersoSection
+import app.versoreader.shared.design.VersoSwitch
+import app.versoreader.shared.design.accentFill
+import app.versoreader.shared.design.onAccentFill
 import app.versoreader.shared.i18n.isolateBidi
 import app.versoreader.shared.i18n.tr
 
@@ -274,7 +277,13 @@ private fun GroupLanguagesSheet(
                         .toggleable(chosen, role = Role.Checkbox) { onSet(language.code, it) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Checkbox(checked = chosen, onCheckedChange = null)
+                    Checkbox(
+                        checked = chosen, onCheckedChange = null,
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = MaterialTheme.colorScheme.accentFill,
+                            checkmarkColor = MaterialTheme.colorScheme.onAccentFill,
+                        ),
+                    )
                     Column(Modifier.weight(1f).padding(start = Space.m, top = Space.s, bottom = Space.s)) {
                         Text(language.name, style = MaterialTheme.typography.titleMedium)
                         if (hint.isNotEmpty()) {
@@ -373,7 +382,7 @@ private fun GroupDictionaryRow(
                 Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Switch(checked = dictionary.enabled, onCheckedChange = null)
+        VersoSwitch(dictionary.enabled)
         }
     }
 }

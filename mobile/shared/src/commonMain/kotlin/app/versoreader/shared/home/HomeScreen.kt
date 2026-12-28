@@ -81,6 +81,8 @@ import app.versoreader.shared.core.AudioPlayer
 import app.versoreader.shared.core.BookStatus
 import app.versoreader.shared.covers.AudioBadge
 import app.versoreader.shared.covers.CoverSlot
+import app.versoreader.shared.design.accentFill
+import app.versoreader.shared.design.onAccentFill
 import app.versoreader.shared.library.audioTime
 import app.versoreader.shared.library.canListen
 import app.versoreader.shared.library.listenLabelId
@@ -652,8 +654,8 @@ private fun HeroPlayButton(entry: HomeBook, player: AudioPlayer, modifier: Modif
         onClick = { player.playOrPause(entry.book.id) },
         modifier = modifier.size(Layout.touchTarget),
         colors = IconButtonDefaults.iconButtonColors(
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
+            containerColor = MaterialTheme.colorScheme.accentFill,
+            contentColor = MaterialTheme.colorScheme.onAccentFill,
         ),
     ) {
         Icon(

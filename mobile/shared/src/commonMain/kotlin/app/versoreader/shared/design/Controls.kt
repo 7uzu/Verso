@@ -170,8 +170,18 @@ fun VersoToggle(
         modifier.fillMaxWidth().toggleable(checked, enabled, Role.Switch, onValueChange = onChange),
         Layout.toggleHeight,
     ) {
-        Switch(checked, onCheckedChange = null, enabled = enabled)
+        VersoSwitch(checked, enabled)
     }
+}
+
+/** A switch that only shows its state: the row around it takes the touches. */
+@Composable
+internal fun VersoSwitch(checked: Boolean, enabled: Boolean = true) {
+    val colors = MaterialTheme.colorScheme
+    Switch(
+        checked, onCheckedChange = null, enabled = enabled,
+        colors = SwitchDefaults.colors(checkedThumbColor = colors.onAccentFill, checkedTrackColor = colors.accentFill),
+    )
 }
 
 @Composable
@@ -226,7 +236,7 @@ fun VersoButton(
 ) {
     Button(
         onClick, Modifier.fillMaxWidth(), enabled, shape = Layout.controlShape,
-        colors = if (secondary) ButtonDefaults.filledTonalButtonColors() else ButtonDefaults.buttonColors(),
+        colors = if (secondary) ButtonDefaults.filledTonalButtonColors() else accentButtonColors(),
         contentPadding = PaddingValues(16.dp, 8.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -315,8 +325,8 @@ fun VersoActionChip(
                 if (description != null) contentDescription = description
             },
             shape = Layout.controlShape,
-            color = if (filled) colors.primary else colors.primaryContainer,
-            contentColor = if (filled) colors.onPrimary else colors.onSurfaceVariant,
+            color = if (filled) colors.accentFill else colors.primaryContainer,
+            contentColor = if (filled) colors.onAccentFill else colors.onSurfaceVariant,
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
@@ -348,8 +358,8 @@ fun VersoFilterChip(
     val colors = MaterialTheme.colorScheme
     InsetSelectable(
         selected, onClick, modifier, enabled = true, Layout.controlShape, Layout.controlInset,
-        color = if (selected) colors.primary else colors.primaryContainer,
-        contentColor = if (selected) colors.onPrimary else colors.onSurfaceVariant,
+        color = if (selected) colors.accentFill else colors.primaryContainer,
+        contentColor = if (selected) colors.onAccentFill else colors.onSurfaceVariant,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),

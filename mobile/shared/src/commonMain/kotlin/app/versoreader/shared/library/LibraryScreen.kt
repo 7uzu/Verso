@@ -99,6 +99,8 @@ import app.versoreader.shared.LocalOuterPagerFling
 import app.versoreader.shared.LocalPageShown
 import app.versoreader.shared.LocalSurfaceMoving
 import app.versoreader.shared.TracedComposition
+import app.versoreader.shared.design.accentFill
+import app.versoreader.shared.design.onAccentFill
 import app.versoreader.shared.tracedMeasure
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.PagerCoordinator
@@ -1472,7 +1474,7 @@ private fun SelectionTick(selected: Boolean) {
     Surface(
         modifier = Modifier.size(24.dp),
         shape = CircleShape,
-        color = if (selected) colors.primary else colors.surface.copy(alpha = 0.9f),
+        color = if (selected) colors.accentFill else colors.surface.copy(alpha = 0.9f),
         border = if (selected) null else BorderStroke(1.5.dp, colors.outline),
     ) {
         if (selected) {
@@ -1480,7 +1482,7 @@ private fun SelectionTick(selected: Boolean) {
                 Icon(
                     imageVector = DesignIcons.Check,
                     contentDescription = null,
-                    tint = colors.onPrimary,
+                    tint = colors.onAccentFill,
                     modifier = Modifier.size(14.dp),
                 )
             }

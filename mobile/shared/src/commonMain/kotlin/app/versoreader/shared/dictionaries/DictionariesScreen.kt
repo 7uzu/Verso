@@ -36,7 +36,6 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -78,6 +77,7 @@ import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoRow
 import app.versoreader.shared.design.VersoSection
 import app.versoreader.shared.design.VersoSheet
+import app.versoreader.shared.design.VersoSwitch
 import app.versoreader.shared.design.showUndo
 import app.versoreader.shared.i18n.LocalStrings
 import app.versoreader.shared.i18n.isolateBidi
@@ -379,7 +379,7 @@ private fun InstalledRow(
                     }
                 }
                 if (dictionaryId != null) {
-                    Switch(checked = entry.enabled, onCheckedChange = null)
+                    VersoSwitch(entry.enabled)
                 }
             }
             val packId = entry.packId
