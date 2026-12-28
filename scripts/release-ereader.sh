@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 trap 'exit 130' INT # gh may swallow Ctrl-C; don't go on to the next step
 
-die() { echo "release-all.sh: $*" >&2; exit 1; }
+die() { echo "release-ereader.sh: $*" >&2; exit 1; }
 
 # Fail now rather than after the build.
 command -v gh >/dev/null || die "gh CLI is required (https://cli.github.com/)"

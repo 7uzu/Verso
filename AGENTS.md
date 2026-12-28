@@ -55,8 +55,8 @@ don't link paths inside it from public files.
 | `cargo kobo-build` | Release build for the Kobo (in progress; output in `target/…/kobo/`) |
 | `scripts/android-dev.sh build\|install\|run\|capture` | Android app on a device or emulator: Gradle debug build (Rust via cargo-ndk + UniFFI bindings), install, run and screenshot; `build` and `install` take `--optimized` for a build to measure speed with. `--check-app` on any of them uses a second app with its own data |
 | `scripts/android-deploy.sh` | Build the optimized (release code, debug-signed) Android app for the phone's ABI with the quick `mobile-dev` native profile, install it and launch it; `--full` builds the native code as a release does, for measuring speed |
-| `scripts/android-release.sh` | Builds and signs the release APK (the user runs it: the key in `~/.android-keys/` has a password) and keeps its symbols in `~/.local/share/verso/android-symbols/`. The app's version is `crates/verso-mobile/Cargo.toml`'s, apart from the e-readers'. Publish only an APK it made: without the symbols, its crash reports can't be read |
-| `scripts/android-publish.sh` | The user runs it on `master`: publishes the Android app as its own GitHub release, `android-v<version>`, with `mobile/release-notes/<version>.md`. Never marked "latest": the e-readers' updates follow that one |
+| `scripts/package-android.sh` | Builds and signs the release APK (the user runs it: the key in `~/.android-keys/` has a password) and keeps its symbols in `~/.local/share/verso/android-symbols/`. The app's version is `crates/verso-mobile/Cargo.toml`'s, apart from the e-readers'. Publish only an APK it made: without the symbols, its crash reports can't be read |
+| `scripts/release-android.sh` | The user runs it on `master`: publishes the Android app as its own GitHub release, `android-v<version>`, with `mobile/release-notes/<version>.md`. Never marked "latest": the e-readers' updates follow that one |
 | `scripts/symbolicate-android.sh <report-dir> <symbols-dir>` | Names functions, files and lines in an Android crash report. Release and optimized builds file the symbols in `mobile/androidApp/build/outputs/symbols/` |
 | `scripts/check-core-android.sh` | Builds the native libraries and `verso-core` for Android, and links the native archives whole into one shared library (needs the NDK) |
 | `scripts/check-core-edges.sh` | Fails when `verso-core` uses an app module or a Kindle message ID, or a normal build enables `test-support` |
@@ -66,7 +66,7 @@ don't link paths inside it from public files.
 | `scripts/test-launcher.sh` | Launcher update and rollback tests with fake Kindle commands |
 | `scripts/test-symbolicate-android.sh` | `symbolicate-android.sh` with stand-in tools and hostile reports |
 | `scripts/test-package.sh`, `scripts/test-release.sh` | Package from existing Kindle and Kobo builds (licenses, ELF guard); `release.sh`'s pre-release guard and the release asset names |
-| `scripts/package.sh [--kobo]` / `scripts/sign-release.sh` | Build a release / sign it, Kobo's too if packaged (the user signs: the key has a password) |
+| `scripts/package.sh [--kobo]` / `scripts/sign-release.sh` / `scripts/release-ereader.sh` | Build an e-reader release / sign it (Kobo's too if packaged; the user signs: the key has a password) / tag, wait for CI, sign and publish it |
 
 ## Rules that break things
 

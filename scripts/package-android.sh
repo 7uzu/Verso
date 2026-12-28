@@ -2,14 +2,14 @@
 # Builds and signs the Android app for publishing and keeps the symbols that
 # its crash reports need.
 #
-#   scripts/android-release.sh
+#   scripts/package-android.sh
 #
 # Builds and checks the release APK (verifyReleaseHygiene) from a clean
 # checkout, signs it (asks for the key's password), then writes:
 #   target/package-android/<version>/verso-<version>.apk, and COMMIT beside it
 #   $VERSO_SYMBOLS_DIR/<versionCode>-<commit>-<start of the unsigned APK's SHA-256>/
 #       the native libraries with symbols, R8's mapping.txt and that SHA-256
-# The version is crates/verso-mobile's. scripts/android-publish.sh publishes it.
+# The version is crates/verso-mobile's. scripts/release-android.sh publishes it.
 #
 # VERSO_ANDROID_KEY is the keystore, ~/.android-keys/verso-release.jks by
 # default, with the key under the alias "verso". Every release must be signed
@@ -27,11 +27,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 die() {
-    echo "android-release.sh: $*" >&2
+    echo "package-android.sh: $*" >&2
     exit 1
 }
 usage() {
-    sed -n '2,/^set /p' scripts/android-release.sh | sed '$d' | sed 's/^# \{0,1\}//'
+    sed -n '2,/^set /p' scripts/package-android.sh | sed '$d' | sed 's/^# \{0,1\}//'
 }
 
 case "${1:-}" in

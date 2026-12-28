@@ -2,11 +2,11 @@
 # Publishes the Android app's version in crates/verso-mobile/Cargo.toml as its
 # own GitHub release, android-v<version>, apart from the e-readers' releases.
 #
-#   scripts/android-publish.sh
+#   scripts/release-android.sh
 #
 # Run it on master with everything committed, the notes included
 # (mobile/release-notes/<version>.md). It builds and signs the APK with
-# scripts/android-release.sh unless that commit's is there already, then pushes
+# scripts/package-android.sh unless that commit's is there already, then pushes
 # master and the tag, and publishes.
 #
 # The release is never marked "latest": that one is where the update mirror and
@@ -16,7 +16,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-die() { echo "android-publish.sh: $*" >&2; exit 1; }
+die() { echo "release-android.sh: $*" >&2; exit 1; }
 
 [ $# -eq 0 ] || { echo "usage: $0" >&2; exit 2; }
 command -v gh >/dev/null || die "gh CLI is required (https://cli.github.com/)"
@@ -47,7 +47,7 @@ fi
 out="target/package-android/$version"
 apk="$out/verso-$version.apk"
 if [ ! -f "$apk" ] || [ "$(cat "$out/COMMIT")" != "$head" ]; then
-    scripts/android-release.sh
+    scripts/package-android.sh
 fi
 
 git rev-parse -q --verify "refs/tags/$tag" >/dev/null || git tag -a "$tag" -m "Verso for Android $version"
