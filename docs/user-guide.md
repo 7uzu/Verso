@@ -675,10 +675,11 @@ keyboard is open. Tapping an arrow turns Auto-rotate off. The tile reads
 
 **Automatic Wi-Fi** (on by default, in **Settings → Wi-Fi & transfer**) keeps
 Wi-Fi off while you read. Wikipedia, Translate, Wi-Fi transfer, updates,
-downloads and a running SSH server turn it on when they need it. It goes off
-again 90 seconds after the last of them is done, and whenever the Kindle
-sleeps. The Wi-Fi tile then reads **Auto**. Tap it to keep Wi-Fi on until the
-Kindle sleeps (the tile reads **On**), and tap it again to go back to Auto.
+downloads, report uploads and a running SSH server turn it on when they need it.
+Wi-Fi goes off 90 seconds after the last of them finishes. It also goes off
+when the Kindle sleeps. The Wi-Fi tile then reads **Auto**. Tap it to keep
+Wi-Fi on until the Kindle sleeps (the tile reads **On**), and tap it again
+to go back to Auto.
 
 When you leave Verso, even through a crash, Wi-Fi goes back to how it was
 before, unless that would cut off a running SSH server. Bluetooth stays on, but
@@ -1846,12 +1847,29 @@ turns the light off. The device goes fully to sleep once you unplug it.
 
 ### Problem reports
 
-To save a problem report, use **Settings → Help → Create problem report**, or
-**KUAL → Verso → Create problem report** if Verso can't start. It writes
-`report-<date>-<time>.txt` to `/mnt/us/verso/reports/`. When Verso exits
-unexpectedly, it saves a `crash-*.txt` there too, keeping the newest five.
+To create a problem report, go to **Settings → Help → Create problem report**
+or tap **Report** in the top drawer. If Verso closed unexpectedly, tap the
+notice on Home to open the saved crash report.
 
-A report includes a summary of recent sessions, the version, the update state,
+Tap **Send report** to send the report and recent logs to Verso over Wi-Fi.
+Verso only sends a report when you tap this button. With **Automatic Wi-Fi**
+on, Verso connects for you. Otherwise, connect to Wi-Fi first. If sending
+fails, the message above the buttons tells you what went wrong. You can try
+again or copy the saved file.
+
+To come back to a crash report later, tap **×** or outside the sheet.
+Sending it successfully or tapping **Dismiss** clears the notice.
+Closing the sheet stops a send that is still being prepared. A transfer
+that has already started can finish.
+
+You can copy the file over USB or through **Wi-Fi transfer → Files → Reports**.
+Over USB, look in `verso/reports/` on a Kindle or `.adds/verso/reports/` on
+a Kobo. Sending a report leaves the file there. Problem reports start with
+`report-` and crash reports start with `crash-`. Verso keeps the newest five
+crash reports. If Verso won't start on a Kindle, use **KUAL → Verso → Create
+problem report** and copy the file over USB.
+
+The saved problem report includes a summary of recent sessions, the version, the update state,
 settings that don't identify you, up to 10,000 lines of log and hardware
 diagnostics. Book paths, library folders, API keys and the device's name are
 left out or replaced with `<book N>` or `<redacted>`. Local network (LAN) IP

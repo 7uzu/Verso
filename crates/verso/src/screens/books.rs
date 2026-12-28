@@ -78,6 +78,7 @@ mod sheets;
 mod synopsis;
 mod text;
 mod thumbnails;
+use crate::screens::settings::{ReportClose, ReportSheet};
 use browse::GroupTile;
 pub(crate) use cover_draw::cover_title_style;
 use cover_draw::{
@@ -85,7 +86,7 @@ use cover_draw::{
     draw_finished_badge, draw_number_badge, draw_pinned_badge, folder_title_style, format_tag, grid_cover_rect,
     grid_folder_rect, top_title_style,
 };
-use home::{CrashSheet, HomeMessage, HomeView, home_recent_cover_rect};
+use home::{HomeMessage, HomeView, home_recent_cover_rect};
 use moving::{Carry, ClashSheet, PasteEnd};
 pub use navigation::relayout_stack;
 pub use opening::KeptReader;
@@ -226,7 +227,7 @@ enum Overlay {
     Clash(ClashSheet),
     Name(NameSheet),
     Offer(OfferSheet),
-    Crash(CrashSheet),
+    Crash(ReportSheet),
 }
 
 /// The books currently shown in the grid: Home holds its summary's copies,
