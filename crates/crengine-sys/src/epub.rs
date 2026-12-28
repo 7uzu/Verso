@@ -19,6 +19,9 @@ fn string(f: impl Fn(*mut c_char, c_int) -> c_int) -> Option<String> {
     String::from_utf8(buf).ok()
 }
 
+/// `VERSO_CRE_ID_WHOLE`: what `id_share` counts a whole element as.
+pub const ID_WHOLE: u32 = 1_000_000;
+
 pub struct ResolvedId {
     pub start: String,
     pub end: String,
@@ -47,6 +50,14 @@ impl VersoCreDoc {
         let id = CString::new(id).ok()?;
         let n = unsafe { verso_cre_id_geometry(self, page.try_into().ok()?, spine.try_into().ok()?, id.as_ptr()) };
         n.try_into().ok()
+    }
+
+    /// The share of the target's characters before `page`, up to `ID_WHOLE`.
+    /// None for a missing target or a page without a range.
+    pub fn id_share(&mut self, page: usize, spine: usize, id: &str) -> Option<u32> {
+        let id = CString::new(id).ok()?;
+        let share = unsafe { verso_cre_id_share(self, page.try_into().ok()?, spine.try_into().ok()?, id.as_ptr()) };
+        share.try_into().ok()
     }
 
     /// The innermost id around `position` that is `wanted`, or the first one

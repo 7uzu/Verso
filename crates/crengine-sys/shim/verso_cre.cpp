@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <string.h>
 #include <vector>
+#include <unordered_map>
 #include <unordered_set>
 #include <algorithm>
 #include <climits>
@@ -115,6 +116,12 @@ struct VersoCreDoc {
     LVRef<ldomXRange> range;
     int range_page = -1;
     lUInt32 range_hash = 0, range_partial = 0;
+#ifdef VERSO_AUDIO
+    // Where screens start (null: no range), kept while their layout stays:
+    // every narrated element of a page asks for the same ones.
+    std::unordered_map<int, ldomXPointer> screen_starts;
+    lUInt32 starts_hash = 0, starts_partial = 0;
+#endif
 };
 
 // Literal matching that ignores case, Unicode encoding/compatibility forms,
@@ -234,6 +241,9 @@ static void forget_page(VersoCreDoc *doc) {
     doc->page_bm_page = -1;
     doc->range = LVRef<ldomXRange>();
     doc->range_page = -1;
+#ifdef VERSO_AUDIO
+    doc->screen_starts.clear();
+#endif
     forget_images(doc);
 }
 
@@ -3292,6 +3302,40 @@ int verso_cre_id_geometry(VersoCreDoc *doc, int page, int spine, const char *id)
         ldomXRange range(a.start, a.end);
         page_geometry(doc, range, *visible, true);
         return (int)doc->selection_rects.size();
+    })
+}
+
+static const ldomXPointer &screen_start(VersoCreDoc *doc, int screen) {
+    LVDocView *v = doc->view;
+    lUInt32 hash, partial;
+    layout_key(v, hash, partial);
+    if (hash != doc->starts_hash || partial != doc->starts_partial) doc->screen_starts.clear();
+    doc->starts_hash = hash;
+    doc->starts_partial = partial;
+    auto it = doc->screen_starts.find(screen);
+    if (it == doc->screen_starts.end()) {
+        auto range = screen_range(v, screen);
+        it = doc->screen_starts.emplace(screen, range.isNull() ? ldomXPointer() : range->getStart()).first;
+    }
+    return it->second;
+}
+
+int verso_cre_id_share(VersoCreDoc *doc, int page, int spine, const char *id) {
+    GUARD(-1, {
+        check_render(doc);
+        if (page >= doc->view->getPageCount()) return VERSO_CRE_ID_WHOLE;
+        VersoCreDoc::Annotation a;
+        if (!epub_target(doc, spine, id, a)) return -1;
+        ldomXPointerEx top(screen_start(doc, page));
+        if (top.isNull()) return -1;
+        // Most elements are on one page: these never need the text offsets.
+        if (top.compare(a.start) <= 0) return 0;
+        if (top.compare(a.end) >= 0) return VERSO_CRE_ID_WHOLE;
+        long long start = text_offset(doc, a.start);
+        long long end = text_offset(doc, a.end);
+        long long at = text_offset(doc, top);
+        if (start < 0 || at < start || end <= start) return -1;
+        return (int)std::min<long long>((at - start) * VERSO_CRE_ID_WHOLE / (end - start), VERSO_CRE_ID_WHOLE);
     })
 }
 

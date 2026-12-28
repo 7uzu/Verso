@@ -495,7 +495,7 @@ fn a_readaloud_goes_between_the_reader_and_the_player_with_one_writer() {
     let (_, page) = reader::laid_out(&session);
     assert!(session.attach_narration().unwrap());
     reader::wait(&session, |event| matches!(event, crate::ReaderEvent::Narration { .. }));
-    assert!(session.locate_cue(page.generation, 10, None, None).unwrap());
+    assert!(session.locate_cue(page.generation, 10, None, None, None).unwrap());
     let answer = reader::wait(&session, |event| matches!(event, crate::ReaderEvent::CueLocated { .. }));
     assert!(
         answer.iter().any(|event| matches!(event, crate::ReaderEvent::CueLocated { request_id: 10, cue: Some(0), .. }))
@@ -510,14 +510,14 @@ fn a_readaloud_goes_between_the_reader_and_the_player_with_one_writer() {
     let page = page.unwrap();
     let page_generation = page.generation;
     assert!(reader::present(&session, &page));
-    assert!(!session.locate_cue(page_generation + 1, 1, None, None).unwrap());
+    assert!(!session.locate_cue(page_generation + 1, 1, None, None, None).unwrap());
 
     // The player joins the reader's FIFO and sees what it already presented.
     let (audio, book) = play(app, &id);
     assert_eq!((book.kind, book.place, book.last_mode), (AudioKind::Readaloud, None, None));
     let read = saved(app, &id);
     assert!(!read.position.0.is_empty() && read.progress > 0);
-    assert!(session.locate_cue(page_generation, 1, Some(0), None).unwrap());
+    assert!(session.locate_cue(page_generation, 1, Some(0), None, None).unwrap());
     reader::wait(&session, |event| {
         matches!(event, crate::ReaderEvent::CueLocated { request_id: 1, page: Some(_), .. })
     });

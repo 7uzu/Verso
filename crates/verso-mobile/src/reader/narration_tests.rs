@@ -50,7 +50,7 @@ fn narration_joins_the_open_book_whether_it_is_wanted_before_or_after_it_is_read
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
             assert!(page.cue_rects.is_none(), "who only reads doesn't wait for the sentences");
-            assert!(!session.locate_cue(page.generation, 1, Some(0), None).unwrap());
+            assert!(!session.locate_cue(page.generation, 1, Some(0), None, None).unwrap());
             assert!(!events.iter().any(narration));
             assert!(session.attach_narration().unwrap());
         }
@@ -70,14 +70,31 @@ fn narration_joins_the_open_book_whether_it_is_wanted_before_or_after_it_is_read
         assert_eq!(redrawn.count(), 0, "the page isn't drawn again");
         // Announced once, however often it is wanted.
         assert!(session.attach_narration().unwrap());
-        assert!(session.locate_cue(page.generation, 2, Some(0), None).unwrap());
+        assert!(session.locate_cue(page.generation, 2, Some(0), None, None).unwrap());
         let events = wait(&session, |event| matches!(event, ReaderEvent::CueLocated { request_id: 2, .. }));
         assert!(!events.iter().any(narration));
         // Pages drawn from now on carry their sentences, in this layout and the next.
         assert!(session.go_to_page(6).unwrap());
         assert!(page_shown(&session, 6).cue_rects.is_some());
         session.resize(ReaderScreen { width: 420, ..super::tests::SCREEN }).unwrap();
-        assert!(laid_out(&session).1.cue_rects.is_some());
+        let (_, page) = laid_out(&session);
+        assert!(page.cue_rects.is_some());
+        // On a small screen, the sentence is found on the page its clip has reached.
+        session.resize(ReaderScreen { width: 420, height: 200, ..super::tests::SCREEN }).unwrap();
+        let (_, page) = laid_out(&session);
+        let located = |request, progress| {
+            assert!(session.locate_cue(page.generation, request, Some(0), progress, None).unwrap());
+            let events = wait(
+                &session,
+                |event| matches!(event, ReaderEvent::CueLocated { request_id, .. } if *request_id == request),
+            );
+            events.iter().find_map(|event| match event {
+                ReaderEvent::CueLocated { page, .. } => *page,
+                _ => None,
+            })
+        };
+        let start = located(3, None).unwrap();
+        assert!(located(4, Some(verso_core::document::readaloud::WHOLE)).unwrap() > start);
         session.close_book().unwrap();
         closed(&session);
     }
@@ -91,6 +108,8 @@ fn a_sentence_has_free_ends_where_no_other_is_beside_it_on_the_line() {
         cues: vec![cue],
         rects: rects.to_vec(),
         lines: vec![None; rects.len()],
+        from: 0,
+        to: verso_core::document::readaloud::WHOLE,
     };
     let shapes = narration::shapes(
         &[

@@ -574,7 +574,7 @@ pub struct CreDocument {
     known_progress: Option<(Position, u32)>,
     /// The engine has its table of text offsets (built on first use, about
     /// 45–70 ms for a 1200-page book, kept across re-layouts).
-    counted: bool,
+    pub(super) counted: bool,
     /// The `Typography::contrast` pages are drawn with.
     contrast: i32,
     /// The book's direction (`Layout::rtl`), for the two-page decision in

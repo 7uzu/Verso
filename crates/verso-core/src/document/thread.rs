@@ -144,6 +144,9 @@ pub enum Command {
         generation: u64,
         request_id: u64,
         cue: Option<usize>,
+        /// How far the clip has played, up to `readaloud::WHOLE`: a sentence
+        /// over several pages is at the one reached by then. None is its start.
+        progress: Option<u32>,
         position: Position,
     },
     /// Builds a Storyteller Readium locator for `position` on the open EPUB.
@@ -1171,12 +1174,12 @@ impl EngineLoop {
                 }
             }
             #[cfg(feature = "audio")]
-            Command::Narration { generation, request_id, cue, position } => {
+            Command::Narration { generation, request_id, cue, progress, position } => {
                 if generation == self.generation
                     && let Some(Book::Cre(doc)) = &mut self.doc
                 {
                     let cue = cue.or_else(|| doc.nearest_cue(&position));
-                    let page = cue.and_then(|index| doc.cue_page(index));
+                    let page = cue.and_then(|index| doc.cue_page(index, progress));
                     self.out.send(Reply::Narration { generation, request_id, cue, page });
                 }
             }

@@ -4,6 +4,7 @@ import app.versoreader.shared.core.AnnotationItem
 import app.versoreader.shared.core.AnnotationKind
 import app.versoreader.shared.core.AnnotationsSnapshot
 import app.versoreader.shared.core.BookmarkToggle
+import app.versoreader.shared.core.CueGeometry
 import app.versoreader.shared.core.ExclusionChange
 import app.versoreader.shared.core.FinishUndo
 import app.versoreader.shared.core.FixedFit
@@ -45,6 +46,9 @@ class FakeReaderSession(
     private val onEnded: () -> Unit = {},
 ) : ReaderSession {
     override val noteLimit: Int = 4000
+
+    /** The sentences of pages by number, for those that have any. */
+    val sentences = mutableMapOf<Int, List<CueGeometry>>()
 
     /** The dictionary groups this session was told to use, in order (null clears). */
     val dictionarySetCalls = mutableListOf<String?>()
@@ -534,6 +538,7 @@ class FakeReaderSession(
             progress = progress,
             percent = progress / 100,
             label = "${number + 1} / ${layout.pages}",
+            cueRects = sentences[number].orEmpty(),
         )
     }
 
@@ -715,6 +720,7 @@ class FakeReaderSession(
     }
 
     var cueLookup: ReaderEvent.CueLocated? = null
+    var cueProgress: Int? = null
     var cuePosition: String? = null
     var narrationWanted = false
 
@@ -722,8 +728,9 @@ class FakeReaderSession(
         narrationWanted = true
     }
 
-    override fun locateCue(generation: Long, requestId: Long, cue: Int?, position: String?) {
+    override fun locateCue(generation: Long, requestId: Long, cue: Int?, progress: Int?, position: String?) {
         cueLookup = ReaderEvent.CueLocated(generation, requestId, cue, null)
+        cueProgress = progress
         cuePosition = position
     }
     override fun followCue(generation: Long, page: Int) {

@@ -437,11 +437,14 @@ impl ReaderSession {
     }
 
     /// A replaceable query. With no cue, look up the selection or visible page.
+    /// `progress`: how far the cue's clip has played, counted as
+    /// `CueGeometry::to`, to find the page of a sentence over several.
     pub fn locate_cue(
         &self,
         generation: u64,
         request_id: u64,
         cue: Option<u32>,
+        progress: Option<u32>,
         position: Option<String>,
     ) -> Result<bool, MobileError> {
         self.with("ReaderSession::locate_cue", |s| {
@@ -451,7 +454,7 @@ impl ReaderSession {
             let position = position
                 .map(Position)
                 .unwrap_or_else(|| s.target_page().map_or_else(|| s.anchor.clone(), |p| p.position.clone()));
-            s.send(Command::Narration { generation, request_id, cue: cue.map(|c| c as usize), position });
+            s.send(Command::Narration { generation, request_id, cue: cue.map(|c| c as usize), progress, position });
             true
         })
     }

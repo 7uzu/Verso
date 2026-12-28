@@ -168,8 +168,11 @@ interface ReaderSession {
      */
     fun attachNarration()
 
-    /** Replaceable lookup for a clip, or the nearest clip to a selection or the page start. */
-    fun locateCue(generation: Long, requestId: Long, cue: Int?, position: String?)
+    /**
+     * Replaceable lookup for a clip, or the nearest clip to a selection or the page start. [progress] is how
+     * far the clip has played, up to [WHOLE_CUE]: a sentence over several pages is at the one reached by then.
+     */
+    fun locateCue(generation: Long, requestId: Long, cue: Int?, progress: Int?, position: String?)
     fun followCue(generation: Long, page: Int)
 
     /** Jumps to [page] (1-based) in the selected page numbering (screen or book pages). */
@@ -538,12 +541,20 @@ data class ReaderCue(val track: Int, val beginMs: Long, val endMs: Long?)
 data class CueLine(val baseline: Int, val xHeight: Int, val underline: Int)
 /** The sides of a sentence's part of a line with no other narrated text beside them. */
 data class CueEnds(val left: Boolean, val right: Boolean)
-/** [lines] and [ends] are those of each of the [rects]. */
+/** A whole sentence or its clip, as Rust counts their parts. */
+const val WHOLE_CUE = 1_000_000
+
+/**
+ * [lines] and [ends] are those of each of the [rects]. The page has the characters [from]..[to] of the
+ * sentence, counted up to [WHOLE_CUE]; all of them where the parts can't be told apart.
+ */
 data class CueGeometry(
     val cues: List<Int>,
     val rects: List<SelectionRect>,
     val lines: List<CueLine?>,
     val ends: List<CueEnds> = emptyList(),
+    val from: Int = 0,
+    val to: Int = WHOLE_CUE,
 )
 
 /** A drawn page, without its pixels. */
