@@ -124,7 +124,7 @@ pub(crate) struct LayoutView {
     slot: LayoutSlot,
     /// That layout, as `layouts` has it: `edit` changes both.
     pub layout: PageLayout,
-    /// `1 | 2` in the top bar. None when embedded, which edits Layout 1.
+    /// `1 | 2` in the top bar. None when embedded.
     selector: Option<Segmented>,
     /// The page the sketch shows.
     screen: Rect,
@@ -273,16 +273,17 @@ impl LayoutView {
 
     /// The editor inside `frame` (already clear of the screen's margins),
     /// with no top bar and only the bar rows: setup's Your page. It edits
-    /// Layout 1.
+    /// the layout in `slot`, without a selector.
     pub fn embedded(
         t: &Theme,
         screen: Rect,
         frame: Rect,
         layouts: &PageLayouts,
+        slot: LayoutSlot,
         typography: &Typography,
         l10n: L10n,
     ) -> Self {
-        Self::build(t, screen, frame, None, layouts, LayoutSlot::First, typography, false, l10n)
+        Self::build(t, screen, frame, None, layouts, slot, typography, false, l10n)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1150,7 +1151,7 @@ mod tests {
             None => LayoutView::new(t, screen, layouts, LayoutSlot::First, &Typography::default(), l10n),
             Some(_) => {
                 let body = crate::screens::setup::body_rect(t, screen);
-                LayoutView::embedded(t, screen, body, layouts, &Typography::default(), l10n)
+                LayoutView::embedded(t, screen, body, layouts, LayoutSlot::First, &Typography::default(), l10n)
             }
         }
     }
@@ -1164,7 +1165,7 @@ mod tests {
         let d = data(&[]);
         for (t, mut view) in views() {
             if view.top_bar.is_none() {
-                assert!(view.selector_rect(First).is_none(), "setup edits Layout 1");
+                assert!(view.selector_rect(First).is_none(), "setup has no selector");
                 continue;
             }
             let select = |view: &mut LayoutView, slot| {
