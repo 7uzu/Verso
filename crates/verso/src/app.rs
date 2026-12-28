@@ -1410,6 +1410,12 @@ impl App {
         self.report = None;
         match result {
             Ok(filename) => {
+                // The build can finish mid-drag. The sheet will take the
+                // release, so cancel the capture on the screen below.
+                if self.touch_down && self.exit_prompt.is_none() && self.usb_prompt.is_none() && self.notices.is_empty()
+                {
+                    self.on_gesture(Gesture::Cancel(verso_core::geom::Point::default()));
+                }
                 self.toast = None;
                 self.report_sheet = Some(ReportSheet::new(&self.theme, self.canvas.bounds(), filename, self.l10n));
             }

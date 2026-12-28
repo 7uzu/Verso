@@ -1029,10 +1029,13 @@ pub(super) mod tests {
         d.app.report = Some(crate::report::Building::done(Ok("report-20261201-120000.txt".into())));
         open_and_tap(&mut d, Tile::Report);
         assert_eq!(d.app.toast.take().unwrap().text, "Creating problem report…");
-        struct BehindReport(Rc<Cell<bool>>);
+        struct BehindReport(Rc<Cell<bool>>, Rc<Cell<usize>>);
         impl Screen for BehindReport {
             fn draw(&mut self, _: &mut DrawCx) {}
-            fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
+            fn on_gesture(&mut self, g: Gesture, _: &mut EventCx) -> Action {
+                if matches!(g, Gesture::Cancel(_)) {
+                    self.1.set(self.1.get() + 1);
+                }
                 Action::None
             }
             fn on_key(&mut self, _: KeyAction, _: &mut EventCx) -> Action {
@@ -1046,10 +1049,14 @@ pub(super) mod tests {
             }
         }
         let covered = Rc::new(Cell::new(false));
-        d.app.push_screen(Box::new(BehindReport(covered.clone())));
+        d.app.push_screen(Box::new(BehindReport(covered.clone(), d.cancels.clone())));
         assert!(d.app.can_auto_turn());
         assert!(d.app.busy());
+        let before = d.cancels.get();
+        d.app.on_gesture(Gesture::Down(Point::new(300, 600)));
         d.app.on_background();
+        assert_eq!(d.cancels.get(), before + 1);
+        d.app.on_gesture(Gesture::Tap(Point::new(300, 600)));
         assert!(d.app.report.is_none());
         assert!(!d.app.can_auto_turn());
         d.app.after_present();
