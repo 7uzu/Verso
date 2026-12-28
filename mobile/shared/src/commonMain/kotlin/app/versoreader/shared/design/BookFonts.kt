@@ -7,8 +7,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.text.font.FontFamily
 import app.versoreader.shared.core.BookFont
 
-/** A loaded book font; [lineHeight] is its own natural line height in em, line gap included, as the engine takes it. */
-internal class BookFontFace(val family: FontFamily, val lineHeight: Float)
+/** Where most fonts have it, in em: for a font that isn't loaded, or an Android that doesn't tell. */
+internal const val FALLBACK_UNDERLINE = 0.125f
+
+/**
+ * A loaded book font and its own metrics in em, as the engine takes them: [lineHeight] is its natural line
+ * height, line gap included, [xHeight] the height of its x, and [underline] how far below the baseline an
+ * underline goes.
+ */
+internal class BookFontFace(val family: FontFamily, val lineHeight: Float, val xHeight: Float, val underline: Float)
 
 /**
  * The face for [font]'s file and face index, or null when the phone can't load it

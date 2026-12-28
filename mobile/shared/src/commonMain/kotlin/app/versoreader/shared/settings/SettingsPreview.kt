@@ -34,22 +34,19 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -71,6 +68,8 @@ import app.versoreader.shared.core.ProgressLineMode
 import app.versoreader.shared.reader.FURNITURE_TEXT_HALF_DP
 import app.versoreader.shared.reader.HeaderBeside
 import app.versoreader.shared.reader.HeaderBesideCamera
+import app.versoreader.shared.reader.LINE_CORNER_DP
+import app.versoreader.shared.reader.LineShapePath
 import app.versoreader.shared.reader.ReaderViewport
 import app.versoreader.shared.reader.furniturePlacement
 import app.versoreader.shared.reader.headerBesideCamera
@@ -93,7 +92,8 @@ import app.versoreader.shared.design.dimAlpha
 import app.versoreader.shared.design.highlightFill
 import app.versoreader.shared.design.highlightLine
 import app.versoreader.shared.design.paperPreviewColors
-import app.versoreader.shared.design.rememberBookFontFamily
+import app.versoreader.shared.design.rememberBookFontFace
+import app.versoreader.shared.firstlaunch.demoCueGeometry
 import app.versoreader.shared.i18n.LocalStrings
 
 /** The open book's page and furniture for the Page layout preview, when opened from the reader. */
@@ -586,26 +586,18 @@ internal fun HighlightsPreview(
     val colors = paperPreviewColors(settings.readingTheme(appDark))
     val dark = colors.background.luminance() < 0.5f
     val typography = settings.typography
-    val family = rememberBookFontFamily(fonts.firstOrNull { it.name == effectiveTypeface(typography.font, false) })
-    val sizeDp = (typography.sizePt * 160f / 72f).dp
-    val size = with(LocalDensity.current) { sizeDp.toSp() }
+    val face = rememberBookFontFace(fonts.firstOrNull { it.name == effectiveTypeface(typography.font, false) })
     val mark = settings.highlight
     val before = strings.t("settings-highlight-preview-before") + " "
-    val text = buildAnnotatedString {
-        append(before)
-        val fill = if (mark.style == HighlightStyle.Highlight) highlightFill(mark.color, dark) else Color.Unspecified
-        withStyle(SpanStyle(background = fill)) { append(strings.t("settings-highlight-preview-mark")) }
-    }
-    val line = highlightLine(mark.color, dark)
+    val text = before + strings.t("settings-highlight-preview-mark")
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val fillShape = remember { LineShapePath() }
     Box(modifier.fillMaxWidth().padding(top = Space.xs, bottom = Space.xs)) {
         PreviewCard(colors.background, colors.text.copy(alpha = 0.16f), 88.dp, dimAlpha(settings.brightness)) {
             Text(
                 text = text,
                 color = colors.text,
-                fontFamily = family,
-                fontSize = size,
-                lineHeight = size * (typography.lineSpacing / 100f),
+                style = bookTextStyle(typography, fonts),
                 onTextLayout = { layout = it },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -613,24 +605,40 @@ internal fun HighlightsPreview(
                     .drawWithContent {
                         drawContent()
                         val laid = layout ?: return@drawWithContent
-                        if (mark.style == HighlightStyle.Highlight) return@drawWithContent
-                        markedLines(laid, before.length, laid.layoutInput.text.length).forEach { area ->
-                            val share = if (mark.style == HighlightStyle.Underline) 0.9f else 0.55f
-                            val y = area.top + area.height * share
-                            drawLine(line, Offset(area.left, y), Offset(area.right, y), (area.height * 0.06f).coerceAtLeast(1f))
+                        val marked = demoCueGeometry(laid, 0, before.length, laid.layoutInput.text.length)
+                        // Blended over the letters, as the reader paints them: they keep their contrast.
+                        val blend = if (dark) BlendMode.Lighten else BlendMode.Darken
+                        if (mark.style == HighlightStyle.Highlight) {
+                            fillShape.lines.clear()
+                            marked.rects.forEach {
+                                fillShape.lines.add(
+                                    it.x.toFloat(), it.y.toFloat(),
+                                    (it.x + it.width).toFloat(), (it.y + it.height).toFloat(),
+                                )
+                            }
+                            val fill = highlightFill(mark.color, dark)
+                            drawPath(fillShape.build(LINE_CORNER_DP.dp.toPx()), fill, blendMode = blend)
+                            return@drawWithContent
+                        }
+                        val fontPx = laid.layoutInput.style.fontSize.toPx()
+                        val thickness = highlightLineThickness(density * 160f)
+                        for ((area, line) in marked.rects.zip(marked.lines)) {
+                            val baseline = line?.baseline ?: continue
+                            val top = highlightLineTop(
+                                mark.style, area.y, area.y + area.height, baseline, fontPx, face, thickness,
+                            ) ?: continue
+                            drawRect(
+                                highlightLine(mark.color, dark),
+                                Offset(area.x.toFloat(), top.toFloat()),
+                                Size(area.width.toFloat(), thickness.toFloat()),
+                                blendMode = blend,
+                            )
                         }
                     },
             )
         }
     }
 }
-
-/** The area characters [start] until [end] take on each line of [layout]. */
-private fun markedLines(layout: TextLayoutResult, start: Int, end: Int): List<Rect> =
-    (start until end).groupBy(layout::getLineForOffset).values.map { offsets ->
-        val boxes = offsets.map(layout::getBoundingBox)
-        Rect(boxes.minOf { it.left }, boxes.minOf { it.top }, boxes.maxOf { it.right }, boxes.maxOf { it.bottom })
-    }
 
 @Composable
 internal fun ProgressTrack(

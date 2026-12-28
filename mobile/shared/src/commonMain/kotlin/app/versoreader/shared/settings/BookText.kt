@@ -9,12 +9,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.em
 import app.versoreader.shared.core.BookFont
+import app.versoreader.shared.core.HighlightStyle
 import app.versoreader.shared.core.TypographySettings
+import app.versoreader.shared.design.BookFontFace
+import app.versoreader.shared.design.FALLBACK_UNDERLINE
 import app.versoreader.shared.design.rememberBookFontFace
 import kotlin.math.roundToInt
 
 /** About the interface typeface's own, which stands in for a font that isn't loaded. */
 private const val FALLBACK_LINE_HEIGHT = 1.3f
+
+/** The engine's own for a font without an x. */
+private const val FALLBACK_X_HEIGHT = 0.5f
 
 /** The engine's points are physical: 72 to an inch of 160 dp, whatever the system's font size. */
 internal fun bookTextDp(sizePt: Float): Float = sizePt * 160f / 72f
@@ -25,6 +31,32 @@ internal fun bookTextDp(sizePt: Float): Float = sizePt * 160f / 72f
  */
 internal fun bookLineHeight(fontPx: Int, natural: Float, spacing: Int): Int =
     (fontPx * natural).roundToInt() * (1024 * spacing / 100) / 1024 // Its scale is in 1024ths, rounded down.
+
+/** The thickness of a saved underline or strikethrough on a page of [dpi], as the reader's `MarkLook`. */
+internal fun highlightLineThickness(dpi: Float): Int = (0.2f * dpi / 25.4f).roundToInt().coerceAtLeast(1) * 3 / 2
+
+/**
+ * The top of the line [style] draws in a line of text from [top] to [bottom], in pixels; null for a fill. The
+ * same rule as verso-core's `Style::line`: at the font's underline offset, or through the middle of its x-height.
+ */
+internal fun highlightLineTop(
+    style: HighlightStyle,
+    top: Int,
+    bottom: Int,
+    baseline: Int,
+    fontPx: Float,
+    face: BookFontFace?,
+    thickness: Int,
+): Int? {
+    val y = when (style) {
+        HighlightStyle.Highlight -> return null
+        HighlightStyle.Underline ->
+            baseline + (fontPx * (face?.underline ?: FALLBACK_UNDERLINE)).roundToInt().coerceAtLeast(1)
+        HighlightStyle.Strikethrough ->
+            baseline - ((fontPx * (face?.xHeight ?: FALLBACK_X_HEIGHT)).roundToInt() + thickness) / 2
+    }
+    return y.coerceIn(top, maxOf(top, bottom - thickness))
+}
 
 /** Book text as the engine sets it with [typography], for the samples Compose draws. */
 @Composable
