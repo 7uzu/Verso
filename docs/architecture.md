@@ -441,3 +441,12 @@ presentation, sleep, scrolling and gestures differ.
   screen asks, and accept only the pinned HTTPS origin, without redirects.
 - **Settings** are the phone's own `settings.json`. Secrets are kept out of it, as
   it is backed up (`credentials.rs`).
+- **Reports** (`Subsystem::Reports`, `reports/`): crashes and feedback go to
+  Verso's server. The wire format, redactor and uploader are
+  `verso_core::report`, shared so that other apps can use them; the server
+  (`Verso-site`) validates the same format, so change both. Kotlin captures,
+  and advances past a crash only once Rust says it is saved. Nothing reads or
+  sends diagnostics until secrets and linked folders are known, as redaction
+  needs them. A new log line that names a book, folder or login needs a rule in
+  `report/redact.rs`. Builds keep their symbols for
+  `scripts/symbolicate-android.sh`.
