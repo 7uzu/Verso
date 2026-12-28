@@ -462,6 +462,8 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   password-protected or can't be read shows a notice instead of opening.
 - **Comics:** a comic is a `.cbz` (ZIP) or `.cbt` (TAR) file of page images.
   Its pages are read in order, with the same **Page view** settings as PDFs.
+  Comics can use their own [page layout](#two-page-layouts), for example one
+  without bars.
   Pages can be JPEG, PNG, GIF, TIFF, BMP, JPEG 2000 or WebP; animated WebP pages
   stay blank. The title and writer come from the comic's `ComicInfo.xml`, or
   from the file name when it has none. A comic whose `ComicInfo.xml` says
@@ -555,6 +557,12 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   some readers find sharper. Off, Verso adjusts letters to the pixel grid
   itself. It takes effect at once and never changes where lines and pages
   break. PDFs and comics are drawn as they are and don't change.
+- **Bottom-edge layout switch** (off by default): turn on **Settings → Reading
+  → Tap zones → Tap the bottom edge to switch page layouts**, and a tap along
+  the bottom edge of the page switches between the two
+  [page layouts](#two-page-layouts). The strip is 7 mm tall and as wide as the
+  screen. Taps there no longer turn pages. A link or highlight in the strip
+  still opens, and the strip is off while a book search is open.
 - **Bookmark corner:** tapping the top-right corner adds or removes a bookmark
   on the page. You can turn this off in **Settings → Reading → Tap zones**.
 - **Reading mark:** long-press the left or right page margin beside a line to
@@ -696,7 +704,9 @@ a remote may disconnect for a moment when Wi-Fi turns off.
   progress (using your **Page numbers** setting) and a slider to jump through
   the book, with chapter buttons (`‹` and `›`). Below them are two pairs of
   buttons: **Contents** and **Notes**, and **Aa** and **Layout**. **Aa** opens
-  **Text**, or **Page view** for PDFs and comics.
+  **Text**, or **Page view** for PDFs and comics. Beside **Layout**, a small
+  page with a `1` or `2` on it shows which of the two
+  [page layouts](#two-page-layouts) you're using. Tap it to switch.
 - **Contents:** the table of contents is indented by level and spread over
   pages. It opens at the entry you're reading, which is marked with a bar, and
   shows your current page. Entry numbers and your current page follow
@@ -777,8 +787,9 @@ read. Verso can leave them out.
 
 ## 4. Typography and page layout
 
-Typography and layout settings are **global**: they apply to every book, so
-books reopen instantly.
+Typography settings are **global**: they apply to every book, so books reopen
+instantly. For the page layout you have [two to choose from](#two-page-layouts),
+one for each kind of book.
 
 - **Text:** open it with **Aa** in the Reader Menu, or from **Settings →
   Reading → Text**. A live preview sits above the sheet, which has two tabs,
@@ -958,6 +969,29 @@ books reopen instantly.
 - **Hanging punctuation** (**Settings → Advanced**, on by default) lets
   punctuation at the end of a line sit in the margin. It also takes effect the
   next time you open a book.
+
+### Two page layouts
+
+You can keep two page layouts, for example one with bars and one with only the
+text. Each has its own bars and slots, progress line, chapter marks, margins,
+**Extend text to the footer** and **Two pages in landscape**. Until you change
+something in layout 2, it is layout 1 with both bars and the progress line off.
+
+- **One choice for each kind of book:** books (EPUB, FB2, text and Markdown),
+  PDFs and comics each use layout 1 or 2. All of them start on layout 1. There
+  is no separate choice for a single book.
+- **Switch while reading:** tap the small numbered page in the **Reader Menu**,
+  or turn on the bottom-edge tap (see
+  [Turning pages and menus](#turning-pages-and-menus)). The new choice applies
+  to every book of that kind.
+- **Edit them:** choose `1` or `2` at the top of the **Layout** editor. When
+  you open the editor while reading, it starts on the layout in use, and the
+  one selected when you close it is used from then on. When you open it from
+  **Settings**, the selector only picks which layout you're editing and doesn't
+  switch anything.
+- **Your place:** switching and then switching back shows the same page.
+  Switching in a book lays it out again, which takes a few seconds in a long
+  book. PDFs and comics switch much faster.
 
 ---
 
