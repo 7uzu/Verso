@@ -624,6 +624,43 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun aSecondPressInTimeHoldsTheFirstTapUntilItEnds() = readaloudTest {
+        val read = openReadaloud { it.copy(readaloudDoubleTap = true) }
+        val vm = read.vm
+        val turns = read.session.turnCalls
+        vm.readaloud.play()
+        runCurrent()
+        fun press(x: Int, y: Int, tap: Boolean = true, heldMs: Long = 100) {
+            vm.onPress(x, y)
+            advanceTimeBy(heldMs)
+            if (tap) vm.onTap(x / 400f, y / 600f, x, y)
+            vm.onPressEnd()
+            runCurrent()
+        }
+        // Down in time, up after it. The first is just below the sentence, the second further off.
+        press(360, 406)
+        advanceTimeBy(250)
+        press(360, 430, heldMs = 200)
+        assertEquals(AudioPoint(0, 10_000), read.backend.at)
+        advanceTimeBy(1_000)
+        assertTrue(turns.isEmpty())
+
+        // A second press that comes to nothing leaves a single tap, as does one elsewhere.
+        press(360, 300)
+        press(360, 300, tap = false, heldMs = 400)
+        assertEquals(listOf(true), turns)
+        press(360, 300)
+        vm.onPress(100, 300)
+        advanceTimeBy(301)
+        assertEquals(listOf(true, true), turns)
+        vm.onPressEnd()
+
+        // Beyond the slack nothing waits.
+        press(360, 420)
+        assertEquals(listOf(true, true, true), turns)
+    }
+
+    @Test
     fun aPausedPlayersBookGetsItsSentencesAsItOpens() = readaloudTest {
         // The place paused at, on the page and after it.
         for ((at, onPage) in listOf(12_000L to true, 21_000L to false)) {

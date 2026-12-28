@@ -297,9 +297,19 @@ class ReadaloudController internal constructor(private val scope: CoroutineScope
     }
 
     /** The sentence at a point of the page, in its pixels. */
-    internal fun cueAt(x: Int, y: Int): Int? = shown?.sentences()?.firstOrNull { shape ->
-        shape.rects.any { x in it.x..it.x + it.width && y in it.y..it.y + it.height }
-    }?.cues?.firstOrNull()
+    /** The first clip of the sentence at ([x], [y]), or of the nearest one at most [slack] pixels away. */
+    internal fun cueAt(x: Int, y: Int, slack: Int): Int? {
+        var best: CueGeometry? = null
+        var bestAway = slack
+        for (shape in shown?.sentences().orEmpty()) for (rect in shape.rects) {
+            val away = maxOf(rect.x - x, x - rect.x - rect.width, rect.y - y, y - rect.y - rect.height, 0)
+            if (away < bestAway || (best == null && away == bestAway)) {
+                best = shape
+                bestAway = away
+            }
+        }
+        return best?.cues?.firstOrNull()
+    }
 
     internal fun playCue(index: Int) {
         val cue = cues.getOrNull(index) ?: return

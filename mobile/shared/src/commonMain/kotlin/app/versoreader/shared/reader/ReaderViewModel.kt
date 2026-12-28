@@ -118,6 +118,8 @@ internal const val RETURN_ON_PAGE_TURNS = 5
 
 /** Android's own time for the second tap. */
 private const val DOUBLE_TAP_MS = 300L
+/** How far beside a sentence a tap still counts as on it. Small, so taps in the margins turn at once. */
+private const val CUE_SLACK_DP = 8
 
 /** A short reader message: a failed page or layout, a failed save, or annotations. */
 enum class ReaderMessage {
@@ -421,7 +423,11 @@ class ReaderViewModel(
         val alongAudio: Boolean = false,
     )
 
-    private data class PageTap(val zoneX: Float, val zoneY: Float, val pageX: Int, val pageY: Int)
+    /** What a finger does on the page, handled in order. */
+    private sealed interface PageTouch
+    private data class PagePress(val pageX: Int, val pageY: Int) : PageTouch
+    private data class PageTap(val zoneX: Float, val zoneY: Float, val pageX: Int, val pageY: Int) : PageTouch
+    private data object PagePressEnd : PageTouch
 
     private class PendingLongPress {
         var drag: Pair<Int, Int>? = null
@@ -429,7 +435,7 @@ class ReaderViewModel(
         var cancelled = false
     }
 
-    /** A tap that may become a double tap. */
+    /** A tap that may become a double tap. Without [waitingTapJob] it waits for the second press to end. */
     private var waitingTap: PageTap? = null
     private var waitingTapJob: Job? = null
 
@@ -520,7 +526,7 @@ class ReaderViewModel(
     private var turnWaiterBefore: PageKey? = null
     private var activeTurn: TurnRequest? = null
 
-    private val pageTaps = Channel<PageTap>(Channel.UNLIMITED)
+    private val pageTouches = Channel<PageTouch>(Channel.UNLIMITED)
     private var pendingLongPress: PendingLongPress? = null
     private var pendingLinkTap: Pair<Int, Int>? = null
     private var covered = false
@@ -562,8 +568,13 @@ class ReaderViewModel(
         }
         if (audioPlayer != null) followPlayer(audioPlayer)
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            for (tap in pageTaps) {
-                if (bound != null) processTap(tap)
+            for (touch in pageTouches) {
+                if (bound == null) continue
+                when (touch) {
+                    is PagePress -> holdWaitingTap(touch)
+                    is PageTap -> processTap(touch)
+                    PagePressEnd -> releaseWaitingTap()
+                }
             }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -865,7 +876,16 @@ class ReaderViewModel(
      */
     fun onTap(zoneX: Float, zoneY: Float, pageX: Int, pageY: Int) {
         if (leaving || bound == null) return
-        pageTaps.trySend(PageTap(zoneX, zoneY, pageX, pageY))
+        pageTouches.trySend(PageTap(zoneX, zoneY, pageX, pageY))
+    }
+
+    /** A finger came down on the page. [onPressEnd] follows, after [onTap] if it was a tap. */
+    fun onPress(pageX: Int, pageY: Int) {
+        pageTouches.trySend(PagePress(pageX, pageY))
+    }
+
+    fun onPressEnd() {
+        pageTouches.trySend(PagePressEnd)
     }
 
     private suspend fun processTap(tap: PageTap) {
@@ -897,28 +917,51 @@ class ReaderViewModel(
     private fun tapPage(tap: PageTap) {
         val first = waitingTap
         dropWaitingTap()
-        val cue = tap.takeIf {
-            readaloud.doubleTapEnabled &&
-                pageIsBare(_state.value, annotationController.ui.value) && !inBookmarkCorner(tap.zoneX, tap.zoneY)
-        }?.let { readaloud.cueAt(it.pageX, it.pageY) }
+        val listens = readaloud.doubleTapEnabled && pageIsBare(_state.value, annotationController.ui.value)
+        val cue = if (listens && !inBookmarkCorner(tap.zoneX, tap.zoneY)) cueNear(tap) else null
         if (first != null) {
-            val near = 48 * (latestScreen?.dpi ?: 160) / 160
-            if (cue != null && abs(first.pageX - tap.pageX) <= near && abs(first.pageY - tap.pageY) <= near) {
-                readaloud.playCue(cue)
-                return
-            }
+            // The second tap may miss the text that the first one hit.
+            val played = if (listens && nearTap(first, tap.pageX, tap.pageY)) cue ?: cueNear(first) else null
+            if (played != null) return readaloud.playCue(played)
             performTap(first.zoneX, first.zoneY)
         }
         if (cue == null || first != null) return performTap(tap.zoneX, tap.zoneY)
         waitingTap = tap
         waitingTapJob = viewModelScope.launch {
             delay(DOUBLE_TAP_MS)
-            waitingTap = null
-            waitingTapJob = null
-            // Something may have opened over the page meanwhile.
-            if (pageIsBare(_state.value, annotationController.ui.value)) performTap(tap.zoneX, tap.zoneY)
+            performWaitingTap()
         }
     }
+
+    private fun performWaitingTap() {
+        val tap = waitingTap ?: return
+        waitingTap = null
+        waitingTapJob = null
+        // Something may have opened over the page meanwhile.
+        if (pageIsBare(_state.value, annotationController.ui.value)) performTap(tap.zoneX, tap.zoneY)
+    }
+
+    /** A second press in time counts however long it takes to lift, so the first tap waits for its end. */
+    private fun holdWaitingTap(press: PagePress) {
+        val first = waitingTap ?: return
+        if (!nearTap(first, press.pageX, press.pageY)) return
+        waitingTapJob?.cancel()
+        waitingTapJob = null
+    }
+
+    /** The second press ended as something other than a tap that played. */
+    private fun releaseWaitingTap() {
+        if (waitingTapJob == null) performWaitingTap()
+    }
+
+    private fun nearTap(first: PageTap, pageX: Int, pageY: Int): Boolean {
+        val near = dpToPx(48)
+        return abs(first.pageX - pageX) <= near && abs(first.pageY - pageY) <= near
+    }
+
+    private fun cueNear(tap: PageTap): Int? = readaloud.cueAt(tap.pageX, tap.pageY, dpToPx(CUE_SLACK_DP))
+
+    private fun dpToPx(dp: Int): Int = dp * (latestScreen?.dpi ?: 160) / 160
 
     private fun dropWaitingTap() {
         waitingTap = null
@@ -1042,6 +1085,8 @@ class ReaderViewModel(
     fun startSelection(x: Int, y: Int) {
         val session = bound ?: return
         if (leaving) return
+        // A tap and then a hold selects on this page.
+        dropWaitingTap()
         val pending = PendingLongPress()
         pendingLongPress = pending
         viewModelScope.launch {

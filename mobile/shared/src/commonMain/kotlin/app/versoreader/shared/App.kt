@@ -1042,6 +1042,8 @@ internal fun rememberReaderActions(
     }
     ReaderActions(
         onTap = readerViewModel::onTap,
+        onPress = readerViewModel::onPress,
+        onPressEnd = readerViewModel::onPressEnd,
         onTurn = readerViewModel::turn,
         onTouched = readerViewModel::onTouched,
         onSlideFrame = readerViewModel::onSlideFrame,

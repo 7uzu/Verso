@@ -127,6 +127,9 @@ private object FlingTime : MotionDurationScale {
 /** The reader's callbacks, grouped to keep the screen signature short. */
 data class ReaderActions(
     val onTap: (Float, Float, Int, Int) -> Unit,
+    /** A finger down on a page of text, and its end by any way, after [onTap] if it was a tap. */
+    val onPress: (Int, Int) -> Unit = { _, _ -> },
+    val onPressEnd: () -> Unit = {},
     val onTurn: (forward: Boolean, initialProgress: Float) -> Unit,
     /** Any touch, before whatever it is for. */
     val onTouched: () -> Unit = {},
@@ -700,6 +703,7 @@ private fun ReaderScreenBody(
                         val longPressTimeout = viewConfiguration.longPressTimeoutMillis
                         val doubleTapTimeout = viewConfiguration.doubleTapTimeoutMillis
                         var lastUptime = down.uptimeMillis
+                        if (!isFixed) latestActions.value.onPress(downPage.first.roundToInt(), downPage.second.roundToInt())
                         try {
                             while (true) {
                                 val event: PointerEvent? = if (!isFixed && !dragging && !longPressed && !movedTooFar) {
@@ -1026,6 +1030,7 @@ private fun ReaderScreenBody(
                             if (longPressed) cancelled = true
                             throw e
                         } finally {
+                            if (!isFixed) latestActions.value.onPressEnd()
                             dragEdgeTurnJob?.cancel()
                             if (longPressed && !ended) {
                                 if (cancelled) latestActions.value.onSelectionCancel()
