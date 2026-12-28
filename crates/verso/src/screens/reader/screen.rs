@@ -197,6 +197,7 @@ impl Screen for Reader {
                         pages_stale: self.bars.pages_stale,
                         numbering,
                         offset,
+                        layout: self.settings.layout_for.get(self.group),
                     },
                 );
             }

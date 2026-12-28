@@ -14,6 +14,9 @@ The selector scenes show the Page layout editor's 1 | 2 selector, from the
 reader and from Settings: Layout 1, Layout 2 as it is until edited (both bars
 off) and a book kind that already uses Layout 2. On the 6" Basic they also run
 in Bulgarian, whose long title gives way to the page's name in Settings.
+The menu scenes show the Reader Menu's switch on each layout, and the page after
+a tap on it, on the PW6 and the 6" Basic; in Russian too, whose long labels
+lose their icons on the PW6.
 The notes scene leaves a chapter's EPUB3 footnotes section out of progress:
 a page inside it shows its place in brackets and the main text's percentage.
 """
@@ -102,6 +105,15 @@ def selector_scenes(screen, reader_layout):
         yield f'{where}-second-chosen', SECOND_CHOSEN, steps, page
 
 
+def menu_scenes(screen, menu):
+    """(name, settings, steps) for the Reader Menu's switch on one screen;
+    `menu` are the steps from Home to the menu."""
+    yield 'menu-1', {}, menu
+    yield 'menu-1-ru', {'language': 'ru'}, menu
+    yield 'menu-2', SECOND_CHOSEN, menu
+    yield 'menu-switched', {}, [*menu, *screen.menu_button(4)]
+
+
 def main():
     only = sys.argv[1:]  # Optional: capture only names containing one of these.
     books = sim.books(OUT / 'books', 'search.epub')
@@ -156,6 +168,15 @@ def main():
                 continue
             settings = {**(extra or {}), **({'language': language} if language else {})}
             capture(full, 'portrait', None, steps, books, device='basic-167', extra=settings, screen=page)
+    # The menu is laid out differently on the narrow screen.
+    pw6 = STEPS['portrait']
+    pw6_menu = [*pw6['open'], '--swipe', '1000,700,300,700', *pw6['menu']]
+    for prefix, device, screen, menu in (('portrait', None, pw6['screen'], pw6_menu),
+                                         ('basic-portrait', 'basic-167', basic, basic_menu)):
+        for name, extra, steps in menu_scenes(screen, menu):
+            if only and not any(o in f'{prefix}-{name}' for o in only):
+                continue
+            capture(f'{prefix}-{name}', 'portrait', None, steps, books, device=device, extra=extra)
     # Portrait: the Text sheet open over a top bar of stale and kept items,
     # then after A+ previews.
     s = STEPS['portrait']

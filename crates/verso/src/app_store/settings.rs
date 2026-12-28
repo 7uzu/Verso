@@ -568,6 +568,14 @@ pub enum LayoutSlot {
     /// `Settings::second_layout`.
     Second,
 }
+impl LayoutSlot {
+    pub fn other(self) -> Self {
+        match self {
+            Self::First => Self::Second,
+            Self::Second => Self::First,
+        }
+    }
+}
 /// Both page layouts, as `Settings` holds them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PageLayouts {

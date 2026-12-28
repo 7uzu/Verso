@@ -229,9 +229,18 @@ fn switching_there_and_back_returns_to_the_same_page() {
         });
         assert_eq!(r.shown.as_ref().unwrap().position.0, position);
     };
-    // Switches, and returns the position the relayout is sent.
+    // Switches to `slot` with the menu's button, which closes the menu and
+    // saves only the choice, and returns the position the relayout is sent.
     let switch = |r: &mut Reader, slot| {
-        r.apply_layouts(r.settings.page_layouts(), slot);
+        let mut expected = r.store.settings();
+        expected.layout_for.set(BookGroup::Books, slot);
+        test_cx(&theme, |cx| r.menu(cx));
+        let Overlay::Menu(menu) = &r.overlay else { unreachable!() };
+        let button = menu.button_rects()[4].center();
+        tap_at(r, &theme, button);
+        assert!(matches!(r.overlay, Overlay::None));
+        let json = |s: &Settings| serde_json::to_value(s).unwrap();
+        assert_eq!(json(&r.store.settings()), json(&expected));
         test_cx(&theme, |cx| {
             cx.now += Duration::from_secs(1);
             r.on_tick(cx);
@@ -255,6 +264,13 @@ fn switching_there_and_back_returns_to_the_same_page() {
     r.target = 1;
     test_cx(&theme, |cx| r.display(test_page(r.cache.generation, 1), cx));
     assert_eq!(switch(&mut r, First), "page-1");
+    // So does one still waiting for its input batch to end.
+    land(&mut r, 1, "page-1");
+    r.cache.insert(test_page(r.cache.generation, 2), (2, 0));
+    r.batching = true;
+    test_cx(&theme, |cx| r.go(2, cx));
+    assert!(r.pending_turn);
+    assert_eq!(switch(&mut r, Second), "page-2");
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
 }
 

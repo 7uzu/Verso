@@ -460,6 +460,10 @@ impl Reader {
                     Some(MenuEvent::Text) if self.pdf.is_some() => self.page_view(cx.theme),
                     Some(MenuEvent::Text) => self.text(cx.theme),
                     Some(MenuEvent::Layout) => self.open_layout(cx.theme, cx.l10n),
+                    Some(MenuEvent::SwitchLayout) => {
+                        self.overlay = Overlay::None;
+                        self.switch_layout(cx);
+                    }
                     Some(MenuEvent::QuickSettings) => {
                         self.overlay = Overlay::None;
                         return Action::OpenTopDrawer;

@@ -1,6 +1,6 @@
 //! The menu and the sheets that change how the book reads: `menu`, `kind`,
 //! `text`, `page_view`, `saved_pdf_view`, `pdf_changed`, `leave_layout`,
-//! `apply_layouts`; saving and applying text settings:
+//! `apply_layouts`, `switch_layout`; saving and applying text settings:
 //! `changed`, `text_changed`, `contrast_changed`, `apply_contrast`,
 //! `send_contrast`, `draw_pages_again`, `contrast`, `hinting`, `relayout`,
 //! `flush_text_settings`, `sync_settings`.
@@ -183,8 +183,7 @@ impl Reader {
     }
     /// Takes both page layouts and the one this kind of book uses from now
     /// on, and saves what changed: one re-layout when the text or page moves,
-    /// otherwise the caller's redraw is enough. To only switch, pass
-    /// `self.settings.page_layouts()` with the other slot.
+    /// otherwise the caller's redraw is enough.
     pub(super) fn apply_layouts(&mut self, layouts: PageLayouts, slot: LayoutSlot) {
         let before = self.active_layout();
         let first = layouts.first != self.settings.page_layout;
@@ -203,6 +202,16 @@ impl Reader {
             self.relayout();
         }
         let _ = self.flush_text_settings();
+    }
+    /// Puts this kind of book on the other page layout.
+    pub(super) fn switch_layout(&mut self, cx: &mut EventCx) {
+        // A relayout drops a turn still waiting for its input batch.
+        if self.pending_turn {
+            self.commit_turn(cx);
+        }
+        let slot = self.settings.layout_for.get(self.group).other();
+        self.apply_layouts(self.settings.page_layouts(), slot);
+        cx.redraw();
     }
     /// Whether going from `before` to the layout in use moves this book's pages.
     fn layout_moved(&self, before: &PageLayout) -> bool {
