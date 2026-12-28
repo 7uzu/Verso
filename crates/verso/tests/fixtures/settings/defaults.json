@@ -55,6 +55,7 @@
   "screen_flash": 0,
   "tap_zones": "standard",
   "bookmark_corner": true,
+  "footer_layout_tap": false,
   "reading_mark": true,
   "rtl_page_turns": true,
   "swap_page_buttons": false,

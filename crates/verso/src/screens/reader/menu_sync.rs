@@ -350,6 +350,7 @@ impl Reader {
         self.settings_seen = self.store.settings_saves();
         self.settings.tap_zones = saved.tap_zones;
         self.settings.bookmark_corner = saved.bookmark_corner;
+        self.settings.footer_layout_tap = saved.footer_layout_tap;
         self.settings.reading_mark = saved.reading_mark;
         self.settings.rtl_page_turns = saved.rtl_page_turns;
         self.sync_overlay_rtl();

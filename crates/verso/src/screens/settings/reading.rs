@@ -55,6 +55,7 @@ pub(super) fn tap_zones_summary(s: &Settings, l10n: L10n) -> String {
     join(&[
         Some(zone_names(l10n)[zones_index(s.tap_zones)].clone().into_owned()),
         (!s.bookmark_corner).then(|| l10n.t("zones-summary-corner").into_owned()),
+        s.footer_layout_tap.then(|| l10n.t("zones-summary-footer").into_owned()),
         (!s.reading_mark).then(|| l10n.t("zones-summary-mark").into_owned()),
         (!s.rtl_page_turns).then(|| l10n.t("zones-rtl-turned-off").into_owned()),
     ])
@@ -78,6 +79,7 @@ pub(super) fn summary(s: &Settings, l10n: L10n) -> String {
         )),
         Some(zones_str),
         (!s.bookmark_corner).then(|| l10n.t("zones-summary-corner").into_owned()),
+        s.footer_layout_tap.then(|| l10n.t("zones-summary-footer").into_owned()),
         (!s.reading_mark).then(|| l10n.t("zones-summary-mark").into_owned()),
         (!s.rtl_page_turns).then(|| l10n.t("zones-rtl-turned-off").into_owned()),
         s.koreader_progress.then(|| l10n.t("reading-summary-koreader").into_owned()),
@@ -359,8 +361,11 @@ impl Page for PagesPage {
     }
 }
 
+/// A screen narrower than this is a 6" one.
+const SMALL_SCREEN_MM: f32 = 100.0;
+
 /// Settings → Reading → Tap zones: tap zone layout with a live picture of the
-/// page and the top-right bookmark corner switch.
+/// page and the switches for the taps and holds on it.
 pub(super) struct TapZonesPage {
     store: Store,
     /// The whole screen, whose shape the picture takes.
@@ -417,6 +422,8 @@ impl Page for TapZonesPage {
             Section::new(vec![
                 Row::switch("corner", l10n.t("zones-corner"), s.bookmark_corner)
                     .keywords(l10n.keywords("zones-kw-corner")),
+                Row::switch("footer_tap", l10n.t("zones-footer"), s.footer_layout_tap)
+                    .keywords(l10n.keywords("zones-kw-footer")),
                 Row::switch("reading_mark", l10n.t("zones-reading-mark"), s.reading_mark)
                     .keywords(l10n.keywords("zones-kw-reading-mark")),
                 Row::switch("rtl_page_turns", l10n.t("zones-rtl"), s.rtl_page_turns)
@@ -426,6 +433,20 @@ impl Page for TapZonesPage {
         ]
     }
 
+    /// On a 6" screen the four switches leave no room for the note under the
+    /// right-to-left one, in the longer languages.
+    fn shown(&self, t: &Theme, _content: Rect, screen: Rect) -> Vec<Section> {
+        let mut sections = self.sections();
+        if screen.w.min(screen.h) < t.mm(SMALL_SCREEN_MM) {
+            sections
+                .iter_mut()
+                .flat_map(|s| &mut s.rows)
+                .filter(|r| r.id == "rtl_page_turns")
+                .for_each(|r| r.note = None);
+        }
+        sections
+    }
+
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         match (id, event) {
             ("zones", RowEvent::Choose(i)) => {
@@ -433,6 +454,9 @@ impl Page for TapZonesPage {
             }
             ("corner", RowEvent::Switch(on)) => {
                 save(&self.store, cx, "settings-what-corner-tap", |s| s.bookmark_corner = on)
+            }
+            ("footer_tap", RowEvent::Switch(on)) => {
+                save(&self.store, cx, "settings-what-footer-tap", |s| s.footer_layout_tap = on)
             }
             ("reading_mark", RowEvent::Switch(on)) => {
                 save(&self.store, cx, "settings-what-reading-mark", |s| s.reading_mark = on)
@@ -456,7 +480,8 @@ impl Page for TapZonesPage {
         let (picture, note) = self.zones_layout(t, cx.text, rect, cx.l10n);
         // The corner square at the picture's scale.
         let corner = s.bookmark_corner.then(|| t.mm(crate::reader::BOOKMARK_CORNER_MM) * picture.w / self.screen.w);
-        draw_zones(cx, picture, s.tap_zones, corner, None);
+        let strip = s.footer_layout_tap.then(|| t.mm(crate::reader::FOOTER_TAP_MM) * picture.w / self.screen.w);
+        draw_zones(cx, picture, s.tap_zones, corner, strip, None);
         cx.paragraph(&zones_note(s.tap_zones, cx.l10n), t.small.gray(INK2), note, HAlign::Left);
     }
 }
@@ -682,6 +707,10 @@ mod tests {
         let corner = zones.control("corner");
         tap(&mut zones, &t, screen, corner);
         assert!(!store.settings().bookmark_corner);
+        assert!(!store.settings().footer_layout_tap, "off by default");
+        let footer = zones.control("footer_tap");
+        tap(&mut zones, &t, screen, footer);
+        assert!(store.settings().footer_layout_tap);
         let mark = zones.control("reading_mark");
         tap(&mut zones, &t, screen, mark);
         assert!(!store.settings().reading_mark);

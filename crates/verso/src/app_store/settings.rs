@@ -58,6 +58,10 @@ pub struct Settings {
     /// A tap in the top-right corner of a page toggles its bookmark.
     /// Settings → Reading.
     pub bookmark_corner: bool,
+    /// A tap on the bottom edge of a page puts this kind of book on the other
+    /// page layout (`reader::FOOTER_TAP_MM`). Settings → Reading → Tap zones.
+    /// Off by default: those taps turn pages.
+    pub footer_layout_tap: bool,
     /// Long-pressing a side margin places the reading mark.
     /// Settings → Reading → Tap zones.
     pub reading_mark: bool,
@@ -329,6 +333,7 @@ impl Default for Settings {
             screen_flash: 0,
             tap_zones: TapZones::Standard,
             bookmark_corner: true,
+            footer_layout_tap: false,
             reading_mark: true,
             rtl_page_turns: true,
             swap_page_buttons: false,
@@ -1143,6 +1148,7 @@ mod tests {
             "sleep_order",
             "sleep_fit",
             "tap_zones",
+            "footer_layout_tap",
             "orientation",
             "auto_rotate",
             "auto_brightness",
@@ -1192,6 +1198,7 @@ mod tests {
                 "page_flash",
                 "tap_zones",
                 "bookmark_corner",
+                "footer_layout_tap",
                 "reading_mark",
                 "rtl_page_turns",
                 "swap_page_buttons",

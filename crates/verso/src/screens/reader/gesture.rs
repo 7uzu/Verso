@@ -694,6 +694,12 @@ impl Reader {
             Overlay::None => {
                 let step = match g {
                     Gesture::Tap(p) => {
+                        // Here, so links, highlights, pills, cards and
+                        // selections have had their taps.
+                        if self.on_layout_strip(p, cx.theme) {
+                            self.switch_layout(cx);
+                            return Action::None;
+                        }
                         match reader::tap_zone(
                             self.screen,
                             p,
@@ -758,6 +764,15 @@ impl Reader {
             }
         }
         Action::None
+    }
+    /// The bottom edge strip that switches page layouts, when that is on. Off
+    /// while there is a search bar, folded or not: taps between a folded bar's
+    /// parts reach the page.
+    fn on_layout_strip(&self, p: verso_core::geom::Point, t: &Theme) -> bool {
+        self.settings.footer_layout_tap
+            && self.shown.is_some()
+            && self.search_bar.is_none()
+            && p.y >= self.screen.bottom() - t.mm(reader::FOOTER_TAP_MM)
     }
     /// The footer's hit area: the whole band below the text, full width,
     /// when it holds the bottom bar or the progress line (the bar alone is

@@ -275,6 +275,54 @@ fn switching_there_and_back_returns_to_the_same_page() {
 }
 
 #[test]
+fn the_bottom_edge_tap_switches_layouts_when_on() -> anyhow::Result<()> {
+    use LayoutSlot::{First, Second};
+    let (mut r, _commands) = test_reader("footer-tap");
+    let theme = Theme::for_dpi(150);
+    r.layout = LayoutState::Idle { trying: false };
+    r.pages = 20;
+    place(&mut r, 3);
+    let edge = verso_core::geom::Point::new(500, r.screen.h - theme.mm(reader::FOOTER_TAP_MM));
+    let slot = |r: &Reader| r.store.settings().layout_for.books;
+    // Off, the strip is the page's.
+    tap_at(&mut r, &theme, edge);
+    assert_eq!((r.target, slot(&r)), (4, First));
+    // Turned on in Settings over the open book.
+    r.store.update_settings(|s| s.footer_layout_tap = true)?;
+    test_cx(&theme, |cx| r.on_background(cx));
+    place(&mut r, 3);
+    tap_at(&mut r, &theme, verso_core::geom::Point::new(edge.x, edge.y - 1));
+    assert_eq!((r.target, slot(&r)), (4, First), "above the strip");
+    // There and back, though neither layout has bars.
+    place(&mut r, 3);
+    for expected in [Second, First] {
+        tap_at(&mut r, &theme, edge);
+        assert_eq!((r.target, slot(&r)), (3, expected));
+    }
+    assert_eq!(r.store.settings().second_layout, None);
+    // A link in the strip keeps its tap.
+    let mut linked = test_page(1, 3);
+    Arc::make_mut(&mut linked).links =
+        vec![verso_core::document::PageLink { id: 0, rect: Rect::new(edge.x - 20, edge.y, 40, 20), external: false }];
+    r.shown = Some(linked);
+    tap_at(&mut r, &theme, edge);
+    assert!(r.link_pending.is_some());
+    assert_eq!(slot(&r), First);
+    // Between a folded search bar's parts the page takes the tap.
+    r.link_pending = None;
+    place(&mut r, 3);
+    let mut bar = SearchBar::new(&theme, r.screen, L10n::default());
+    bar.set_folded(true);
+    r.search_bar = Some(bar);
+    draw_reader(&mut r, &theme);
+    assert!(!r.search_bar.as_mut().unwrap().on_gesture(&Gesture::Down(edge)).0);
+    tap_at(&mut r, &theme, edge);
+    assert_eq!((r.target, slot(&r)), (4, First));
+    let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
+    Ok(())
+}
+
+#[test]
 fn flipping_two_pages_relays_out_only_where_the_decision_flips() {
     let (mut r, commands) = test_reader("two-pages-flip");
     let _ = std::fs::remove_file(settings_path(&r));
