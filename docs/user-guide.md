@@ -1848,3 +1848,39 @@ read through the text file before sharing it publicly.
 - **Wi-Fi transfer** uses plain HTTP on your local network. By default it is
   protected only by the pairing code, and with **Require code** off it isn't
   protected at all, so use it only on networks you trust.
+
+---
+
+## 13. The Android app
+
+The sections above describe Verso on Kindle and Kobo. This one covers getting
+started with the Android app.
+
+### First launch
+
+A new install opens a setup of six screens. **Next** always works, so you can
+go through without choosing anything. Every choice is saved right away.
+
+1. **Find your books:** choose a folder on your phone. Verso reads the books
+   there and leaves the files in place. You can also choose one later.
+2. **Make it yours:** choose light or dark, the app theme and the reading theme.
+   **Turn off animations** helps on e-ink phones and tablets.
+3. **Comfortable reading:** choose the text size, typeface and whether the
+   volume buttons turn pages.
+4. **Look up anything:** try the dictionary, Wikipedia and Translate on a sample
+   passage, even without a connection. You can also download an offline
+   dictionary here.
+5. **Meet Readalouds:** play a short sample and choose how the spoken sentence
+   is highlighted. You can also download a whole Readaloud to try.
+6. **In a book:** choose your tap zones, then tap **Start reading**.
+
+A download you start during setup carries on when you move to the next screen.
+If you open a book in Verso from another app, the book opens and setup ends.
+
+### With no books yet
+
+Home offers **Choose a folder** and **Open a file**.
+
+The sample Readaloud is *The Strange Case of Dr Jekyll and Mr Hyde*, about
+46 MB. While your library is empty, **Library** offers it too. It is listed
+under all books and under the audiobook filter.

@@ -432,8 +432,10 @@ presentation, sleep, scrolling and gestures differ.
 - **Loss.** A panic or a dead worker (`WorkerGone`) ends most objects. `BridgeObject`
   then runs the adapter's `onLost`, which must settle every waiting caller, and
   makes another on a later use. Request ids start from 1 again except for
-  dictionary and report requests. The library
-  object stays and restarts its threads instead. A lost operation may still have
-  been saved. Closing settles waiters too. Kindle and Kobo builds abort on a panic.
+  dictionary and report requests. The library object stays and restarts its
+  threads instead. A lost operation may still have been saved. Closing settles
+  waiters too. Kindle and Kobo builds abort on a panic.
+- **Sample downloads** (`samples.rs`, `Subsystem::Samples`) start only when a
+  screen asks, and accept only the pinned HTTPS origin, without redirects.
 - **Settings** are the phone's own `settings.json`. Secrets are kept out of it, as
   it is backed up (`credentials.rs`).
