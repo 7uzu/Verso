@@ -16,7 +16,7 @@ class SampleReadaloudCardTest {
     private val ready = SamplesSnapshot(1, false, false, null, listOf(sample), null, emptyList(), null)
 
     @Test
-    fun retryRefreshesOnlyWhenTheSampleIsMissing() {
+    fun retryFetchesMissingSamplesAndReusesValidEntries() {
         val missing = ready.copy(samples = listOf(sample.copy(id = "other")))
         assertEquals(SampleOffer.Loading, sampleOffer(null))
         assertEquals(SampleOffer.Loading, sampleOffer(missing.copy(fetching = true)))
@@ -26,6 +26,24 @@ class SampleReadaloudCardTest {
         assertEquals(SampleOffer.Retry(SampleError.Offline, false), sampleOffer(ready.copy(offline = true)))
         val failed = ready.copy(failed = SampleFailure(id, SampleError.SpaceFull))
         assertEquals(SampleOffer.Retry(SampleError.SpaceFull, false), sampleOffer(failed))
+    }
+
+    @Test
+    fun staleDownloadsRetryTheCatalogEvenWithCachedMetadata() {
+        for (error in listOf(
+            SampleError.HttpStatus(404), SampleError.HttpStatus(410), SampleError.IntegrityMismatch,
+            SampleError.TooLarge, SampleError.NotFound,
+        )) {
+            val stale = ready.copy(failed = SampleFailure(id, error))
+            assertEquals(SampleOffer.Retry(error, true), sampleOffer(stale))
+            assertEquals(SampleOffer.Loading, sampleOffer(stale.copy(fetching = true)))
+            val timeout = stale.copy(catalogError = SampleError.Timeout)
+            assertEquals(SampleOffer.Retry(SampleError.Timeout, true), sampleOffer(timeout))
+            assertEquals(SampleOffer.Retry(SampleError.Offline, true), sampleOffer(stale.copy(offline = true)))
+            assertEquals(SampleOffer.Ready(100), sampleOffer(ready.copy(failed = SampleFailure("other", error))))
+        }
+        val server = SampleError.HttpStatus(503)
+        assertEquals(SampleOffer.Retry(server, false), sampleOffer(ready.copy(failed = SampleFailure(id, server))))
     }
 
     @Test

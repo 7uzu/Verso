@@ -42,10 +42,19 @@ internal fun sampleOffer(snapshot: SamplesSnapshot?): SampleOffer {
     if (snapshot.installed.any { it.sampleId == SAMPLE_ID }) return SampleOffer.Installed
     snapshot.working?.takeIf { it.id == SAMPLE_ID }?.let { return SampleOffer.Active(it.step) }
     val sample = snapshot.samples.find { it.id == SAMPLE_ID }
-    if (sample == null && snapshot.fetching) return SampleOffer.Loading
-    if (snapshot.offline) return SampleOffer.Retry(SampleError.Offline, refreshCatalog = sample == null)
-    if (sample == null) return SampleOffer.Retry(snapshot.catalogError ?: SampleError.NotFound, refreshCatalog = true)
     val error = snapshot.failed?.takeIf { it.sampleId == SAMPLE_ID }?.error
+    // A replaced file can leave the previous URL, size or digest in memory.
+    val stale = when (error) {
+        is SampleError.HttpStatus -> error.status == 404 || error.status == 410
+        SampleError.IntegrityMismatch, SampleError.TooLarge, SampleError.NotFound -> true
+        else -> false
+    }
+    if (sample == null || stale) {
+        if (snapshot.fetching) return SampleOffer.Loading
+        val reason = if (snapshot.offline) SampleError.Offline else snapshot.catalogError ?: error ?: SampleError.NotFound
+        return SampleOffer.Retry(reason, refreshCatalog = true)
+    }
+    if (snapshot.offline) return SampleOffer.Retry(SampleError.Offline, refreshCatalog = false)
     if (error != null && error != SampleError.Cancelled) return SampleOffer.Retry(error, refreshCatalog = false)
     return SampleOffer.Ready(sample.sizeBytes)
 }

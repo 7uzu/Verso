@@ -394,8 +394,20 @@ fn integrity_oversize_and_space_full_abort_and_delete_part_file() {
         wait_snapshot(&samples, |s| !s.fetching && s.samples.len() == 1);
         samples.download("speckled-band".into()).unwrap();
         let (snap, _) = wait_snapshot(&samples, |s| s.working.is_none() && s.failed.is_some());
-        assert_eq!(snap.failed.unwrap().error, SampleError::IntegrityMismatch);
+        assert_eq!(snap.failed.as_ref().unwrap().error, SampleError::IntegrityMismatch);
         assert!(part_files_in(app.paths.imports.as_ref().unwrap()).is_empty());
+
+        app.set_network_link(NetworkLink::Off).unwrap();
+        samples.refresh().unwrap();
+        let (offline, _) = wait_snapshot(&samples, |s| !s.fetching);
+        assert_eq!(offline.catalog_error, Some(SampleError::Offline));
+        assert_eq!(offline.failed, snap.failed);
+
+        app.set_network_link(NetworkLink::Connected).unwrap();
+        samples.refresh().unwrap();
+        let (fresh, _) = wait_snapshot(&samples, |s| !s.fetching);
+        assert_eq!(fresh.samples, snap.samples);
+        assert!(fresh.catalog_error.is_none() && fresh.failed.is_none() && fresh.working.is_none());
     }
 
     // 2. Byte-length mismatch (truncated stream)
@@ -468,8 +480,11 @@ fn integrity_oversize_and_space_full_abort_and_delete_part_file() {
         wait_snapshot(&samples, |s| !s.fetching && s.samples.len() == 1);
         samples.download("speckled-band".into()).unwrap();
         let (snap, _) = wait_snapshot(&samples, |s| s.working.is_none() && s.failed.is_some());
-        assert_eq!(snap.failed.unwrap().error, SampleError::SpaceFull);
+        assert_eq!(snap.failed.as_ref().unwrap().error, SampleError::SpaceFull);
         assert!(part_files_in(app.paths.imports.as_ref().unwrap()).is_empty());
+        samples.refresh().unwrap();
+        let (fresh, _) = wait_snapshot(&samples, |s| !s.fetching);
+        assert_eq!(fresh.failed, snap.failed);
     }
 }
 

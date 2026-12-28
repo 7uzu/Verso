@@ -554,6 +554,19 @@ impl Runner {
             Ok(entries) => {
                 state.catalog = entries;
                 state.catalog_error = None;
+                // A fresh catalog satisfies the card's Retry even if the entry
+                // is unchanged. Keep unrelated download failures visible.
+                if state.failed.as_ref().is_some_and(|failure| {
+                    matches!(
+                        failure.error,
+                        SampleError::HttpStatus { status: 404 | 410 }
+                            | SampleError::IntegrityMismatch
+                            | SampleError::TooLarge
+                            | SampleError::NotFound
+                    )
+                }) {
+                    state.failed = None;
+                }
             }
             Err(err) => {
                 state.catalog_error = Some(err);
