@@ -144,6 +144,17 @@ class AndroidSamplesTest {
     }
 
     @Test
+    fun failedFirstRefreshCanBeRetried() = runBlocking {
+        val samples = AndroidSamples(dispatcher) { Worker().apply { panics = opened.isEmpty() }.also { opened += it } }
+        samples.refresh()
+        val failed = checkNotNull(samples.snapshot.value)
+        assertFalse(failed.fetching)
+        assertTrue(failed.catalogError != null)
+        samples.refresh()
+        assertTrue(samples.snapshot.value!!.fetching)
+    }
+
+    @Test
     fun onLostAndWorkerGoneSettleStateCleanlyWhileResting() = runBlocking {
         withTimeout(5_000) {
             samples.refresh()
@@ -161,12 +172,17 @@ class AndroidSamplesTest {
             assertEquals(1, opened.last().refreshed)
             assertTrue(samples.snapshot.value!!.fetching)
 
-            // Second loss within the rest window leaves nothing looking under way.
+            // A replacement has no catalog. Retry must fetch it before offering a download.
+            drain {
+                val info = RustSampleInfo("speckled-band", "Title", "Author", "", "en", 60u, 100u, "story.epub", "0".repeat(64))
+                ready = listOf(Event.Snapshot(current.copy(fetching = false, samples = listOf(info))))
+            }
             drain { panics = true }
             dispatcher.call {}
             val settled = samples.snapshot.value!!
             assertFalse(settled.fetching)
             assertNull(settled.working)
+            assertTrue(settled.samples.isEmpty())
             assertEquals(2, opened.size)
         }
     }

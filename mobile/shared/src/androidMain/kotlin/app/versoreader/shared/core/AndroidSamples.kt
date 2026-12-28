@@ -39,6 +39,7 @@ internal class AndroidSamples(
             }
         } catch (e: MobileException) {
             VersoLog.e("VersoCore", "refresh samples failed: $e")
+            if (e is MobileException.WorkerGone) drain()
         }
         if (handle.ifOpen {} == null) {
             settleSnapshot()
@@ -82,7 +83,17 @@ internal class AndroidSamples(
     }
 
     private fun settleSnapshot() {
-        snapshotFlow.value = snapshotFlow.value?.copy(fetching = false, working = null)
+        // Null means still loading. A replacement worker needs a fresh catalog before it can download.
+        snapshotFlow.value = SamplesSnapshot(
+            revision = snapshotFlow.value?.revision ?: 0,
+            fetching = false,
+            offline = false,
+            catalogError = SampleError.Other("samples unavailable"),
+            samples = emptyList(),
+            working = null,
+            installed = emptyList(),
+            failed = null,
+        )
     }
 
     /** Lets go of the object at the app's end; on the dispatcher. */
