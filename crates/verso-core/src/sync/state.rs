@@ -18,7 +18,7 @@ use super::{Details, Key, Local, Position, Remote};
 use crate::library::Stamp;
 use crate::sync::config::Matching;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
@@ -53,6 +53,10 @@ pub struct State {
     pub last_sent: BTreeMap<String, Position>,
     /// Positions not sent yet, by book id: the newest only.
     pub pending: BTreeMap<String, Local>,
+    /// Books in `pending` that *Sync now*'s backfill queued: positions from
+    /// any time ago, which go over nothing (`service`).
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub from_backfill: BTreeSet<String>,
     /// The [`Details`] of books in `pending`, by book id, as they were when
     /// queued.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]

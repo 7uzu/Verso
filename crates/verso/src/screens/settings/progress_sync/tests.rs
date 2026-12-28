@@ -327,6 +327,16 @@ fn the_stopped_note_shows_while_either_direction_is_automatic() {
         status_note(Some(&net_status), &sync, 110, L10n::default()),
         "Couldn't reach the server. Tried just now."
     );
+    // A stopped send names what it knows of the book, the device and the place.
+    for (book, device, percent, expected) in [
+        ("Dune", "Readest", Some(64), "Readest has a newer position (64%): Dune"),
+        ("Dune", "", None, "Another device has a newer position: Dune"),
+        ("", "Readest", Some(64), "Another device has a newer position"),
+    ] {
+        let newer = verso_core::sync::Newer { book: book.into(), device: device.into(), percent };
+        let conflict = verso_core::sync::SyncError::Conflict(newer);
+        assert_eq!(format::sync_error_for(&conflict, sync.preset, L10n::default()), expected);
+    }
 }
 
 /// Each option row saves its field, and the link's summary reflects changes.

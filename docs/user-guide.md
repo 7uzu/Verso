@@ -1452,10 +1452,18 @@ the next turn, or when you tap its `×`. Verso never jumps on its own: **Go ther
 that moves you, and it leaves a way back.
 
 A newer position can be earlier in the book. If another device has a new
-position you haven't seen, Verso keeps it on the server. **Sync now** tells
-you when this happens in the open book. Verso remembers the position so it
+position you haven't seen, Verso keeps it on the server and doesn't send
+yours. **Sync now** then names the device, the book and the place. It says so
+again until you open the book and choose. Verso remembers the position so it
 can offer it the next time you open the book, even with checking on Manual
 or without a network.
+
+CrossPoint Sync and Readest are different: they only move a book forward.
+There, Verso sends your place when you have read as far as the other device or
+further, even if the other place was saved later. If you go back in a book on
+another device, the next sync from Verso can therefore bring back the
+place further on. This doesn't apply to the places the first **Sync now** sends for books you
+opened before.
 
 The first **Sync now** for an account also sends the position of every book
 you've opened before, the most recently opened first. Verso skips books

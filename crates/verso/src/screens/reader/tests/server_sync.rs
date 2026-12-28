@@ -86,7 +86,8 @@ fn sync_now_sends_the_page_on_screen_unless_another_device_read_further() {
         assert_eq!(t.service.status().last.unwrap().1, expected);
     };
     present(&mut reader, 0);
-    sync_now(Err(verso_core::sync::SyncError::Conflict));
+    let newer = verso_core::sync::Newer { book: "a".into(), device: "Phone".into(), percent: Some(90) };
+    sync_now(Err(verso_core::sync::SyncError::Conflict(newer)));
     assert_eq!(t.fake.requests(), ["GET a.epub", "GET a.epub"], "refused: read, not overwritten");
     test_cx(&Theme::for_dpi(150), |cx| reader.receive_sync(cx));
     let Some(super::offer::Source::Server(remote, _)) = reader.offer.waiting() else {

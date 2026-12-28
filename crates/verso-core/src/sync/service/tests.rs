@@ -401,6 +401,12 @@ impl Setup {
     }
 }
 
+/// What a refusal by [`Setup::record`]'s record says about `book`.
+#[cfg(test)]
+fn phone_at_90(book: &str) -> Newer {
+    Newer { book: book.into(), device: "Phone".into(), percent: Some(90) }
+}
+
 #[test]
 fn a_newer_remote_from_another_device_blocks_the_push() {
     let t = setup(Some(Direction::Automatic));
@@ -412,14 +418,16 @@ fn a_newer_remote_from_another_device_blocks_the_push() {
 
 #[test]
 fn sync_now_reports_the_open_books_conflict_even_when_another_book_sends() {
-    let t = setup(Some(Direction::Manual));
+    let mut t = setup(Some(Direction::Manual));
+    t.book.details = Details { title: "Dune".into(), ..Details::default() };
     t.service.set_open(t.book.clone(), 1);
     t.record("PHONE", 500);
     t.push("/body/p[1]");
     *lock(&t.opened) = Some(vec![opened("b", t.file("b.epub"), "/other", 20)]);
-    assert_eq!(t.sync_now(), Err(SyncError::Conflict));
+    let conflict = Err(SyncError::Conflict(phone_at_90("Dune")));
+    assert_eq!(t.sync_now(), conflict);
     assert!(t.state().pushed.contains_key("b"));
-    assert_eq!(t.service.status().last.unwrap().1, Err(SyncError::Conflict));
+    assert_eq!(t.service.status().last.unwrap().1, conflict);
 }
 
 /// A push carries the book's details only with Send book details on, and
@@ -1135,7 +1143,8 @@ fn opened(id: &str, path: PathBuf, pos: &str, at: u64) -> OpenedBook {
 
 /// First Sync now backfills opened syncable books not already pending or
 /// pushed, skips missing/unreadable files, respects `may_push`, and a second
-/// Sync now for the same login does not re-queue pushed or refused books.
+/// Sync now for the same login does not re-queue pushed or refused books: it
+/// reports the refused one until the reader has dealt with it.
 #[test]
 fn sync_now_backfills_once_per_login_skips_unreadable_and_respects_may_push() {
     let t = setup(Some(Direction::Manual));
@@ -1194,6 +1203,8 @@ fn sync_now_backfills_once_per_login_skips_unreadable_and_respects_may_push() {
 
     // A second Sync now for the same login does not re-queue pushed or refused books.
     let after_first = t.fake.requests().len();
+    assert_eq!(t.sync_now(), Err(SyncError::Conflict(phone_at_90("d"))));
+    *lock(&t.stored) = t.state().refused.get("d").map(Seen::of);
     assert_eq!(t.sync_now(), Ok(()));
     assert_eq!(t.fake.requests().len(), after_first);
 }
@@ -1952,7 +1963,8 @@ fn a_position_readest_kept_after_an_accepted_push_is_offered_and_stops_the_next_
 
 /// Readest saves the top of its own page when a book opens there. At or just
 /// behind what we sent last, to any server, or are sending, that is our own
-/// position: it neither stops a send nor is offered. Any other still is.
+/// position: it neither stops a send nor is offered. Any other is offered,
+/// and stops a send unless Readest has it no further on than the page sent.
 /// The same where the newest position wins (the phone).
 #[test]
 fn readests_copy_of_our_position_does_not_stop_a_send() {
@@ -1963,13 +1975,14 @@ fn readests_copy_of_our_position_does_not_stop_a_send() {
 
 fn readests_copy_does_not_stop_a_send(newest: bool) {
     let at = |p: u32| format!("/body/DocFragment[1]/body/p[{p}]/text().0");
-    for (name, last, device, theirs, sending, sent) in [
-        ("just behind the last send", Some(20), "readest", 18, 60, true),
-        ("at the last send", Some(20), "readest", 20, 60, true),
-        ("just behind this one", None, "readest", 58, 60, true),
-        ("far behind", Some(20), "readest", 2, 60, false),
-        ("ahead", Some(20), "readest", 22, 60, false),
-        ("another device", Some(20), "PHONE", 18, 60, false),
+    for (name, last, device, theirs, sending, offers, sent) in [
+        ("just behind the last send", Some(20), "readest", 18, 60, false, true),
+        ("at the last send", Some(20), "readest", 20, 60, false, true),
+        ("just behind this one", None, "readest", 58, 60, false, true),
+        ("far behind", Some(20), "readest", 2, 60, true, true),
+        ("ahead of the last send", Some(20), "readest", 22, 60, true, true),
+        ("ahead of this one", Some(20), "readest", 62, 60, true, false),
+        ("another device", Some(20), "PHONE", 18, 60, true, false),
     ] {
         let name = format!("{name}, newest wins: {newest}");
         let t = setup_as(Some(Direction::Automatic), Box::new(|_, _, _| Ok(None)), newest, |_| ());
@@ -1991,8 +2004,8 @@ fn readests_copy_does_not_stop_a_send(newest: bool) {
             let replies = t.service.take_replies();
             let [Reply::Pulled { remote, pushed, .. }] = &replies[..] else { panic!("one pull reply") };
             let offered = remote.as_ref().is_some_and(|remote| crate::sync::fresh(remote, "KINDLE", None, *pushed));
-            assert_eq!(offered, !sent, "{name}: offered");
-            assert_eq!(t.state().refused.contains_key("a"), newest && !sent, "{name}: kept to offer");
+            assert_eq!(offered, offers, "{name}: offered");
+            assert_eq!(t.state().refused.contains_key("a"), newest && offers, "{name}: kept to offer");
         }
         t.push(&at(sending));
         let put = format!("PUT a.epub {}", at(sending));
@@ -2007,6 +2020,37 @@ fn readests_copy_does_not_stop_a_send(newest: bool) {
                 assert_eq!(t.service.stopped("a"), !taken, "{name}: taken {taken}");
             }
         }
+    }
+}
+
+/// Without places to compare, percentages decide, and only clearly. A place
+/// the backfill queued may be old: it goes over nothing.
+#[test]
+fn a_server_that_only_moves_forward_takes_a_page_clearly_further_on() {
+    for (preset, theirs, sent) in [
+        (Preset::CrossPoint, 0.44, true),
+        (Preset::CrossPoint, 0.495, false),
+        (Preset::CrossPoint, 0.6, false),
+        (Preset::Koreader, 0.44, false),
+    ] {
+        let t = setup(Some(Direction::Automatic));
+        lock(&t.config).preset = preset;
+        let record = |key: &str, percent: f64| {
+            t.record_for(key, "PHONE", 500);
+            let mut records = lock(&t.fake.records);
+            let record = records.get_mut(key).unwrap();
+            (record.position, record.percent) = (None, Some(percent));
+        };
+        record("a.epub", theirs);
+        t.push("/body/p[1]");
+        let put = |key: &str| t.fake.requests().iter().any(|r| r.starts_with(&format!("PUT {key}")));
+        assert_eq!(put("a.epub"), sent, "{preset:?}, at {theirs}");
+        // Read here at 25%.
+        record("b.epub", 0.05);
+        *lock(&t.opened) = Some(vec![opened("b", t.file("b.epub"), "/body/p[1]", 20)]);
+        let _ = t.sync_now();
+        assert!(!put("b.epub") && t.state().refused.contains_key("b"), "{preset:?}: the backfill's");
+        assert!(t.state().from_backfill.is_empty());
     }
 }
 
