@@ -70,6 +70,7 @@ import app.versoreader.shared.design.VersoControlLabel
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.VersoStepper
 import app.versoreader.shared.design.VersoToggle
+import app.versoreader.shared.design.accentFill
 import app.versoreader.shared.design.sceneColors
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.reader.TypefaceRow
@@ -100,7 +101,7 @@ class FirstLaunchChoices(
 internal fun FirstLaunchStepDots(
     step: FirstLaunchStep,
     modifier: Modifier = Modifier,
-    activeColor: Color = MaterialTheme.colorScheme.primary,
+    activeColor: Color = MaterialTheme.colorScheme.accentFill,
     inactiveColor: Color = MaterialTheme.colorScheme.outlineVariant,
 ) {
     val label = tr(

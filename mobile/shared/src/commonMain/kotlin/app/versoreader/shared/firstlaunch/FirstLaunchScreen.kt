@@ -82,11 +82,7 @@ fun FirstLaunchScreen(
                         Modifier.weight(1f).fillMaxHeight().statusBarsPadding(),
                     ) {
                         Box(Modifier.fillMaxWidth().padding(top = Space.m), contentAlignment = Alignment.Center) {
-                            FirstLaunchStepDots(
-                                step = FirstLaunchStep.Welcome,
-                                activeColor = MaterialTheme.colorScheme.primary,
-                                inactiveColor = MaterialTheme.colorScheme.outlineVariant,
-                            )
+                            FirstLaunchStepDots(step = FirstLaunchStep.Welcome)
                         }
                         Column(
                             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
