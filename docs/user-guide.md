@@ -101,6 +101,33 @@ asleep.
   installed with KPM, you can run `;kpm uninstall verso` instead; it keeps
   `/mnt/us/verso/data/`. Verso never touches system files or your books.
 
+### Kobo Sage, Elipsa and Tolino Epos 3 (experimental)
+
+Verso's support for the Kobo Sage, the Kobo Elipsa and the Tolino Epos 3 is
+experimental. Nobody has tested it on these devices yet. The screen may show
+leftovers or flash in odd places, and sleep may drain the battery. For that
+reason Verso doesn't run on them until you turn it on.
+
+To turn it on:
+
+1. Install Verso on the device as on any other Kobo.
+2. Connect it to your computer over USB.
+3. Open the `.adds` folder on its drive, and then the `verso` folder inside.
+   You may need to show hidden files to see `.adds`.
+4. Make an empty file there named `try-allwinner`. The name
+   `try-allwinner.txt` works too, because Windows may add `.txt` without
+   showing it.
+5. Eject the device and start Verso.
+
+Delete the file to turn it off again.
+
+The stylus does nothing in Verso, and touching the screen with it doesn't turn
+pages. Verso doesn't show the battery of the PowerCover. The Elipsa has no
+warm light.
+
+If you try it, please create a problem report from **Settings → Help** and say
+how it went. Watch the battery level before and after a night's sleep.
+
 ---
 
 ## 2. Home and Library

@@ -1,6 +1,7 @@
 //! Kobo backend, written so far up to input (the kobo-support plan, Phase
 //! 4). `open` identifies the device through FBInk and names it; a model
-//! Verso refuses (sunxi, or older than 2018) gets the Unsupported screen.
+//! Verso refuses (`kobo_profiles::refusal`: older than 2018, or Allwinner
+//! without the opt-in file) gets the Unsupported screen.
 //! Otherwise the display switches to 8 bpp (32 on color panels) at the
 //! canonical upright rotation and follows Kobo's waveform rules
 //! (`eink::display`).
@@ -171,7 +172,8 @@ impl Kobo {
                 st.has_color_panel,
                 st.bpp,
             );
-            if let Some(reason) = kobo_profiles::refusal(id, st.is_sunxi) {
+            let opted_in = kobo_profiles::opted_in(super::storage::paths().app());
+            if let Some(reason) = kobo_profiles::refusal(id, st.is_sunxi, opted_in) {
                 return Err(reason);
             }
             let column = kobo_profiles::column(id, st.is_mtk, st.is_sunxi);
@@ -232,7 +234,10 @@ impl Kobo {
             orientation: Orientation::Portrait,
             cold_spots: &[],
         };
-        let (touch, keys) = input::open_kobo(mapping, profile.map(|p| p.touch), profile.and_then(|p| p.gyro))?;
+        let (mut touch, keys) = input::open_kobo(mapping, profile.map(|p| p.touch), profile.and_then(|p| p.gyro))?;
+        if profile.is_some_and(|p| p.drop_pen) {
+            touch.drop_pen();
+        }
         log::debug!("startup stage: kobo open input_us={}", t0.elapsed().as_micros());
         let mtk = display.session.is_mtk;
         let conf = nickel_conf();
@@ -407,7 +412,8 @@ impl Kobo {
             light.off();
         }
         super::wifi::off_before_sleep();
-        if let Err(e) = suspend::power_off(self.mtk) {
+        let force = kobo_profiles::forced_poweroff(self.display.caps().column, self.mtk);
+        if let Err(e) = suspend::power_off(force) {
             log::error!("powering off: {e}");
             self.sleeper.power_off_failed();
         }
