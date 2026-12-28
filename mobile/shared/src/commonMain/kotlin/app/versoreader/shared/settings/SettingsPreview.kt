@@ -44,7 +44,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -489,12 +488,7 @@ private fun TextSample(
     scrolls: Boolean = true,
 ) {
     val strings = LocalStrings.current
-    val family = rememberBookFontFamily(fonts.firstOrNull { it.name == effectiveTypeface(typography.font, false) })
-    // The engine's points are physical: 72 to an inch of 160 dp, whatever the system's font size.
-    val sizeDp = (typography.sizePt * 160f / 72f).dp
-    val size = with(LocalDensity.current) { sizeDp.toSp() }
-    val lineHeight = size * (typography.lineSpacing / 100f)
-    val weight = FontWeight(typography.weight.coerceIn(1, 1000))
+    val style = bookTextStyle(typography, fonts)
     val align = when (typography.alignment) {
         TextAlignment.Book, TextAlignment.Justify -> TextAlign.Justify
         TextAlignment.Left -> TextAlign.Start
@@ -505,7 +499,7 @@ private fun TextSample(
         spaced && typography.spacedIndent -> 1.2f
         else -> 0f
     }
-    val gap = if (spaced) sizeDp * (typography.paragraphSpacing / 100f) else 0.dp
+    val gap = if (spaced) bookTextDp(typography.sizePt).dp * (typography.paragraphSpacing / 100f) else 0.dp
     Column(
         modifier = modifier
             .then(
@@ -521,30 +515,21 @@ private fun TextSample(
         Text(
             text = strings.t("settings-preview-heading"),
             color = ink,
-            fontFamily = family,
-            fontSize = size * 1.2f,
-            lineHeight = lineHeight * 1.2f,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
+            style = style.copy(fontSize = style.fontSize * 1.2f),
             modifier = Modifier.fillMaxWidth(),
         )
         Text(
             text = strings.t("settings-preview-paragraph"),
             color = ink,
-            fontFamily = family,
-            fontSize = size,
-            lineHeight = lineHeight,
-            fontWeight = weight,
             textAlign = align,
-            style = TextStyle(textIndent = TextIndent(firstLine = indent.em)),
+            style = style.copy(textIndent = TextIndent(firstLine = indent.em)),
         )
         Text(
             text = strings.t("settings-preview-quote"),
             color = ink,
-            fontFamily = family,
-            fontSize = size,
-            lineHeight = lineHeight,
-            fontWeight = weight,
+            style = style,
             modifier = Modifier.padding(start = 16.dp, end = 16.dp),
         )
     }

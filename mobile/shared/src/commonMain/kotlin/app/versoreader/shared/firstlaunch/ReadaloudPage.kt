@@ -32,13 +32,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -47,17 +44,23 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.versoreader.shared.LocalReducedMotion
 import app.versoreader.shared.core.BookFont
+import app.versoreader.shared.core.CueEnds
+import app.versoreader.shared.core.CueGeometry
+import app.versoreader.shared.core.CueLine
 import app.versoreader.shared.core.DemoAudioPlayer
 import app.versoreader.shared.core.PhoneSettings
 import app.versoreader.shared.core.ReadaloudHighlight
 import app.versoreader.shared.core.Samples
+import app.versoreader.shared.core.SelectionRect
 import app.versoreader.shared.design.Layout
 import app.versoreader.shared.design.Space
 import app.versoreader.shared.design.VersoChoices
@@ -65,13 +68,16 @@ import app.versoreader.shared.design.VersoControlLabel
 import app.versoreader.shared.design.VersoIcons
 import app.versoreader.shared.design.narrationInk
 import app.versoreader.shared.design.paperPreviewColors
-import app.versoreader.shared.design.rememberBookFontFamily
 import app.versoreader.shared.i18n.tr
 import app.versoreader.shared.reader.LINE_CORNER_DP
 import app.versoreader.shared.reader.LineShapePath
+import app.versoreader.shared.reader.NARRATION_LINE
+import app.versoreader.shared.reader.NARRATION_PADDING
 import app.versoreader.shared.reader.NarrationPaint
-import app.versoreader.shared.settings.effectiveTypeface
+import app.versoreader.shared.reader.narrationMark
+import app.versoreader.shared.settings.bookTextStyle
 import app.versoreader.shared.settings.readingTheme
+import kotlin.math.roundToInt
 
 internal data class CueSpan(val start: Int, val end: Int)
 
@@ -98,7 +104,7 @@ internal fun readaloudDemoPassage(
     val spans = mutableListOf<CueSpan>()
     val text = buildAnnotatedString {
         cues.forEachIndexed { index, cue ->
-            if (index > 0) append(' ')
+            if (index > 0) append(if (cue.startsParagraph) '\n' else ' ')
             val start = length
             val style = if (index == activeIndex && activeTextColor != null) {
                 SpanStyle(color = activeTextColor)
@@ -114,28 +120,34 @@ internal fun readaloudDemoPassage(
     return DemoPassage(text, spans)
 }
 
-/** Computes one bounding box per visual line covered by `[start, end)` in [layout]. */
-internal fun cueLineBoxes(layout: TextLayoutResult, start: Int, end: Int): List<Rect> {
-    if (start >= end || layout.layoutInput.text.isEmpty()) return emptyList()
-    val maxOffset = layout.layoutInput.text.length - 1
-    val clampedStart = start.coerceIn(0, maxOffset)
-    val clampedEnd = (end - 1).coerceIn(clampedStart, maxOffset)
-    val firstLine = layout.getLineForOffset(clampedStart)
-    val lastLine = layout.getLineForOffset(clampedEnd)
-    val boxes = mutableListOf<Rect>()
-    for (line in firstLine..lastLine) {
-        val lineStart = maxOf(clampedStart, layout.getLineStart(line))
-        val lineEndExclusive = minOf(clampedEnd + 1, layout.getLineEnd(line, visibleEnd = true))
-        val lineEnd = (lineEndExclusive - 1).coerceAtLeast(lineStart)
-        val firstBox = layout.getBoundingBox(lineStart)
-        val lastBox = layout.getBoundingBox(lineEnd)
-        val left = minOf(firstBox.left, lastBox.left)
-        val right = maxOf(firstBox.right, lastBox.right)
-        if (right > left) {
-            boxes += Rect(left, layout.getLineTop(line), right, layout.getLineBottom(line))
+/** Where `[start, end)` of cue [index] is in [layout], as the reader gets it for a page: a box per line, of the line's whole height. */
+internal fun demoCueGeometry(layout: TextLayoutResult, index: Int, start: Int, end: Int): CueGeometry {
+    val rects = mutableListOf<SelectionRect>()
+    val lines = mutableListOf<CueLine?>()
+    val ends = mutableListOf<CueEnds>()
+    val length = layout.layoutInput.text.length
+    if (start in 0..<minOf(end, length)) {
+        val last = minOf(end, length) - 1
+        // The engine takes the font's own offset, close to this in most.
+        val underline = (with(layout.layoutInput.density) { layout.layoutInput.style.fontSize.toPx() } * 0.1f).roundToInt()
+        for (line in layout.getLineForOffset(start)..layout.getLineForOffset(last)) {
+            val lineStart = layout.getLineStart(line)
+            val lineEnd = layout.getLineEnd(line, visibleEnd = true)
+            val from = maxOf(start, lineStart)
+            val to = minOf(last + 1, lineEnd)
+            if (from >= to) continue
+            val first = layout.getBoundingBox(from)
+            val final = layout.getBoundingBox(to - 1)
+            val left = minOf(first.left, final.left).roundToInt()
+            val top = layout.getLineTop(line).roundToInt()
+            val width = maxOf(first.right, final.right).roundToInt() - left
+            if (width <= 0) continue
+            rects += SelectionRect(left, top, width, layout.getLineBottom(line).roundToInt() - top)
+            lines += CueLine(layout.getLineBaseline(line).roundToInt(), xHeight = 0, underline = underline)
+            ends += CueEnds(left = from == lineStart, right = to == lineEnd)
         }
     }
-    return boxes
+    return CueGeometry(listOf(index), rects, lines, ends)
 }
 
 internal fun ReadaloudHighlight.labelKey(): String = when (this) {
@@ -188,9 +200,6 @@ internal fun ReadaloudPage(
         label = "demo-readaloud-ink",
     )
 
-    val typography = settings.typography
-    val family = rememberBookFontFamily(fonts.firstOrNull { it.name == effectiveTypeface(typography.font, false) })
-    val size = with(LocalDensity.current) { (typography.sizePt * 160f / 72f).dp.toSp() }
     val passage = remember(activeIndex, highlight, activeInk, player) {
         readaloudDemoPassage(
             cues = ReadaloudDemo.cues,
@@ -218,54 +227,40 @@ internal fun ReadaloudPage(
                     modifier = Modifier.fillMaxWidth().drawWithContent {
                         val layout = textLayout
                         val span = passage.spans.getOrNull(activeIndex)
-                        val boxes = if (layout != null && span != null) {
-                            cueLineBoxes(layout, span.start, span.end)
+                        val areas = if (layout != null && span != null) {
+                            narrationMark(
+                                demoCueGeometry(layout, activeIndex, span.start, span.end),
+                                highlight, NARRATION_LINE.toPx(), NARRATION_PADDING.toPx(),
+                            ).areas
                         } else {
                             emptyList()
                         }
-                        val cornerPx = LINE_CORNER_DP.dp.toPx()
-                        fun mergedPath(grow: Float): androidx.compose.ui.graphics.Path {
+                        fun merged(grow: Float): Path {
                             lineShape.lines.clear()
-                            boxes.forEach { box ->
-                                lineShape.lines.add(
-                                    box.left - grow,
-                                    box.top - grow,
-                                    box.right + grow,
-                                    box.bottom + grow,
-                                )
+                            areas.forEach {
+                                lineShape.lines.add(it.left - grow, it.top - grow, it.right + grow, it.bottom + grow)
                             }
-                            return lineShape.build(cornerPx)
+                            return lineShape.build(LINE_CORNER_DP.dp.toPx())
                         }
                         drawContent()
+                        if (areas.isEmpty()) return@drawWithContent
+                        // As the reader's drawNarration paints them.
                         when (highlight) {
-                            // Blended over the letters, as the reader does.
-                            ReadaloudHighlight.Tint -> if (boxes.isNotEmpty()) {
-                                drawPath(mergedPath(2.dp.toPx()), paint.fill, blendMode = paint.fillBlend)
+                            // Blended over the letters.
+                            ReadaloudHighlight.Tint -> drawPath(merged(0f), paint.fill, blendMode = paint.fillBlend)
+                            ReadaloudHighlight.Underline -> areas.forEach {
+                                drawRoundRect(paint.line, it.topLeft, it.size, CornerRadius(it.height / 2))
                             }
-                            ReadaloudHighlight.Underline -> if (boxes.isNotEmpty()) {
-                                val thickness = 2.5.dp.toPx()
-                                boxes.forEach { box ->
-                                    val top = (box.bottom - thickness).coerceAtLeast(box.top)
-                                    drawRoundRect(
-                                        color = paint.line,
-                                        topLeft = Offset(box.left, top),
-                                        size = Size(box.right - box.left, thickness),
-                                        cornerRadius = CornerRadius(thickness / 2f),
-                                    )
-                                }
+                            ReadaloudHighlight.Dim -> clipPath(merged(2.dp.toPx()), ClipOp.Difference) {
+                                drawRect(paper.background.copy(alpha = 0.6f))
                             }
-                            ReadaloudHighlight.Dim -> if (boxes.isNotEmpty()) {
-                                clipPath(mergedPath(2.dp.toPx()), ClipOp.Difference) {
-                                    drawRect(paper.background.copy(alpha = 0.6f))
-                                }
-                            }
-                            else -> Unit
+                            // The passage's own color.
+                            ReadaloudHighlight.Text -> Unit
                         }
                     },
                     color = paper.text,
-                    fontFamily = family,
-                    fontSize = size,
-                    lineHeight = size * (typography.lineSpacing / 100f),
+                    // Each line break starts a paragraph, and so an indent.
+                    style = bookTextStyle(settings.typography, fonts).copy(textIndent = TextIndent(firstLine = 1.2.em)),
                     onTextLayout = { textLayout = it },
                 )
             }
@@ -274,7 +269,7 @@ internal fun ReadaloudPage(
             Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                .padding(horizontal = Space.m, vertical = Space.xs),
+                .padding(horizontal = Space.m, vertical = Space.s),
             horizontalArrangement = Arrangement.spacedBy(Space.s),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -322,7 +317,7 @@ internal fun ReadaloudPage(
     Column(Modifier.fillMaxWidth().padding(top = Space.s), verticalArrangement = Arrangement.spacedBy(Space.s)) {
         SampleReadaloudCard(samples)
         Text(
-            tr("first-launch-readaloud-works-with"),
+            tr("first-launch-readaloud-sources"),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

@@ -6,6 +6,7 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -24,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import app.versoreader.shared.design.Layout as Sizes
 import app.versoreader.shared.design.IconButton
 import app.versoreader.shared.design.PressIndication
@@ -97,11 +99,12 @@ internal fun LookupTabs(
 }
 
 @Composable
-internal fun LookupTab(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun LookupTab(label: String, selected: Boolean, fill: Boolean = false, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val reveal = remember { BringIntoViewRequester() }
     val source = remember { MutableInteractionSource() }
-    LaunchedEffect(selected) { if (selected) reveal.bringIntoView() }
+    // A tab that fills its place isn't in a sideways scroll, and mustn't scroll the page to itself.
+    LaunchedEffect(selected) { if (selected && !fill) reveal.bringIntoView() }
     Box(
         modifier = Modifier
             .bringIntoViewRequester(reveal)
@@ -110,7 +113,7 @@ internal fun LookupTab(label: String, selected: Boolean, onClick: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            modifier = Modifier
+            modifier = (if (fill) Modifier.fillMaxWidth() else Modifier)
                 .heightIn(min = Sizes.controlHeight)
                 .clip(Sizes.controlShape)
                 .background(if (selected) colors.primaryContainer else Color.Transparent)
@@ -122,7 +125,8 @@ internal fun LookupTab(label: String, selected: Boolean, onClick: () -> Unit) {
                 label,
                 style = MaterialTheme.typography.labelMedium,
                 color = if (selected) colors.primary else colors.onSurface,
-                maxLines = 1,
+                maxLines = if (fill) Int.MAX_VALUE else 1,
+                textAlign = TextAlign.Center,
             )
         }
     }

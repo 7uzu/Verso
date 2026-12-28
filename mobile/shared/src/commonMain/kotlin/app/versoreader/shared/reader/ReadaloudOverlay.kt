@@ -98,6 +98,10 @@ class NarrationPlayer(val player: AudioPlayer, val timer: SleepTimer, val sound:
  */
 internal data class NarrationMark(val cues: List<Int>, val style: ReadaloudHighlight, val areas: List<Rect>)
 
+/** An underline's thickness, and how far a tint reaches past a line's ends. */
+internal val NARRATION_LINE = 2.5.dp
+internal val NARRATION_PADDING = 3.dp
+
 /**
  * The mark for [shape]. An underline runs below the letters' own, where a saved
  * underline is drawn, so both stay visible on one sentence. A tint reaches [padding] past the text where a line

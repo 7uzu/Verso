@@ -24,7 +24,7 @@ class ReadaloudDemoTest {
     @Test
     fun clipStartsAtTheRequestedSentence() {
         assertEquals(
-            "Mr. Enfield and the lawyer were on the other side of the by-street; but when they came abreast of the entry, the former lifted up his cane and pointed.",
+            "“And now,” said the other, “how did you know me?”",
             ReadaloudDemo.cues.first().text,
         )
         assertTrue(ReadaloudDemo.AUDIO_ASSET.endsWith(".m4a"))

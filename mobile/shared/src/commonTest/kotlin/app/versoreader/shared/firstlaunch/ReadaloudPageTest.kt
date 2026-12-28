@@ -74,10 +74,10 @@ class ReadaloudPageTest {
         assertEquals(0, activeCueIndex(player.state.value.positionMs))
 
         player.play()
-        player.advanceTo(5_000)
+        player.advanceTo(4_479)
         assertEquals(0, activeCueIndex(player.state.value.positionMs))
 
-        player.advanceTo(11_140)
+        player.advanceTo(4_480)
         assertEquals(1, activeCueIndex(player.state.value.positionMs))
 
         player.advanceTo(ReadaloudDemo.DURATION_MS)
@@ -97,13 +97,16 @@ class ReadaloudPageTest {
         val links = passage.text.getLinkAnnotations(0, passage.text.length)
         assertEquals(ReadaloudDemo.cues.size, links.size)
         assertEquals(ReadaloudDemo.cues.map { it.text }, links.map { passage.text.text.substring(it.start, it.end) })
+        val paragraphs = passage.text.text.split('\n')
+        assertEquals(5, paragraphs.size)
+        assertEquals(ReadaloudDemo.cues.takeLast(2).joinToString(" ") { it.text }, paragraphs.last())
         assertEquals(Color.Blue, (links[0].item as LinkAnnotation.Clickable).styles?.style?.color)
         assertEquals(Color.Unspecified, (links[1].item as LinkAnnotation.Clickable).styles?.style?.color)
 
         val second = links[1].item as LinkAnnotation.Clickable
         second.linkInteractionListener!!.onClick(second)
-        assertEquals(listOf(11_140), player.seeks)
-        assertEquals(DemoAudioState(playing = true, positionMs = 11_140), player.state.value)
+        assertEquals(listOf(4_480), player.seeks)
+        assertEquals(DemoAudioState(playing = true, positionMs = 4_480), player.state.value)
     }
 
     @Test
