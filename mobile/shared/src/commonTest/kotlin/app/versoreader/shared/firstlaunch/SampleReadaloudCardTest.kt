@@ -11,7 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class SampleReadaloudCardTest {
-    private val id = "speckled-band"
+    private val id = "jekyll-hyde"
     private val sample = SampleInfo(id, "Title", "Author", "", "en", 60, 100, "story.epub", "0".repeat(64))
     private val ready = SamplesSnapshot(1, false, false, null, listOf(sample), null, emptyList(), null)
 

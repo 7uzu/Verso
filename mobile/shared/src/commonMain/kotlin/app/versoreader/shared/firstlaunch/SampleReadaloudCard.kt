@@ -27,7 +27,7 @@ import app.versoreader.shared.dictionaries.formatSize
 import app.versoreader.shared.i18n.tr
 import kotlinx.coroutines.launch
 
-private const val SAMPLE_ID = "speckled-band"
+private const val SAMPLE_ID = "jekyll-hyde"
 
 internal sealed interface SampleOffer {
     data object Loading : SampleOffer
