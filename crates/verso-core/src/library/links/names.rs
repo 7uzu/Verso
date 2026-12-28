@@ -451,7 +451,7 @@ pub(super) fn similarity(a: &str, b: &str) -> Option<f64> {
         }
     }
     let distance = row[y.len()];
-    (distance <= limit && numbers(a) == numbers(b)).then(|| 1.0 - distance as f64 / longest as f64)
+    (distance <= limit && numbers(a) == numbers(b)).then_some(1.0 - distance as f64 / longest as f64)
 }
 
 /// The words of an author's field that names no one.
