@@ -85,6 +85,14 @@ fn wait_snapshot(
     }
 }
 
+/// Waits until the worker has read `samples.json` and the snapshot that brings is drained. The first drain always
+/// gives a snapshot, often before that; from here on an idle worker has nothing left to tell.
+fn wait_loaded(samples: &Samples) -> SamplesSnapshot {
+    wait_snapshot(samples, |_| samples.runner.state.lock_unpoisoned().saved_loaded);
+    samples.drain().expect("drain");
+    samples.snapshot().expect("snapshot")
+}
+
 fn wait_events(samples: &Samples, mut pred: impl FnMut(&SamplesEvent) -> bool) -> Vec<SamplesEvent> {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut all = Vec::new();
@@ -613,7 +621,7 @@ fn corrupt_samples_json_falls_back_cleanly() {
     std::fs::write(app.paths.data.join("samples.json"), b"{not valid json").unwrap();
 
     let (_lib, samples) = open_test_samples(&app, waker, &server.url(""));
-    let (snap, _) = wait_snapshot(&samples, |s| s.revision >= 1);
+    let snap = wait_loaded(&samples);
     assert!(snap.installed.is_empty());
     assert!(snap.catalog_error.is_none());
 }
@@ -798,7 +806,7 @@ fn cancel_queued_download_and_cancel_when_idle() {
     let (_lib, samples) = open_test_samples(&app, waker, &server.url(""));
 
     // Cancel when idle is a no-op (no failure emitted)
-    let (before_idle, _) = wait_snapshot(&samples, |s| s.revision >= 1);
+    let before_idle = wait_loaded(&samples);
     samples.cancel("speckled-band".into()).unwrap();
     assert!(samples.drain().unwrap().is_empty());
     assert!(samples.snapshot().unwrap().failed.is_none());
