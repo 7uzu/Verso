@@ -857,6 +857,8 @@ fn crash_notice_survives_until_sent_or_explicitly_dismissed() -> anyhow::Result<
     for (index, dismiss) in [false, true].into_iter().enumerate() {
         std::fs::write(reports.join(format!("crash-20261122-12300{index}.txt")), "crash")?;
         let mut books = Books::with_store(&t, screen, Rc::new(Worker::stub()), store.clone());
+        // The scan's own toast (the fixture's missing /other/books) comes first.
+        wait_while(&mut books, &t, screen, |b| b.scanning);
         let notice = books.home_view.notice_rect.center();
         with_cx(&t, screen, |cx| {
             tap(&mut books, notice, cx);
