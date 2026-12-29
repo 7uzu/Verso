@@ -5,7 +5,7 @@
 //! wake doesn't reach the server; `service` drops them). `pushed`, `refused`
 //! and `backfilled` (the first *Sync now*'s backfill ran) belong to `login`;
 //! when it changes ([`State::for_login`]), `refused` and `backfilled` clear
-//! while `pushed` is parked under the old login's fingerprint and given back
+//! while `pushed` and `places` are parked under the old login's fingerprint and given back
 //! when that login returns (the last [`MAX_PARKED_PUSHED`] other logins are
 //! kept), so switching servers or accounts keeps our own records ours. The
 //! keys and `pending` stay, as they don't depend on the account. A book's
@@ -83,7 +83,11 @@ pub struct State {
     /// Whether the first *Sync now* for `login` has queued previously opened
     /// syncable books from the library.
     pub backfilled: bool,
-    /// Other logins' `pushed`, oldest first, at most [`MAX_PARKED_PUSHED`].
+    /// `login` was used before and is back: what was read under another one
+    /// since goes with that *Sync now* too.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub returned: bool,
+    /// Other logins' `pushed` and `places`, oldest first, at most [`MAX_PARKED_PUSHED`].
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "read_parked_pushed")]
     parked_pushed: Vec<ParkedPushed>,
 }
@@ -182,9 +186,9 @@ impl State {
     }
     /// Scopes `pushed`, `refused`, and `backfilled` to `login`. When the
     /// login changes, the old login's non-empty `pushed` is parked under its
-    /// fingerprint (keeping the newest [`MAX_PARKED_PUSHED`] logins and
-    /// dropping the oldest) and the new login's parked `pushed` is restored if
-    /// there is one; `refused` and `backfilled` clear. `keys` and `pending`
+    /// fingerprint with its `places` (keeping the newest [`MAX_PARKED_PUSHED`] logins and
+    /// dropping the oldest) and the new login's parked ones are restored if
+    /// there are any (`returned`); `refused` and `backfilled` clear. `keys` and `pending`
     /// stay. Returns `true` when any login-scoped data changed; otherwise the
     /// new login is saved with the next change, so a login change on an empty
     /// state writes nothing.
@@ -196,7 +200,8 @@ impl State {
         let old_pushed = std::mem::take(&mut self.pushed);
         let old_places = std::mem::take(&mut self.places);
         let restored = self.parked_pushed.iter().position(|p| p.login == login).map(|i| self.parked_pushed.remove(i));
-        let mut changed = !old_pushed.is_empty() || restored.is_some();
+        let returned = restored.is_some();
+        let mut changed = !old_pushed.is_empty() || returned;
         if !old_pushed.is_empty() && !old_login.is_empty() {
             self.parked_pushed.retain(|p| p.login != old_login);
             self.parked_pushed.push(ParkedPushed { login: old_login, pushed: old_pushed, places: old_places });
@@ -213,6 +218,7 @@ impl State {
         self.refused.clear();
         self.clock = None;
         self.backfilled = false;
+        self.returned = returned;
         changed
     }
     fn forget_parked(&mut self, id: &str) {

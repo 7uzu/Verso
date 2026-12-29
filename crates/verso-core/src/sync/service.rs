@@ -50,7 +50,9 @@
 //! - A login's first *Sync now* that reaches the server backfills: it queues
 //!   every opened syncable book the server takes from `library.json` and
 //!   `books/<id>.json` (`Hooks::opened_books`, read once) that isn't pending
-//!   or pushed yet, and sets `backfilled`. An empty library index leaves it
+//!   or pushed yet, and sets `backfilled`. Back on a login used before
+//!   (`State::returned`), a book whose place isn't the one it was pushed at
+//!   (`State::places`) goes too. An empty library index leaves it
 //!   unset.
 //! - The record that stopped a send is remembered (`refused`) and offered
 //!   when an open or wake doesn't reach the server (checking off, offline,
@@ -1617,7 +1619,8 @@ impl Worker {
     }
 
     /// Queues previously opened syncable books once per login, on the first
-    /// online *Sync now*.
+    /// online *Sync now*. Back on a login used before, those it has no push of
+    /// and those whose place changed since that push.
     fn backfill(&mut self, config: &Config) {
         if self.state.backfilled {
             return;
@@ -1637,10 +1640,10 @@ impl Worker {
             // we switched accounts. Check that key before skipping it.
             let renamed = config.matching == Matching::Filename
                 && self.state.cached_path(&book.id).is_some_and(|old| old.file_name() != book.path.file_name());
-            if !renamed && (named || self.state.pushed.contains_key(&book.id)) {
+            if !renamed && (named || self.has_book(&book)) {
                 continue;
             }
-            if self.ensure_key(config, &book.id, &book.path).is_none() || self.state.pushed.contains_key(&book.id) {
+            if self.ensure_key(config, &book.id, &book.path).is_none() || self.has_book(&book) {
                 continue;
             }
             if !pending {
@@ -1651,10 +1654,19 @@ impl Worker {
             queued += 1;
         }
         self.state.backfilled = true;
+        self.state.returned = false;
         self.save();
         if queued > 0 {
             log::info!("sync: backfill queued {queued} books");
         }
+    }
+
+    /// The backfill needn't queue `book`: this login got it and, if it is back
+    /// after another one, got it at this place. A push by an older build says
+    /// no place, so it counts as changed: the send reads the server first.
+    fn has_book(&self, book: &OpenedBook) -> bool {
+        self.state.pushed.contains_key(&book.id)
+            && (!self.state.returned || self.state.places.get(&book.id) == Some(&book.local.position))
     }
 
     /// Whether KOSync/Readest should handle `id` at `path`.

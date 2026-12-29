@@ -1505,7 +1505,10 @@ you've opened before, the most recently opened first. Verso skips books
 with a newer position on another device and shows the card when you next
 open them. Later taps send the open book's position and any other pending
 positions. After you switch to another server or account, the first
-**Sync now** sends all your books again. If another device read further in a
+**Sync now** sends all your books again. When you go back to an account you
+used before, it sends only the books whose place has changed since that account
+last got them. Verso remembers this for the last three accounts besides the one
+in use. If another device read further in a
 book on the new account, Verso offers that position instead of sending over
 it.
 

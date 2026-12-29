@@ -2452,3 +2452,60 @@ fn sync_now_still_reports_a_stopped_page_after_a_restart() {
         assert_eq!(t.sync_now(), if reported { conflict } else { Ok(()) }, "{name}");
     }
 }
+
+/// Back on an earlier account, the first *Sync now* also sends the books read
+/// on since it last got them, but not over a newer place there. Unchanged
+/// ones stay unsent. A push whose place an older build didn't save counts as
+/// changed.
+#[test]
+fn returning_to_an_account_sends_what_changed_since() {
+    for (preset, older_build) in [(Preset::Other, false), (Preset::Other, true), (Preset::CrossPoint, false)] {
+        let mut t = setup(Some(Direction::Manual));
+        lock(&t.config).preset = preset;
+        let paths = ["a", "b", "c"].map(|id| t.file(&format!("{id}.epub")));
+        let library = |changed: &str| {
+            let place = |id: &str| if id == "a" { "/first" } else { changed }.to_owned();
+            let books = ["a", "b", "c"].iter().zip(&paths).zip([30, 20, 10]);
+            *lock(&t.opened) = Some(books.map(|((id, path), at)| opened(id, path.clone(), &place(id), at)).collect());
+        };
+        library("/first");
+        assert_eq!(t.sync_now(), Ok(()));
+        let first = std::mem::replace(&mut lock(&t.config).username, "other".into());
+        library("/second");
+        assert_eq!(t.sync_now(), Ok(()));
+        // The fake keeps one record per book for both accounts.
+        for key in ["a.epub", "b.epub"] {
+            lock(&t.fake.records).get_mut(key).unwrap().timestamp = 1;
+        }
+        t.record_for("c.epub", "PHONE", 50_000);
+        if preset == Preset::CrossPoint {
+            // Behind ours: only a page read now would go over it.
+            let mut records = lock(&t.fake.records);
+            (records.get_mut("c.epub").unwrap().position, records.get_mut("c.epub").unwrap().percent) =
+                (None, Some(0.05));
+        }
+        if older_build {
+            let path = State::path(&t.data);
+            let mut state: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            for parked in state["parked_pushed"].as_array_mut().unwrap() {
+                parked.as_object_mut().unwrap().remove("places").expect("saved");
+            }
+            std::fs::write(&path, state.to_string()).unwrap();
+            t.restart(false);
+        }
+        lock(&t.config).username = first;
+        let before = t.fake.requests().len();
+        assert_eq!(t.sync_now(), Ok(()));
+        let requests = t.fake.requests().split_off(before);
+        let sent: Vec<_> = requests.iter().filter(|r| r.starts_with("PUT")).map(String::as_str).collect();
+        let expected: &[&str] =
+            if older_build { &["PUT a.epub /first", "PUT b.epub /second"] } else { &["PUT b.epub /second"] };
+        assert_eq!(sent, expected, "{preset:?}, older build {older_build}");
+        assert!(t.state().refused.contains_key("c"), "{preset:?}: read further there");
+        // Once: nothing is queued again.
+        *lock(&t.stored) = t.state().refused.get("c").map(Seen::of);
+        let before = t.fake.requests().len();
+        assert_eq!(t.sync_now(), Ok(()));
+        assert_eq!(t.fake.requests().len(), before);
+    }
+}

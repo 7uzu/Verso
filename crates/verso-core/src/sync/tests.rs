@@ -126,11 +126,13 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty_but_an_unreadable_on
     parked.device_id = "ABC".into();
     parked.for_login("A");
     parked.pushed.insert("b1".into(), 7);
+    parked.places.insert("b1".into(), Position("/p".into()));
     assert!(parked.for_login("B"));
     parked.save(&path)?;
     let mut back = State::load(&path)?;
     assert_eq!(back, parked, "parked pushed round trip");
     assert!(back.for_login("A"));
+    assert_eq!((back.places.len(), back.returned), (1, true));
     assert_eq!(back.pushed.get("b1"), Some(&7));
     std::fs::write(&path, r#"{"device_id":"ABC","pushed":{"b1":5},"parked_pushed":7}"#)?;
     let broken_parked = State::load(&path)?;
