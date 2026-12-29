@@ -278,6 +278,7 @@ unsafe extern "C" {
     ) -> c_int;
 
     pub fn verso_cre_load(doc: *mut VersoCreDoc, path: *const c_char, fallback_lang: *const c_char) -> c_int;
+    #[cfg(unix)]
     pub fn verso_cre_load_fd(
         doc: *mut VersoCreDoc,
         fd: c_int,
