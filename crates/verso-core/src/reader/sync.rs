@@ -50,6 +50,13 @@ impl Triggers {
         Self { pull_due: Some(Trigger::Open), ..Self::default() }
     }
 
+    /// Sync was turned on over the open book, perhaps after a while Off: as
+    /// [`Self::opened`], but what was sent last stays, so a page not sent yet
+    /// still goes.
+    pub fn turned_on(&mut self) {
+        *self = Self { sent: self.sent.take(), ..Self::opened() };
+    }
+
     /// A pull goes with the next page shown (`Trigger::Wake` after a wake).
     pub fn pull_with_next_page(&mut self, trigger: Trigger) {
         self.pull_due = Some(trigger);
@@ -139,7 +146,9 @@ impl Triggers {
     /// The page shown is `page` now, the same place in another layout: that
     /// is no move, and a refused send still goes again.
     pub fn laid_out_again(&mut self, page: &Position) {
-        self.sent = Some(page.clone());
+        if self.sent.is_some() {
+            self.sent = Some(page.clone());
+        }
     }
 }
 

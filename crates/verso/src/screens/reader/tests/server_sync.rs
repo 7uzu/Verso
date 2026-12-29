@@ -1051,6 +1051,60 @@ fn sync_off_drops_only_the_servers_offer() {
     }
 }
 
+/// Off and on again loses no page still to send, nor one read meanwhile; a page
+/// already sent, or only laid out again meanwhile, still isn't sent. Sync first
+/// turned on over the open book starts from the page shown then.
+#[test]
+fn turning_sync_off_and_on_keeps_what_is_still_to_send() {
+    type Step = fn(&mut Reader);
+    fn nothing(_: &mut Reader) {}
+    fn turn(r: &mut Reader) {
+        show(r, 1);
+    }
+    fn sleep(r: &mut Reader) {
+        turn(r);
+        r.on_sleep();
+    }
+    fn lay_out(r: &mut Reader) {
+        relayout(r);
+        let page = relaid(r, 2, "page-1b");
+        display(r, page);
+        r.after_present();
+    }
+    let cases: [(&str, bool, Step, Step, &[&str]); 7] = [
+        ("unsent", true, turn, nothing, &["page-1"]),
+        ("read while off", true, nothing, turn, &["page-1"]),
+        ("unsent, laid out while off", true, turn, lay_out, &["page-1b"]),
+        ("not moved", true, nothing, nothing, &[]),
+        ("only laid out while off", true, nothing, lay_out, &[]),
+        ("sent before", true, sleep, nothing, &["page-1"]),
+        ("off at the open", false, lay_out, turn, &[]),
+    ];
+    for (name, on_at_open, before, while_off, expected) in cases {
+        for frame in [true, false] {
+            let t = setup_with(Some(Direction::Automatic), always());
+            let mut reader = opened_at_0(&t);
+            reader.book_path = Some(t.book.path.clone());
+            if !on_at_open {
+                change_sync(&t, &mut reader, |c| c.on = false);
+                reader.sync = Default::default();
+            }
+            before(&mut reader);
+            t.service.wait_idle();
+            if on_at_open {
+                change_sync(&t, &mut reader, |c| c.on = false);
+            }
+            while_off(&mut reader);
+            change_sync(&t, &mut reader, |c| c.on = true);
+            if frame {
+                reader.after_present();
+            }
+            reader.close().unwrap();
+            assert_eq!(sent(&t), expected, "{name}, frame {frame}");
+        }
+    }
+}
+
 /// Another login loses no page still to send, also through a new layout, and
 /// a new layout alone is still no move. After taking the old server's offer,
 /// the page left for it isn't sent, and the page taken is news to the new one.

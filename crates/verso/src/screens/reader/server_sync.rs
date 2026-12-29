@@ -17,9 +17,10 @@
 //! login, it stays unanswered, and a page waiting to be sent stays too:
 //! nothing goes out until then, and later the server's newer record refuses
 //! it. The service also knows the open book, so *Sync now* from Settings
-//! checks it too. Turning sync on or off in Settings starts or forgets it for
-//! the open book; another login drops the old one's offers
-//! and replies and checks again (`login_changed`). A saved highlight change
+//! checks it too. Turning sync on or off in Settings starts or stops it for
+//! the open book, and a page not sent yet goes once it is on again; another
+//! login drops the old one's offers and replies and checks again
+//! (`login_changed`). A saved highlight change
 //! is told to the service (`Job::Annotated`), whatever the sync settings.
 //!
 //! What is sent is the last page that reached the screen in a full layout
@@ -93,7 +94,8 @@ pub(super) struct State {
 }
 
 impl Reader {
-    /// The book opened with `saved`: a pull goes with its first page.
+    /// The book opened with `saved`, or sync was turned on over it: a pull goes
+    /// with the next page shown.
     pub(super) fn start_sync(&mut self, path: &std::path::Path, saved: &BookState) {
         let config = &self.settings.progress_sync;
         if !config.on || !verso_core::sync::config::syncable(path) {
@@ -108,14 +110,18 @@ impl Reader {
         };
         let sync = self.store.sync();
         sync.set_open(book.clone(), self.bars.opened);
-        self.sync = State { book: Some(book), triggers: Triggers::opened(), ..State::default() };
+        self.sync.book = Some(book);
+        self.sync.woke = false;
+        self.sync.triggers.turned_on();
         sync.set_waker(self.worker.waker());
     }
 
     /// Settings saved a new progress sync setup over the open book. Leaving
-    /// Off starts sync for it as opening it would; going Off forgets it, so
-    /// *Sync now* no longer checks it, and drops the server's offer. A new
-    /// reading interval starts again from the next page shown.
+    /// Off starts sync for it as opening it would; going Off closes it for the
+    /// service, so *Sync now* no longer checks it, and drops the server's
+    /// offer. A page not sent by then, or read while Off, still goes once sync
+    /// is on again. A new reading interval starts again from the next page
+    /// shown.
     pub(super) fn sync_config_changed(&mut self, config: &Config) {
         let old = std::mem::replace(&mut self.settings.progress_sync, config.clone());
         if old.send_every != config.send_every {
@@ -128,20 +134,19 @@ impl Reader {
             let saved = self.store.book(&self.id);
             self.start_sync(&path, &saved);
         } else if was && !config.on {
-            if self.sync.book.is_some() {
+            if self.sync.book.take().is_some() {
                 self.store.sync().closed(self.bars.opened);
             }
-            self.sync = State::default();
-            self.drop_server_offer();
+            self.login_changed();
         } else if was && old.login() != config.login() {
             self.login_changed();
         }
     }
 
-    /// Another server, account or book naming: what the old one offered is
-    /// dropped unrecorded, also one taken whose page isn't on screen, and the
-    /// new one is checked with the next page shown. A page not sent yet still
-    /// goes, to the new one.
+    /// Another server, account or book naming, or Off: what the old one
+    /// offered is dropped unrecorded, also one taken whose page isn't on
+    /// screen, and the new one is checked with the next page shown. A page not
+    /// sent yet still goes, to the new one.
     fn login_changed(&mut self) {
         let unseen = matches!(self.sync.transition, Transition::ServerLanding(_));
         if self.sync.landing.is_some() || unseen {
@@ -263,10 +268,8 @@ impl Reader {
     }
 
     /// A frame reached the screen: the due pull, and a push while reading.
+    /// While Off only the page is noted, for when sync is on again.
     pub(super) fn sync_presented(&mut self, now: Instant) {
-        if self.sync.book.is_none() {
-            return;
-        }
         let Some(page) = self.shown.clone() else { return };
         // A preview sits at or just before the real page: nothing of it is
         // handed over or sent, as `lifecycle::save` saves nothing of it.
@@ -288,6 +291,9 @@ impl Reader {
                 }
             }
             self.sync.presented = Some((page.position.clone(), page.progress));
+        }
+        if self.sync.book.is_none() {
+            return;
         }
         // Nor is a page left for the server's, still on its way.
         let held = preview || self.sync.taken().is_some();
