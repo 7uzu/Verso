@@ -802,17 +802,12 @@ fn read_bounded_image(path: &Path, limit: u64) -> Result<Vec<u8>> {
 /// The picture `name` of a folder audiobook: a regular file in the folder
 /// itself, never one a link there leads to.
 fn folder_cover(folder: &Path, name: &str) -> Result<Vec<u8>> {
-    use std::os::unix::fs::OpenOptionsExt;
     ensure!(is_file_name(name) && cover_rank(name).is_some(), "not a folder's cover: {name}");
     let path = folder.join(name);
     let reader = if super::source::is_linked(&path) {
         super::source::open(&path)?
     } else {
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            // Without blocking on a pipe by that name.
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)?;
+        let file = open_no_follow(&path)?;
         ensure!(file.metadata()?.is_file(), "cover is not a file");
         super::source::Reader::File(file)
     };
@@ -820,6 +815,23 @@ fn folder_cover(folder: &Path, name: &str) -> Result<Vec<u8>> {
     reader.take(epub::IMAGE_LIMIT + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= epub::IMAGE_LIMIT, "cover image exceeds {} bytes", epub::IMAGE_LIMIT);
     Ok(bytes)
+}
+
+/// Opens a file but not what a link leads to, and without blocking on a pipe
+/// by that name.
+#[cfg(unix)]
+fn open_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)
+}
+/// Looked at first: the flag that opens a link itself also opens what stands
+/// in for a file kept in OneDrive or deduplicated, not its content.
+#[cfg(windows)]
+fn open_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err(std::io::Error::other("cover is not a file"));
+    }
+    std::fs::File::open(path)
 }
 
 /// Whether the cover picture `bytes`, named `name`, is [`near_square`],

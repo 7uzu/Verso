@@ -13,8 +13,7 @@ use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
-    os::unix::fs::FileExt,
+    io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 const MAX_WORD_BYTES: usize = 4096;
@@ -213,9 +212,39 @@ fn read_syn_record<'a>(
 pub fn query_fits(query: &str) -> bool {
     query.len() <= MAX_WORD_BYTES && fold(query.trim()).len() <= MAX_WORD_BYTES
 }
+/// Fills `buf` from `at`, wherever the file's own offset is.
+#[cfg(unix)]
+fn read_exact_at(file: &File, buf: &mut [u8], at: u64) -> io::Result<()> {
+    std::os::unix::fs::FileExt::read_exact_at(file, buf, at)
+}
+/// Also moves the file's own offset, which nothing here reads by afterwards.
+#[cfg(windows)]
+fn read_exact_at(file: &File, buf: &mut [u8], at: u64) -> io::Result<()> {
+    fill_from(buf, at, |buf, at| std::os::windows::fs::FileExt::seek_read(file, buf, at))
+}
+/// Calls `read` until `buf` is full, as it may give less than asked.
+#[cfg(any(windows, test))]
+fn fill_from(
+    mut buf: &mut [u8],
+    mut at: u64,
+    mut read: impl FnMut(&mut [u8], u64) -> io::Result<usize>,
+) -> io::Result<()> {
+    while !buf.is_empty() {
+        match read(buf, at) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(n) => {
+                buf = &mut buf[n..];
+                at += n as u64;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
 fn read_u64_at(file: &File, at: u64) -> Result<u64> {
     let mut b = [0; 8];
-    file.read_exact_at(&mut b, at)?;
+    read_exact_at(file, &mut b, at)?;
     Ok(u64::from_le_bytes(b))
 }
 fn read_u64(r: &mut impl Read) -> Result<u64> {
@@ -267,7 +296,7 @@ fn read_record<T>(
     let want = (len - at).min(INLINE_READ as u64) as usize;
     ensure!(want >= RECORD, "Truncated cached index record");
     let mut inline = [0u8; INLINE_READ];
-    file.read_exact_at(&mut inline[..want], at)?;
+    read_exact_at(file, &mut inline[..want], at)?;
     let next = u64::from_le_bytes(inline[..8].try_into()?);
     let offset = u64::from_le_bytes(inline[8..16].try_into()?);
     let size = u32::from_le_bytes(inline[16..20].try_into()?);
@@ -286,7 +315,7 @@ fn read_record<T>(
     let have = want - RECORD;
     let mut words = vec![0u8; words_len];
     words[..have].copy_from_slice(&inline[RECORD..want]);
-    file.read_exact_at(&mut words[have..], at + want as u64)?;
+    read_exact_at(file, &mut words[have..], at + want as u64)?;
     let key = std::str::from_utf8(&words[..klen])?;
     let word = std::str::from_utf8(&words[klen..])?;
     f(hdr, key, word)
@@ -421,7 +450,8 @@ pub fn adopt(prebuilt: &Path, path: &Path, cache: &Path) -> Result<bool> {
     fs::create_dir_all(cache)?;
     let (dest, fingerprint) = cache_location(path, cache)?;
     // Stamped before the move, so the cache never holds an unstamped file.
-    file.write_all_at(fingerprint.as_bytes(), 0)?;
+    file.rewind()?;
+    file.write_all(fingerprint.as_bytes())?;
     file.sync_all()?;
     drop(file);
     match fs::rename(prebuilt, &dest) {
@@ -652,6 +682,8 @@ impl Index {
             }
             out.flush()?;
             out.get_ref().sync_all()?;
+            // Some Windows file systems don't rename an open file.
+            drop(out);
             fs::rename(&temp, dest)?;
             Ok(())
         })();
@@ -740,6 +772,27 @@ impl Index {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_read_by_position_goes_on_after_a_short_one() {
+        let file = b"0123456789";
+        let mut calls = 0;
+        // Interrupted first, then at most three bytes at a time.
+        let mut read = |buf: &mut [u8], at: u64| {
+            calls += 1;
+            if calls == 1 {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let rest = &file[file.len().min(at as usize)..];
+            let n = rest.len().min(buf.len()).min(3);
+            buf[..n].copy_from_slice(&rest[..n]);
+            Ok(n)
+        };
+        let mut buf = [0; 8];
+        fill_from(&mut buf, 1, &mut read).unwrap();
+        assert_eq!(&buf, b"12345678");
+        assert_eq!(fill_from(&mut buf, 5, &mut read).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+    }
 
     fn info(count: u32, syn_count: u32) -> Info {
         Info { name: String::new(), count, syn_count, index_size: 0, wide: false, types: String::new() }

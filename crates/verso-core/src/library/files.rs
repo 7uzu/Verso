@@ -3,11 +3,13 @@
 //! store's folder and its books are read-only: edits refuse them as source or
 //! destination.
 use super::LibraryIndex;
+use crate::disk;
 use crate::library::format::{self, BookFormat, TextFiles, store_folders};
 use crate::store::Store;
 use anyhow::{Context, Result, bail, ensure};
 use caseless::Caseless;
 use std::collections::HashSet;
+#[cfg(unix)]
 use std::ffi::CStr;
 use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
@@ -27,6 +29,8 @@ pub fn check_name(name: &str) -> Result<()> {
     // can't show or copy a file whose name has them.
     ensure!(!name.contains(WINDOWS_RESERVED), "Names cannot contain \\ : * ? \" < > |");
     ensure!(name.len() <= MAX_NAME_BYTES, "Names can be at most {MAX_NAME_BYTES} bytes long");
+    #[cfg(windows)]
+    ensure!(crate::disk::keeps_name(name), "Windows can't use this name");
     Ok(())
 }
 
@@ -78,9 +82,9 @@ pub fn is_store_books_folder(folder: &Path) -> bool {
 /// resolved when both exist, so a link into the folder is refused too.
 pub fn in_store_books(path: &Path) -> bool {
     store_folders().iter().any(|store| {
-        super::collections::normalize(path).starts_with(store)
-            || match (std::fs::canonicalize(path), std::fs::canonicalize(store)) {
-                (Ok(path), Ok(store)) => path.starts_with(store),
+        disk::within(&super::collections::normalize(path), store)
+            || match (disk::real(path), crate::disk::real(store)) {
+                (Ok(path), Ok(store)) => disk::within(&path, &store),
                 _ => false,
             }
     })
@@ -116,34 +120,34 @@ pub fn rename_folder(path: &Path, name: &str) -> Result<PathBuf> {
     };
     ensure!(meta.is_dir(), "This is no longer a folder");
     let target = parent.join(name);
-    if same_entry(&meta, &target) {
+    if same_entry(path, &meta, &target) {
         // Only the case changes, on case-insensitive storage (the Kindle's
         // FAT): the new name finds this folder, and renaming straight to it
         // leaves the name as it was. Go through a free name in between.
         let between = parent.join(format!("{name}.renaming"));
         ensure!(std::fs::symlink_metadata(&between).is_err(), "That name is already taken");
-        std::fs::rename(path, &between).context("Couldn't rename folder")?;
-        if let Err(e) = std::fs::rename(&between, &target) {
-            let _ = std::fs::rename(&between, path);
+        disk::replace(path, &between).context("Couldn't rename folder")?;
+        if let Err(e) = disk::replace(&between, &target) {
+            let _ = disk::replace(&between, path);
             return Err(e).context("Couldn't rename folder");
         }
         return Ok(target);
     }
     let target = validate_name(parent, name)?;
-    std::fs::rename(path, &target).context("Couldn't rename folder")?;
+    disk::replace(path, &target).context("Couldn't rename folder")?;
     Ok(target)
 }
 
-/// `target` names the entry `meta` describes: a case-only change of its
-/// name on case-insensitive storage.
+/// `target` names the entry at `path`, which `meta` describes: a case-only
+/// change of its name on case-insensitive storage.
 #[cfg(unix)]
-fn same_entry(meta: &std::fs::Metadata, target: &Path) -> bool {
+fn same_entry(_path: &Path, meta: &std::fs::Metadata, target: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     std::fs::symlink_metadata(target).is_ok_and(|t| (t.dev(), t.ino()) == (meta.dev(), meta.ino()))
 }
-#[cfg(not(unix))]
-fn same_entry(_meta: &std::fs::Metadata, _target: &Path) -> bool {
-    false
+#[cfg(windows)]
+fn same_entry(path: &Path, _meta: &std::fs::Metadata, target: &Path) -> bool {
+    disk::identity(target).is_ok_and(|target| disk::identity(path).is_ok_and(|path| path == target))
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -293,7 +297,7 @@ fn remove_folder_files(path: &Path, index: &LibraryIndex) -> Deletion {
     let books: Vec<_> = index
         .books
         .iter()
-        .filter(|b| b.path.starts_with(path))
+        .filter(|b| disk::within(&b.path, path))
         .filter(|b| {
             error.is_none()
                 || std::fs::symlink_metadata(&b.path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
@@ -407,7 +411,7 @@ pub fn delete_selection(items: &[DeleteItem], index: &LibraryIndex, store: &Stor
                         index
                             .empty_folders
                             .iter()
-                            .filter(|p| p.starts_with(path))
+                            .filter(|p| disk::within(p, path))
                             .filter(|p| {
                                 std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
                             })
@@ -531,12 +535,12 @@ fn move_target(
     choice: Option<ClashChoice>,
     free: impl Fn(&Path) -> Result<bool>,
 ) -> Result<MoveOutcome> {
-    let source = std::fs::canonicalize(path).context("The source no longer exists")?;
-    let dest = std::fs::canonicalize(destination).context("The destination no longer exists")?;
+    let source = disk::real(path).context("The source no longer exists")?;
+    let dest = disk::real(destination).context("The destination no longer exists")?;
     ensure!(dest.is_dir(), "Choose a destination folder");
     ensure!(source.parent() != Some(dest.as_path()), "Choose a different folder");
     if !book {
-        ensure!(!dest.starts_with(&source), "Cannot move a folder inside itself");
+        ensure!(!disk::within(&dest, &source), "Cannot move a folder inside itself");
     }
     let meta = std::fs::symlink_metadata(path)?;
     ensure!(if book { meta.is_file() } else { meta.is_dir() }, "The source has changed");
@@ -554,6 +558,9 @@ fn move_target(
 /// Refuse replacement atomically where available. Kindle's FUSE mount rejects
 /// RENAME_NOREPLACE, so recheck immediately before ordinary rename there, as for
 /// folder renaming. That fallback cannot exclude a concurrent external writer.
+#[cfg(windows)]
+pub(crate) use crate::disk::rename_new as rename_free;
+#[cfg(unix)]
 pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
     let from_c = std::ffi::CString::new(from.as_os_str().as_bytes())?;
@@ -569,7 +576,7 @@ pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
     }
     Err(error)
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn rename_exclusive(from: &CStr, to: &CStr) -> libc::c_long {
     // SAFETY: both C strings live through the syscall; it retains no pointers.
     unsafe {
@@ -588,6 +595,7 @@ fn rename_exclusive(from: &CStr, to: &CStr) -> libc::c_int {
     // SAFETY: both C strings live through the call; it retains no pointers.
     unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) }
 }
+#[cfg(unix)]
 fn rename_checked(from: &Path, to: &Path) -> std::io::Result<()> {
     match std::fs::symlink_metadata(to) {
         Ok(_) => return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists)),

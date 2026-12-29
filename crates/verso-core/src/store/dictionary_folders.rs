@@ -3,6 +3,7 @@
 //! listed here. Writes are synchronous: the file is tiny and only written on a
 //! deliberate tap.
 use super::{Store, atomic};
+use crate::disk;
 use crate::library::collections::normalize;
 use crate::lock::MutexExt;
 use anyhow::{Context, Result, ensure};
@@ -94,7 +95,7 @@ fn clean(folders: impl IntoIterator<Item = PathBuf>) -> Result<Vec<PathBuf>> {
     for folder in folders {
         ensure!(folder.is_absolute(), "Dictionary folder is not an absolute path: {}", folder.display());
         let folder = normalize(&folder);
-        if !result.contains(&folder) {
+        if !result.iter().any(|f| disk::same(f, &folder)) {
             result.push(folder);
         }
     }
@@ -107,11 +108,11 @@ fn clean(folders: impl IntoIterator<Item = PathBuf>) -> Result<Vec<PathBuf>> {
 /// Missing folders are compared by spelling only.
 pub fn find_dictionary_folder(folders: &[PathBuf], folder: &Path) -> Option<usize> {
     let folder = normalize(folder);
-    if let Some(i) = folders.iter().position(|f| normalize(f) == folder) {
+    if let Some(i) = folders.iter().position(|f| disk::same(&normalize(f), &folder)) {
         return Some(i);
     }
-    let real = std::fs::canonicalize(&folder).ok()?;
-    folders.iter().position(|f| std::fs::canonicalize(f).is_ok_and(|r| r == real))
+    let real = disk::real(&folder).ok()?;
+    folders.iter().position(|f| disk::real(f).is_ok_and(|r| r == real))
 }
 
 /// `folders` plus `folder`, or `Err(index)` of the row that already names it.

@@ -1,6 +1,6 @@
 use super::*;
 use std::collections::HashMap;
-use std::os::unix::net::UnixStream;
+use std::os::{fd::OwnedFd, unix::net::UnixStream};
 use std::sync::atomic::AtomicUsize;
 use std::time::Instant;
 

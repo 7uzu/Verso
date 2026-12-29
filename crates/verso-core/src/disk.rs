@@ -1,0 +1,281 @@
+//! File calls and path rules that Unix and Windows see differently, under one
+//! name for the rest of the core. On Unix each is the plain standard call or
+//! comparison.
+//!
+//! On Windows a path is kept and saved as the user knows it (`C:\Books\Dune.epub`):
+//! [`real`] takes off the `\\?\` that `canonicalize` adds, and the standard
+//! library adds it back by itself for a path over 260 characters. Two names
+//! there never differ by case alone, so whether a path is inside a folder is
+//! asked with [`within`] or [`tail`], never by comparing text.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// How long [`retrying`] waits after each refusal, about 0.4 s in all.
+const PAUSES: [u64; 7] = [2, 5, 10, 25, 50, 100, 200];
+
+/// Where `path` leads, links resolved.
+pub fn real(path: &Path) -> io::Result<PathBuf> {
+    let real = std::fs::canonicalize(path)?;
+    #[cfg(windows)]
+    let real = windows::plain(&real).into_owned();
+    Ok(real)
+}
+
+/// Whether `path` is `folder` or inside it.
+pub fn within(path: &Path, folder: &Path) -> bool {
+    tail(path, folder).is_some()
+}
+
+/// Whether two paths are spelled alike, as the system compares names.
+pub fn same(a: &Path, b: &Path) -> bool {
+    tail(a, b).is_some_and(|rest| rest.as_os_str().is_empty())
+}
+
+/// The part of `path` below `folder`, empty for the folder itself; None
+/// outside it.
+pub fn tail<'a>(path: &'a Path, folder: &Path) -> Option<&'a Path> {
+    let rest = path.strip_prefix(folder).ok();
+    #[cfg(windows)]
+    let rest = rest.or_else(|| windows::tail(path, folder));
+    rest
+}
+
+/// Renames `from` over whatever `to` is, in one step: a reader finds the old
+/// file or the new one.
+pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    retrying(|| std::fs::rename(from, to))
+}
+
+/// `call`, repeated for a moment while another program has the file open. A
+/// virus scanner or indexer on Windows opens new files in a way that keeps
+/// them from being renamed; nothing does on Unix.
+pub(crate) fn retrying<T>(mut call: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for pause in PAUSES {
+        match call() {
+            Err(e) if is_busy(&e) => std::thread::sleep(Duration::from_millis(pause)),
+            done => return done,
+        }
+    }
+    call()
+}
+
+/// ERROR_ACCESS_DENIED (which a file open elsewhere can also give),
+/// ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION.
+fn is_busy(error: &io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33))
+}
+
+/// Whether Windows keeps `name`, a name without separators, as it is. It
+/// drops dots and spaces from the end, opens a device for some names, and
+/// takes what follows a colon for a stream inside the file.
+#[cfg(any(windows, test))]
+pub(crate) fn keeps_name(name: &str) -> bool {
+    !name.ends_with(['.', ' ']) && !name.contains(':') && !is_device_name(name)
+}
+
+/// Whether `name` is a device on Windows in every folder, whatever its case
+/// and extension: `CON`, `nul.epub`, `Com1 .txt`.
+#[cfg(any(windows, test))]
+pub(crate) fn is_device_name(name: &str) -> bool {
+    let base = name.split(['.', ':']).next().unwrap_or(name).trim_end_matches(' ').to_ascii_uppercase();
+    if ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&base.as_str()) {
+        return true;
+    }
+    let port = base.strip_prefix("COM").or_else(|| base.strip_prefix("LPT"));
+    let mut number = port.unwrap_or_default().chars();
+    matches!((number.next(), number.next()), (Some('0'..='9' | '¹' | '²' | '³'), None))
+}
+
+/// `name` for a new file or folder, changed only on Windows and there only
+/// when it is a device's.
+pub(crate) fn not_a_device(name: String) -> String {
+    #[cfg(windows)]
+    if is_device_name(&name) {
+        return format!("_{name}");
+    }
+    name
+}
+
+#[cfg(windows)]
+pub(crate) use windows::{deleted, identity, plain, rename_new, space};
+
+#[cfg(windows)]
+mod windows {
+    use super::{is_device_name, retrying};
+    use std::borrow::Cow;
+    use std::ffi::{OsStr, OsString};
+    use std::fs::File;
+    use std::io;
+    use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle};
+    use std::path::{Component, Path, PathBuf, Prefix};
+    use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_STANDARD_INFO,
+        FileStandardInfo, GetDiskFreeSpaceExW, GetFileInformationByHandle, GetFileInformationByHandleEx, MoveFileExW,
+    };
+
+    /// `path` without `\\?\`, unless a name in it means something else then.
+    pub fn plain(path: &Path) -> Cow<'_, Path> {
+        let mut parts = path.components();
+        let Some(Component::Prefix(prefix)) = parts.next() else { return Cow::Borrowed(path) };
+        let mut plain = match prefix.kind() {
+            Prefix::VerbatimDisk(letter) => OsString::from(format!("{}:", char::from(letter))),
+            Prefix::VerbatimUNC(server, share) => unc(server, share),
+            _ => return Cow::Borrowed(path),
+        };
+        let changes = |name: &OsStr| {
+            let name = name.to_string_lossy();
+            name.ends_with(['.', ' ']) || is_device_name(&name)
+        };
+        let rest = parts.as_path();
+        if rest.components().any(|c| matches!(c, Component::Normal(name) if changes(name))) {
+            return Cow::Borrowed(path);
+        }
+        plain.push(rest);
+        Cow::Owned(PathBuf::from(plain))
+    }
+
+    fn unc(server: &OsStr, share: &OsStr) -> OsString {
+        let mut unc = OsString::from(r"\\");
+        unc.push(server);
+        unc.push(r"\");
+        unc.push(share);
+        unc
+    }
+
+    pub fn tail<'a>(path: &'a Path, folder: &Path) -> Option<&'a Path> {
+        let mut rest = path.components();
+        for part in folder.components() {
+            if !same_part(rest.next()?, part) {
+                return None;
+            }
+        }
+        Some(rest.as_path())
+    }
+
+    fn same_part(a: Component, b: Component) -> bool {
+        match (a, b) {
+            (Component::Prefix(a), Component::Prefix(b)) => match (a.kind(), b.kind()) {
+                (Prefix::Disk(a) | Prefix::VerbatimDisk(a), Prefix::Disk(b) | Prefix::VerbatimDisk(b)) => {
+                    a.eq_ignore_ascii_case(&b)
+                }
+                (
+                    Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share),
+                    Prefix::UNC(server_b, share_b) | Prefix::VerbatimUNC(server_b, share_b),
+                ) => same_name(server, server_b) && same_name(share, share_b),
+                (a, b) => a == b,
+            },
+            (Component::Normal(a), Component::Normal(b)) => same_name(a, b),
+            (a, b) => a == b,
+        }
+    }
+
+    /// Compares names as the file system does, without case or language.
+    fn same_name(a: &OsStr, b: &OsStr) -> bool {
+        if a == b {
+            return true;
+        }
+        let (a, b): (Vec<u16>, Vec<u16>) = (a.encode_wide().collect(), b.encode_wide().collect());
+        let (Ok(a_len), Ok(b_len)) = (i32::try_from(a.len()), i32::try_from(b.len())) else { return false };
+        // SAFETY: both pointers are valid for the lengths given with them.
+        unsafe { CompareStringOrdinal(a.as_ptr(), a_len, b.as_ptr(), b_len, 1) == CSTR_EQUAL }
+    }
+
+    /// `path` for a system call, NUL-terminated and, as the standard library
+    /// does for its own calls, free of the 260-character limit.
+    fn wide(path: &Path) -> io::Result<Vec<u16>> {
+        let full = std::path::absolute(path)?;
+        let text: Vec<u16> = full.as_os_str().encode_wide().collect();
+        let (prefix, rest) = match full.components().next() {
+            Some(Component::Prefix(prefix)) => match prefix.kind() {
+                Prefix::Disk(_) => (r"\\?\", &text[..]),
+                // `\\server\share` goes on after its two separators.
+                Prefix::UNC(..) => (r"\\?\UNC\", &text[2..]),
+                _ => ("", &text[..]),
+            },
+            _ => ("", &text[..]),
+        };
+        let mut wide: Vec<u16> = prefix.encode_utf16().chain(rest.iter().copied()).collect();
+        if wide.contains(&0) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        wide.push(0);
+        Ok(wide)
+    }
+
+    /// Renames `from` to `to`, failing with `AlreadyExists` when something else
+    /// has that name. A change of case alone is a rename to a free name.
+    pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+        let (from, to) = (wide(from)?, wide(to)?);
+        // SAFETY: both strings end in NUL and outlive the call. Without flags
+        // it neither replaces a file nor copies one to another drive.
+        retrying(|| match unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } {
+            0 => Err(io::Error::last_os_error()),
+            _ => Ok(()),
+        })
+    }
+
+    /// The volume and number of the file or folder at `path` itself: the same
+    /// for every spelling of its name.
+    pub fn identity(path: &Path) -> io::Result<(u32, u64)> {
+        let file = File::options()
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: an open handle and a structure the call fills.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok((info.dwVolumeSerialNumber, u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow)))
+    }
+
+    /// Whether the open `file` has no name left, or loses it on closing.
+    pub fn deleted(file: &File) -> bool {
+        let mut info = FILE_STANDARD_INFO::default();
+        // SAFETY: an open handle, and a structure of the size and kind asked for.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                FileStandardInfo,
+                (&raw mut info).cast(),
+                size_of::<FILE_STANDARD_INFO>() as u32,
+            )
+        };
+        ok != 0 && (info.DeletePending || info.NumberOfLinks == 0)
+    }
+
+    /// Free bytes for this user, whose quota may be smaller than the drive,
+    /// and all bytes on the drive that holds `path`.
+    pub fn space(path: &Path) -> io::Result<(u64, u64)> {
+        // The call takes folders only.
+        let folder = if path.is_file() { path.parent().unwrap_or(path) } else { path };
+        let folder = wide(folder)?;
+        let (mut free, mut total) = (0, 0);
+        // SAFETY: the string ends in NUL; the numbers outlive the call.
+        match unsafe { GetDiskFreeSpaceExW(folder.as_ptr(), &mut free, &mut total, std::ptr::null_mut()) } {
+            0 => Err(io::Error::last_os_error()),
+            _ => Ok((free, total)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_windows_would_change_are_known() {
+        for name in ["CON", "nul.epub", "Com1 .txt", "LPT9.tar.gz", "com¹", "aux"] {
+            assert!(is_device_name(name) && !keeps_name(name), "{name}");
+        }
+        for name in ["Book.", "Book ", "01.mp3:stream"] {
+            assert!(!keeps_name(name), "{name}");
+        }
+        for name in ["Console.epub", "COM.epub", "COM10", "_NUL.epub", "Null", ".hidden", "Том 1.epub"] {
+            assert!(keeps_name(name), "{name}");
+        }
+    }
+}

@@ -15,6 +15,7 @@
 //! a phone's linked folders.
 use super::LibraryIndex;
 use super::groups::Browse;
+use crate::disk;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -128,7 +129,7 @@ impl Collections {
         // Placed when the other folders are known.
         let mut audiobooks: HashMap<Cow<'_, Path>, usize> = HashMap::new();
         for (i, book) in index.books.iter().enumerate().filter(|(_, b)| b.available) {
-            let path = normalize_cow(&book.path);
+            let path = spelled_under(normalize_cow(&book.path), &roots);
             if let Some(store) = &store_books
                 && super::format::is_store_book_in(&path, store)
             {
@@ -165,7 +166,7 @@ impl Collections {
             }
         }
         for path in &index.empty_folders {
-            let path = normalize_cow(path);
+            let path = spelled_under(normalize_cow(path), &roots);
             if audiobooks.contains_key(&path) {
                 continue;
             }
@@ -374,8 +375,29 @@ impl Collections {
     }
 }
 
+/// `path` with the start of it spelled as the root it is in, for a tree whose
+/// folders are looked up by path. Only Windows has other spellings of one:
+/// `c:\books\Dune.epub` is in `C:\Books`.
+fn spelled_under<'a>(path: Cow<'a, Path>, roots: &[PathBuf]) -> Cow<'a, Path> {
+    if !cfg!(windows) || roots.iter().any(|root| path.starts_with(root)) {
+        return path;
+    }
+    let found = roots.iter().find_map(|root| Some((root, disk::tail(&path, root)?)));
+    match found {
+        Some((root, tail)) if tail.as_os_str().is_empty() => Cow::Owned(root.clone()),
+        Some((root, tail)) => Cow::Owned(root.join(tail)),
+        None => path,
+    }
+}
+
+/// `Path::starts_with` for normalized paths.
+#[cfg(windows)]
+fn beneath(path: &Path, root: &Path) -> bool {
+    path.starts_with(root)
+}
 /// `Path::starts_with` for normalized paths, comparing bytes instead of
 /// parsing components.
+#[cfg(unix)]
 fn beneath(path: &Path, root: &Path) -> bool {
     let (path, root) = (path.as_os_str().as_encoded_bytes(), root.as_os_str().as_encoded_bytes());
     path.starts_with(root) && (path.len() == root.len() || root.ends_with(b"/") || path[root.len()] == b'/')
@@ -390,7 +412,15 @@ pub fn normalize(path: &Path) -> PathBuf {
     normalize_cow(path).into_owned()
 }
 
+/// [`normalize`], borrowing a path that is already normal. Windows has two
+/// separators and longer roots, so there the parts are always put together.
+#[cfg(windows)]
+pub fn normalize_cow(path: &Path) -> Cow<'_, Path> {
+    let built = rebuild(&disk::plain(path));
+    if built.as_os_str() == path.as_os_str() { Cow::Borrowed(path) } else { Cow::Owned(built) }
+}
 /// [`normalize`], borrowing a path that is already normal (as indexed paths are).
+#[cfg(unix)]
 pub fn normalize_cow(path: &Path) -> Cow<'_, Path> {
     // Normal: no `.` or `..` parts, no doubled or trailing separator.
     let bytes = path.as_os_str().as_encoded_bytes();
@@ -421,7 +451,8 @@ pub fn distinct_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
     let roots: Vec<_> = roots.iter().map(|r| normalize(r)).collect();
     let mut result: Vec<PathBuf> = Vec::new();
     for root in &roots {
-        if !roots.iter().any(|r| root != r && root.starts_with(r)) && !result.contains(root) {
+        let inside = |r: &PathBuf| !disk::same(root, r) && disk::within(root, r);
+        if !roots.iter().any(inside) && !result.iter().any(|r| disk::same(r, root)) {
             result.push(root.clone());
         }
     }

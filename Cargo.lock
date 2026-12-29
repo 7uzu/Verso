@@ -7614,6 +7614,7 @@ dependencies = [
  "verso-update",
  "verso-wordforms",
  "whatlang",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

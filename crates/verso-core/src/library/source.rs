@@ -16,6 +16,13 @@
 //! to a file with no name ([`Staging`]), which the system frees on close or
 //! when the process dies.
 //!
+//! Windows has no open files without a name. There the copy keeps its name and
+//! is opened to be deleted on its last close, also when the process dies, and
+//! nobody else may delete it before. So a file in the staging folder that
+//! can't be deleted is a copy still open, and one that can was left by a power
+//! cut: the next copy sweeps it. The engines take no descriptors on Windows
+//! ([`Descriptor`]), so no app there has linked books yet.
+//!
 //! What the provider gives is checked against what was added
 //! ([`Opener::check`]), so a place or highlight never lands in other bytes.
 //! Its calls can hang and can't be interrupted, only left behind: [`Calls`]
@@ -24,8 +31,8 @@
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::fd::{AsRawFd, OwnedFd};
-use std::os::unix::fs::FileExt;
+#[cfg(unix)]
+use std::os::{fd::AsRawFd, unix::fs::FileExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock, mpsc};
@@ -398,7 +405,10 @@ impl Read for Reader {
         match self {
             Self::File(file) => file.read(buf),
             Self::Held { file, at } => {
+                #[cfg(unix)]
                 let n = file.read_at(buf, *at)?;
+                #[cfg(windows)]
+                let n = std::os::windows::fs::FileExt::seek_read(&**file, buf, *at)?;
                 *at += n as u64;
                 Ok(n)
             }
@@ -461,9 +471,16 @@ pub fn open_unchecked(path: &Path) -> io::Result<Reader> {
     if is_linked(path) { SOURCES.open_with(path, false) } else { File::open(path).map(Reader::File) }
 }
 
+/// What [`descriptor`] gives an engine: nothing on Windows, where the engines
+/// open books by path only.
+#[cfg(unix)]
+pub type Descriptor = std::os::fd::OwnedFd;
+#[cfg(windows)]
+pub type Descriptor = std::convert::Infallible;
+
 /// A descriptor an engine may own, read by position only. None for an
 /// ordinary path, which engines open themselves.
-pub fn descriptor(path: &Path) -> io::Result<Option<OwnedFd>> {
+pub fn descriptor(path: &Path) -> io::Result<Option<Descriptor>> {
     if is_linked(path) { SOURCES.descriptor(path).map(Some) } else { Ok(None) }
 }
 
@@ -546,7 +563,13 @@ impl Sources {
         seekable(self.provider(path)?.open(path, Caller::Background(&|| false), verify)?).map(Reader::File)
     }
 
-    fn descriptor(&self, path: &Path) -> io::Result<OwnedFd> {
+    #[cfg(windows)]
+    fn descriptor(&self, _: &Path) -> io::Result<Descriptor> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    #[cfg(unix)]
+    fn descriptor(&self, path: &Path) -> io::Result<Descriptor> {
         match self.held(path)? {
             Some(file) => Ok(file.try_clone()?.into()),
             None => Ok(seekable(self.provider(path)?.open(path, Caller::Background(&|| false), true)?)?.into()),
@@ -591,7 +614,7 @@ fn seekable(file: File) -> io::Result<File> {
 
 /// Whether a staged copy is still open here. The engine may hold the last
 /// book's for a moment after it closed, on a descriptor only the system knows.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn staged(dir: &Path) -> bool {
     let (Ok(dir), Ok(open)) = (dir.canonicalize(), std::fs::read_dir("/proc/self/fd")) else { return false };
     open.flatten().any(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to != dir && to.starts_with(&dir)))
@@ -613,6 +636,37 @@ fn staged(dir: &Path) -> bool {
         (unsafe { libc::fstat(fd, &mut stat) }) == 0
             && copies.iter().any(|(at, dev, ino)| at == dir && *dev == stat.st_dev as u64 && *ino == stat.st_ino)
     })
+}
+
+/// Deletes the copies nobody has open on the way (see the module comment).
+#[cfg(windows)]
+fn staged(dir: &Path) -> bool {
+    use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
+    let Ok(copies) = std::fs::read_dir(dir) else { return false };
+    let open = |e: io::Error| e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32);
+    // Every one is tried, so no left copy waits for an open one.
+    copies.flatten().filter(|copy| std::fs::remove_file(copy.path()).is_err_and(open)).count() > 0
+}
+
+/// A new empty copy, which goes with its last descriptor.
+#[cfg(unix)]
+fn create_copy(name: &Path) -> io::Result<File> {
+    let file = File::options().read(true).write(true).create_new(true).open(name)?;
+    std::fs::remove_file(name)?;
+    Ok(file)
+}
+#[cfg(windows)]
+fn create_copy(name: &Path) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
+    use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_FLAG_DELETE_ON_CLOSE, FILE_SHARE_READ};
+    File::options()
+        .write(true)
+        .create_new(true)
+        .access_mode(GENERIC_READ | GENERIC_WRITE | DELETE)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+        .open(name)
 }
 
 /// Copies a stream into `staging`, one book at a time.
@@ -638,8 +692,7 @@ fn stage(mut from: File, staging: &Staging, stop: &AtomicBool) -> io::Result<Fil
     }
     let mut room = StrideReservation::new(staging.space, staging.dir, 0).map_err(full)?;
     let name = staging.dir.join(format!("{}-{}", std::process::id(), SOURCES.next.fetch_add(1, Ordering::Relaxed)));
-    let mut to = File::options().read(true).write(true).create_new(true).open(&name)?;
-    std::fs::remove_file(&name)?;
+    let mut to = create_copy(&name)?;
     #[cfg(target_os = "macos")]
     {
         use std::os::unix::fs::MetadataExt;
@@ -672,6 +725,30 @@ fn stage(mut from: File, staging: &Staging, stop: &AtomicBool) -> io::Result<Fil
     }
 }
 
+/// Whether a read won't wait, asked for up to [`PATIENCE`].
+#[cfg(windows)]
+fn readable(file: &File) -> io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType};
+    use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+    let handle = file.as_raw_handle();
+    // SAFETY: the handle stays open for both calls, and the pipe's bytes are
+    // only counted, into a number that outlives the call.
+    unsafe {
+        if GetFileType(handle) != FILE_TYPE_PIPE {
+            return Ok(true);
+        }
+        let mut waiting = 0;
+        // A closed pipe fails here, and its end is there to read.
+        if PeekNamedPipe(handle, null_mut(), 0, null_mut(), &mut waiting, null_mut()) == 0 || waiting > 0 {
+            return Ok(true);
+        }
+    }
+    std::thread::sleep(PATIENCE);
+    Ok(false)
+}
+#[cfg(unix)]
 fn readable(file: &File) -> io::Result<bool> {
     let mut poll = libc::pollfd { fd: file.as_raw_fd(), events: libc::POLLIN, revents: 0 };
     // SAFETY: one valid pollfd for a descriptor that stays open.
