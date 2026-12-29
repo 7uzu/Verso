@@ -2020,6 +2020,7 @@ static bool isIndentDropped( css_style_ref_t style, bool is_rtl ) {
         r#"extern "C" {
 #include <windows.h>
 }
+#include <fcntl.h>
 #include <string>
 
 /// Verso: a path as Windows' own calls take it
@@ -2065,6 +2066,39 @@ static HANDLE versoOpenFile( const lString32 & path, DWORD access, DWORD create 
         return INVALID_HANDLE_VALUE;
     }
     return file;
+}
+
+/// Verso: how config/ftsystem_windows.c opens a font
+extern "C" FILE * versoOpenFont( const char * path )
+{
+    HANDLE file = versoOpenFile( Utf8ToUnicode( path ), GENERIC_READ, OPEN_EXISTING );
+    if ( file == INVALID_HANDLE_VALUE )
+        return NULL;
+    int fd = _open_osfhandle( (intptr_t)file, _O_RDONLY|_O_BINARY );
+    if ( fd < 0 ) {
+        CloseHandle( file );
+        return NULL;
+    }
+    FILE * res = _fdopen( fd, "rb" );
+    if ( !res )
+        _close( fd );
+    return res;
+}
+
+/// Verso: rename(), tried again for a moment (190 ms in all) while another
+/// program, such as a virus scanner, has one of the files open
+static bool versoRename( const lString32 & from, const lString32 & to )
+{
+    static const DWORD pauses[] = { 5, 10, 25, 50, 100 };
+    std::wstring wfrom = versoWidePath( from ), wto = versoWidePath( to );
+    for ( int i=0; ; i++ ) {
+        if ( MoveFileExW( wfrom.c_str(), wto.c_str(), MOVEFILE_REPLACE_EXISTING ) )
+            return true;
+        DWORD error = GetLastError();
+        if ( i == 5 || (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION) )
+            return false;
+        Sleep( pauses[i] );
+    }
 }
 
 /// Verso: a file name Windows returned
@@ -2115,8 +2149,8 @@ static lString32 versoFromWide( const wchar_t * s )
     // rename() replaces an existing file, which the cache index relies on.
     (
         "crengine/src/lvstream.cpp",
-        "MoveFileW(Utf8ToUnicode(oldname).c_str(), Utf8ToUnicode(newname).c_str())",
-        "MoveFileExW(versoWidePath(Utf8ToUnicode(oldname)).c_str(), versoWidePath(Utf8ToUnicode(newname)).c_str(), MOVEFILE_REPLACE_EXISTING)",
+        "MoveFileW(Utf8ToUnicode(oldname).c_str(), Utf8ToUnicode(newname).c_str()) != 0",
+        "versoRename( Utf8ToUnicode(oldname), Utf8ToUnicode(newname) )",
     ),
     // Paths inside a book use /, also one without a folder: an EPUB with its OPF
     // at the top had no Contents. Windows takes either.

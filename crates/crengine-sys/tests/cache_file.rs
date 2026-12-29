@@ -56,7 +56,7 @@ fn relayouts_keep_the_cache_file_valid() {
         verso_cre_set_logger(logger);
         let hyph = format!("{root}/third_party/crengine/cr3gui/data/hyph");
         assert_eq!(verso_cre_init(c(&hyph).as_ptr(), c(cache.to_str().unwrap()).as_ptr(), 64 << 20), 0);
-        let font = base.join("шрифт.ttf");
+        let font = dir.join("шрифт.ttf");
         std::fs::copy(format!("{root}/assets/fonts/Literata-Regular.ttf"), &font).unwrap();
         assert_eq!(verso_cre_register_font(c(font.to_str().unwrap()).as_ptr()), 0);
         // Before the `writeIndex` fix in build.rs, the 10th layout found a damaged file.
@@ -185,6 +185,8 @@ fn relayouts_keep_the_cache_file_valid() {
     let index = String::from_utf8_lossy(&std::fs::read(cache.join("cr3cache.inx")).unwrap()).into_owned();
     assert!(index.contains("page-list") && index.contains("book.html"), "{index:?}");
     assert!(!cache.join("cr3cache.inx.tmp").exists());
+    // The engine still has the font open.
+    std::fs::remove_file(dir.join("шрифт.ttf")).unwrap();
     let _ = std::fs::remove_dir_all(&base);
     let errors = ERRORS.lock().unwrap();
     let damaged: Vec<_> = errors.iter().filter(|m| m.contains("CRC doesn't match")).collect();

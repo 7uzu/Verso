@@ -45,6 +45,9 @@ pub fn tail<'a>(path: &'a Path, folder: &Path) -> Option<&'a Path> {
 /// Renames `from` over whatever `to` is, in one step: a reader finds the old
 /// file or the new one.
 pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    return windows::replace(from, to);
+    #[cfg(not(windows))]
     retrying(|| std::fs::rename(from, to))
 }
 
@@ -209,6 +212,35 @@ mod windows {
         }
         wide.push(0);
         Ok(wide)
+    }
+
+    /// Windows also refuses to rename over a read-only file, with the same
+    /// error as for one in use. Such a file is made writable at once, and
+    /// read-only again if it can't be replaced after all.
+    #[allow(clippy::permissions_set_readonly_false)] // it means one attribute here
+    pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
+        let mut read_only = None;
+        let done = retrying(|| {
+            let refused = match std::fs::rename(from, to) {
+                Err(e) if e.raw_os_error() == Some(5) && read_only.is_none() => e,
+                done => return done,
+            };
+            let Ok(meta) = std::fs::symlink_metadata(to) else { return Err(refused) };
+            let mut permissions = meta.permissions();
+            if !meta.is_file() || !permissions.readonly() {
+                return Err(refused);
+            }
+            permissions.set_readonly(false);
+            if std::fs::set_permissions(to, permissions).is_err() {
+                return Err(refused);
+            }
+            read_only = Some(meta.permissions());
+            std::fs::rename(from, to)
+        });
+        if let (Err(_), Some(before)) = (&done, read_only) {
+            let _ = std::fs::set_permissions(to, before);
+        }
+        done
     }
 
     /// Renames `from` to `to`, failing with `AlreadyExists` when something else
@@ -407,6 +439,20 @@ mod tests {
         assert_eq!(std::fs::read(&old).unwrap(), b"2");
         assert_eq!(io::read_to_string(&mut reader).unwrap(), "1");
         assert!(!new.exists());
+    }
+
+    #[test]
+    fn a_read_only_file_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let (new, old) = (dir.path().join("new"), dir.path().join("old"));
+        std::fs::write(&old, "1").unwrap();
+        let mut permissions = std::fs::metadata(&old).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&old, permissions).unwrap();
+        std::fs::write(&new, "2").unwrap();
+        replace(&new, &old).unwrap();
+        assert_eq!(std::fs::read(&old).unwrap(), b"2");
+        assert!(!new.exists() && !std::fs::metadata(&old).unwrap().permissions().readonly());
     }
 
     #[test]

@@ -58,6 +58,22 @@ const MAX_ENTRIES: usize = 128;
 /// process's leftovers are swept: a build keeps writing it.
 const STALE_BUILD: std::time::Duration = std::time::Duration::from_secs(600);
 static BUILD_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `fs::rename`, tried again for a moment on Windows, where a virus scanner
+/// that has the new file open keeps it from being renamed.
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    for pause in [5, 25, 100, 250] {
+        match fs::rename(from, to) {
+            // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                std::thread::sleep(std::time::Duration::from_millis(pause));
+            }
+            done => return done,
+        }
+    }
+    fs::rename(from, to)
+}
 type Entry = (String, u64, u32);
 /// The bucket count for a dictionary's headwords and synonyms. Derived from
 /// the `.ifo` counts, which the cache fingerprint covers, so building and
@@ -454,7 +470,7 @@ pub fn adopt(prebuilt: &Path, path: &Path, cache: &Path) -> Result<bool> {
     file.write_all(fingerprint.as_bytes())?;
     file.sync_all()?;
     drop(file);
-    match fs::rename(prebuilt, &dest) {
+    match rename(prebuilt, &dest) {
         Ok(()) => Ok(true),
         // The cache on another filesystem: copy under a build name the sweep
         // knows, then rename.
@@ -464,7 +480,7 @@ pub fn adopt(prebuilt: &Path, path: &Path, cache: &Path) -> Result<bool> {
             let result = (|| {
                 fs::copy(prebuilt, &temp)?;
                 File::open(&temp)?.sync_all()?;
-                fs::rename(&temp, &dest)
+                rename(&temp, &dest)
             })();
             if result.is_err() {
                 let _ = fs::remove_file(&temp);
@@ -684,7 +700,7 @@ impl Index {
             out.get_ref().sync_all()?;
             // Some Windows file systems don't rename an open file.
             drop(out);
-            fs::rename(&temp, dest)?;
+            rename(&temp, dest)?;
             Ok(())
         })();
         if result.is_err() {
