@@ -42,6 +42,7 @@
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
+#[cfg(unix)]
 use std::os::fd::IntoRawFd;
 use std::path::Path;
 use std::sync::Arc;
@@ -1585,8 +1586,7 @@ impl Pdf {
 
     /// [`Self::open`], calling the file `noun` in errors.
     fn open_as(path: &Path, max_store: usize, noun: &str) -> Result<Self> {
-        use std::os::unix::ffi::OsStrExt;
-        let c_path = CString::new(path.as_os_str().as_bytes()).context("the file name has a NUL byte")?;
+        let c_path = CString::new(path.as_os_str().as_encoded_bytes()).context("the file name has a NUL byte")?;
         let fd = crate::library::source::descriptor(path)?;
         // SAFETY: a new context, owned by the returned value or dropped here.
         let ctx = unsafe { sys::vm_ctx_new(max_store) };
@@ -1596,7 +1596,10 @@ impl Pdf {
         // owns the descriptor, and takes the display path as the file's name.
         let code = match fd {
             None => unsafe { sys::vm_open(ctx, c_path.as_ptr(), &mut doc) },
+            #[cfg(unix)]
             Some(fd) => unsafe { sys::vm_open_fd(ctx, fd.into_raw_fd(), c_path.as_ptr(), &mut doc) },
+            #[cfg(windows)]
+            Some(never) => match never {},
         };
         if code != sys::VM_OK {
             // SAFETY: the message is copied before the context is dropped.
@@ -1811,8 +1814,7 @@ pub struct Info {
 /// None when there is none or it is larger than `limit` bytes. Opens a
 /// context of its own like [`info`].
 pub fn archive_entry(path: &Path, name: &str, limit: usize) -> Result<Option<Vec<u8>>> {
-    use std::os::unix::ffi::OsStrExt;
-    let c_path = CString::new(path.as_os_str().as_bytes()).context("the file name has a NUL byte")?;
+    let c_path = CString::new(path.as_os_str().as_encoded_bytes()).context("the file name has a NUL byte")?;
     let c_name = CString::new(name).context("the entry name has a NUL byte")?;
     let fd = crate::library::source::descriptor(path)?;
     // SAFETY: a new context, dropped before returning.
@@ -1822,6 +1824,9 @@ pub fn archive_entry(path: &Path, name: &str, limit: usize) -> Result<Option<Vec
     // SAFETY: ctx is valid; on success data is null or holds len bytes, freed below.
     let code = match fd {
         None => unsafe { sys::vm_archive_entry(ctx, c_path.as_ptr(), c_name.as_ptr(), limit, &mut data, &mut len) },
+        #[cfg(windows)]
+        Some(never) => match never {},
+        #[cfg(unix)]
         Some(fd) => unsafe {
             sys::vm_archive_entry_fd(ctx, fd.into_raw_fd(), c_name.as_ptr(), limit, &mut data, &mut len)
         },

@@ -19,7 +19,7 @@ use crate::library::Stamp;
 use crate::sync::config::Matching;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 
 pub const FILE: &str = "sync-state.json";
@@ -311,9 +311,9 @@ fn read_refused<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<Strin
 /// 32 random hex digits, as KOReader's device ids.
 fn new_device_id() -> String {
     let mut bytes = [0u8; 16];
-    if let Err(e) = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)) {
+    if let Err(e) = crate::entropy::fill(&mut bytes) {
         // Not a secret: only needs to differ from other devices'.
-        log::warn!("reading /dev/urandom: {e}");
+        log::warn!("reading random bytes: {e}");
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         bytes = (now.as_nanos() ^ (u128::from(std::process::id()) << 64)).to_le_bytes();
     }
