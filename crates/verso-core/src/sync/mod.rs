@@ -109,12 +109,19 @@ impl Remote {
     /// than that. Call it once read under its key ([`Self::read_under`]).
     pub fn number(mut self, seen: Option<&Seen>, pushed: u64) -> Self {
         if self.undated {
+            let seen = seen.filter(|s| s.covers(&self));
             let same = |s: &&Seen| {
-                s.timestamp >= pushed && s.covers(&self) && s.device_id == self.device_id && s.position == self.position
+                s.timestamp >= pushed
+                    && s.device_id == self.device_id
+                    && s.position == self.position
+                    && (self.position.is_some() || (s.percent.is_some() && s.percent == self.basis_points()))
             };
             self.timestamp = seen.filter(same).map_or_else(|| next_number(seen, pushed), |s| s.timestamp);
         }
         self
+    }
+    fn basis_points(&self) -> Option<u32> {
+        self.percent.filter(|p| p.is_finite()).map(|p| (p.clamp(0.0, 1.0) * 10_000.0).round() as u32)
     }
     /// Notes the matching, key and login fingerprint it was read under.
     pub fn read_under(mut self, matching: Matching, key: &Key, login: &str) -> Self {
@@ -144,6 +151,12 @@ pub struct Seen {
     pub device_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
+    /// Basis points (0–10,000), for undated records without a position. One
+    /// saved before they were noted can't tell whether the record moved, so
+    /// that record is offered once more: calling it the same could hide a new
+    /// place for good.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<u32>,
     /// The record's matching and key. One saved before they were noted
     /// reads as a file contents one with any key: that was the only
     /// matching then.
@@ -162,6 +175,7 @@ impl Seen {
             timestamp: remote.timestamp,
             device_id: remote.device_id.clone(),
             position: remote.position.clone(),
+            percent: remote.basis_points(),
             matching: remote.matching,
             key: remote.key.clone(),
             login: remote.login.clone(),
@@ -171,11 +185,14 @@ impl Seen {
     /// seen under another (after the matching changed, a renamed file got
     /// a new name key, or the server or account changed) says nothing
     /// about this record. An unknown key or login matches any.
-    fn covers(&self, remote: &Remote) -> bool {
-        let same = |a: Option<&str>, b: Option<&str>| a.is_none() || b.is_none() || a == b;
-        self.matching == remote.matching
-            && same(self.key.as_ref().map(|k| k.0.as_str()), remote.key.as_ref().map(|k| k.0.as_str()))
-            && same(self.login.as_deref(), remote.login.as_deref())
+    pub fn covers(&self, remote: &Remote) -> bool {
+        self.covers_key(remote.matching, remote.key.as_ref(), remote.login.as_deref())
+    }
+
+    fn covers_key(&self, matching: Matching, key: Option<&Key>, login: Option<&str>) -> bool {
+        self.matching == matching
+            && self.key.as_ref().zip(key).is_none_or(|(a, b)| a == b)
+            && self.login.as_deref().zip(login).is_none_or(|(a, b)| a == b)
     }
 }
 
@@ -252,15 +269,23 @@ impl std::fmt::Display for SyncError {
 }
 impl std::error::Error for SyncError {}
 
+/// What the server returned for a position sent to it.
+#[derive(Debug, PartialEq)]
+pub enum PushReply {
+    Timestamp(u64),
+    NoTimestamp,
+    /// The adapter already checked what the server kept.
+    ReadBack(Remote),
+}
+
 /// A sync server, behind one protocol. URLs, headers and how a book is
 /// named stay in the adapter.
 pub trait Server: Send + Sync {
     /// How this server names a book; cached per file stamp (`state`).
     fn book_key(&self, path: &Path) -> io::Result<Key>;
     fn pull(&self, key: &Key) -> Result<Option<Remote>, SyncError>;
-    /// Sends a position, with the book's details when given; returns the
-    /// server's timestamp for it, None when it gives none.
-    fn push(&self, key: &Key, local: &Local, details: Option<&Details>) -> Result<Option<u64>, SyncError>;
+    /// Sends a position, with the book's details when given.
+    fn push(&self, key: &Key, local: &Local, details: Option<&Details>) -> Result<PushReply, SyncError>;
     /// Sends a batch of highlight items for the book `key` named; returns
     /// how many the server accepted. The default answers 404 (no clippings
     /// API), which is what a server without one says.

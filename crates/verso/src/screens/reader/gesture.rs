@@ -70,24 +70,17 @@ impl Reader {
         if self.reading_mark_touch(&g, cx) {
             return Action::None;
         }
-        // The KOReader card's buttons answer it. A touch elsewhere counts as
-        // Stay here, and does what it would have done anyway.
+        // The offer card's buttons answer it. A touch elsewhere does what it
+        // would do anyway: a page turn answers it too (`step`).
         if self.card_visible()
             && let Some(card) = self.offer.card_mut()
+            && let (true, answer) = card.on_gesture(&g)
         {
-            match card.on_gesture(&g) {
-                (true, answer) => {
-                    cx.redraw(); // pressed feedback
-                    if let Some(answer) = answer {
-                        self.offer_answer(answer, Some(cx));
-                    }
-                    return Action::None;
-                }
-                (false, _) if !matches!(g, Gesture::Down(_) | Gesture::Move(_)) => {
-                    self.offer_answer(offer::Answer::Stay, Some(cx));
-                }
-                (false, _) => {}
+            cx.redraw(); // pressed feedback
+            if let Some(answer) = answer {
+                self.offer_answer(answer, Some(cx));
             }
+            return Action::None;
         }
         // Touches on the pills never turn pages or select text.
         if self.pill_gesture(&g, cx) {

@@ -279,6 +279,7 @@ impl Books {
         self.worker.send(Command::Hinting(font_hinting));
         self.worker.send(Command::Open {
             readaloud: Default::default(),
+            storyteller: false,
             generation: self.generation,
             path,
             language,

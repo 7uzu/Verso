@@ -89,7 +89,6 @@ impl Screen for Reader {
     }
 
     fn top_drawer_opened(&mut self) {
-        self.offer_answer(offer::Answer::Stay, None);
         // Settings opens from the drawer: a pending text or layout save would
         // otherwise be written over what it changes. A failure shows in the pill.
         let _ = self.flush_text_settings();
@@ -245,9 +244,6 @@ impl Screen for Reader {
     /// zone, and page an open list or card as a swipe on it would; over a
     /// selection or other overlays they do nothing.
     fn on_key(&mut self, key: KeyAction, cx: &mut EventCx) -> Action {
-        if self.card_visible() {
-            self.offer_answer(offer::Answer::Stay, Some(cx));
-        }
         // Over the end-of-book sheet, back closes it and turns back.
         if matches!(self.overlay, Overlay::End(_)) {
             if key.step() < 0 {
@@ -434,8 +430,13 @@ impl Screen for Reader {
             let saved = self.store.settings();
             let before_rtl = self.is_rtl();
             let before_hide = self.effective_hide_notes();
+            let offered = |r: &Self| (r.offer.card().is_some(), r.sync.pill.is_some());
+            let before_offered = offered(self);
             self.sync_settings(&saved);
-            if self.is_rtl() != before_rtl || self.effective_hide_notes() != before_hide {
+            if self.is_rtl() != before_rtl
+                || self.effective_hide_notes() != before_hide
+                || offered(self) != before_offered
+            {
                 cx.redraw();
             }
             self.sync_lookup_size(&saved, cx);

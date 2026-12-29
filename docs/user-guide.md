@@ -358,9 +358,9 @@ on), including everything inside it. It defaults to that folder or group, or to
 matter: `di tim` finds *Đi tìm*, and `елка` finds *Ёлка*.
 
 The touch keyboard types in **English** by default. Verso also has **Deutsch**,
-**Español**, **Dansk**, **Norsk**, **Svenska / Suomi** (one layout for Swedish
-and Finnish), **Русский**, **Українська**, **العربية** (Arabic) and **עברית**
-(Hebrew) layouts. Turn the ones you want on in
+**Español**, **Magyar**, **Dansk**, **Norsk**, **Svenska / Suomi** (one layout
+for Swedish and Finnish), **Русский**, **Українська**, **العربية** (Arabic) and
+**עברית** (Hebrew) layouts. Turn the ones you want on in
 **Settings → Display → Interface → Keyboard layouts**. The globe key then
 switches between the layouts you turned on. The keyboard has Shift
 (double-tap it for Caps Lock), `123` and `ABC` to switch to symbols and back,
@@ -1375,7 +1375,8 @@ Below them are the **Server** page, the **Sync options** page and **Sync now**.
 haven't been sent yet, and checks the open book. If the server's record for one
 book can't be read, that book is skipped and tried again next time, and the
 others are still sent. The same happens when the server answers 409 for a book,
-as Komga does when its library holds two copies of it, and when the server accepts a book's first
+as Komga does when its library holds two copies of it, when the server says
+that what Verso sends for a book is too large (413), and when the server accepts a book's first
 position but then has no record of it. This usually means the address or
 username isn't the account you look at elsewhere, and the line under **Sync
 now** says so. If the server keeps none of the books Verso sends, automatic
@@ -1480,15 +1481,22 @@ The **Sync options** page sets when the Automatic directions run:
 
 When another device has a newer position, Verso shows a card like
 *"Phone: p. 214 · 62% · 2 hours ago"*, with **Stay here**
-and **Go there**. An answer that arrives after you've turned the page, or after
-the Kindle wakes, shows as a small pill over the page instead. It goes away on
-the next turn, or when you tap its `×`. Verso never jumps on its own: **Go there** is the only thing
-that moves you, and it leaves a way back.
+and **Go there**. Turning the page counts as **Stay here**. Opening the menu
+only hides the card: it comes back when you close the menu. If you go to
+another page in a different way, such as from Contents, the offer moves to a
+small pill over the page. An answer that arrives after you've turned the page,
+or after the Kindle wakes, shows in the pill too. The pill goes away on the next
+turn, or when you tap its `×`. Verso never jumps on its own: **Go there** is
+the only thing that moves you, and it leaves a way back.
+
+Until you answer, Verso doesn't send your place over the other device's. If you
+close the book without answering, Verso offers the position again the next time
+you open it.
 
 A newer position can be earlier in the book. If another device has a new
 position you haven't seen, Verso keeps it on the server and doesn't send
 yours. **Sync now** then names the device, the book and the place. It says so
-again until you open the book and choose. Verso remembers the position so it
+again until you open the book and choose, also after Verso restarts. Verso remembers the position so it
 can offer it the next time you open the book, even with checking on Manual
 or without a network.
 
@@ -1504,7 +1512,10 @@ you've opened before, the most recently opened first. Verso skips books
 with a newer position on another device and shows the card when you next
 open them. Later taps send the open book's position and any other pending
 positions. After you switch to another server or account, the first
-**Sync now** sends all your books again. If another device read further in a
+**Sync now** sends all your books again. When you go back to an account you
+used before, it sends only the books whose place has changed since that account
+last got them. Verso remembers this for the last three accounts besides the one
+in use. If another device read further in a
 book on the new account, Verso offers that position instead of sending over
 it.
 
