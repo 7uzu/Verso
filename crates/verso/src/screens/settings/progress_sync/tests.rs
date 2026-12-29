@@ -7,8 +7,10 @@ use super::*;
 use crate::app_store::Store;
 use crate::platform::TextInput;
 use crate::screens::Screen;
+use crate::screens::settings::model::Kind;
 use crate::screens::settings::screen::SettingsPage;
 use crate::screens::settings::screen::tests::{back, draw, env, settle, tap, with_cx};
+use crate::ui::widgets::Toast;
 use std::time::Duration;
 use verso_core::net::test_server::{Reply as NetReply, Server};
 use verso_core::sync::config::{Config, Direction, ReadestLogin, WifiRule};
@@ -336,6 +338,25 @@ fn the_stopped_note_shows_while_either_direction_is_automatic() {
         let newer = verso_core::sync::Newer { book: book.into(), device: device.into(), percent };
         let conflict = verso_core::sync::SyncError::Conflict(newer);
         assert_eq!(format::sync_error_for(&conflict, sync.preset, L10n::default()), expected);
+    }
+    // However long the device's name, a toast on the smallest screen has room
+    // for it, the place and the start of the title ("…" where it is cut).
+    let (t, screen) = (Theme::for_dpi(167), Rect::new(0, 0, 600, 800));
+    let room = Toast::new("", None, Instant::now()).rect(screen.w, screen, screen.h, &t).w - t.mm(12.0);
+    let mut text = crate::gfx::TextRenderer::new();
+    for &l10n in crate::i18n::locales() {
+        for device in ["", "Living Room Tablet", "SAMSUNG GALAXY TAB", "Большой планшет", "客厅里的大平板电脑", "📚🛋️"]
+        {
+            for percent in [None, Some(100)] {
+                let device = device.repeat(9);
+                let newer = verso_core::sync::Newer { book: "…".into(), device: device.clone(), percent };
+                let toast = format::sync_error_for(&verso_core::sync::SyncError::Conflict(newer), sync.preset, l10n);
+                let needed = text.width(&toast, t.body).ceil() as i32;
+                assert!(needed <= room, "{}: {toast:?} needs {needed} px of {room}", l10n.code());
+                let start: String = device.chars().take(3).collect();
+                assert!(toast.contains(&start), "{}: {toast:?} names the device", l10n.code());
+            }
+        }
     }
 }
 
@@ -936,9 +957,30 @@ fn a_401_under_readest_says_readest_signed_this_device_out() {
     let _ = (t, screen);
 }
 
+/// The labels cut off on the drawn `page`: a choice's above its segments, and
+/// a link's beside its value, which takes at most half the row.
+fn cut_labels<P: Page>(page: &SettingsPage<P>, t: &Theme, l10n: L10n) -> Vec<String> {
+    let mut text = crate::gfx::TextRenderer::new();
+    let mut width = |s: &str, style| text.width(s, style).ceil() as i32;
+    let sections = page.page.sections();
+    let rows = sections.iter().flat_map(|s| &s.rows).filter_map(|row| {
+        let (needed, room) = match &row.kind {
+            Kind::Choice { .. } => (width(&l10n.upper(&row.label), t.section), page.control(row.id).w),
+            Kind::Link { value: Some(value), .. } => {
+                let w = page.control(row.id).w;
+                let value_w = width(value, t.body).min(w / 2);
+                (width(&row.label, t.body), w - t.icon_small - t.mm(1.0) - value_w - t.mm(3.0))
+            }
+            _ => return None,
+        };
+        (needed > room).then(|| format!("{:?} needs {needed} px, it has {room}", row.label))
+    });
+    rows.collect()
+}
+
 /// The pages in their fullest states on every screen: the note names a long
-/// device and title, and the Server page has every row, before a test and
-/// with each answer to one.
+/// device and title, the options' summary is long, and the Server page has
+/// every row, before a test and with each answer to one.
 #[test]
 fn the_longest_notes_fit_every_screen() {
     use verso_core::sync::{Newer, SyncError};
@@ -950,6 +992,8 @@ fn the_longest_notes_fit_every_screen() {
         address: "http://192.168.100.200:3000".into(),
         username: "a-long-user-name@example.com".into(),
         key: "5f4dcc3b5aa765d61d8327deb882cf99".into(),
+        check_on_open: false,
+        check_on_wake: false,
         ..Config::default()
     };
     let newer =
@@ -980,8 +1024,14 @@ fn the_longest_notes_fit_every_screen() {
                 last_login: Some(config(Preset::Other).login()),
                 ..Default::default()
             });
-            let page = SettingsPage::new(&t, screen, store.clone(), ProgressSyncPage::new(env(&store)));
+            let mut page = SettingsPage::new(&t, screen, store.clone(), ProgressSyncPage::new(env(&store)));
             check("conflict", page.fit_errors(&t, screen));
+            draw(&mut page, &t, screen);
+            check("sync", cut_labels(&page, &t, l10n));
+            let mut options = SettingsPage::new(&t, screen, store.clone(), SyncOptionsPage::new(store.clone()));
+            check("options", options.fit_errors(&t, screen));
+            draw(&mut options, &t, screen);
+            check("options", cut_labels(&options, &t, l10n));
             for (preset, highlights) in [(Preset::CrossPoint, false), (Preset::Other, false), (Preset::Other, true)] {
                 let mut sync = config(preset);
                 sync.set_send_highlights(highlights);

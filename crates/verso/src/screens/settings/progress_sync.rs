@@ -9,7 +9,6 @@
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::time::Instant;
-use unicode_segmentation::UnicodeSegmentation;
 
 use crate::app_store::Settings;
 use crate::i18n::L10n;
@@ -21,9 +20,9 @@ use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind};
 use verso_core::clock::LocalDateTime;
 use verso_core::geom::Rect;
+use verso_core::sync::SyncError;
 use verso_core::sync::config::{Config, Direction, Preset};
 use verso_core::sync::service::{Ask, Asker, Status};
-use verso_core::sync::{Newer, SyncError};
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, relabel_due, save};
@@ -90,23 +89,6 @@ fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// `error` with the names it takes from the server and the book cut short:
-/// they can be of any length, and the note has to stay on the page.
-fn with_short_names(error: &SyncError) -> SyncError {
-    let short = |name: &str, most: usize| match name.grapheme_indices(true).nth(most) {
-        Some((end, _)) => format!("{}…", name[..end].trim_end()),
-        None => name.to_owned(),
-    };
-    match error {
-        SyncError::Conflict(newer) => SyncError::Conflict(Newer {
-            book: short(&newer.book, 60),
-            device: short(&newer.device, 40),
-            percent: newer.percent,
-        }),
-        other => other.clone(),
-    }
-}
-
 /// The last request's outcome, under *Sync now*.
 /// Another login's or server's result isn't shown: it says nothing about this one.
 fn status_note(status: Option<&Status>, sync: &Config, now: u64, l10n: L10n) -> String {
@@ -125,10 +107,7 @@ fn status_note(status: Option<&Status>, sync: &Config, now: u64, l10n: L10n) -> 
         }
         Some((at, Err(e))) => l10n.fmt(
             "sync-note-error",
-            &[
-                ("error", format::sync_error_for(&with_short_names(e), sync.preset, l10n).into()),
-                ("when", ago(*at, now, l10n).into()),
-            ],
+            &[("error", format::sync_error_for(e, sync.preset, l10n).into()), ("when", ago(*at, now, l10n).into())],
         ),
         None => l10n.t("sync-note-idle").into_owned(),
     }
