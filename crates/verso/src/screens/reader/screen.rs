@@ -434,8 +434,13 @@ impl Screen for Reader {
             let saved = self.store.settings();
             let before_rtl = self.is_rtl();
             let before_hide = self.effective_hide_notes();
+            let offered = |r: &Self| (r.offer.card().is_some(), r.sync.pill.is_some());
+            let before_offered = offered(self);
             self.sync_settings(&saved);
-            if self.is_rtl() != before_rtl || self.effective_hide_notes() != before_hide {
+            if self.is_rtl() != before_rtl
+                || self.effective_hide_notes() != before_hide
+                || offered(self) != before_offered
+            {
                 cx.redraw();
             }
             self.sync_lookup_size(&saved, cx);

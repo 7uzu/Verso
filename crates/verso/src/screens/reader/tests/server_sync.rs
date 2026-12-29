@@ -790,3 +790,186 @@ fn closing_before_the_opening_page_shows_sends_nothing() {
     reader.close().unwrap();
     assert!(sent(&t).is_empty() && t.state().pending.is_empty());
 }
+
+/// Saves `change` to the sync settings over the open book, as Settings does.
+fn change_sync(t: &Setup, reader: &mut Reader, change: impl Fn(&mut Config)) {
+    change(&mut t.config.lock().unwrap());
+    let mut saved = reader.settings.clone();
+    change(&mut saved.progress_sync);
+    reader.sync_settings(&saved);
+}
+
+/// Another server, account or naming over the open book: the old one's offers
+/// go, wherever they wait, as does its reply still on the way, and the new
+/// one is checked, whose older record is offered.
+#[test]
+fn another_login_drops_the_old_offers_and_checks_again() {
+    use super::offer::Source;
+    type Change = fn(&mut Config);
+    let theme = Theme::for_dpi(150);
+    let changes: [(&str, Change); 4] = [
+        ("server", |c| c.address = "https://other.example".into()),
+        ("account", |c| c.username = "other".into()),
+        ("naming", |c| c.matching = verso_core::sync::config::Matching::Filename),
+        ("signed out", |c| c.key.clear()),
+    ];
+    for (name, change) in changes {
+        for place in ["found", "card", "pill"] {
+            let case = format!("{name}, {place}");
+            let t = setup_with(Some(Direction::Automatic), always());
+            t.record("PHONE", 500);
+            let mut reader = sync_reader(&t, 1);
+            present(&mut reader, 0);
+            t.service.wait_idle();
+            test_cx(&theme, |cx| reader.receive_sync(cx));
+            let Some(Source::Server(remote, pushed)) = reader.offer.waiting().cloned() else {
+                panic!("{case}: not offered");
+            };
+            match place {
+                "card" => {
+                    let source = Source::Server(remote, pushed);
+                    let l10n = L10n::default();
+                    let screen = reader.screen;
+                    let card = super::offer::Card::new(source, 9, "10", false, 45, (1, 0), None, &theme, screen, l10n);
+                    reader.offer.show(card);
+                }
+                "pill" => {
+                    reader.offer.abandon();
+                    let request = reader.offer.request(1);
+                    reader.sync.lookup = Some((request, remote.clone()));
+                    reader.sync.pulled = Some((remote.clone(), pushed));
+                    reader.sync.pill =
+                        Some(super::sync_pill::Pill { remote, page: 9, generation: 1, jump: None, over: None });
+                }
+                _ => {}
+            }
+            // The old login's next reply comes after the change.
+            t.record("PHONE", 700);
+            reader.sync_on_wake();
+            reader.sync.woke = false;
+            present(&mut reader, 0);
+            t.service.wait_idle();
+            change_sync(&t, &mut reader, change);
+            test_cx(&theme, |cx| reader.receive_sync(cx));
+            assert!(reader.offer.waiting().is_none() && reader.offer.card().is_none(), "{case}");
+            assert!(reader.sync.pulled.is_none() && reader.sync.pill.is_none(), "{case}");
+            assert!(reader.sync.lookup.is_none(), "{case}");
+            t.record("PHONE", 100);
+            t.record_for("name:a.epub", "PHONE", 100);
+            present(&mut reader, 0);
+            t.service.wait_idle();
+            test_cx(&theme, |cx| reader.receive_sync(cx));
+            let offered = match reader.offer.waiting() {
+                Some(Source::Server(remote, _)) => Some(remote.timestamp),
+                _ => None,
+            };
+            assert_eq!(offered, (name != "signed out").then_some(100), "{case}");
+        }
+    }
+}
+
+/// Turning sync off drops the server's offer; KOReader's stays, also over
+/// another login.
+#[test]
+fn sync_off_drops_only_the_servers_offer() {
+    use super::offer::Source;
+    let koreader = Source::Koreader(verso_core::koreader::Progress {
+        position: Position("/k".into()),
+        percent: 0.45,
+        status: verso_core::koreader::Status::Reading,
+        modified: 100,
+        status_day: None,
+    });
+    let changes: [fn(&mut Config); 2] = [|c| c.on = false, |c| c.username = "other".into()];
+    for change in changes {
+        for (source, kept) in [(Source::Server(phone(Some("/s")), 0), false), (koreader.clone(), true)] {
+            let t = setup_with(Some(Direction::Automatic), always());
+            let mut reader = opened_at_0(&t);
+            assert!(reader.offer.offer(source));
+            change_sync(&t, &mut reader, change);
+            assert_eq!(reader.offer.waiting().is_some(), kept);
+        }
+    }
+}
+
+/// Another login loses no page still to send, also through a new layout, and
+/// a new layout alone is still no move. After taking the old server's offer,
+/// the page left for it isn't sent, and the page taken is news to the new one.
+#[test]
+fn another_login_keeps_what_is_still_to_send() {
+    type Step = fn(&mut Reader);
+    fn taken(r: &mut Reader) {
+        take_offer(r, true, Some("/s"));
+    }
+    fn landed(r: &mut Reader) {
+        taken(r);
+        jumped(r, test_page(1, 9));
+    }
+    fn laid_out(r: &mut Reader) {
+        relayout(r);
+        let page = relaid(r, 2, "again");
+        display(r, page);
+    }
+    let none: Step = |_| ();
+    let cases: [(&str, Step, Step, &[&str]); 9] = [
+        ("turned", |r| show(r, 1), none, &["page-1"]),
+        (
+            "turned, new layout",
+            |r| show(r, 1),
+            |r| {
+                laid_out(r);
+                r.after_present();
+            },
+            &["again"],
+        ),
+        ("not turned", none, |r| r.after_present(), &[]),
+        ("new layout before", laid_out, |r| r.after_present(), &[]),
+        (
+            "taken",
+            |r| {
+                show(r, 1);
+                taken(r);
+            },
+            none,
+            &[],
+        ),
+        (
+            "taken, lands after",
+            taken,
+            |r| {
+                jumped(r, test_page(1, 9));
+                r.after_present();
+            },
+            &["page-9"],
+        ),
+        (
+            "landed, not on screen",
+            |r| {
+                show(r, 1);
+                landed(r);
+            },
+            none,
+            &[],
+        ),
+        ("landed, on screen after", landed, |r| r.after_present(), &["page-9"]),
+        (
+            "landed, new layout after",
+            landed,
+            |r| {
+                r.after_present();
+                laid_out(r);
+                r.after_present();
+            },
+            &["again"],
+        ),
+    ];
+    for (name, before, after, expected) in cases {
+        let t = setup_with(Some(Direction::Automatic), always());
+        let mut reader = opened_at_0(&t);
+        before(&mut reader);
+        change_sync(&t, &mut reader, |c| c.username = "other".into());
+        after(&mut reader);
+        reader.close().unwrap();
+        assert_eq!(sent(&t), expected, "{name}");
+    }
+}

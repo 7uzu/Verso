@@ -13,8 +13,9 @@
 //! for the pill (`sync_pill`). An offer dealt with is recorded as `sync_seen` through the
 //! position writer. The service also knows the open book, so *Sync now*
 //! from Settings checks it too. Turning sync on or off in Settings starts
-//! or forgets it for the open book. A saved highlight change is told to
-//! the service (`Job::Annotated`), whatever the sync settings.
+//! or forgets it for the open book; another login drops the old one's offers
+//! and replies and checks again (`login_changed`). A saved highlight change
+//! is told to the service (`Job::Annotated`), whatever the sync settings.
 //!
 //! What is sent is the last page that reached the screen in a full layout
 //! (`State::presented`), never a Text preview or a page only received. The
@@ -24,13 +25,14 @@
 //! screen. From accepting an offer until then nothing is sent, as the page
 //! still up is older than the one taken.
 //!
-//! The reader's side: `start_sync`, `sync_config_changed`, `sync_displayed`,
-//! `sync_on_target`, `sync_presented`, `queue_sync`, `sync_closed`,
-//! `sync_on_wake`, `receive_sync`, `sync_later`, `jump_to_offer`,
-//! `record_sync_seen`.
+//! The reader's side: `start_sync`, `sync_config_changed`, `login_changed`,
+//! `drop_server_offer`, `sync_displayed`, `sync_on_target`,
+//! `sync_presented`, `queue_sync`, `sync_closed`, `sync_on_wake`,
+//! `receive_sync`, `sync_later`, `jump_to_offer`, `record_sync_seen`.
 use super::{EventCx, Page, Reader};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use verso_core::document::Position;
+use verso_core::reader::offer::Source;
 use verso_core::reader::sync::Triggers;
 use verso_core::store::BookState;
 use verso_core::sync::config::Config;
@@ -99,8 +101,8 @@ impl Reader {
 
     /// Settings saved a new progress sync setup over the open book. Leaving
     /// Off starts sync for it as opening it would; going Off forgets it, so
-    /// *Sync now* no longer checks it. A new reading interval starts again
-    /// from the next page shown.
+    /// *Sync now* no longer checks it, and drops the server's offer. A new
+    /// reading interval starts again from the next page shown.
     pub(super) fn sync_config_changed(&mut self, config: &Config) {
         let old = std::mem::replace(&mut self.settings.progress_sync, config.clone());
         if old.send_every != config.send_every {
@@ -117,7 +119,43 @@ impl Reader {
                 self.store.sync().closed(self.bars.opened);
             }
             self.sync = State::default();
+            self.drop_server_offer();
+        } else if was && old.login() != config.login() {
+            self.login_changed();
         }
+    }
+
+    /// Another server, account or book naming: what the old one offered is
+    /// dropped unrecorded, and the new one is checked with the next page
+    /// shown. A page not sent yet still goes, to the new one.
+    fn login_changed(&mut self) {
+        let unseen = self.sync.transition == Transition::ServerLanding;
+        if self.sync.landing || unseen {
+            // The page presented is older than the one the reader took: the
+            // next frame says where they are. The new server doesn't have
+            // the page taken, so it counts as a move. A new layout's page
+            // (`Relayout`) stays none.
+            self.sync.presented = None;
+            self.sync.landing = false;
+        }
+        if unseen {
+            self.sync.transition = Transition::None;
+            self.sync.moved = true;
+        }
+        self.sync.pulled = None;
+        self.sync.pill = None;
+        self.sync.lookup = None;
+        self.sync.rect = Default::default();
+        self.sync.touch = false;
+        self.sync.triggers.clear_dealt();
+        self.drop_server_offer();
+        if self.settings.progress_sync.has_login() {
+            self.sync.triggers.pull_with_next_page(Trigger::Open);
+        }
+    }
+
+    fn drop_server_offer(&mut self) {
+        self.offer.drop_server(|card| matches!(card.source, Source::Server(..)));
     }
 
     /// Another page is about to replace the one shown (`display`).
@@ -314,16 +352,23 @@ impl Reader {
     }
 
     /// Takes the pull replies: a new position for this open is offered,
-    /// the rest (an earlier open's, one already dealt with) dropped.
+    /// the rest (an earlier open's, another login's, one already dealt with)
+    /// dropped.
     pub(super) fn receive_sync(&mut self, cx: &mut EventCx) {
         if self.sync.book.is_none() {
             return;
         }
+        let config = &self.settings.progress_sync;
+        let login = config.has_login().then(|| config.login().fingerprint());
         for reply in self.store.sync().take_pulls() {
             let Some(book) = &self.sync.book else { return };
             let Reply::Pulled { generation, id, remote, pushed, ours } = reply else { continue };
             if generation != self.bars.opened || id != book.id {
                 log::debug!("sync: dropping a reply for an earlier open");
+                continue;
+            }
+            if login.is_none() || remote.as_ref().is_some_and(|remote| remote.login != login) {
+                log::debug!("sync: dropping a reply for another login");
                 continue;
             }
             match remote {

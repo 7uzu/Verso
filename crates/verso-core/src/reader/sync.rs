@@ -118,6 +118,13 @@ impl Triggers {
         self.dealt = true;
     }
 
+    /// The login changed: an answer to the old server's offer says nothing
+    /// about what the new one refuses. What was sent last stays, so a page
+    /// not sent yet still goes.
+    pub fn clear_dealt(&mut self) {
+        self.dealt = false;
+    }
+
     /// The server has `page`, or is about to: it isn't sent (back).
     pub fn on_server(&mut self, page: &Position) {
         self.sent = Some(page.clone());
@@ -169,6 +176,11 @@ mod tests {
         triggers.laid_out_again(&page("d2"));
         assert!(triggers.presented(&page("d2"), false, &config, t0 + 20 * minute, true).push);
         assert!(!triggers.push(&page("d2"), true), "sent again once");
+        // Another login's answer resends nothing, and a moved page still goes.
+        triggers.offer_dealt_with();
+        triggers.clear_dealt();
+        assert!(!triggers.push(&page("d2"), true));
+        assert!(triggers.push(&page("d3"), true));
         // The page gone to instead isn't sent back.
         triggers.offer_dealt_with();
         triggers.on_server(&page("e"));
