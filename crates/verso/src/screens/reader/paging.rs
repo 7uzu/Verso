@@ -5,6 +5,7 @@
 //! `back_label`, `go_back`. Links and pictures on the page: `follow_link`,
 //! `link_arrived`, `hold_image`, `image_arrived`.
 use super::*;
+use verso_core::sync::Remote;
 
 impl Reader {
     /// A page turn: one part or page back, or forward, or past the last
@@ -23,7 +24,7 @@ impl Reader {
                 self.open_end(cx);
             }
         } else if let Some((page, part)) = self.neighbour(step > 0) {
-            self.go_to_part(page, part, true, false, cx);
+            self.go_to_part(page, part, true, None, cx);
         }
     }
     /// The last page a turn reaches (the last main page when skipping
@@ -81,18 +82,25 @@ impl Reader {
     /// `stepping`: a page turn rather than a jump (the progress slider), for
     /// reading speed and the end of the book.
     pub(super) fn go_to(&mut self, page: usize, stepping: bool, cx: &mut EventCx) {
-        self.go_to_part(page, 0, stepping, false, cx);
+        self.go_to_part(page, 0, stepping, None, cx);
     }
     /// `go_to` a part of a PDF page (`LAST_PART` for its last). `landing`:
     /// the server's offer leads there; going anywhere else gives up one.
-    pub(super) fn go_to_part(&mut self, page: usize, part: usize, stepping: bool, landing: bool, cx: &mut EventCx) {
+    pub(super) fn go_to_part(
+        &mut self,
+        page: usize,
+        part: usize,
+        stepping: bool,
+        landing: Option<Remote>,
+        cx: &mut EventCx,
+    ) {
         if self.layout.busy() || self.pages == 0 {
             return;
         }
         let page = page.min(self.pages - 1);
         if (self.target, self.target_part) == (page, part) {
-            if landing {
-                self.sync.landing = true;
+            if landing.is_some() {
+                self.sync.landing = landing;
                 self.sync_on_target();
             }
             return;
@@ -136,10 +144,16 @@ impl Reader {
     }
     /// `page` is the position's page in the current layout, when known.
     pub(super) fn jump_position(&mut self, page: Option<usize>, position: Position, cx: &mut EventCx) -> bool {
-        self.jump_to(page, position, false, cx)
+        self.jump_to(page, position, None, cx)
     }
     /// `jump_position`; `landing` as in `go_to_part`.
-    pub(super) fn jump_to(&mut self, page: Option<usize>, position: Position, landing: bool, cx: &mut EventCx) -> bool {
+    pub(super) fn jump_to(
+        &mut self,
+        page: Option<usize>,
+        position: Position,
+        landing: Option<Remote>,
+        cx: &mut EventCx,
+    ) -> bool {
         self.sync.landing = landing;
         self.pending_turn = false;
         if self.layout.busy() {

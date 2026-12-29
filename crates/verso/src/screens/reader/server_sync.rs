@@ -11,8 +11,12 @@
 //! card (`offer`) while the reader is still on the page it opened at;
 //! otherwise, and always after a wake, the newest waits in `State::pulled`
 //! for the pill (`sync_pill`). An offer dealt with is recorded as `sync_seen` through the
-//! position writer. The service also knows the open book, so *Sync now*
-//! from Settings checks it too. Turning sync on or off in Settings starts
+//! position writer, and one taken only once its page is on screen
+//! (`sync_landed`): given up before, by a failed page, another jump, a close
+//! or another login, it stays unanswered, and a page waiting to be sent stays
+//! too: nothing goes out until then, and later the server's newer record
+//! refuses it. The service also knows the open
+//! book, so *Sync now* from Settings checks it too. Turning sync on or off in Settings starts
 //! or forgets it for the open book; another login drops the old one's offers
 //! and replies and checks again (`login_changed`). A saved highlight change
 //! is told to the service (`Job::Annotated`), whatever the sync settings.
@@ -27,7 +31,7 @@
 //!
 //! The reader's side: `start_sync`, `sync_config_changed`, `login_changed`,
 //! `drop_server_offer`, `sync_displayed`, `sync_on_target`,
-//! `sync_presented`, `queue_sync`, `sync_closed`, `sync_on_wake`,
+//! `sync_presented`, `sync_landed`, `send_or_flush`, `sync_closed`, `sync_on_wake`,
 //! `receive_sync`, `sync_later`, `jump_to_offer`, `record_sync_seen`.
 use super::{EventCx, Page, Reader};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -40,14 +44,14 @@ use verso_core::sync::service::{Book, Job, Reply, Trigger};
 use verso_core::sync::{Local, Remote, Seen};
 
 /// What the page displayed last means to sync once it is on screen.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 enum Transition {
     #[default]
     None,
     /// The same place in another layout.
     Relayout,
-    /// The place of the server's offer the reader took.
-    ServerLanding,
+    /// The place of this offer of the server's, which the reader took.
+    ServerLanding(Remote),
 }
 
 #[derive(Default)]
@@ -61,8 +65,8 @@ pub(super) struct State {
     /// The reader left the page last sent (or opened at): a new layout then
     /// doesn't make its page count as sent.
     moved: bool,
-    /// The reader took the server's offer and its page isn't here yet.
-    pub landing: bool,
+    /// The reader took this offer of the server's and its page isn't here yet.
+    pub landing: Option<Remote>,
     transition: Transition,
     /// The server's newer position from another device, with our last
     /// push's timestamp, waiting for the pill.
@@ -126,17 +130,18 @@ impl Reader {
     }
 
     /// Another server, account or book naming: what the old one offered is
-    /// dropped unrecorded, and the new one is checked with the next page
-    /// shown. A page not sent yet still goes, to the new one.
+    /// dropped unrecorded, also one taken whose page isn't on screen, and the
+    /// new one is checked with the next page shown. A page not sent yet still
+    /// goes, to the new one.
     fn login_changed(&mut self) {
-        let unseen = self.sync.transition == Transition::ServerLanding;
-        if self.sync.landing || unseen {
+        let unseen = matches!(self.sync.transition, Transition::ServerLanding(_));
+        if self.sync.landing.is_some() || unseen {
             // The page presented is older than the one the reader took: the
             // next frame says where they are. The new server doesn't have
             // the page taken, so it counts as a move. A new layout's page
             // (`Relayout`) stays none.
             self.sync.presented = None;
-            self.sync.landing = false;
+            self.sync.landing = None;
         }
         if unseen {
             self.sync.transition = Transition::None;
@@ -160,17 +165,18 @@ impl Reader {
 
     /// Another page is about to replace the one shown (`display`).
     pub(super) fn sync_displayed(&mut self, page: &Page, layout_changed: bool) {
-        let landed = self.sync.transition == Transition::ServerLanding;
+        let landed = matches!(self.sync.transition, Transition::ServerLanding(_));
         if layout_changed {
             // Only a position outlives the layout; a page number is dropped.
-            self.sync.landing &= self.pending_position.is_some();
+            if self.pending_position.is_none() {
+                self.sync.landing = None;
+            }
             // A page taken but not on screen yet keeps its meaning.
             if !landed {
                 self.sync.transition = Transition::Relayout;
             }
-        } else if self.offer_landed(page) {
-            self.sync.landing = false;
-            self.sync.transition = Transition::ServerLanding;
+        } else if let Some(remote) = self.offer_landed(page) {
+            self.sync.transition = Transition::ServerLanding(remote);
         } else {
             if landed {
                 // Turned on before the page taken was on screen: the one
@@ -183,35 +189,49 @@ impl Reader {
         }
     }
 
-    /// `page` is where the server's offer the reader took leads.
-    fn offer_landed(&self, page: &Page) -> bool {
-        self.sync.landing && self.jump == 0 && self.pending_position.is_none() && self.is_target(page)
+    /// The server's offer the reader took, once `page` is where it leads.
+    fn offer_landed(&mut self, page: &Page) -> Option<Remote> {
+        let here = self.jump == 0 && self.pending_position.is_none() && self.is_target(page);
+        self.sync.landing.take_if(|_| here)
     }
 
     /// The target is the page shown already, so no page will be displayed
     /// for it: an offer that led there has landed.
     pub(super) fn sync_on_target(&mut self) {
-        let Some(page) = self.shown.clone().filter(|page| self.offer_landed(page)) else { return };
-        self.sync.landing = false;
+        let Some(page) = self.shown.clone() else { return };
+        let Some(remote) = self.offer_landed(&page) else { return };
         if self.sync.presented.as_ref().is_some_and(|(position, _)| *position == page.position) {
             // On screen: perhaps no frame follows to present it again.
-            self.sync.on_server(&page.position);
+            self.sync_landed(&remote, &page.position);
         } else {
-            self.sync.transition = Transition::ServerLanding;
+            self.sync.transition = Transition::ServerLanding(remote);
         }
+    }
+
+    /// The page `position` of the offer taken is on screen: only now is the
+    /// offer dealt with, and the server has the page.
+    fn sync_landed(&mut self, remote: &Remote, position: &Position) {
+        self.record_sync_seen(remote, true);
+        self.sync.on_server(position);
     }
 
     /// The place an offer or the pill leads to, with the way back: its page
     /// when known, and its position unless it was found by its percentage.
-    /// `server`: it is the server's, which isn't sent back.
+    /// `server`: the server's record it comes from, which is recorded once its
+    /// page is on screen and isn't sent back.
     pub(super) fn jump_to_offer(
         &mut self,
         page: Option<usize>,
         position: Option<Position>,
-        server: bool,
+        server: Option<Remote>,
         cx: &mut EventCx,
     ) {
-        let landing = server && self.sync.book.is_some();
+        let landing = server.filter(|_| self.sync.book.is_some());
+        if let Some(remote) = &landing {
+            // Not offered again on the way there.
+            self.sync.pulled.take_if(|(r, _)| r.timestamp <= remote.timestamp);
+            self.sync.pill.take_if(|pill| pill.remote.timestamp <= remote.timestamp);
+        }
         let origin = self.back.take().or_else(|| self.here());
         match (position, page) {
             (Some(position), _) => {
@@ -232,9 +252,14 @@ impl Reader {
         // A preview sits at or just before the real page: nothing of it is
         // handed over or sent, as `lifecycle::save` saves nothing of it.
         let preview = self.bars.pages_stale;
-        if !preview {
+        // A new layout was asked for since the page taken was displayed:
+        // `save` leaves its place to that layout, so the offer waits for it
+        // too. Recorded now, a close before then would lose both.
+        let unsaved =
+            matches!(self.sync.transition, Transition::ServerLanding(_)) && page.generation != self.cache.generation;
+        if !preview && !unsaved {
             match std::mem::take(&mut self.sync.transition) {
-                Transition::ServerLanding => self.sync.on_server(&page.position),
+                Transition::ServerLanding(remote) => self.sync_landed(&remote, &page.position),
                 Transition::Relayout if !self.sync.moved => self.sync.triggers.laid_out_again(&page.position),
                 Transition::Relayout => {}
                 Transition::None => {
@@ -246,10 +271,14 @@ impl Reader {
             self.sync.presented = Some((page.position.clone(), page.progress));
         }
         // Nor is a page left for the server's, still on its way.
-        let held = preview || self.sync.landing;
+        let held = preview || self.sync.taken().is_some();
         let stopped = self.send_stopped();
-        let due = self.sync.triggers.presented(&page.position, held, &self.settings.progress_sync, now, stopped);
+        let mut due = self.sync.triggers.presented(&page.position, held, &self.settings.progress_sync, now, stopped);
         let battery = self.bars.battery;
+        if let Some(trigger) = due.pull.take_if(|_| self.sync.taken().is_some()) {
+            // It may send what is waiting too (a wake's): after the landing.
+            self.sync.triggers.pull_with_next_page(trigger);
+        }
         let Some(book) = &self.sync.book else { return };
         if let Some(trigger) = due.pull {
             let job = Job::Pull { book: book.clone(), generation: self.bars.opened, trigger, battery };
@@ -267,9 +296,7 @@ impl Reader {
     /// still waiting from an offline reading or sleep send, and tells the
     /// service *Sync now* no longer checks it.
     pub(super) fn sync_closed(&mut self) {
-        if !self.queue_sync(Trigger::Close) && self.sync.book.is_some() {
-            self.store.sync().send(Job::Flush { trigger: Trigger::Close, battery: self.bars.battery });
-        }
+        self.send_or_flush(Trigger::Close);
         if self.sync.book.is_some() {
             self.store.sync().closed(self.bars.opened);
         }
@@ -295,24 +322,27 @@ impl Reader {
     /// Sleep: sends the page if it moved, else what is still waiting
     /// (positions and highlights).
     pub(super) fn sync_sleep(&mut self) {
-        if !self.queue_sync(Trigger::Sleep) && self.sync.book.is_some() {
-            self.store.sync().send(Job::Flush { trigger: Trigger::Sleep, battery: self.bars.battery });
-        }
+        self.send_or_flush(Trigger::Sleep);
     }
 
-    /// Close and sleep: queues the page presented last when it moved; returns
-    /// true when a push was sent.
-    fn queue_sync(&mut self, trigger: Trigger) -> bool {
-        let Some((book, local)) = self.sync_due() else { return false };
-        self.store.sync().send(Job::Push { book, local, trigger, battery: self.bars.battery });
-        true
+    /// Close and sleep: sends the page presented last when it moved, else
+    /// what is still waiting. Neither on the way to an offer's page: what
+    /// waits is older, and a server that only moves forward would take one
+    /// further on.
+    fn send_or_flush(&mut self, trigger: Trigger) {
+        let battery = self.bars.battery;
+        if let Some((book, local)) = self.sync_due() {
+            self.store.sync().send(Job::Push { book, local, trigger, battery });
+        } else if self.sync.book.is_some() && self.sync.taken().is_none() {
+            self.store.sync().send(Job::Flush { trigger, battery });
+        }
     }
 
     /// The page presented last, when it is due at close, sleep or quit; it
     /// counts as sent from now on. None while an accepted offer's page isn't
     /// on screen: the one that is would go over it.
     fn sync_due(&mut self) -> Option<(Book, Local)> {
-        if self.sync.landing || self.sync.transition == Transition::ServerLanding {
+        if self.sync.taken().is_some() {
             return None;
         }
         let stopped = self.send_stopped();
@@ -373,8 +403,15 @@ impl Reader {
                 log::debug!("sync: dropping a reply for another login");
                 continue;
             }
+            // The offer the reader is on the way to counts as seen here.
+            let taken = self.sync.taken().map(Seen::of);
+            let new = |remote: &Remote| {
+                [book.seen.as_ref(), taken.as_ref()]
+                    .into_iter()
+                    .all(|seen| verso_core::sync::fresh(remote, &ours, seen, pushed))
+            };
             match remote {
-                Some(remote) if verso_core::sync::fresh(&remote, &ours, book.seen.as_ref(), pushed) => {
+                Some(remote) if new(&remote) => {
                     log::info!("sync: the server has a newer position from another device");
                     self.offer_server(remote, pushed, cx);
                 }
@@ -398,10 +435,13 @@ impl Reader {
 
     /// The server's position was offered and dealt with: later pulls and
     /// pushes for this open see it, and the next open reads it from
-    /// `books/<id>.json`. `taken`: the reader goes there, so a page still to
+    /// `books/<id>.json`. `taken`: the reader went there, so a page still to
     /// send is given up; otherwise one that was refused may go again.
     pub(super) fn record_sync_seen(&mut self, remote: &Remote, taken: bool) {
-        let seen = Seen::of(remote);
+        // One dismissed on the way to `remote` may be newer: it stays seen.
+        let newer = self.sync.book.as_ref().and_then(|book| book.seen.clone());
+        let newer = newer.filter(|seen| seen.covers(remote) && seen.timestamp > remote.timestamp);
+        let seen = newer.unwrap_or_else(|| Seen::of(remote));
         if !taken {
             self.sync.triggers.offer_dealt_with();
         }
@@ -418,6 +458,14 @@ impl Reader {
 }
 
 impl State {
+    /// The server's offer the reader took, until its page is on screen.
+    fn taken(&self) -> Option<&Remote> {
+        self.landing.as_ref().or(match &self.transition {
+            Transition::ServerLanding(remote) => Some(remote),
+            _ => None,
+        })
+    }
+
     /// `page` is on screen and the server has it.
     fn on_server(&mut self, page: &Position) {
         self.triggers.on_server(page);

@@ -182,7 +182,7 @@ impl Seen {
     /// seen under another (after the matching changed, a renamed file got
     /// a new name key, or the server or account changed) says nothing
     /// about this record. An unknown key or login matches any.
-    fn covers(&self, remote: &Remote) -> bool {
+    pub fn covers(&self, remote: &Remote) -> bool {
         self.covers_key(remote.matching, remote.key.as_ref(), remote.login.as_deref())
     }
 

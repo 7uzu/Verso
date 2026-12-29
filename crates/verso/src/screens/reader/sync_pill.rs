@@ -6,8 +6,9 @@
 //! the page on screen so `FrameDiff` gives it, and its removal, a `Ui`
 //! update. Its state lives in `server_sync::State`. A tap jumps there with the way back; its ×, or the next page shown
 //! after it was drawn, dismisses it. All record `sync_seen` through the position
-//! writer. A relayout finds the page again; a position on the page shown is
-//! recorded silently, like the card's. The reader's side: `pill_locate`,
+//! writer, the tap only once its page is on screen (`server_sync`). A
+//! relayout finds the page again; a position on the page shown is recorded
+//! silently, like the card's. The reader's side: `pill_locate`,
 //! `pill_located`, `pill_shown`, `pill_visible`, `pill_label`,
 //! `draw_pill`, `pill_gesture`.
 use super::*;
@@ -156,8 +157,7 @@ impl Reader {
                 if self.pending_turn {
                     self.commit_turn(cx);
                 }
-                self.record_sync_seen(&pill.remote, true);
-                self.jump_to_offer(Some(pill.page), pill.jump, true, cx);
+                self.jump_to_offer(Some(pill.page), pill.jump, Some(pill.remote), cx);
                 cx.redraw();
             }
         }

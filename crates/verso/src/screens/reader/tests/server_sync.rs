@@ -522,6 +522,12 @@ fn take_offer(reader: &mut Reader, pill: bool, position: Option<&str>) {
     assert!(reader.sync.pill.is_none(), "taken");
 }
 
+/// What `books/a.json` says was dealt with.
+fn seen(reader: &Reader) -> Option<verso_core::sync::Seen> {
+    reader.persistence.flush().unwrap();
+    reader.store.book("a").sync_seen
+}
+
 /// The book thread's answer to the jump under way.
 fn jumped(reader: &mut Reader, page: Arc<Page>) {
     assert_ne!(reader.jump, 0, "a jump is under way");
@@ -531,7 +537,8 @@ fn jumped(reader: &mut Reader, page: Arc<Page>) {
 
 /// The page an accepted offer leads to isn't sent back at close, sleep, quit
 /// or the interval, however it arrives; the page left for it, still unsent,
-/// isn't sent over it either. The next turn is.
+/// isn't sent over it either. The next turn is. The offer is recorded once its
+/// page is on screen.
 #[test]
 fn an_accepted_offers_page_is_not_sent_back() {
     type Arrive = fn(&mut Reader);
@@ -565,7 +572,10 @@ fn an_accepted_offers_page_is_not_sent_back() {
             // Not on screen yet: the page left isn't sent.
             reader.on_sleep();
             assert!(sent(&t).is_empty(), "{name}, pill {pill}: before it is on screen");
+            assert_eq!(seen(&reader), None, "{name}, pill {pill}: before it is on screen");
             reader.after_present();
+            let taken = verso_core::sync::Seen::of(&phone(position));
+            assert_eq!(seen(&reader), Some(taken), "{name}, pill {pill}");
             reader.sync_presented(Instant::now() + Duration::from_secs(120));
             reader.on_sleep();
             reader.on_quit().unwrap();
@@ -607,14 +617,15 @@ fn an_offer_for_the_page_on_screen_lands_without_a_new_page() {
             show(&mut reader, 1);
             display(&mut reader, test_page(1, 9));
         }
-        let to = position.map(|p: &str| Position(p.into()));
-        test_cx(&Theme::for_dpi(150), |cx| reader.jump_to_offer(Some(9), to, true, cx));
+        let (to, remote) = (position.map(|p: &str| Position(p.into())), phone(position));
+        test_cx(&Theme::for_dpi(150), |cx| reader.jump_to_offer(Some(9), to, Some(remote.clone()), cx));
         if position.is_some() {
             jumped(&mut reader, test_page(1, 9));
         }
-        assert!(!reader.sync.landing);
+        assert!(reader.sync.landing.is_none());
         reader.on_sleep();
         reader.after_present();
+        assert_eq!(seen(&reader), Some(verso_core::sync::Seen::of(&remote)), "on screen {on_screen}, {position:?}");
         reader.close().unwrap();
         assert!(sent(&t).is_empty(), "on screen {on_screen}, {position:?}");
     }
@@ -659,75 +670,182 @@ fn an_accepted_koreader_offer_is_sent() {
     assert_eq!(sent(&t), ["page-9"]);
 }
 
-/// Closing right after taking an offer sends no older page over it: one
-/// moved to, one whose send was refused, or one an offline sleep left waiting.
+/// Closing, or sleeping and waking, right after taking an offer sends no older
+/// page over it: one moved to, one whose send was refused, or one an offline
+/// sleep left waiting. When that goes out later, the server's record, not dealt
+/// with yet, refuses it and is kept to offer.
 #[test]
 fn closing_before_an_accepted_offer_lands_sends_nothing() {
+    type Stop = fn(&mut Reader);
+    let stops: [(&str, Stop); 2] = [
+        ("close", |r| r.close().unwrap()),
+        ("sleep", |r| {
+            r.on_sleep();
+            r.sync_on_wake();
+            r.after_present();
+        }),
+    ];
     for case in ["moved", "refused", "offline"] {
-        let reach: Box<Reach> =
-            Box::new(
-                move |trigger, _, _| {
-                    if trigger == Trigger::Sleep && case == "offline" { Err(Offline) } else { Ok(None) }
-                },
-            );
-        let t = setup_with(Some(Direction::Automatic), reach);
-        let mut reader = opened_at_0(&t);
-        show(&mut reader, 1);
-        if case == "refused" {
+        for (stopped, stop) in stops {
+            let case_name = format!("{case}, {stopped}");
+            let reach: Box<Reach> =
+                Box::new(
+                    move |trigger, _, _| {
+                        if trigger == Trigger::Sleep && case == "offline" { Err(Offline) } else { Ok(None) }
+                    },
+                );
+            let t = setup_with(Some(Direction::Automatic), reach);
+            let mut reader = opened_at_0(&t);
+            show(&mut reader, 1);
             t.record("PHONE", 5000);
-        }
-        if case != "moved" {
-            reader.on_sleep();
+            if case != "moved" {
+                reader.on_sleep();
+                t.service.wait_idle();
+                assert_eq!(t.service.stopped("a"), case == "refused");
+                assert_eq!(t.state().pending.contains_key("a"), case == "offline");
+            }
+            let before = t.fake.requests();
+            take_offer(&mut reader, true, Some("/s"));
+            stop(&mut reader);
             t.service.wait_idle();
-            assert_eq!(t.service.stopped("a"), case == "refused");
-            assert_eq!(t.state().pending.contains_key("a"), case == "offline");
+            assert_eq!(t.fake.requests(), before, "{case_name}");
+            assert_eq!(seen(&reader), None, "{case_name}");
+            t.service.send(verso_core::sync::service::Job::Flush { trigger: Trigger::Close, battery: None });
+            assert!(sent(&t).is_empty() && t.state().pending.is_empty(), "{case_name}: refused");
+            assert_eq!(t.state().refused.contains_key("a"), case != "moved", "{case_name}: kept to offer");
         }
+    }
+}
+
+/// A check answered on the way to an offer's page doesn't offer the same record
+/// again; a newer one it does, and once that is dismissed, landing on the older
+/// one doesn't bring it back.
+#[test]
+fn a_check_on_the_way_to_an_offer_brings_only_a_newer_record() {
+    let theme = Theme::for_dpi(150);
+    for (later, offered) in [(500, None), (700, Some(700))] {
+        let t = setup_with(Some(Direction::Automatic), always());
+        let mut reader = sync_reader(&t, 1);
+        reader.pages = 20;
+        show(&mut reader, 0);
+        let check = |reader: &mut Reader, at| {
+            t.service.wait_idle();
+            t.record("PHONE", at);
+            let position = Position(format!("/body/p[{at}]"));
+            t.fake.records.lock().unwrap().get_mut("a.epub").unwrap().position = Some(position);
+            reader.sync_on_wake();
+            reader.after_present();
+            t.service.wait_idle();
+        };
+        check(&mut reader, 500);
+        test_cx(&theme, |cx| reader.receive_sync(cx));
+        let (request, _) = reader.sync.lookup.clone().unwrap();
+        test_cx(&theme, |cx| reader.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
+        draw_reader(&mut reader, &theme);
+        check(&mut reader, later);
+        let at = reader.sync.rect.center();
+        tap_at(&mut reader, &theme, at);
+        assert!(reader.sync.landing.is_some());
+        test_cx(&theme, |cx| reader.receive_sync(cx));
+        let pulled = reader.sync.pulled.clone().map(|(remote, _)| remote);
+        assert_eq!(pulled.as_ref().map(|remote| remote.timestamp), offered);
+        assert!(reader.sync.pill.is_none() && reader.offer.waiting().is_none());
+        if let Some(newer) = &pulled {
+            reader.record_sync_seen(newer, false);
+        }
+        jumped(&mut reader, test_page(1, 9));
+        reader.after_present();
+        assert_eq!(seen(&reader).map(|seen| seen.timestamp), Some(later));
+    }
+}
+
+/// With a new layout asked for before the page taken is on screen, its place
+/// isn't saved until that layout shows: neither is the offer.
+#[test]
+fn an_offer_is_recorded_no_sooner_than_its_place() {
+    for laid_out in [false, true] {
+        let t = setup_with(Some(Direction::Automatic), always());
+        let mut reader = opened_at_0(&t);
         take_offer(&mut reader, true, Some("/s"));
+        jumped(&mut reader, test_page(1, 9));
+        relayout(&mut reader);
+        reader.after_present();
+        if laid_out {
+            let page = relaid(&reader, 8, "page-9b");
+            display(&mut reader, page);
+            reader.after_present();
+        }
         reader.close().unwrap();
-        assert!(sent(&t).is_empty(), "{case}");
-        assert!(t.state().pending.is_empty(), "{case}");
+        assert_eq!(seen(&reader).is_some(), laid_out);
+        assert_eq!(reader.store.book("a").position.0, if laid_out { "page-9b" } else { "page-0" });
+        assert!(sent(&t).is_empty(), "laid out {laid_out}");
     }
 }
 
 /// An offer whose page never comes, or that the reader turned away from,
-/// stops holding sends back.
+/// stops holding sends back. It isn't recorded, and a page an offline sleep
+/// left waiting still waits.
 #[test]
 fn an_offer_given_up_lets_pages_go_again() {
     type GiveUp = fn(&mut Reader, &mut EventCx);
-    let ways: [(&str, GiveUp, &str); 3] = [
+    // The page sent at close: one not queued before, and one that waited.
+    let ways: [(&str, Option<&str>, GiveUp, [&str; 2]); 4] = [
         (
             "error",
+            Some("/s"),
             |r, cx| r.receive(Reply::Error { generation: 1, message: "lost".into(), refused: None, jump: Some(1) }, cx),
-            "page-1",
+            ["page-1", "page-1"],
         ),
         (
             "failed page",
+            Some("/s"),
             |r, cx| {
                 let part = r.target_part;
                 r.jump = 0;
                 r.receive(Reply::PageFailed { generation: 1, number: 9, part, message: "lost".into() }, cx);
             },
-            "page-1",
+            ["page-1", "page-1"],
+        ),
+        (
+            "percentage, new layout",
+            None,
+            |r, _| {
+                relayout(r);
+                let page = relaid(r, 2, "page-1b");
+                display(r, page);
+            },
+            ["page-1b", "page-1"],
         ),
         (
             "turned",
+            Some("/s"),
             |r, cx| {
                 r.go(10, cx);
                 r.receive(Reply::Page(test_page(1, 10)), cx);
             },
-            "page-10",
+            ["page-10", "page-10"],
         ),
     ];
-    for (name, give_up, expected) in ways {
-        let t = setup_with(Some(Direction::Automatic), always());
-        let mut reader = opened_at_0(&t);
-        show(&mut reader, 1);
-        take_offer(&mut reader, true, Some("/s"));
-        assert!(reader.sync.landing, "{name}");
-        test_cx(&Theme::for_dpi(150), |cx| give_up(&mut reader, cx));
-        reader.after_present();
-        reader.close().unwrap();
-        assert_eq!(sent(&t), [expected], "{name}");
+    for (name, position, give_up, expected) in ways {
+        for waiting in [false, true] {
+            let reach: Box<Reach> =
+                Box::new(|trigger, _, _| if trigger == Trigger::Sleep { Err(Offline) } else { Ok(None) });
+            let t = setup_with(Some(Direction::Automatic), reach);
+            let mut reader = opened_at_0(&t);
+            show(&mut reader, 1);
+            if waiting {
+                reader.on_sleep();
+            }
+            take_offer(&mut reader, true, position);
+            assert!(reader.sync.landing.is_some(), "{name}");
+            test_cx(&Theme::for_dpi(150), |cx| give_up(&mut reader, cx));
+            reader.after_present();
+            t.service.wait_idle();
+            assert_eq!(t.state().pending.contains_key("a"), waiting, "{name}");
+            reader.close().unwrap();
+            assert_eq!(sent(&t), [expected[usize::from(waiting)]], "{name}, waiting {waiting}");
+            assert_eq!(seen(&reader), None, "{name}, waiting {waiting}");
+        }
     }
 }
 
@@ -879,8 +997,8 @@ fn another_login_drops_the_old_offers_and_checks_again() {
     }
 }
 
-/// Turning sync off drops the server's offer; KOReader's stays, also over
-/// another login.
+/// Turning sync off drops the server's offer, also one taken whose page isn't
+/// here yet, unrecorded; KOReader's stays. So does another login.
 #[test]
 fn sync_off_drops_only_the_servers_offer() {
     use super::offer::Source;
@@ -900,6 +1018,13 @@ fn sync_off_drops_only_the_servers_offer() {
             change_sync(&t, &mut reader, change);
             assert_eq!(reader.offer.waiting().is_some(), kept);
         }
+        let t = setup_with(Some(Direction::Automatic), always());
+        let mut reader = opened_at_0(&t);
+        take_offer(&mut reader, true, Some("/s"));
+        change_sync(&t, &mut reader, change);
+        jumped(&mut reader, test_page(1, 9));
+        reader.after_present();
+        assert_eq!(seen(&reader), None);
     }
 }
 

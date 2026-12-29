@@ -426,11 +426,11 @@ fn reader_with_pill(
 }
 
 #[test]
-fn the_pills_jump_and_its_dismissal_record_sync_seen() {
+fn the_pill_jumps_and_its_dismissal_records_sync_seen() {
     use verso_core::geom::Point;
     let theme = Theme::for_dpi(150);
     // A tap jumps there, with the way back.
-    let (mut r, commands, phone) = reader_with_pill("pill-go", &theme);
+    let (mut r, commands, _phone) = reader_with_pill("pill-go", &theme);
     let at = r.sync.rect.center();
     tap_at(&mut r, &theme, at);
     let (position, jump) = commands
@@ -444,7 +444,6 @@ fn the_pills_jump_and_its_dismissal_record_sync_seen() {
     test_cx(&theme, |cx| r.receive(Reply::Jumped { jump, page: test_page(1, 9) }, cx));
     assert!(r.sync.pill.is_none() && r.back_visible());
     assert_eq!(r.back_label(), "Back to p. 2");
-    assert_eq!(sync_seen(&mut r), Some(verso_core::sync::Seen::of(&phone)));
     remove_store("pill-go");
     // The next page turn dismisses it.
     let (mut r, _commands, phone) = reader_with_pill("pill-turn", &theme);
@@ -512,6 +511,5 @@ fn a_percentage_only_remote_locates_by_progress() {
     assert!(commands.try_iter().all(|c| !matches!(c, Command::Position { .. })));
     assert_eq!(r.target, 12);
     assert!(r.back.is_some());
-    assert_eq!(sync_seen(&mut r), Some(verso_core::sync::Seen::of(&phone)));
     remove_store("server-percent");
 }

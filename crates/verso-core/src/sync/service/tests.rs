@@ -134,7 +134,7 @@ impl FakeNetwork {
 /// A server in memory: one record per key, and every request it saw.
 #[derive(Default)]
 pub struct Fake {
-    records: Mutex<std::collections::HashMap<String, Remote>>,
+    pub records: Mutex<std::collections::HashMap<String, Remote>>,
     requests: Mutex<Vec<String>>,
     /// Answers every request while set.
     error: Mutex<Option<SyncError>>,
