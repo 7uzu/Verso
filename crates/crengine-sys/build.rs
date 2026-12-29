@@ -1909,11 +1909,12 @@ static bool isIndentDropped( css_style_ref_t style, bool is_rtl ) {
     ("crengine/include/lvtypes.h", "typedef long lInt32; ", "typedef int lInt32; "),
     ("crengine/include/lvtypes.h", "typedef unsigned long lUInt32; ", "typedef unsigned int lUInt32; "),
     // This clock jumped back about 7 minutes whenever the low half of the time
-    // wrapped, so a time limit could end late or at once.
+    // wrapped, so a time limit could end late or at once. It also counted from
+    // 1601, not from 1970 as log dates expect.
     (
         "crengine/include/lvtypes.h",
         "        return ((lInt64)ts.dwLowDateTime)/10000 + ((lInt64)ts.dwHighDateTime)*1000;",
-        "        return (lInt64)((((lUInt64)ts.dwHighDateTime) << 32 | ts.dwLowDateTime) / 10000);",
+        "        return (lInt64)((((lUInt64)ts.dwHighDateTime) << 32 | ts.dwLowDateTime) / 10000 - 11644473600000ULL);",
     ),
     // Only cl.exe, which doesn't define __SIZEOF_POINTER__, gets to read these.
     (
