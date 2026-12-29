@@ -381,6 +381,7 @@ impl Ctx {
         b.cpp(true).cpp_link_stdlib(None).std("c++17");
         if self.msvc {
             b.flag("/EHsc").flag("/bigobj").flag("/Zc:__cplusplus");
+            b.flag("/FIiso646.h"); // cl.exe's default mode lacks `not`, `and` and `or`
         }
         b
     }
@@ -1930,8 +1931,7 @@ static bool isIndentDropped( css_style_ref_t style, bool is_rtl ) {
         "#elif defined(_MSC_VER)\n",
         "#elif defined(_MSC_VER)\n#  ifndef __clang__\n#    define __attribute__(x)\n#  endif\n",
     ),
-    // cl.exe knows neither the `not` operator nor GCC's limit macros.
-    ("crengine/src/hyphman.cpp", "&& not reload )", "&& !reload )"),
+    // Only GCC and Clang define __INT64_MAX__.
     ("crengine/src/lvstring.cpp", "__INT64_MAX__/10", "LLONG_MAX/10"),
     // The caller frees this with free(), and 64-bit Windows' malloc() already
     // aligns to 16 bytes.
