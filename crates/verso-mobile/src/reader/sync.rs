@@ -129,6 +129,11 @@ impl Session {
         let on = login.is_some();
         if on {
             service.set_open(book.clone(), self.opened);
+            if self.sync.since.is_some()
+                && let Some(local) = self.sync_local()
+            {
+                service.set_page(self.opened, local);
+            }
         } else {
             service.closed(self.opened);
         }

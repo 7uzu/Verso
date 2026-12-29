@@ -46,15 +46,17 @@ struct FoundOffer {
 }
 
 impl Session {
+    fn settle_storyteller(&mut self, timestamp_ms: u64, taken: bool) {
+        self.storyteller.read_at_ms = self.storyteller.read_at_ms.max(timestamp_ms);
+        self.storyteller_sync.send(CoreSyncJob::Settled { book_id: self.book.id.clone(), timestamp_ms, taken });
+    }
+
     pub(super) fn start_storyteller(&mut self, last_read: u64) {
         let Some(source) = self.book.storyteller.clone() else { return };
         let epoch = self.storyteller_sync.sign_out_epoch();
-        self.storyteller = StorytellerState {
-            source: Some(source.clone()),
-            sign_out_epoch: epoch,
-            read_at_ms: last_read.saturating_mul(1000),
-            ..Default::default()
-        };
+        let read_at_ms = self.storyteller_sync.initial_timestamp(&self.book.id, last_read);
+        self.storyteller =
+            StorytellerState { source: Some(source.clone()), sign_out_epoch: epoch, read_at_ms, ..Default::default() };
         self.storyteller_sync.set_open_reader(Some(OpenBookSync {
             book_id: self.book.id.clone(),
             source: source.clone(),
@@ -64,7 +66,7 @@ impl Session {
         self.storyteller_sync.send(CoreSyncJob::Pull {
             book_id: self.book.id.clone(),
             source,
-            local_timestamp_ms: (last_read > 0).then(|| last_read.saturating_mul(1000)),
+            local_timestamp_ms: (read_at_ms > 0).then_some(read_at_ms),
             generation: self.opened,
         });
     }
@@ -103,30 +105,22 @@ impl Session {
             && let Some(timestamp_ms) = self.storyteller.landing.take()
         {
             self.storyteller.moved = false;
-            self.storyteller.read_at_ms = at.unix.saturating_mul(1000).max(timestamp_ms);
-            self.storyteller_sync.send(CoreSyncJob::Settled {
-                book_id: self.book.id.clone(),
-                timestamp_ms,
-                taken: true,
-            });
+            self.settle_storyteller(timestamp_ms, true);
         } else if new && !relaid {
             self.storyteller.moved = true;
-            self.storyteller.read_at_ms = at.unix.saturating_mul(1000);
             if self.storyteller.landing.is_none()
                 && !self.selection.active()
                 && let Some(found) = self.storyteller.found.take()
             {
                 if found.form.is_some() {
-                    self.storyteller_sync.send(CoreSyncJob::Settled {
-                        book_id: self.book.id.clone(),
-                        timestamp_ms: found.position.timestamp,
-                        taken: false,
-                    });
+                    self.settle_storyteller(found.position.timestamp, false);
                     self.tell_offer();
                 } else {
                     self.storyteller.found = Some(found);
                 }
             }
+            self.storyteller.read_at_ms =
+                self.storyteller_sync.moved_at(&self.book.id, self.storyteller.read_at_ms, at.unix);
         }
 
         if new || self.storyteller.latest_locator.is_none() {
@@ -319,11 +313,7 @@ impl Session {
                 None => {
                     let timestamp_ms = found.position.timestamp;
                     self.storyteller.found = None;
-                    self.storyteller_sync.send(CoreSyncJob::Settled {
-                        book_id: self.book.id.clone(),
-                        timestamp_ms,
-                        taken: false,
-                    });
+                    self.settle_storyteller(timestamp_ms, false);
                     self.tell_offer();
                     return;
                 }
@@ -367,11 +357,7 @@ impl Session {
         if page == here {
             let timestamp_ms = found.position.timestamp;
             self.storyteller.found = None;
-            self.storyteller_sync.send(CoreSyncJob::Settled {
-                book_id: self.book.id.clone(),
-                timestamp_ms,
-                taken: false,
-            });
+            self.settle_storyteller(timestamp_ms, false);
             return self.tell_offer();
         }
         let bare = !self.covered && !self.selection.active() && !self.search.active() && self.adjusting.is_none();
@@ -413,11 +399,7 @@ impl Session {
         self.sync.touched = true;
         self.sync.chosen = false;
         if self.shown.as_ref().is_some_and(|shown| (shown.generation, shown.number) == (generation, page)) {
-            self.storyteller_sync.send(CoreSyncJob::Settled {
-                book_id: self.book.id.clone(),
-                timestamp_ms: position.timestamp,
-                taken: true,
-            });
+            self.settle_storyteller(position.timestamp, true);
         } else {
             self.remember(Leave::Jump);
             match cre_pos {
@@ -433,11 +415,7 @@ impl Session {
     pub(super) fn dismiss_storyteller_offer(&mut self) -> bool {
         let Some(found) = self.storyteller.found.take_if(|found| found.form.is_some()) else { return false };
         self.sync.touched = true;
-        self.storyteller_sync.send(CoreSyncJob::Settled {
-            book_id: self.book.id.clone(),
-            timestamp_ms: found.position.timestamp,
-            taken: false,
-        });
+        self.settle_storyteller(found.position.timestamp, false);
         self.tell_offer();
         true
     }
@@ -448,4 +426,49 @@ impl Session {
             self.tell_offer();
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn settling_without_a_jump_sets_the_floor_for_the_next_turn() {
+    use super::tests::{Shelf, laid_out, present};
+    use verso_core::lock::MutexExt;
+    use verso_core::storyteller::Edition;
+
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+    let mut reader = session.state.lock_unpoisoned();
+    reader.storyteller.source =
+        Some(StorytellerSource { server_id: "server".into(), book_uuid: "test".into(), edition: Edition::Readaloud });
+    reader.storyteller.shown = true;
+    let generation = reader.cache.generation;
+    let here = reader.shown.as_ref().unwrap().number;
+    let offer = |timestamp| FoundOffer {
+        position: StorytellerPosition { timestamp, locator: ReadiumLocator::default() },
+        resolving: None,
+        place: Some((generation, here, None)),
+        offset: None,
+        form: Some(SyncOfferForm::Pill),
+    };
+    let now = Moment::now();
+    let base = now.unix * 1000;
+    reader.storyteller.found = Some(offer(base));
+    assert!(reader.dismiss_storyteller_offer());
+    assert_eq!(reader.storyteller.read_at_ms, base);
+    reader.storyteller.found = Some(offer(base + 1));
+    assert!(reader.accept_storyteller_offer());
+    assert_eq!(reader.storyteller.read_at_ms, base + 1);
+    reader.storyteller.found = Some(FoundOffer { form: None, ..offer(base + 2) });
+    reader.decide_storyteller_offer();
+    assert_eq!(reader.storyteller.read_at_ms, base + 2);
+    reader.storyteller.found = Some(offer(base + 3));
+    reader.apply_storyteller_resolved(generation, None);
+    assert_eq!(reader.storyteller.read_at_ms, base + 3);
+    reader.storyteller.found = Some(offer(base + 4));
+    reader.storyteller_presented(true, false, now);
+    assert_eq!(reader.storyteller.read_at_ms, base + 5, "reading past the offer settles it before the turn");
+    reader.storyteller_presented(true, false, now);
+    assert_eq!(reader.storyteller.read_at_ms, base + 6);
 }

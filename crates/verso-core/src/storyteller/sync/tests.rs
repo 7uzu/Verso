@@ -268,6 +268,52 @@ fn last_update_wins_conflict_resolution_and_http_protocol() {
 }
 
 #[test]
+fn moves_before_the_first_snapshot_and_during_a_stalled_push_advance_the_saved_clock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = SyncState::path(dir.path());
+    let mut saved = SyncState::default();
+    saved.record_seen("book".into(), 4000);
+    saved.save(&path, false);
+    // Hold the receiver until after the bridge has opened, moved, and closed.
+    let (tx, rx) = mpsc::channel();
+    let service = SyncService { tx: Mutex::new(Some(tx)), handle: Mutex::default(), shared: Arc::default() };
+    let reopen = || service.high_water("book");
+    let push = |timestamp| {
+        assert!(service.send(SyncJob::Push {
+            book_id: "book".into(),
+            source: source(),
+            position: pos("ch.xhtml", None, None, timestamp),
+        }))
+    };
+    let first = service.moved_at("book", reopen(), 1);
+    push(first);
+    let hooks = Hooks {
+        credentials: Box::new(|| None),
+        network: ToggleNetwork::new(false),
+        is_frozen: Box::new(|| true),
+        clock: Box::new(Instant::now),
+        asleep: Box::new(|| Duration::ZERO),
+        backoff: DEFAULT_BACKOFF.to_vec(),
+        waker: Waker::new(|| {}),
+    };
+    let mut worker = Worker::new(path, hooks, service.shared.clone(), rx);
+    let Message::Job(job) = worker.rx.recv().unwrap() else { panic!() };
+    let SyncJob::Push { book_id, source, position } = *job else { panic!() };
+    worker.queue_push(book_id, source, position);
+    assert_eq!(worker.state.pending["book"].position.timestamp, 4001);
+    // Delay publication as an in-flight POST would, then close and reopen again.
+    let second = service.moved_at("book", reopen(), 1);
+    assert_eq!(second, 4002);
+    push(second);
+    assert_eq!(reopen(), 4002);
+    worker.publish();
+    assert_eq!(reopen(), 4002);
+    service.send(SyncJob::Settled { book_id: "book".into(), timestamp_ms: 5000, taken: false });
+    assert_eq!(reopen(), 5000);
+    assert_eq!(service.moved_at("book", second, 1), 5001);
+}
+
+#[test]
 fn offline_pending_queue_persists_backs_off_and_flushes_on_reconnect() {
     let posts = Arc::new(AtomicUsize::new(0));
     let last_body: Arc<Mutex<Option<StorytellerPosition>>> = Arc::new(Mutex::new(None));

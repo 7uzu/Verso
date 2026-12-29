@@ -97,6 +97,11 @@ pub(super) struct StorytellerState {
 }
 
 impl Session {
+    fn settle_storyteller(&mut self, timestamp_ms: u64, taken: bool) {
+        self.storyteller.last_at_ms = self.storyteller.last_at_ms.max(timestamp_ms);
+        self.storyteller_sync.send(CoreSyncJob::Settled { book_id: self.book.id.clone(), timestamp_ms, taken });
+    }
+
     /// When a `ReaderSession` is open for the same book (Readaloud), the reader
     /// is the single Storyteller sync owner so audio never pushes conflicting
     /// locators or fights over offers.
@@ -108,7 +113,7 @@ impl Session {
         let Some(source) = self.book.storyteller.clone() else { return };
         let generation = NEXT_AUDIO_GEN.fetch_add(1, Ordering::Relaxed);
         let epoch = self.storyteller_sync.sign_out_epoch();
-        let last_at_ms = self.last_used.saturating_mul(1000);
+        let last_at_ms = self.storyteller_sync.initial_timestamp(&self.book.id, self.last_used);
         self.storyteller = StorytellerState {
             source: Some(source.clone()),
             generation,
@@ -197,7 +202,8 @@ impl Session {
         }
         self.storyteller.landing = None;
         self.storyteller.moved = true;
-        self.storyteller.last_at_ms = now.unix.saturating_mul(1000);
+        self.storyteller.last_at_ms =
+            self.storyteller_sync.moved_at(&self.book.id, self.storyteller.last_at_ms, now.unix);
         if let Some(pos) = self.build_storyteller_position(self.storyteller.last_at_ms) {
             self.storyteller_sync.update_audio_position(&self.book.id, pos);
         }
@@ -218,14 +224,14 @@ impl Session {
         self.storyteller_moved(now);
     }
 
-    pub(super) fn storyteller_push_or_flush(&mut self, now: Moment, closing: bool) {
+    pub(super) fn storyteller_push_or_flush(&mut self, closing: bool) {
         let Some(source) = self.storyteller.source.clone() else { return };
         if !self.suppressed_by_reader() {
             if self.storyteller.moved {
-                let ts = now.unix.saturating_mul(1000).max(self.storyteller.last_at_ms);
+                // Flush the timestamp of the move, even if the clock ticked since.
+                let ts = self.storyteller.last_at_ms;
                 if let Some(position) = self.build_storyteller_position(ts) {
                     self.storyteller.moved = false;
-                    self.storyteller.last_at_ms = ts;
                     self.storyteller_sync.send(CoreSyncJob::Push { book_id: self.book.id.clone(), source, position });
                 }
             } else {
@@ -293,21 +299,13 @@ impl Session {
                 continue;
             }
             let Some((at, progress)) = self.resolve_audio_locator(&position.locator) else {
-                self.storyteller_sync.send(CoreSyncJob::Settled {
-                    book_id: self.book.id.clone(),
-                    timestamp_ms: position.timestamp,
-                    taken: false,
-                });
+                self.settle_storyteller(position.timestamp, false);
                 continue;
             };
             let current_ms = self.elapsed_ms_at(self.here.0, self.here.1);
             let target_ms = self.elapsed_ms_at(at.track as usize, at.position_ms);
             if current_ms.abs_diff(target_ms) <= SAME_PLACE_MS {
-                self.storyteller_sync.send(CoreSyncJob::Settled {
-                    book_id: self.book.id.clone(),
-                    timestamp_ms: position.timestamp,
-                    taken: false,
-                });
+                self.settle_storyteller(position.timestamp, false);
                 continue;
             }
             let chapter = self.chapter_at(at.track as usize, at.position_ms);
@@ -393,23 +391,14 @@ impl Session {
         let offer = self.storyteller.offer.take()?;
         self.storyteller.moved = false;
         self.storyteller.landing = Some(offer.at);
-        self.storyteller.last_at_ms = self.storyteller.last_at_ms.max(offer.timestamp_ms);
-        self.storyteller_sync.send(CoreSyncJob::Settled {
-            book_id: self.book.id.clone(),
-            timestamp_ms: offer.timestamp_ms,
-            taken: true,
-        });
+        self.settle_storyteller(offer.timestamp_ms, true);
         self.tell_storyteller_offer();
         Some(offer.at)
     }
 
     pub(super) fn dismiss_sync_offer(&mut self) -> bool {
         let Some(offer) = self.storyteller.offer.take() else { return false };
-        self.storyteller_sync.send(CoreSyncJob::Settled {
-            book_id: self.book.id.clone(),
-            timestamp_ms: offer.timestamp_ms,
-            taken: false,
-        });
+        self.settle_storyteller(offer.timestamp_ms, false);
         self.tell_storyteller_offer();
         true
     }

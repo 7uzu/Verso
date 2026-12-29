@@ -768,6 +768,17 @@ pub enum SyncJob {
     SignOut,
 }
 
+impl SyncJob {
+    fn submitted(&self) -> Option<(&str, u64)> {
+        match self {
+            Self::Push { book_id, position, .. } => Some((book_id, position.timestamp)),
+            Self::Settled { book_id, timestamp_ms, .. } => Some((book_id, *timestamp_ms)),
+            Self::SyncNow { open: Some(open), .. } => Some((&open.book_id, open.local.as_ref()?.timestamp)),
+            _ => None,
+        }
+    }
+}
+
 /// Events emitted by `verso-storyteller-sync` to the app bridge.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SyncEvent {
@@ -799,9 +810,21 @@ struct Shared {
     events: Vec<SyncEvent>,
     offers: BTreeMap<String, SyncOffer>,
     high_water: BTreeMap<String, u64>,
+    // Worker snapshots can lag the bridge by a whole network request.
+    submitted: BTreeMap<String, u64>,
+    ready: bool,
+    // Only real moves made while reading the state file need correction.
+    // A manual sync of an unmoved open must never invent a newer timestamp.
+    early_moves: BTreeMap<(String, u64), u64>,
     status: SyncStatus,
     dead: bool,
     pending_sync_now: Vec<u64>,
+}
+
+impl Shared {
+    fn floor(&self, id: &str) -> u64 {
+        self.high_water.get(id).max(self.submitted.get(id)).copied().unwrap_or(0)
+    }
 }
 
 struct Hooks {
@@ -906,20 +929,24 @@ impl SyncService {
             SyncJob::SyncNow { request_id, .. } => Some(*request_id),
             _ => None,
         };
+        let submitted = job.submitted().map(|(id, ts)| (id.to_owned(), ts));
+        // The channel is unbounded. Keep the lock across enqueue so the worker
+        // cannot publish the outcome before we record the submission.
+        let mut shared = self.shared.lock_unpoisoned();
+        if shared.dead
+            || !self.tx.lock_unpoisoned().as_ref().is_some_and(|tx| tx.send(Message::Job(Box::new(job))).is_ok())
         {
-            let mut shared = self.shared.lock_unpoisoned();
-            if shared.dead {
-                return false;
-            }
-            if let Some(id) = sync_now_id {
-                shared.pending_sync_now.push(id);
-            }
+            return false;
         }
-        let sent = self.tx.lock_unpoisoned().as_ref().is_some_and(|tx| tx.send(Message::Job(Box::new(job))).is_ok());
-        if !sent && let Some(id) = sync_now_id {
-            self.shared.lock_unpoisoned().pending_sync_now.retain(|&pending| pending != id);
+        if let Some((id, timestamp)) = submitted {
+            let entry = shared.submitted.entry(id).or_default();
+            *entry = (*entry).max(timestamp);
+            prune_by_timestamp(&mut shared.submitted, MAX_TRACKED_BOOKS, |&ts| ts);
         }
-        sent
+        if let Some(id) = sync_now_id {
+            shared.pending_sync_now.push(id);
+        }
+        true
     }
 
     /// Drains pending events emitted by the worker.
@@ -932,9 +959,20 @@ impl SyncService {
         self.shared.lock_unpoisoned().status.clone()
     }
 
-    /// Latest published push, settled offer or queued position in UTC milliseconds.
+    /// Latest submitted or published push, settled offer or queued position in UTC milliseconds.
     pub fn high_water(&self, book_id: &str) -> u64 {
-        self.shared.lock_unpoisoned().high_water.get(book_id).copied().unwrap_or(0)
+        self.shared.lock_unpoisoned().floor(book_id)
+    }
+
+    /// Timestamps a local move even if the phone clock lags the server.
+    pub fn moved_at(&self, book_id: &str, previous: u64, unix: u64) -> u64 {
+        let mut shared = self.shared.lock_unpoisoned();
+        let floor = previous.max(shared.floor(book_id));
+        let timestamp = unix.saturating_mul(1000).max(floor.saturating_add(1));
+        if !shared.ready && shared.early_moves.len() < MAX_TRACKED_BOOKS {
+            shared.early_moves.insert((book_id.to_owned(), timestamp), timestamp);
+        }
+        timestamp
     }
 
     /// Remembered remote offers, for offline opens or badges.
@@ -1021,7 +1059,16 @@ impl Worker {
                 },
             };
             match msg {
-                Message::Job(job) => self.handle(*job),
+                Message::Job(job) => {
+                    let submitted = job.submitted().map(|(id, timestamp)| (id.to_owned(), timestamp));
+                    self.handle(*job);
+                    if let Some((id, timestamp)) = submitted {
+                        let mut shared = self.shared.lock_unpoisoned();
+                        if shared.submitted.get(&id) == Some(&timestamp) {
+                            shared.submitted.remove(&id);
+                        }
+                    }
+                }
                 #[cfg(test)]
                 Message::Ping(reply) => {
                     let _ = reply.send(());
@@ -1078,6 +1125,17 @@ impl Worker {
         }
         let changed = {
             let mut shared = self.shared.lock_unpoisoned();
+            // Replay provisional moves in order once against the saved floor.
+            // An intervening pull must not erase the result before the push.
+            let startup = !shared.ready;
+            for ((id, _), timestamp) in &mut shared.early_moves {
+                let floor = high_water.entry(id.clone()).or_default();
+                if startup {
+                    *timestamp = (*timestamp).max(floor.saturating_add(1));
+                }
+                *floor = (*floor).max(*timestamp);
+            }
+            shared.ready = true;
             std::mem::swap(&mut shared.high_water, &mut high_water);
             let changed = shared.offers != self.state.offers || shared.status != status;
             if changed {
@@ -1119,7 +1177,11 @@ impl Worker {
                     self.backoff_step = 0;
                     self.backoff_until = None;
                 }
+                let scoped = !self.state.server_key.is_empty();
                 if self.state.scope_to_server(&c.server_id, &c.server_key()) {
+                    if scoped {
+                        self.shared.lock_unpoisoned().early_moves.clear();
+                    }
                     self.save();
                 }
             }
@@ -1144,6 +1206,7 @@ impl Worker {
     fn handle(&mut self, job: SyncJob) {
         match job {
             SyncJob::SignOut => {
+                self.shared.lock_unpoisoned().early_moves.clear();
                 self.state = SyncState::default();
                 self.last_login = None;
                 self.auth_paused = false;
@@ -1245,7 +1308,15 @@ impl Worker {
         }
     }
 
-    fn queue_push(&mut self, book_id: String, source: StorytellerSource, position: StorytellerPosition) {
+    fn queue_push(&mut self, book_id: String, source: StorytellerSource, mut position: StorytellerPosition) {
+        {
+            let shared = self.shared.lock_unpoisoned();
+            if !shared.early_moves.is_empty()
+                && let Some(&corrected) = shared.early_moves.get(&(book_id.clone(), position.timestamp))
+            {
+                position.timestamp = corrected;
+            }
+        }
         // Keep the newest local timestamp per book.
         if self.state.pending.get(&book_id).is_some_and(|existing| existing.position.timestamp > position.timestamp) {
             return;

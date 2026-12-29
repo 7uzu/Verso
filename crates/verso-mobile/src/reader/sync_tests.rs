@@ -549,6 +549,25 @@ fn a_login_that_appears_checks_the_open_book_at_once() {
 }
 
 #[test]
+fn sync_now_includes_the_page_presented_while_signed_out() {
+    let world = world(SyncServer::BookOrbit, false);
+    world.changed(world.sync.set_on(false));
+    *world.record.lock_unpoisoned() = None;
+    let session = world.shelf.open(BOOK);
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+    world.changed(world.sync.set_on(true));
+    session.drain().unwrap();
+    world.idle();
+    world.asked();
+    world.sync.sync_now().unwrap();
+    assert!(world.asked().iter().any(|m| m == "PUT"));
+    let record = world.record.lock_unpoisoned();
+    let kept: serde_json::Value = serde_json::from_str(record.as_deref().unwrap()).unwrap();
+    assert_eq!(kept["progress"], session.state.lock_unpoisoned().shown.as_ref().unwrap().position.0);
+}
+
+#[test]
 fn an_offer_found_again_stays_ready_and_a_return_decides_it_anew() {
     let world = world(SyncServer::BookOrbit, false);
     let at = verso_core::clock::unix_now();
