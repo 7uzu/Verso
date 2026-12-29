@@ -627,9 +627,10 @@ fn worker_latest_reply_preferences_and_errors() -> Result<()> {
     );
     worker.lookup("old".into(), true);
     let latest = worker.lookup("FRUIT".into(), false);
+    // A slow search says first that it is searching.
     let receive = || -> Result<worker::Reply> {
         loop {
-            if let Some(reply) = worker.receive() {
+            if let Some(reply) = worker.receive().filter(|reply| reply.complete) {
                 return Ok(reply);
             }
             rx.recv_timeout(Duration::from_secs(5))?;
@@ -654,7 +655,7 @@ fn worker_latest_reply_preferences_and_errors() -> Result<()> {
     let id = worker.lookup("fruit".into(), true);
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
-        if let Some(reply) = worker.receive() {
+        if let Some(reply) = worker.receive().filter(|reply| reply.complete) {
             assert_eq!(reply.id, id);
             assert_eq!(reply.state, Some(State::Disabled));
             break;

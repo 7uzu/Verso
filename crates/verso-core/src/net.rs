@@ -887,21 +887,12 @@ mod tests {
         }
     }
 
-    /// macOS drops connections to a bound socket that doesn't listen, and
-    /// refuses them only on a free port.
-    #[cfg(target_os = "macos")]
+    /// macOS and Windows drop connections to a port in use that doesn't
+    /// listen, and refuse them only on a free one.
+    #[cfg(any(windows, target_os = "macos"))]
     fn refusing_port() -> ((), u16) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         ((), listener.local_addr().unwrap().port())
-    }
-
-    /// The near end of a connection has a port too, and nothing listens on it.
-    #[cfg(windows)]
-    fn refusing_port() -> ((TcpListener, std::net::TcpStream), u16) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let near = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let port = near.local_addr().unwrap().port();
-        ((listener, near), port)
     }
 
     #[test]
