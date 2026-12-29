@@ -523,7 +523,14 @@ fn a_server_offer_shows_the_card_while_on_the_opened_page() {
         assert_eq!(position.0, "/s", "{name}");
         test_cx(&theme, |cx| r.receive(Reply::Located { request, found: Some((9, 4500)) }, cx));
         assert!(r.pill_visible(), "{name}");
-        assert_eq!(r.pill_label(), "Phone: p. 10 · Go there", "{name}");
+        let mut text = crate::gfx::TextRenderer::new();
+        assert_eq!(r.pill_label(&mut text, theme.body, 400), "Phone: p. 10 · Go there", "{name}");
+        // A long name gives way to the page and what a tap does.
+        let pill = r.sync.pill.as_mut().unwrap();
+        pill.remote.device = "The living room tablet with a very long name".into();
+        let label = r.pill_label(&mut text, theme.body, 300);
+        assert!(label.starts_with("The ") && label.ends_with("…: p. 10 · Go there"), "{label}");
+        assert!(text.width(&label, theme.body) <= 300.0, "{label}");
         assert_eq!(sync_seen(&mut r), None, "{name}");
         remove_store(name);
     }

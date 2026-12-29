@@ -12,6 +12,7 @@
 //! `pill_located`, `pill_shown`, `pill_visible`, `pill_label`,
 //! `draw_pill`, `pill_gesture`.
 use super::*;
+use crate::gfx::{TextRenderer, TextStyle};
 use verso_core::document::thread::LocateRequest;
 use verso_core::sync::Remote;
 
@@ -119,12 +120,13 @@ impl Reader {
                 p.generation == pill.generation && p.number != pill.page && pill.over.is_none_or(|o| o == here)
             })
     }
-    pub(super) fn pill_label(&self) -> String {
+    /// The pill's text, the device's name cut short to fit `room`.
+    pub(super) fn pill_label(&self, text: &mut TextRenderer, style: TextStyle, room: i32) -> String {
         let Some(pill) = &self.sync.pill else { return String::new() };
         let l10n = self.store.l10n();
-        let dev_name = offer::device_name(&pill.remote, l10n);
-        let device = verso_core::gfx::isolate_bidi(&dev_name);
-        l10n.fmt("sync-pill-go-there", &[("device", device.into()), ("page", (pill.page + 1).into())])
+        offer::fit_device(text, style, room, &offer::device_name(&pill.remote, l10n), |device| {
+            l10n.fmt("sync-pill-go-there", &[("device", device.into()), ("page", (pill.page + 1).into())])
+        })
     }
     /// Draws the pill above `bottom`, and remembers the page under it.
     pub(super) fn draw_pill(&mut self, cx: &mut DrawCx, bottom: i32) {
@@ -132,7 +134,12 @@ impl Reader {
         if !self.pill_visible() {
             return;
         }
-        let pill = Toast { text: self.pill_label(), icon: None, until: Instant::now() };
+        let t = cx.theme;
+        let mut pill = Toast { text: String::new(), icon: None, until: Instant::now() };
+        // The room for its text at its widest, as `draw_closable` places it.
+        let widest = pill.rect(cx.bounds().w, cx.bounds(), bottom, t);
+        let room = Toast::close_part(widest, t).x - t.mm(3.0) - (widest.x + t.mm(6.0));
+        pill.text = self.pill_label(cx.text, t.body, room);
         self.sync.rect = pill.draw_closable(cx, bottom);
         let here = self.shown.as_ref().map(|p| (p.generation, p.number));
         if let Some(pill) = &mut self.sync.pill {
