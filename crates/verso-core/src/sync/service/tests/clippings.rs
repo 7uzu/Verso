@@ -316,9 +316,22 @@ fn sync_now_waits_for_the_round_before_retrying_highlights() {
             *lock(&t.opened) = Some(vec![opened("a", t.book.path.clone(), "/body/p[2]", 1)]);
         }
 
+        *lock(&t.fake.error) = None;
+        // Turning sync off can cancel the round before its first GET,
+        // without another job running to discard its highlights.
+        let mut hooks = t.hooks();
+        hooks.newest = true;
+        let mut worker = Worker::new(State::path(&t.data), hooks, Arc::default(), mpsc::channel().1);
+        worker.job(Job::SyncNow { id: 1, open: None, page: None, sleeps: 0 });
+        lock(&t.config).on = false;
+        worker.resume_round();
+        worker.resume_highlights();
+        lock(&t.config).on = true;
+        assert!(t.new_requests().is_empty());
+        assert!(t.clippings().unsupported && t.clippings().refused.contains("a"));
+
         // The round's GET is the only position request. Its success makes
         // the clippings failure conclusive, even after other jobs ran.
-        *lock(&t.fake.error) = None;
         t.fail(Some(error));
         assert_eq!(t.sync_now(), Ok(()));
         assert_eq!(t.new_requests(), ["GET a.epub", "CLIP a.epub +1 -1"]);

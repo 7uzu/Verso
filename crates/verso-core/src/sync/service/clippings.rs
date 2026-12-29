@@ -380,13 +380,20 @@ impl Worker {
     /// way again.
     pub(super) fn resume_highlights(&mut self) {
         let Some(mut rest) = self.rest.take() else { return };
+        let mut limit = Limit::SyncNow { sleeps: rest.sleeps };
         let mut books = match rest.books {
-            Books::Waiting { open } => self.prepare_highlights(&rest.config, open.as_deref()),
+            Books::Waiting { open } => {
+                // The round may have ended because sync was switched off
+                // or the login changed, without a job to discard the rest.
+                if matches!(self.halted(&rest.config, &limit), Some(Next::Stop)) {
+                    return;
+                }
+                self.prepare_highlights(&rest.config, open.as_deref())
+            }
             Books::Ready(books) => books,
         };
         if self.highlights_due(&rest.config) {
             self.answered = rest.answered;
-            let mut limit = Limit::SyncNow { sleeps: rest.sleeps };
             if matches!(self.send_books(&rest.config, &mut books, &mut limit), Next::Yield) {
                 rest.books = Books::Ready(books);
                 self.rest = Some(rest);
