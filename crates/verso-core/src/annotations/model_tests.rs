@@ -368,6 +368,8 @@ fn retry_after_failed_manifest_swap_rewrites_nothing() {
             );
         }
     })
+    // Every write is flushed to the disk, which takes seconds on CI's Windows.
+    .slow_case_ms(if cfg!(windows) { None } else { Some(2000) })
     .check();
 }
 

@@ -899,7 +899,8 @@ mod tests {
     fn nothing_listening_is_unreachable() {
         let (_reserved, port) = refusing_port();
         // Windows asks again for about two seconds before it believes it.
-        let result = client(20_000).get(&format!("http://127.0.0.1:{port}/latest.json"), 100);
+        let patient = Client::new(Duration::from_secs(20), Duration::from_secs(20), false);
+        let result = patient.get(&format!("http://127.0.0.1:{port}/latest.json"), 100);
         assert!(matches!(result, Err(FetchError::Unreachable(_))), "{result:?}");
     }
 
