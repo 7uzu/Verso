@@ -96,6 +96,11 @@ pub struct ReadiumLocator {
 }
 
 impl ReadiumLocator {
+    /// Keep chapter titles within the wire limit, even for multibyte text.
+    pub fn set_title(&mut self, title: &str) {
+        self.title = (!title.is_empty()).then(|| title[..title.floor_char_boundary(MAX_TITLE_BYTES)].to_owned());
+    }
+
     /// The resource path without query, fragment or leading `/`.
     pub fn clean_href(&self) -> &str {
         let base = self.href.split(['#', '?']).next().unwrap_or("");
@@ -137,7 +142,7 @@ impl ReadiumLocator {
         if let Some(title) = &mut self.title
             && title.len() > MAX_TITLE_BYTES
         {
-            *title = title.chars().take(MAX_TITLE_BYTES).collect();
+            title.truncate(title.floor_char_boundary(MAX_TITLE_BYTES));
         }
         if let Some(loc) = &mut self.locations {
             if let Some(sel) = &loc.css_selector

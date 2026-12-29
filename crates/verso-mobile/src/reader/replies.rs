@@ -129,9 +129,6 @@ impl Session {
                 let cue_rects = super::narration::shapes(&cue_rects, self.edge_tolerance());
                 self.events.push(ReaderEvent::PageCues { generation, page: number as u32, cue_rects });
             }
-            Reply::StorytellerLocator { generation, request_id, locator } if generation == current => {
-                self.receive_storyteller_locator(generation, request_id, locator);
-            }
             Reply::StorytellerResolved { generation, request_id, resolved } if generation == current => {
                 self.receive_storyteller_resolved(generation, request_id, resolved);
             }

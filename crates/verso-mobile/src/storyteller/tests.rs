@@ -479,7 +479,7 @@ fn reader_storyteller_sync_pulls_offers_accepts_pushes_401_and_sign_out() {
 
     // Open reader -> automatic Pull resolves remote Readium locator and emits SyncOffer.
     let session = app.open_reader(book_id.clone(), crate::reader::tests::SCREEN, false).unwrap();
-    let (_layout, first_page) = crate::reader::tests::laid_out(&session);
+    let (layout, first_page) = crate::reader::tests::laid_out(&session);
     assert!(crate::reader::tests::present(&session, &first_page));
 
     // Backgrounding before turning a page must not push page 0 over the remote position.
@@ -530,32 +530,47 @@ fn reader_storyteller_sync_pulls_offers_accepts_pushes_401_and_sign_out() {
     };
     assert!(crate::reader::tests::present(&session, &landed));
 
-    // Turn a page and pause (background) -> triggers Push to Storyteller server.
-    session.turn(true).unwrap();
-    let turned = loop {
-        let events = session.drain().unwrap();
-        if let Some(page) = events.into_iter().find_map(|e| match e {
-            crate::reader::ReaderEvent::Page { page } if page.page != landed.page => Some(page),
-            _ => None,
-        }) {
-            break page;
+    // Leave immediately after crossing chapters, without draining any more
+    // book replies. Each push must describe the page just presented.
+    let last = layout.pages - 1;
+    let mut timestamp = 2_000_000_000_000;
+    for (index, (number, href, title)) in
+        [(0, "one.xhtml", "First chapter"), (last, "two.xhtml", "Second chapter"), (0, "one.xhtml", "First chapter")]
+            .into_iter()
+            .enumerate()
+    {
+        assert!(session.go_to_page(number).unwrap());
+        let page = crate::reader::tests::page_shown(&session, number);
+        assert!(crate::reader::tests::present(&session, &page));
+        match index {
+            0 => {
+                session.background().unwrap();
+            }
+            1 => session.reconnected().unwrap(),
+            _ => session.close_book().unwrap(),
         }
-        assert!(Instant::now() < deadline, "timed out waiting for turned page");
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    assert!(crate::reader::tests::present(&session, &turned));
-    let _ = session.background().unwrap();
-    loop {
-        if !state.lock_unpoisoned().posted.is_empty() {
-            break;
+        while state.lock_unpoisoned().posted.len() <= index {
+            assert!(Instant::now() < deadline, "timed out waiting for Storyteller POST {index}");
+            std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(Instant::now() < deadline, "timed out waiting for Storyteller POST");
-        std::thread::sleep(Duration::from_millis(10));
+        let posted = state.lock_unpoisoned().posted[index].clone();
+        assert_eq!(posted["locator"]["href"], href);
+        assert_eq!(posted["locator"]["title"], title);
+        let next = posted["timestamp"].as_u64().unwrap();
+        assert!(next > timestamp);
+        timestamp = next;
+        if index == 0 {
+            session.foreground(true).unwrap();
+        }
     }
+    crate::reader::tests::closed(&session);
 
-    assert!(state.lock_unpoisoned().posted.last().unwrap()["timestamp"].as_u64().unwrap() > 2_000_000_000_000);
+    // Reopen so manual sync still checks this book and observes the later 401.
+    let session = app.open_reader(book_id, crate::reader::tests::SCREEN, false).unwrap();
+    let (_, reopened) = crate::reader::tests::laid_out(&session);
+    assert!(crate::reader::tests::present(&session, &reopened));
+    assert_eq!(reopened.page, 0);
 
-    // Manual sync_now succeeds and returns SyncNowDone.
     let sync_id = storyteller.sync_now().unwrap();
     loop {
         if storyteller
@@ -612,7 +627,6 @@ fn reader_storyteller_sync_pulls_offers_accepts_pushes_401_and_sign_out() {
     assert!(!storyteller.sync_status().unwrap().auth_paused);
     assert!(storyteller.sync_offers().unwrap().is_empty());
     assert_eq!(storyteller.setup().unwrap().server_id, None);
-
     session.close_book().unwrap();
     crate::reader::tests::closed(&session);
 }

@@ -61,6 +61,11 @@ pub struct Readaloud;
 #[cfg(not(feature = "audio"))]
 #[derive(Clone, Debug, Default)]
 pub struct CueRects;
+#[cfg(feature = "audio")]
+pub type StorytellerLocator = Option<crate::storyteller::sync::ReadiumLocator>;
+#[cfg(not(feature = "audio"))]
+#[derive(Clone, Debug, Default)]
+pub struct StorytellerLocator;
 
 use super::background::{self, BackgroundLayout, Job};
 use super::pdf::{self, PdfDocument, PdfView};
@@ -149,15 +154,6 @@ pub enum Command {
         progress: Option<u32>,
         position: Position,
     },
-    /// Builds a Storyteller Readium locator for `position` on the open EPUB.
-    #[cfg(feature = "audio")]
-    StorytellerLocator {
-        generation: u64,
-        request_id: u64,
-        position: Position,
-        total_progression: f64,
-        title: Option<String>,
-    },
     /// Resolves a remote Storyteller Readium locator onto the open EPUB.
     #[cfg(feature = "audio")]
     ResolveStorytellerLocator {
@@ -228,6 +224,7 @@ pub enum Command {
     },
     Open {
         readaloud: Readaloud,
+        storyteller: bool,
         generation: u64,
         path: PathBuf,
         /// The library's language for the book, for hyphenation when the
@@ -379,12 +376,6 @@ pub enum Reply {
         generation: u64,
         number: usize,
         cue_rects: Vec<super::readaloud::ReadaloudCueGeometry>,
-    },
-    #[cfg(feature = "audio")]
-    StorytellerLocator {
-        generation: u64,
-        request_id: u64,
-        locator: Option<crate::storyteller::sync::ReadiumLocator>,
     },
     #[cfg(feature = "audio")]
     StorytellerResolved {
@@ -653,7 +644,7 @@ impl Worker {
                     contents_task: None,
                     text_map_owed: false,
                     #[cfg(feature = "audio")]
-                    spine: None,
+                    storyteller: None,
                 }
                 .run();
             })
@@ -837,7 +828,7 @@ struct EngineLoop {
     text_map_owed: bool,
     /// Cached EPUB spine map for Storyteller Readium locator conversion.
     #[cfg(feature = "audio")]
-    spine: Option<crate::storyteller::sync::SpineMap>,
+    storyteller: Option<render::Storyteller>,
 }
 impl EngineLoop {
     fn run(mut self) {
@@ -1210,42 +1201,14 @@ impl EngineLoop {
                 }
             }
             #[cfg(feature = "audio")]
-            Command::StorytellerLocator { generation, request_id, position, total_progression, title } => {
-                if generation == self.generation {
-                    let locator = if let Some(Book::Cre(doc)) = &mut self.doc {
-                        let spine = self.spine.get_or_insert_with(|| {
-                            self.open_book
-                                .as_ref()
-                                .and_then(|(path, _, _)| crate::storyteller::sync::SpineMap::from_epub(path).ok())
-                                .unwrap_or_default()
-                        });
-                        Some(crate::storyteller::sync::to_readium_locator(
-                            doc,
-                            spine,
-                            &position,
-                            total_progression,
-                            title,
-                        ))
-                    } else {
-                        None
-                    };
-                    self.out.send(Reply::StorytellerLocator { generation, request_id, locator });
-                }
-            }
-            #[cfg(feature = "audio")]
             Command::ResolveStorytellerLocator { generation, request_id, locator } => {
                 if generation == self.generation {
-                    let resolved = if let Some(Book::Cre(doc)) = &mut self.doc {
-                        let spine = self.spine.get_or_insert_with(|| {
-                            self.open_book
-                                .as_ref()
-                                .and_then(|(path, _, _)| crate::storyteller::sync::SpineMap::from_epub(path).ok())
-                                .unwrap_or_default()
-                        });
-                        crate::storyteller::sync::resolve_readium_locator(doc, spine, &locator)
-                    } else {
-                        None
-                    };
+                    let resolved =
+                        if let (Some(Book::Cre(doc)), Some(storyteller)) = (&mut self.doc, &mut self.storyteller) {
+                            crate::storyteller::sync::resolve_readium_locator(doc, storyteller.spine(), &locator)
+                        } else {
+                            None
+                        };
                     self.out.send(Reply::StorytellerResolved { generation, request_id, resolved });
                 }
             }
@@ -1289,6 +1252,7 @@ impl EngineLoop {
             }
             Command::Open {
                 readaloud,
+                storyteller,
                 generation,
                 path,
                 language,
@@ -1317,9 +1281,12 @@ impl EngineLoop {
                 #[cfg(feature = "audio")]
                 if let Some(Book::Cre(doc)) = self.doc.as_mut() {
                     doc.readaloud = readaloud;
+                    if storyteller && let Some((path, ..)) = &self.open_book {
+                        self.storyteller = Some(render::Storyteller::new(path.clone()));
+                    }
                 }
                 #[cfg(not(feature = "audio"))]
-                let _ = readaloud;
+                let _ = (readaloud, storyteller);
                 self.finish_open_or_layout(true, lost)?;
             }
             Command::Layout {
@@ -1360,6 +1327,8 @@ impl EngineLoop {
                     let at = Some((number, part));
                     match render(
                         d,
+                        #[cfg(feature = "audio")]
+                        self.storyteller.as_mut(),
                         g,
                         at,
                         self.dimensions,
@@ -1495,6 +1464,8 @@ impl EngineLoop {
                     let dark = self.dark.load(Ordering::Acquire);
                     let page = render(
                         d,
+                        #[cfg(feature = "audio")]
+                        self.storyteller.as_mut(),
                         g,
                         at,
                         self.dimensions,
@@ -1517,6 +1488,8 @@ impl EngineLoop {
                     let dark = self.dark.load(Ordering::Acquire);
                     let page = render(
                         d,
+                        #[cfg(feature = "audio")]
+                        self.storyteller.as_mut(),
                         g,
                         Some((target, 0)),
                         self.dimensions,
@@ -1574,7 +1547,7 @@ impl EngineLoop {
         self.open_book = None;
         #[cfg(feature = "audio")]
         {
-            self.spine = None;
+            self.storyteller = None;
         }
         self.hidden_annotation = None;
     }
@@ -1762,6 +1735,8 @@ impl EngineLoop {
                 let (dimensions, color) = (self.dimensions, self.color);
                 let preview = render(
                     d,
+                    #[cfg(feature = "audio")]
+                    self.storyteller.as_mut(),
                     self.generation,
                     None,
                     dimensions,
@@ -1886,6 +1861,8 @@ impl EngineLoop {
             let at = Some((current, part));
             let page = render(
                 d,
+                #[cfg(feature = "audio")]
+                self.storyteller.as_mut(),
                 generation,
                 at,
                 self.dimensions,
@@ -2144,7 +2121,6 @@ fn needs_full_layout(c: &Command, generation: u64) -> bool {
         #[cfg(feature = "audio")]
         Command::Narration { generation, .. }
         | Command::PageCues { generation, .. }
-        | Command::StorytellerLocator { generation, .. }
         | Command::ResolveStorytellerLocator { generation, .. } => *generation,
         Command::PageText(r) => r.generation,
         Command::PageWords(r) => r.generation,

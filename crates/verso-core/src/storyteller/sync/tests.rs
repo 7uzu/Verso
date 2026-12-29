@@ -105,6 +105,12 @@ fn css_selector_and_locator_helpers() {
         ..Default::default()
     };
     assert!(!bad.sanitize());
+    let prefix = "a".repeat(MAX_TITLE_BYTES - 1);
+    let mut locator = ReadiumLocator::default();
+    locator.set_title(&format!("{prefix}é"));
+    assert_eq!(locator.title.as_deref(), Some(prefix.as_str()));
+    locator.set_title("");
+    assert!(locator.title.is_none());
     let mut nan = ReadiumLocator {
         href: "ch1.xhtml".into(),
         media_type: "application/xhtml+xml".into(),

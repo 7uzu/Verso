@@ -320,8 +320,21 @@ fn pdf_pages_render_by_part() {
     let mut book = Book::Pdf(Box::new(d));
     let pool = PixelPool::new(pixel_bytes(dims, ColorMode::Gray8), 32 * 1024 * 1024);
     let page = |book: &mut Book, number, part| {
-        render(book, 1, Some((number, part)), dims, ColorMode::Gray8, &pool, 0, &Painted::default(), None, false)
-            .unwrap()
+        render(
+            book,
+            #[cfg(feature = "audio")]
+            None,
+            1,
+            Some((number, part)),
+            dims,
+            ColorMode::Gray8,
+            &pool,
+            0,
+            &Painted::default(),
+            None,
+            false,
+        )
+        .unwrap()
     };
     let last = page(&mut book, 2, LAST_PART);
     assert!(last.parts > 1);

@@ -1,8 +1,7 @@
 //! Storyteller v2 reading-position sync for an open `ReaderSession`.
 //!
-//! Talks to `verso-storyteller-sync` through [`StorytellerSyncHub`] and asks
-//! `verso-book` to map crengine positions ↔ Readium locators without blocking
-//! the bridge thread. Incoming Storyteller offers surface through the same
+//! Each rendered page carries its own Readium locator so closing never
+//! waits for the book thread. Incoming Storyteller offers surface through the same
 //! `ReaderEvent::SyncOffer` channel as KOSync/Readest.
 
 use verso_core::document::Position;
@@ -11,8 +10,7 @@ use verso_core::reader::offer::page_by_progress;
 use verso_core::stats::tracker::Moment;
 use verso_core::storyteller::StorytellerSource;
 use verso_core::storyteller::sync::{
-    OpenBookSync, ReadiumLocations, ReadiumLocator, ResolvedLocator, StorytellerPosition, SyncEvent as CoreSyncEvent,
-    SyncJob as CoreSyncJob,
+    OpenBookSync, ResolvedLocator, StorytellerPosition, SyncEvent as CoreSyncEvent, SyncJob as CoreSyncJob,
 };
 use verso_core::sync::service::Trigger;
 
@@ -27,11 +25,6 @@ pub(super) struct StorytellerState {
     shown: bool,
     read_at_ms: u64,
     moved: bool,
-    latest_locator: Option<ReadiumLocator>,
-    /// Last known non-empty spine `href`, retained so a fallback push before
-    /// `Reply::StorytellerLocator` arrives never sends an invalid empty `href`.
-    last_href: Option<String>,
-    locator_request: Option<(u64, u64)>,
     next_request: u64,
     found: Option<FoundOffer>,
     landing: Option<u64>,
@@ -71,20 +64,12 @@ impl Session {
         });
     }
 
-    fn fallback_storyteller_locator(&self) -> Option<ReadiumLocator> {
-        let page = self.shown.as_ref()?;
-        let href = self.storyteller.last_href.clone().filter(|h| !h.is_empty())?;
-        let total_progression = (f64::from(page.progress) / 10_000.0).clamp(0.0, 1.0);
-        Some(ReadiumLocator {
-            href,
-            media_type: "application/xhtml+xml".to_owned(),
-            title: None,
-            locations: Some(ReadiumLocations { total_progression: Some(total_progression), ..Default::default() }),
-        })
-    }
-
     fn current_storyteller_position(&self) -> Option<StorytellerPosition> {
-        let locator = self.storyteller.latest_locator.clone().or_else(|| self.fallback_storyteller_locator())?;
+        let page = self.shown.as_ref()?;
+        let mut locator = page.storyteller_locator.clone()?;
+        if let Some(title) = verso_core::reader::chapter_title(&self.toc, page.number) {
+            locator.set_title(&title);
+        }
         let timestamp = self.storyteller.read_at_ms;
         Some(StorytellerPosition { locator, timestamp })
     }
@@ -123,53 +108,13 @@ impl Session {
                 self.storyteller_sync.moved_at(&self.book.id, self.storyteller.read_at_ms, at.unix);
         }
 
-        if new || self.storyteller.latest_locator.is_none() {
-            if new {
-                self.storyteller.latest_locator = None;
-            }
-            if self.storyteller.read_at_ms > 0
-                && let Some(pos) = self.current_storyteller_position()
-            {
-                self.storyteller_sync.update_reader_position(&self.book.id, pos);
-            }
-            if !self.fixed {
-                self.storyteller.next_request += 1;
-                let request_id = self.storyteller.next_request;
-                let generation = page.generation;
-                self.storyteller.locator_request = Some((generation, request_id));
-                let total_progression = (f64::from(page.progress) / 10_000.0).clamp(0.0, 1.0);
-                self.send(Command::StorytellerLocator {
-                    generation,
-                    request_id,
-                    position: page.position.clone(),
-                    total_progression,
-                    title: None,
-                });
-            }
+        if new
+            && self.storyteller.read_at_ms > 0
+            && let Some(position) = self.current_storyteller_position()
+        {
+            self.storyteller_sync.update_reader_position(&self.book.id, position);
         }
         self.resolve_storyteller_offer();
-    }
-
-    pub(super) fn receive_storyteller_locator(
-        &mut self,
-        generation: u64,
-        request_id: u64,
-        locator: Option<ReadiumLocator>,
-    ) {
-        if self.storyteller.locator_request != Some((generation, request_id)) {
-            return;
-        }
-        self.storyteller.locator_request = None;
-        if let Some(locator) = locator {
-            if !locator.href.is_empty() {
-                self.storyteller.last_href = Some(locator.href.clone());
-            }
-            self.storyteller.latest_locator = Some(locator.clone());
-            if self.storyteller.read_at_ms > 0 {
-                let position = StorytellerPosition { locator, timestamp: self.storyteller.read_at_ms };
-                self.storyteller_sync.update_reader_position(&self.book.id, position);
-            }
-        }
     }
 
     pub(super) fn storyteller_leaves(&mut self, trigger: Trigger) {
@@ -434,6 +379,7 @@ fn settling_without_a_jump_sets_the_floor_for_the_next_turn() {
     use super::tests::{Shelf, laid_out, present};
     use verso_core::lock::MutexExt;
     use verso_core::storyteller::Edition;
+    use verso_core::storyteller::sync::ReadiumLocator;
 
     let shelf = Shelf::new(&["reader.epub"]);
     let session = shelf.open("reader.epub");
