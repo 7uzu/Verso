@@ -137,6 +137,14 @@ impl GestureDetector {
                 let c = self.contact.take_if(|c| c.id == t.id)?;
                 Some(self.classify(&c, t.pos, t.time))
             }
+            // Never a tap or a swipe, however short or long it was.
+            TouchPhase::Cancel => {
+                if self.held == Some(t.id) {
+                    self.held = None;
+                    return Some(Gesture::End(t.pos));
+                }
+                self.contact.take_if(|c| c.id == t.id).map(|_| Gesture::Cancel(t.pos))
+            }
         }
     }
 
@@ -214,6 +222,10 @@ mod tests {
         assert_eq!(s.touch(1, Down, 100, 100, 0), Some(Gesture::Down(Point::new(100, 100))));
         assert_eq!(s.touch(1, Move, 110, 105, 50), None);
         assert_eq!(s.touch(1, Up, 110, 105, 120), Some(Gesture::Tap(Point::new(100, 100))));
+        assert_eq!(s.g.next_deadline(), None);
+        // The same touch, cancelled (a pen), taps nothing.
+        s.touch(2, Down, 100, 100, 200);
+        assert_eq!(s.touch(2, Cancel, 110, 105, 320), Some(Gesture::Cancel(Point::new(110, 105))));
         assert_eq!(s.g.next_deadline(), None);
     }
 
