@@ -753,6 +753,11 @@ fn undated_percentages_are_compared_in_basis_points() {
     }
     let record = Remote { undated: true, ..remote(0, "PHONE", None, Some(0.2)) };
     let mut dismissed = Seen::of(&record.clone().number(None, 0));
+    // Saved by an older build: maybe another place, so offered once more.
+    let old = Seen { percent: None, ..dismissed.clone() };
+    let again = record.clone().number(Some(&old), 0);
+    assert!(fresh(&again, "HERE", Some(&old), 0));
+    assert!(!fresh(&record.clone().number(Some(&Seen::of(&again)), 0), "HERE", Some(&Seen::of(&again)), 0));
     for p in [0.4, 0.1] {
         let moved = Remote { percent: Some(p), ..record.clone() }.number(Some(&dismissed), 0);
         assert_eq!(moved.timestamp, dismissed.timestamp + 1);

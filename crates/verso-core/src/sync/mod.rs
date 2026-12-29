@@ -151,7 +151,10 @@ pub struct Seen {
     pub device_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
-    /// Basis points (0–10,000), for undated records without a position.
+    /// Basis points (0–10,000), for undated records without a position. One
+    /// saved before they were noted can't tell whether the record moved, so
+    /// that record is offered once more: calling it the same could hide a new
+    /// place for good.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub percent: Option<u32>,
     /// The record's matching and key. One saved before they were noted
