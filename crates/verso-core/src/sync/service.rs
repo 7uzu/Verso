@@ -24,8 +24,13 @@
 //!   its time ([`State::pushed_for`]), unless it is at or just behind that
 //!   one or the one being sent ([`READEST_ECHO`]): Readest saves the top of
 //!   its own page when a book opens there, so that is our position back.
+//! - Where the server only moves forward ([`Preset::forward_only`]), a record
+//!   at or before the page being sent doesn't stop it ([`Worker::passes`]).
+//!   A position the backfill queued is the exception: it may be from long
+//!   before the book was started again elsewhere.
 //! - A refused page is dropped from `pending`, and the reader sends it again
-//!   once its offer is dealt with ([`Service::stopped`]).
+//!   once its offer is dealt with ([`Service::stopped`]). Until then a *Sync
+//!   now* with nothing else to send reports it again, not success.
 //! - Pending positions go out with the open book first, then newest first.
 //!   A `PUT` the server rejects with 404 or 422 (a book BookOrbit doesn't
 //!   have), or 400 under Readest, drops only that book; the rest still go,
@@ -105,7 +110,7 @@
 //!
 //! The address, username and key never go into the log.
 use super::state::State;
-use super::{Details, Key, Local, Remote, Seen, Server, SyncError, fresh, may_push, next_number};
+use super::{Details, Key, Local, Newer, Remote, Seen, Server, SyncError, fresh, may_push, next_number};
 use crate::device::{Battery, Waker};
 use crate::document::Position;
 use crate::lock::MutexExt;
@@ -130,6 +135,9 @@ const MAX_RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
 /// How far behind our own position, in code points of the same chapter, a
 /// Readest record still counts as that position: about one large page there.
 const READEST_ECHO: u32 = 4000;
+/// How much further on, of the whole book, our position must be to pass a
+/// record known only by percentage: each reader counts its own.
+const PASS_MARGIN: f64 = 0.01;
 /// How long sleep's send may take, all requests together.
 pub const SLEEP_SEND: Duration = Duration::from_secs(3);
 /// Replies waiting to be taken; older ones are dropped (a pull for a book
@@ -393,8 +401,8 @@ struct Shared {
     /// now*.
     page: Option<(u64, Local)>,
     /// Books whose last send a newer record stopped, until the next one is
-    /// queued.
-    stopped: HashSet<String>,
+    /// queued, with what the message says about it.
+    stopped: HashMap<String, Newer>,
     /// Verso is quitting: sending highlights stops for the jobs behind it.
     quitting: bool,
     /// How many times the device went to sleep: each ends *Sync now*'s
@@ -657,7 +665,7 @@ impl Service {
     /// A newer record stopped the last send of book `id`, so the server
     /// doesn't have that page.
     pub fn stopped(&self, id: &str) -> bool {
-        lock(&self.shared).stopped.contains(id)
+        lock(&self.shared).stopped.contains_key(id)
     }
 
     /// The book the reader has open, for [`Job::SyncNow`].
@@ -869,6 +877,17 @@ fn result_label(result: &Result<(), SyncError>) -> String {
     result.as_ref().map_or_else(loggable, |()| "ok".into())
 }
 
+/// A record and the page it stops, for the log: another device's id stays out.
+fn compared(remote: &Remote, local: &Local, pushed: u64) -> String {
+    let from = if remote.device_id == "readest" { "Readest" } else { "another id" };
+    let theirs = remote.percent.map_or_else(|| "no percentage".into(), |p| format!("{:.1}%", p * 100.0));
+    let ours = f64::from(local.progress) / 100.0;
+    format!(
+        "theirs {theirs} at {} from {from}, ours {ours:.1}% read at {}, last sent at {pushed}",
+        remote.timestamp, local.at
+    )
+}
+
 fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -952,7 +971,7 @@ enum SendOutcome {
     /// Pushed, dropped, or already absent from `pending`.
     Done,
     /// Another device's position was kept.
-    Refused,
+    Refused(Newer),
     /// Server rejected `PUT` with 404 or 422, or 400 under Readest (e.g. a
     /// local-only book).
     Rejected(SyncError),
@@ -1551,6 +1570,7 @@ impl Worker {
             }
             if !pending {
                 self.state.details.insert(book.id.clone(), book.details);
+                self.state.from_backfill.insert(book.id.clone());
                 self.state.pending.insert(book.id, book.local);
             }
             queued += 1;
@@ -1583,6 +1603,7 @@ impl Worker {
             return false;
         }
         self.state.pending.insert(book.id.clone(), local);
+        self.state.from_backfill.remove(&book.id);
         self.state.details.insert(book.id.clone(), book.details.clone());
         self.weigh_again(config, &book.id);
         lock(&self.shared).stopped.remove(&book.id);
@@ -1629,12 +1650,21 @@ impl Worker {
     /// A conflict still needs a pull so the reader can offer the other
     /// position. Report it after the pull so Settings keeps the same result.
     fn sync_now(&mut self, config: &Config, open: Option<&(Book, u64)>) -> Result<(), SyncError> {
-        let result = self.flush(config, open.map(|(book, _)| book));
-        if matches!(result, Ok(()) | Err(SyncError::Conflict))
+        let idle = self.state.pending.is_empty();
+        let mut result = self.flush(config, open.map(|(book, _)| book));
+        // Nothing was asked of the server: only the message, no `outcome`.
+        if idle
+            && result.is_ok()
+            && let Some(newer) = self.still_stopped()
+        {
+            result = Err(SyncError::Conflict(newer));
+            self.show(config, result.clone());
+        }
+        if matches!(result, Ok(()) | Err(SyncError::Conflict(_)))
             && let Some((book, generation)) = open
         {
             self.pull(config, book, *generation)?;
-            if result == Err(SyncError::Conflict) {
+            if matches!(result, Err(SyncError::Conflict(_))) {
                 self.outcome(config, result.clone());
             }
         }
@@ -1663,7 +1693,8 @@ impl Worker {
         });
         let mut unsaved = 0usize;
         let mut succeeded = 0usize;
-        let mut refused = false;
+        // What stopped the open book's send, else the first one stopped.
+        let mut refused: Option<Newer> = None;
         let mut open_refused = false;
         let mut last_rejected: Option<SyncError> = None;
         let mut unreadable: Option<SyncError> = None;
@@ -1705,8 +1736,9 @@ impl Worker {
                             succeeded += 1;
                             self.outcome(config, Ok(()));
                         }
-                        SendOutcome::Refused => {
-                            refused = true;
+                        // The open book goes first.
+                        SendOutcome::Refused(newer) => {
+                            refused.get_or_insert(newer);
                             open_refused |= open_id == Some(&id);
                         }
                         SendOutcome::Rejected(e) => last_rejected = Some(e),
@@ -1737,9 +1769,10 @@ impl Worker {
             self.save();
         }
         // A successful background book mustn't hide the open book's conflict.
-        if open_refused || (refused && succeeded == 0) {
-            self.outcome(config, Err(SyncError::Conflict));
-            return Err(SyncError::Conflict);
+        if let Some(newer) = refused.filter(|_| open_refused || succeeded == 0) {
+            let conflict = Err(SyncError::Conflict(newer));
+            self.outcome(config, conflict.clone());
+            return conflict;
         }
         // Every book accepted and none kept: the login or address is likely
         // another than the one the user looks at, so back off rather than
@@ -1784,12 +1817,17 @@ impl Worker {
             Some(mut remote)
                 if !may_push(Some(&remote), &device_id, seen, pushed)
                     && !self.settled_here(id, &remote)
-                    && !self.read_here_later(config, id, &remote) =>
+                    && !self.read_here_later(config, id, &remote)
+                    && !self.passes(config, id, &remote, &local) =>
             {
-                log::info!("sync: book {id} has a newer position on another device; not sending");
+                log::info!(
+                    "sync: book {id} has a newer position on another device; not sending: {}",
+                    compared(&remote, &local, pushed)
+                );
+                let newer = self.newer(id, &remote);
                 remote.newest = self.is_newest(config, id, &remote, 0);
                 self.state.refuse(id, remote, &fingerprint);
-                SendOutcome::Refused
+                SendOutcome::Refused(newer)
             }
             _ => {
                 self.in_time()?;
@@ -1841,8 +1879,9 @@ impl Worker {
                                     return Err(SyncError::NotKept);
                                 }
                                 log::info!("sync: book {id}: the server kept a position read further; not sent");
+                                let newer = self.newer(id, &r);
                                 self.state.refuse(id, r, &fingerprint);
-                                SendOutcome::Refused
+                                SendOutcome::Refused(newer)
                             }
                             kept => {
                                 log::info!("sync: sent book {id}");
@@ -1868,11 +1907,65 @@ impl Worker {
             }
         };
         self.state.pending.remove(id);
+        self.state.from_backfill.remove(id);
         self.state.details.remove(id);
-        if matches!(outcome, SendOutcome::Refused) {
-            lock(&self.shared).stopped.insert(id.to_owned());
+        if let SendOutcome::Refused(newer) = &outcome {
+            lock(&self.shared).stopped.insert(id.to_owned(), newer.clone());
         }
         Ok(outcome)
+    }
+
+    /// Whether `local` goes over `remote` because it is as far in the book or
+    /// further, on a server that only moves forward.
+    fn passes(&self, config: &Config, id: &str, remote: &Remote, local: &Local) -> bool {
+        if !config.preset.forward_only() || self.state.from_backfill.contains(id) {
+            return false;
+        }
+        let order = remote
+            .position
+            .as_ref()
+            .zip(self.state.cached_path(id))
+            .and_then(|(theirs, path)| crate::library::epub::offsets::order(path, &theirs.0, &local.position.0));
+        let passes = match order {
+            Some(order) => order.is_le(),
+            None => remote.percent.is_some_and(|theirs| theirs + PASS_MARGIN < f64::from(local.progress) / 10_000.0),
+        };
+        if passes {
+            log::info!("sync: book {id}: sending over a position no further on");
+        }
+        passes
+    }
+
+    /// What the message about `remote`, which stops book `id`'s send, says.
+    fn newer(&self, id: &str, remote: &Remote) -> Newer {
+        let details = self.state.details.get(id);
+        let title = details.map(|d| d.title.trim().to_owned()).filter(|title| !title.is_empty());
+        let book = title.or_else(|| {
+            let stem = self.state.cached_path(id)?.file_stem()?;
+            Some(stem.to_string_lossy().into_owned())
+        });
+        Newer {
+            book: book.unwrap_or_default(),
+            device: remote.device.clone(),
+            percent: remote.percent.map(|p| (p * 100.0).round() as u8),
+        }
+    }
+
+    /// The newest record that stopped a send and that the reader hasn't dealt
+    /// with, so a page read here isn't on the server. The phone shows these
+    /// as offers instead.
+    fn still_stopped(&self) -> Option<Newer> {
+        if self.hooks.newest {
+            return None;
+        }
+        let stopped = lock(&self.shared).stopped.clone();
+        let waiting = stopped.into_iter().filter_map(|(id, newer)| {
+            let remote = self.state.refused.get(&id)?;
+            let pushed = self.pushed(&id, Some(remote), None);
+            fresh(remote, &self.state.device_id, (self.hooks.seen)(&id).as_ref(), pushed)
+                .then_some((remote.timestamp, newer))
+        });
+        waiting.max_by_key(|(at, _)| *at).map(|(_, newer)| newer)
     }
 
     /// The timestamp up to which `remote` counts as ours or older:
@@ -1975,7 +2068,7 @@ impl Worker {
     fn outcome(&mut self, config: &Config, result: Result<(), SyncError>) {
         let now = self.real_now();
         match &result {
-            Ok(()) | Err(SyncError::Conflict) => {
+            Ok(()) | Err(SyncError::Conflict(_)) => {
                 self.backoff.succeed();
                 self.stopped = None;
             }
@@ -2002,7 +2095,7 @@ impl Worker {
             }
         }
         // A back-off or a stop that came up ends *Sync now*'s highlights too.
-        if !matches!(result, Ok(()) | Err(SyncError::Conflict)) {
+        if !matches!(result, Ok(()) | Err(SyncError::Conflict(_))) {
             self.rest = None;
         }
         self.show(config, result);

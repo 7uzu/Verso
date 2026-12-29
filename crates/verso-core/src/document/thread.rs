@@ -256,6 +256,10 @@ pub enum Command {
         /// Theme colours on a color screen; None keeps the default.
         colors: Option<ThemeColors>,
         position: Position,
+        /// The page layout a PDF `position` was named in, when it may have
+        /// other parts than `page`: the part showing the same place opens.
+        /// None takes the part's number as it is.
+        position_layout: Option<PageLayout>,
         /// A PDF's new view, crop or contrast; ignored for books.
         pdf: Option<PdfView>,
         /// Trying text settings: where the book allows partial layout, lays
@@ -1324,6 +1328,7 @@ impl EngineLoop {
                 page,
                 colors,
                 position,
+                position_layout,
                 pdf,
                 preview,
                 shaping,
@@ -1331,7 +1336,18 @@ impl EngineLoop {
                 rtl,
             } => {
                 self.generation = generation;
-                if self.layout(typography, page, colors, &position, pdf, preview, shaping, language.as_deref(), rtl)? {
+                if self.layout(
+                    typography,
+                    page,
+                    colors,
+                    &position,
+                    position_layout.as_ref(),
+                    pdf,
+                    preview,
+                    shaping,
+                    language.as_deref(),
+                    rtl,
+                )? {
                     self.finish_open_or_layout(false, false)?;
                 }
             }
@@ -1684,6 +1700,7 @@ impl EngineLoop {
         page: PageLayout,
         colors: Option<ThemeColors>,
         position: &Position,
+        position_layout: Option<&PageLayout>,
         pdf: Option<PdfView>,
         preview: bool,
         shaping: Option<TextShaping>,
@@ -1788,6 +1805,12 @@ impl EngineLoop {
                 log::warn!("relayout keeps the current place: {e}");
             }
             d.doc().set_typography(&typography, self.dpi, &page, colors.as_ref())?;
+            if let (Book::Pdf(d), Some(named_in)) = (&mut *d, position_layout)
+                && !position.0.is_empty()
+                && let Err(e) = d.go_to_same_place(position, self.dpi, named_in)
+            {
+                log::warn!("relayout keeps the part's number: {e:#}");
+            }
             // The engine carried over the start of the old layout's page, up
             // to a page before the anchor: go to the anchor itself.
             if !position.0.is_empty()
@@ -2012,6 +2035,7 @@ fn schedule(
                 page: page.clone(),
                 colors: *colors,
                 position: Position::default(),
+                position_layout: None,
                 pdf: None,
                 preview: false,
                 shaping: None,

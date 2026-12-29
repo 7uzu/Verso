@@ -3,7 +3,9 @@
 //! and moves positions, and the pure rules here decide when a remote
 //! position is offered ([`offer`]) and when ours may overwrite it
 //! ([`may_push`]). Both compare only server timestamps, so the Kindle's
-//! clock can be wrong. Komga gives none: its records are numbered instead
+//! clock can be wrong; `service` also sends over a position earlier in the
+//! book where the server itself only moves forward
+//! ([`config::Preset::forward_only`]). Komga gives none: its records are numbered instead
 //! ([`Remote::number`]). `sync-state.json` (`state`) keeps this device's id,
 //! the cached book keys and what is still to send; the last remote position
 //! offered for a book is `BookState::sync_seen`. `service` is the
@@ -187,6 +189,17 @@ fn is_contents(matching: &Matching) -> bool {
     *matching == Matching::Contents
 }
 
+/// The position that stopped a send, for the message about it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Newer {
+    /// The book's title, else its file name; empty when neither is known.
+    pub book: String,
+    /// The record's [`Remote::device`]; may be empty.
+    pub device: String,
+    /// 0–100.
+    pub percent: Option<u8>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SyncError {
     /// 401: wrong username or password. Automatic sync stops until the
@@ -210,7 +223,7 @@ pub enum SyncError {
     /// found no record: it didn't keep it.
     NotKept,
     /// A newer remote position stopped the send. The connection worked.
-    Conflict,
+    Conflict(Newer),
     /// *Sync now* or *Test connection* with sync Off.
     Off,
     /// *Sync now* or *Test connection* without a complete server login.
@@ -229,7 +242,8 @@ impl std::fmt::Display for SyncError {
             Self::Unreadable => f.write_str("The server's answer couldn't be read"),
             Self::NotSyncServer => f.write_str("The address doesn't answer as a sync server"),
             Self::NotKept => f.write_str("The server didn't keep the position"),
-            Self::Conflict => f.write_str("Another device has a newer position"),
+            // Without the book's title: this goes into the log.
+            Self::Conflict(_) => f.write_str("Another device has a newer position"),
             Self::Off => f.write_str("Progress sync is off"),
             Self::NoLogin => f.write_str("Server login isn't set"),
             Self::Storage => f.write_str("Couldn't read the saved sync state"),

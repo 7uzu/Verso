@@ -18,8 +18,8 @@ use super::{Details, Key, Local, Position, Remote};
 use crate::library::Stamp;
 use crate::sync::config::Matching;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::io::{self, Read};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::path::{Path, PathBuf};
 
 pub const FILE: &str = "sync-state.json";
@@ -53,6 +53,10 @@ pub struct State {
     pub last_sent: BTreeMap<String, Position>,
     /// Positions not sent yet, by book id: the newest only.
     pub pending: BTreeMap<String, Local>,
+    /// Books in `pending` that *Sync now*'s backfill queued: positions from
+    /// any time ago, which go over nothing (`service`).
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub from_backfill: BTreeSet<String>,
     /// The [`Details`] of books in `pending`, by book id, as they were when
     /// queued.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -276,9 +280,9 @@ fn read_refused<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<Strin
 /// 32 random hex digits, as KOReader's device ids.
 fn new_device_id() -> String {
     let mut bytes = [0u8; 16];
-    if let Err(e) = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes)) {
+    if let Err(e) = crate::entropy::fill(&mut bytes) {
         // Not a secret: only needs to differ from other devices'.
-        log::warn!("reading /dev/urandom: {e}");
+        log::warn!("reading random bytes: {e}");
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         bytes = (now.as_nanos() ^ (u128::from(std::process::id()) << 64)).to_le_bytes();
     }

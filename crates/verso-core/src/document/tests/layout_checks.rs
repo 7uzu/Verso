@@ -146,6 +146,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
             page: page.clone(),
             colors: None,
             position: position.clone(),
+            position_layout: None,
             pdf: None,
             preview,
             shaping: None,
@@ -245,6 +246,7 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
             page: two_pages.clone(),
             colors: None,
             position: position.clone(),
+            position_layout: None,
             pdf: None,
             preview,
             shaping: None,
@@ -400,20 +402,30 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     }
 
     // A PDF relayout in another view keeps its contents, shared rather
-    // than copied.
+    // than copied, and finds the place of a part named under other bars.
     let pdf = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../verso/tests/fixtures/text.pdf");
     open(9, &pdf, &base, Position::default());
     let replies = until(&is_page);
     let Some(Reply::Opened { toc: first, .. }) = replies.first() else { panic!("no Opened") };
     let first = std::sync::Arc::clone(first);
     let ((.., contents), _) = full(replies);
+    let columns = pdf::PdfView { view: pdf::View::Columns, crop: false, ..pdf::PdfView::default() };
+    let bars = PageLayout::default();
+    let mut bare = bars.clone();
+    (bare.top.on, bare.bottom.on, bare.progress) = (false, false, crate::page_layout::ProgressLine::Off);
+    let screen = (layout.width, layout.height);
+    let named = pdf::PdfDocument::open(&pdf, screen, 300, &bars, Some(columns.clone()), 0).unwrap().parts(0).unwrap();
+    let cut = pdf::PdfDocument::open(&pdf, screen, 300, &bare, Some(columns.clone()), 0).unwrap().parts(0).unwrap();
+    assert!(cut.len() < named.len(), "{} parts, then {}", named.len(), cut.len());
     worker.send(Command::Layout {
         generation: 10,
         typography: base.clone(),
         colors: None,
-        page: page.clone(),
-        position: Position::default(),
-        pdf: Some(pdf::PdfView { view: pdf::View::Width, ..pdf::PdfView::default() }),
+        page: bare,
+        // The top of the right column in both.
+        position: pdf::position(0, named.len() / 2),
+        position_layout: Some(bars),
+        pdf: Some(columns),
         preview: false,
         shaping: None,
         language: None,
@@ -421,7 +433,8 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     });
     let replies = until(&is_page);
     assert!(matches!(replies.first(), Some(Reply::Opened { toc, .. }) if std::sync::Arc::ptr_eq(toc, &first)));
-    assert_eq!(full(replies).0.2, contents);
+    let ((.., relaid), shown) = full(replies);
+    assert_eq!((relaid, shown.part), (contents, cut.len() / 2));
 
     // Hinting draws the page again in the same layout, and holds for the next
     // book (the engine's mode outlives a view; crengine-sys tests that a new

@@ -241,6 +241,7 @@ impl Worker {
             return;
         }
         self.state.pending.insert(book.id.clone(), local);
+        self.state.from_backfill.remove(&book.id);
         lock(&self.shared).stopped.remove(&book.id);
         if config.has_login() && config.login().fingerprint() == self.state.login {
             self.weigh_again(config, &book.id);

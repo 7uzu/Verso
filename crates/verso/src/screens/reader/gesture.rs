@@ -460,6 +460,10 @@ impl Reader {
                     Some(MenuEvent::Text) if self.pdf.is_some() => self.page_view(cx.theme),
                     Some(MenuEvent::Text) => self.text(cx.theme),
                     Some(MenuEvent::Layout) => self.open_layout(cx.theme, cx.l10n),
+                    Some(MenuEvent::SwitchLayout) => {
+                        self.overlay = Overlay::None;
+                        self.switch_layout(cx);
+                    }
                     Some(MenuEvent::QuickSettings) => {
                         self.overlay = Overlay::None;
                         return Action::OpenTopDrawer;
@@ -690,6 +694,12 @@ impl Reader {
             Overlay::None => {
                 let step = match g {
                     Gesture::Tap(p) => {
+                        // Here, so links, highlights, pills, cards and
+                        // selections have had their taps.
+                        if self.on_layout_strip(p, cx.theme) {
+                            self.switch_layout(cx);
+                            return Action::None;
+                        }
                         match reader::tap_zone(
                             self.screen,
                             p,
@@ -755,6 +765,15 @@ impl Reader {
         }
         Action::None
     }
+    /// The bottom edge strip that switches page layouts, when that is on. Off
+    /// while there is a search bar, folded or not: taps between a folded bar's
+    /// parts reach the page.
+    fn on_layout_strip(&self, p: verso_core::geom::Point, t: &Theme) -> bool {
+        self.settings.footer_layout_tap
+            && self.shown.is_some()
+            && self.search_bar.is_none()
+            && p.y >= self.screen.bottom() - t.mm(reader::FOOTER_TAP_MM)
+    }
     /// The footer's hit area: the whole band below the text, full width,
     /// when it holds the bottom bar or the progress line (the bar alone is
     /// too thin to hold). A progress line at the top is not the footer.
@@ -767,14 +786,15 @@ impl Reader {
         let footer = geometry.bottom_bar.is_some() || geometry.progress_line.is_some_and(|line| line.y >= band);
         footer && p.y >= band
     }
-    /// Opens the in-book Layout panel: the fixed-page variant for PDFs and
-    /// comics.
+    /// Opens the in-book Layout panel on the layout this book uses: the
+    /// fixed-page variant for PDFs and comics.
     pub(super) fn open_layout(&mut self, t: &Theme, l10n: crate::i18n::L10n) {
-        let (layout, typography) = (&self.settings.page_layout, &self.settings.typography);
+        let (layouts, typography) = (&self.settings.page_layouts(), &self.settings.typography);
+        let slot = self.settings.layout_for.get(self.group);
         let view = if self.pdf.is_some() {
-            LayoutView::for_fixed_page(t, self.screen, layout, typography, l10n)
+            LayoutView::for_fixed_page(t, self.screen, layouts, slot, typography, l10n)
         } else {
-            LayoutView::new(t, self.screen, layout, typography, l10n)
+            LayoutView::new(t, self.screen, layouts, slot, typography, l10n)
         };
         // The progress line follows flip-page-turns; the sketch's two-page
         // decision follows the book's own direction.

@@ -32,9 +32,9 @@ use verso_core::net::FetchError;
 use verso_core::online::Error as OnlineError;
 use verso_core::online::translate::KeyError;
 use verso_core::page_layout::BarItem;
-use verso_core::sync::SyncError;
 use verso_core::sync::config::{AddressError, Preset};
 use verso_core::sync::service::SignInError;
+use verso_core::sync::{Newer, SyncError};
 
 const SHORT_MONTH_KEYS: [&str; 12] = [
     "month-short-1",
@@ -607,11 +607,29 @@ pub fn sync_error(error: &SyncError, l10n: L10n) -> String {
         SyncError::Network(e) => l10n.fmt("sync-err-network", &[("error", e.as_str().into())]),
         SyncError::Unreadable => l10n.t("sync-err-unreadable").into_owned(),
         SyncError::NotSyncServer => l10n.t("sync-err-not-sync-server").into_owned(),
-        SyncError::Conflict => l10n.t("sync-err-conflict").into_owned(),
+        SyncError::Conflict(newer) => newer_elsewhere(newer, l10n),
         SyncError::NotKept => l10n.t("sync-err-not-kept").into_owned(),
         SyncError::Off => l10n.t("sync-err-off").into_owned(),
         SyncError::NoLogin => l10n.t("sync-err-no-login").into_owned(),
         SyncError::Storage => l10n.t("sync-err-storage").into_owned(),
+    }
+}
+
+/// Which book another device's position stopped, and where that one is. The
+/// title comes last: a toast cuts off what doesn't fit.
+fn newer_elsewhere(newer: &Newer, l10n: L10n) -> String {
+    if newer.book.is_empty() {
+        return l10n.t("sync-err-conflict").into_owned();
+    }
+    let device = if newer.device.is_empty() { l10n.t("offer-another-device") } else { newer.device.as_str().into() };
+    let device = verso_core::gfx::isolate_bidi(&device);
+    let book = verso_core::gfx::isolate_bidi(&newer.book);
+    match newer.percent {
+        Some(percent) => l10n.fmt(
+            "sync-err-conflict-at",
+            &[("device", device.into()), ("percent", percent.into()), ("book", book.into())],
+        ),
+        None => l10n.fmt("sync-err-conflict-in", &[("device", device.into()), ("book", book.into())]),
     }
 }
 

@@ -240,7 +240,7 @@ impl Reader {
                     .duration_since(UNIX_EPOCH)
                     .ok()
                     .and_then(|d| verso_core::clock::LocalDateTime::at(d.as_secs()));
-                let geometry = self.settings.page_layout.geometry(self.screen.w, self.screen.h, t.dpi);
+                let geometry = self.page_geometry(t.dpi);
                 // Above the bottom bar, or over the bottom margin.
                 let bottom = geometry.bottom_bar.map_or(self.screen.bottom() - t.mm(3.0), |b| b.y - t.mm(1.5));
                 let area = Rect { h: bottom - self.screen.y, ..self.screen };

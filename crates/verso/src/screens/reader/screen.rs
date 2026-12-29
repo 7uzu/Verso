@@ -197,6 +197,7 @@ impl Screen for Reader {
                         pages_stale: self.bars.pages_stale,
                         numbering,
                         offset,
+                        layout: self.settings.layout_for.get(self.group),
                     },
                 );
             }
@@ -224,7 +225,7 @@ impl Screen for Reader {
         // Drawing the card may have taken a reply that matched another span.
         self.fit_selection();
         // Without a page, the centred message above is the only one.
-        let settings_failed = self.settings_save_pending && self.settings_save_at.is_none();
+        let settings_failed = self.unsaved.any() && self.settings_save_at.is_none();
         if self.shown.is_some()
             && (self.layout_notice() || self.error.is_some() || self.save_error.is_some() || settings_failed)
         {
