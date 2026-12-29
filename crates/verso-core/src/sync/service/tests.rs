@@ -1384,6 +1384,21 @@ fn switching_login_clears_state_and_backfills_again_while_incomplete_login_keeps
             "GET name:b.epub"
         ]
     );
+
+    // Returning to a login restores its pushes, but only the unchanged
+    // filename should be skipped when the library is backfilled again.
+    lock(&t.config).username = "away".into();
+    assert_eq!(t.sync_now(), Ok(()));
+    let renamed = t.data.join("renamed.epub");
+    std::fs::rename(&t.book.path, &renamed).unwrap();
+    lock(&t.opened).as_mut().unwrap()[0].path = renamed;
+    lock(&t.config).username = "other".into();
+    let before_return = t.fake.requests().len();
+    assert_eq!(t.sync_now(), Ok(()));
+    assert_eq!(
+        t.fake.requests()[before_return..],
+        ["GET name:renamed.epub", "PUT name:renamed.epub /body/p[1]", "GET name:renamed.epub"]
+    );
 }
 
 /// A pending position whose key no longer holds (the matching changed, or a

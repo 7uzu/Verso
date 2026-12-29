@@ -115,7 +115,7 @@ use crate::device::{Battery, Waker};
 use crate::document::Position;
 use crate::lock::MutexExt;
 use crate::network::{CONNECT_WAIT, Hold, Link, Network};
-use crate::sync::config::{Config, Login, Preset, ReadestLogin, WifiRule};
+use crate::sync::config::{Config, Login, Matching, Preset, ReadestLogin, WifiRule};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
@@ -1562,10 +1562,14 @@ impl Worker {
             // A position queued under the other matching stays, named again.
             let pending = self.state.pending.contains_key(&book.id);
             let named = pending && self.state.known_key(&book.id, config.matching).is_some();
-            if named || self.state.pushed.contains_key(&book.id) {
+            // A restored push can belong to the name the book had before
+            // we switched accounts. Check that key before skipping it.
+            let renamed = config.matching == Matching::Filename
+                && self.state.cached_path(&book.id).is_some_and(|old| old.file_name() != book.path.file_name());
+            if !renamed && (named || self.state.pushed.contains_key(&book.id)) {
                 continue;
             }
-            if self.ensure_key(config, &book.id, &book.path).is_none() {
+            if self.ensure_key(config, &book.id, &book.path).is_none() || self.state.pushed.contains_key(&book.id) {
                 continue;
             }
             if !pending {
