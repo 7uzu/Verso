@@ -110,7 +110,7 @@
 //!
 //! The address, username and key never go into the log.
 use super::state::State;
-use super::{Details, Key, Local, Newer, Remote, Seen, Server, SyncError, fresh, may_push, next_number};
+use super::{Details, Key, Local, Newer, PushReply, Remote, Seen, Server, SyncError, fresh, may_push, next_number};
 use crate::device::{Battery, Waker};
 use crate::document::Position;
 use crate::lock::MutexExt;
@@ -1352,13 +1352,13 @@ impl Worker {
                 // keep `hold` until they end.
                 let reached = clippings::went_through(&result);
                 if self.hooks.newest && reached {
-                    self.start_round(&config, Some((id, result)), None);
+                    if !self.start_round(&config, Some((id, result)), None) {
+                        return;
+                    }
                 } else {
                     self.reply(Reply::Answered { id, result });
                 }
                 if reached {
-                    self.recheck_highlights();
-                    self.retry_refused_highlights();
                     let open = open.as_ref().map(|(book, _)| book.id.as_str());
                     self.sync_now_highlights(&config, open, sleeps, hold.ok().flatten());
                 }
@@ -1844,8 +1844,21 @@ impl Worker {
                 let readest = config.preset == Preset::Readest;
                 let asked = Instant::now();
                 match self.server(config).push(key, &local, details.as_ref()) {
-                    Ok(timestamp) => {
-                        if let Some(timestamp) = timestamp {
+                    Ok(reply) => {
+                        let (timestamp, read_back) = match reply {
+                            PushReply::Timestamp(at) => (Some(at), None),
+                            PushReply::NoTimestamp => (None, None),
+                            PushReply::ReadBack(r) => {
+                                (r.time(), Some(r.read_under(config.matching, key, &fingerprint)))
+                            }
+                        };
+                        // An adapter read-back belongs to us only by device id,
+                        // even without metadata. Another device's time says
+                        // nothing about the server clock at this push.
+                        let verified = read_back.as_ref().map(|r| r.device_id == device_id);
+                        if let Some(timestamp) = timestamp
+                            && verified != Some(false)
+                        {
                             self.note_clock(config, timestamp, asked.elapsed());
                         }
                         let timestamp = timestamp.unwrap_or_else(|| {
@@ -1855,7 +1868,9 @@ impl Worker {
                             next_number(latest.as_ref(), pushed)
                         });
                         let stale = readest && pre_timestamp.is_some_and(|t| t >= timestamp);
-                        let kept = if first || stale {
+                        let kept = if let Some(r) = read_back {
+                            Some(self.number(id, r, seen, pushed))
+                        } else if first || stale {
                             self.in_time()?;
                             let back = match self.server(config).pull(key) {
                                 Ok(remote) => Ok(remote),
@@ -1868,9 +1883,11 @@ impl Worker {
                         } else {
                             None
                         };
-                        let ours = |r: &Remote| match readest {
-                            true => r.position.as_ref() == Some(&local.position),
-                            false => details.is_none() || r.device_id == device_id,
+                        let ours = |r: &Remote| {
+                            verified.unwrap_or_else(|| match readest {
+                                true => r.position.as_ref() == Some(&local.position),
+                                false => details.is_none() || r.device_id == device_id,
+                            })
                         };
                         match kept {
                             None if first && readest => {
@@ -1879,7 +1896,7 @@ impl Worker {
                             }
                             None if first || stale => return Err(SyncError::NotKept),
                             Some(r) if !ours(&r) => {
-                                if !first {
+                                if !first && verified.is_none() {
                                     return Err(SyncError::NotKept);
                                 }
                                 log::info!("sync: book {id}: the server kept a position read further; not sent");

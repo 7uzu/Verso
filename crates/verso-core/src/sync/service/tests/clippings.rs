@@ -80,7 +80,11 @@ fn sending_readest() -> Setup {
 
 /// The same, with Wi-Fi's rules in `reach`.
 fn sending_over(reach: Box<Reach>) -> Setup {
-    let t = setup_with(Some(Direction::Automatic), reach);
+    sending_as(reach, false)
+}
+
+fn sending_as(reach: Box<Reach>, newest: bool) -> Setup {
+    let t = setup_as(Some(Direction::Automatic), reach, newest, |_| ());
     lock(&t.config).check = Direction::Manual;
     t.add("a", "a.epub");
     t.push("/body/p[1]");
@@ -286,6 +290,41 @@ fn sync_now_answers_first_and_a_failed_send_changes_nothing_else() {
     }
     *lock(&t.fake.highlights.on_batch) = None;
     assert!(lock(&answered).iter().all(|&answered| answered));
+}
+
+#[test]
+fn sync_now_waits_for_the_round_before_retrying_highlights() {
+    for error in [SyncError::Unreadable, SyncError::Unauthorized] {
+        let t = sending_as(Box::new(|_, _, _| Ok(None)), true);
+        t.highlight("a", &["2"]);
+        t.annotated("a");
+        t.fail(Some(SyncError::Forbidden));
+        t.flush(Trigger::Close);
+        t.add("b", "b.epub");
+        t.annotated("b");
+        t.fail(Some(SyncError::Status(404)));
+        t.push_book("b", "b.epub");
+        t.new_requests();
+        t.fail(None);
+
+        *lock(&t.fake.error) = Some(SyncError::Unauthorized);
+        for request in ["check", "GET a.epub"] {
+            assert_eq!(t.sync_now(), Err(SyncError::Unauthorized));
+            assert_eq!(t.new_requests(), [request]);
+            assert!(t.unsupported() && t.clippings().unsupported);
+            assert!(t.clippings().refused.contains("a"));
+            *lock(&t.opened) = Some(vec![opened("a", t.book.path.clone(), "/body/p[2]", 1)]);
+        }
+
+        // The round's GET is the only position request. Its success makes
+        // the clippings failure conclusive, even after other jobs ran.
+        *lock(&t.fake.error) = None;
+        t.fail(Some(error));
+        assert_eq!(t.sync_now(), Ok(()));
+        assert_eq!(t.new_requests(), ["GET a.epub", "CLIP a.epub +1 -1"]);
+        assert!(t.unsupported() && t.clippings().unsupported);
+        assert!(t.clippings().refused.is_empty());
+    }
 }
 
 #[test]

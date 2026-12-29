@@ -10,7 +10,7 @@
 //! address gets a client that allows plain HTTP; any other refuses it,
 //! redirects included.
 use super::clippings::Item;
-use super::{Details, Key, Local, Remote, Server, SyncError};
+use super::{Details, Key, Local, PushReply, Remote, Server, SyncError};
 use crate::document::{Position, pdf};
 use crate::net::{Answer, Client, FetchError};
 use crate::sync::config::CROSSPOINT_SERVER;
@@ -113,7 +113,7 @@ impl Server for Kosync {
         }
     }
 
-    fn push(&self, key: &Key, local: &Local, details: Option<&Details>) -> Result<Option<u64>, SyncError> {
+    fn push(&self, key: &Key, local: &Local, details: Option<&Details>) -> Result<PushReply, SyncError> {
         let mut body = serde_json::json!({
             "document": key.0,
             "progress": progress(&local.position),
@@ -127,17 +127,14 @@ impl Server for Kosync {
         let url = format!("{}/syncs/progress", self.base);
         let answer =
             self.client.put_json(&url, &self.headers(), body.to_string().as_bytes(), MAX_REPLY).map_err(fetch_error)?;
-        if !matches!(answer.status, 200 | 202) {
+        if !matches!(answer.status, 200 | 202 | 204) {
             return Err(status_error(&answer));
         }
         let timestamp = serde_json::from_slice::<Value>(&answer.body).ok().and_then(|v| timestamp(v.get("timestamp")?));
         match timestamp {
-            Some(timestamp) => Ok(Some(timestamp)),
-            // Not every server answers with the record's time: read it back.
-            None => match self.pull(key)? {
-                Some(remote) if remote.device_id == self.device_id => Ok((!remote.undated).then_some(remote.timestamp)),
-                _ => Err(SyncError::Unreadable),
-            },
+            Some(timestamp) => Ok(PushReply::Timestamp(timestamp)),
+            // The worker decides whose record the server kept.
+            None => self.pull(key)?.map(PushReply::ReadBack).ok_or(SyncError::NotKept),
         }
     }
 

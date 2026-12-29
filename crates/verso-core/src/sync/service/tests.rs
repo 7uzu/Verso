@@ -153,6 +153,8 @@ pub struct Fake {
     /// Answers a `PUT` with a timestamp and keeps nothing (another
     /// account's or server's record, as far as the reader can tell).
     forget: Mutex<bool>,
+    /// The adapter reads back a PUT with no timestamp.
+    read_back: Mutex<bool>,
     /// Gives no times, as Komga: neither in a record nor for a `PUT`.
     undated: Mutex<bool>,
     highlights: clippings::FakeClippings,
@@ -193,7 +195,7 @@ impl Server for Handle {
             remote
         }))
     }
-    fn push(&self, key: &Key, local: &Local, details: Option<&Details>) -> Result<Option<u64>, SyncError> {
+    fn push(&self, key: &Key, local: &Local, details: Option<&Details>) -> Result<PushReply, SyncError> {
         self.0.answer(format!("PUT {} {}", key.0, local.position.0))?;
         lock(&self.0.details).push(details.cloned());
         if let Some(err) = lock(&self.0.push_errors).get(&key.0).cloned() {
@@ -205,11 +207,11 @@ impl Server for Handle {
             *clock
         };
         if *lock(&self.0.forget) {
-            return Ok(Some(timestamp));
+            return Ok(PushReply::Timestamp(timestamp));
         }
         let readest = self.3 == Preset::Readest;
         if readest && lock(&self.0.records).get(&key.0).is_some_and(|r| r.timestamp >= timestamp) {
-            return Ok(Some(timestamp));
+            return Ok(PushReply::Timestamp(timestamp));
         }
         let remote = Remote {
             position: Some(local.position.clone()),
@@ -219,9 +221,13 @@ impl Server for Handle {
             timestamp,
             ..Default::default()
         };
-        let linked = lock(&self.0.linked).clone().filter(|_| details.is_some() || readest);
+        let read_back = *lock(&self.0.read_back);
+        let linked = lock(&self.0.linked).clone().filter(|_| details.is_some() || readest || read_back);
         lock(&self.0.records).insert(key.0.clone(), linked.unwrap_or(remote));
-        Ok((!*lock(&self.0.undated)).then_some(timestamp))
+        if read_back {
+            return self.pull(key)?.map(PushReply::ReadBack).ok_or(SyncError::NotKept);
+        }
+        Ok(if *lock(&self.0.undated) { PushReply::NoTimestamp } else { PushReply::Timestamp(timestamp) })
     }
     fn check(&self) -> Result<(), SyncError> {
         self.0.answer("check".into())
@@ -469,6 +475,46 @@ fn a_push_linked_to_a_copy_read_further_keeps_offering_it() {
     let refused = state.refused.get("a").map(|r| (r.device_id.as_str(), r.timestamp));
     assert_eq!((state.pushed.get("a"), refused), (None, Some(("PHONE", 500))));
     assert!(state.pending.is_empty());
+}
+
+#[test]
+fn a_timestamp_less_push_uses_the_adapters_read_back_once_and_checks_its_owner() {
+    for first in [true, false] {
+        for linked in [true, false] {
+            let t = setup_as(Some(Direction::Automatic), Box::new(|_, _, _| Ok(None)), true, |_| ());
+            lock(&t.config).preset = Preset::Koreader;
+            assert!(!lock(&t.config).send_details());
+            if !first {
+                t.push("/body/p[1]");
+                lock(&t.fake.requests).clear();
+            }
+            let before = t.state();
+            *lock(&t.fake.read_back) = true;
+            if linked {
+                *lock(&t.fake.linked) = Some(Remote {
+                    position: Some(Position("/body/p[9]".into())),
+                    device_id: "PHONE".into(),
+                    timestamp: 5000,
+                    ..Default::default()
+                });
+            }
+            t.push("/body/p[2]");
+            assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[2]", "GET a.epub"]);
+            let state = t.state();
+            if linked {
+                assert_eq!(state.clock, before.clock);
+                assert_eq!(state.pushed, before.pushed);
+                let refused = &state.refused["a"];
+                assert_eq!(refused.device_id, "PHONE");
+                assert_eq!(refused.key, Some(Key("a.epub".into())));
+                assert_eq!(refused.login.as_ref(), Some(&state.login));
+            } else {
+                assert_eq!(state.pushed["a"], if first { 1000 } else { 2000 });
+                assert!(state.clock.is_some() && state.refused.is_empty());
+            }
+            assert!(state.pending.is_empty());
+        }
+    }
 }
 
 /// A state file that can't be read is read again before each job; until

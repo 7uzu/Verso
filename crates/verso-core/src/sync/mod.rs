@@ -266,15 +266,23 @@ impl std::fmt::Display for SyncError {
 }
 impl std::error::Error for SyncError {}
 
+/// What the server returned for a position sent to it.
+#[derive(Debug, PartialEq)]
+pub enum PushReply {
+    Timestamp(u64),
+    NoTimestamp,
+    /// The adapter already checked what the server kept.
+    ReadBack(Remote),
+}
+
 /// A sync server, behind one protocol. URLs, headers and how a book is
 /// named stay in the adapter.
 pub trait Server: Send + Sync {
     /// How this server names a book; cached per file stamp (`state`).
     fn book_key(&self, path: &Path) -> io::Result<Key>;
     fn pull(&self, key: &Key) -> Result<Option<Remote>, SyncError>;
-    /// Sends a position, with the book's details when given; returns the
-    /// server's timestamp for it, None when it gives none.
-    fn push(&self, key: &Key, local: &Local, details: Option<&Details>) -> Result<Option<u64>, SyncError>;
+    /// Sends a position, with the book's details when given.
+    fn push(&self, key: &Key, local: &Local, details: Option<&Details>) -> Result<PushReply, SyncError>;
     /// Sends a batch of highlight items for the book `key` named; returns
     /// how many the server accepted. The default answers 404 (no clippings
     /// API), which is what a server without one says.

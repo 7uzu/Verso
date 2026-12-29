@@ -317,17 +317,18 @@ impl Worker {
 
     /// Starts asking about the books being read here. `answer`: for *Sync now*,
     /// which doesn't wait for [`EVERY`] and always asks the server something.
+    /// Returns false if the immediate connection check failed.
     pub(super) fn start_round(
         &mut self,
         config: &Config,
         answer: Option<(u64, Result<(), SyncError>)>,
         hold: Option<Hold>,
-    ) {
+    ) -> bool {
         let login = config.login();
         let recent = |(at, last): &(u64, Login)| *last == login && unix_now().abs_diff(*at) < EVERY;
         let running = self.round.as_ref().is_some_and(|round| round.login == login);
         if answer.is_none() && (running || self.last_round.as_ref().is_some_and(recent)) {
-            return;
+            return true;
         }
         if let Some(old) = self.round.take() {
             self.end_round(old, Ok(()));
@@ -342,9 +343,12 @@ impl Worker {
         if round.answer.is_some() && round.books.is_empty() && !self.answered {
             let result = self.server(config).check();
             self.outcome(config, result.clone());
-            return self.end_round(round, result);
+            let reached = result.is_ok();
+            self.end_round(round, result);
+            return reached;
         }
         self.round = Some(round);
+        true
     }
 
     /// Asks about the next book, or ends the round.
@@ -384,6 +388,10 @@ impl Worker {
             self.save();
         }
         let remote = self.server(config).pull(&key)?;
+        self.answered = true;
+        if let Some(rest) = self.rest.as_mut().filter(|rest| rest.allowed(config)) {
+            rest.answered = true;
+        }
         self.outcome(config, Ok(()));
         // Where the book is here already: nothing to go to.
         let remote = remote

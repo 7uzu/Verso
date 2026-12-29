@@ -205,14 +205,22 @@ enum Limit {
     SyncNow { sleeps: u64 },
 }
 
+enum Books {
+    /// Wait for the position round before resetting refusals and support.
+    Waiting {
+        open: Option<String>,
+    },
+    Ready(VecDeque<String>),
+}
+
 /// What is left of a *Sync now*'s highlights while other jobs run.
 pub(super) struct Rest {
     /// The one it started with.
     config: Config,
     /// Books not tried yet, the next first.
-    books: VecDeque<String>,
+    books: Books,
     /// `Worker::answered` in its job.
-    answered: bool,
+    pub(super) answered: bool,
     /// `Shared::sleeps` when it was asked for.
     sleeps: u64,
     /// Keeps Wi-Fi on until the rest is sent or dropped.
@@ -344,18 +352,24 @@ impl Worker {
         self.highlights_rechecked();
     }
 
+    fn prepare_highlights(&mut self, config: &Config, open: Option<&str>) -> VecDeque<String> {
+        self.recheck_highlights();
+        self.retry_refused_highlights();
+        self.backfill_highlights(config);
+        self.due_books(open)
+    }
+
     /// *Sync now*'s last step: like [`Self::send_highlights`], but every due
     /// book, making way for other jobs. `sleeps` is `Shared::sleeps` when
     /// it was asked for.
     pub(super) fn sync_now_highlights(&mut self, config: &Config, open: Option<&str>, sleeps: u64, hold: Option<Hold>) {
-        self.backfill_highlights(config);
-        self.rest = Some(Rest {
-            config: config.clone(),
-            books: self.due_books(open),
-            answered: self.answered,
-            sleeps,
-            _hold: hold,
-        });
+        // A failed round drops rest in outcome(), leaving the saved flags intact.
+        let books = if self.round.is_some() && !self.answered {
+            Books::Waiting { open: open.map(str::to_owned) }
+        } else {
+            Books::Ready(self.prepare_highlights(config, open))
+        };
+        self.rest = Some(Rest { config: config.clone(), books, answered: self.answered, sleeps, _hold: hold });
         // A round answers *Sync now*, so it goes first; the loop comes back.
         if self.round.is_none() {
             self.resume_highlights();
@@ -366,10 +380,15 @@ impl Worker {
     /// way again.
     pub(super) fn resume_highlights(&mut self) {
         let Some(mut rest) = self.rest.take() else { return };
+        let mut books = match rest.books {
+            Books::Waiting { open } => self.prepare_highlights(&rest.config, open.as_deref()),
+            Books::Ready(books) => books,
+        };
         if self.highlights_due(&rest.config) {
             self.answered = rest.answered;
             let mut limit = Limit::SyncNow { sleeps: rest.sleeps };
-            if matches!(self.send_books(&rest.config, &mut rest.books, &mut limit), Next::Yield) {
+            if matches!(self.send_books(&rest.config, &mut books, &mut limit), Next::Yield) {
+                rest.books = Books::Ready(books);
                 self.rest = Some(rest);
             }
         }
