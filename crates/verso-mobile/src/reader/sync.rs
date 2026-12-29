@@ -7,10 +7,10 @@
 //!
 //! - **Sends.** Opening, returning and reconnecting check. Leaving the app,
 //!   closing and every few minutes of reading send the page once the reader
-//!   moved. A page only looked at, or moved by a new layout, isn't sent. One
-//!   whose send a newer record refused goes again once the reader stayed over
-//!   that offer. The jobs go out with sync off too: the service keeps what it
-//!   can send later.
+//!   moved. A page only looked at, turned back to after its send, or moved by
+//!   a new layout, isn't sent. One whose send a newer record refused goes
+//!   again once the reader stayed over that offer. The jobs go out with sync
+//!   off too: the service keeps what it can send later.
 //! - **Forms.** A record found while nothing was touched since the book opened
 //!   or the app came back is a card, later a pill. With automatic moves on,
 //!   the reader goes there by itself within [`IN_TIME`] if the service calls
@@ -55,7 +55,8 @@ pub(super) struct SyncState {
     pub(super) touched: bool,
     /// The page is a passage the reader chose to open, until a turn from it.
     pub(super) chosen: bool,
-    /// The reader moved since the last send.
+    /// The reader left the page last sent (or opened at): a new layout then
+    /// doesn't make its page count as sent.
     moved: bool,
     /// When the reader came to the page shown (Unix seconds).
     pub(super) read_at: u64,
@@ -175,7 +176,8 @@ impl Session {
                 self.sync.triggers.laid_out_again(&page.position);
             }
         } else if new {
-            self.sync.moved = true;
+            // Back on the page last sent: nothing is left to send.
+            self.sync.moved = !self.sync.triggers.is_sent(&page.position);
             self.sync.read_at = at.unix;
             book.last_read = at.unix;
             self.sync.touched = true;

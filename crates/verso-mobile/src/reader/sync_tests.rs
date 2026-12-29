@@ -425,6 +425,16 @@ fn only_pages_read_here_are_sent_with_sync_off_too() {
     let page = turned(&session, page.page);
     assert!(flushed(&session));
     assert_eq!(puts(), 1);
+    // The next page looked at, then back on the one sent, in a new layout too.
+    session.foreground(true).unwrap();
+    turned(&session, page.page);
+    assert!(session.turn(false).unwrap());
+    assert!(present(&session, &page_shown(&session, page.page)));
+    session.resize(ReaderScreen { width: 600, height: 500, dpi: 160, header_outside: false }).unwrap();
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+    assert!(flushed(&session));
+    assert_eq!(puts(), 0, "turned back to");
     // Read with sync off: sent when it is on again.
     session.foreground(true).unwrap();
     world.changed(world.sync.set_on(false));
