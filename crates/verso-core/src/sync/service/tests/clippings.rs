@@ -270,7 +270,7 @@ fn sync_now_answers_first_and_a_failed_send_changes_nothing_else() {
         SyncError::Unauthorized,
         SyncError::Forbidden,
     ];
-    for error in errors {
+    for (i, error) in errors.into_iter().enumerate() {
         t.fail(Some(error.clone()));
         t.highlight("a", &["2"]);
         t.annotated("a");
@@ -281,8 +281,9 @@ fn sync_now_answers_first_and_a_failed_send_changes_nothing_else() {
         assert!(!t.unsupported(), "{error:?}: no position went out to tell a 401 by");
         t.fail(None);
         // No back-off and no stop: a push goes out at once.
-        t.push("/body/p[3]");
-        assert!(t.new_requests().contains(&"PUT a.epub /body/p[3]".to_owned()), "{error:?}");
+        let page = format!("/body/p[{}]", i + 3);
+        t.push(&page);
+        assert!(t.new_requests().contains(&format!("PUT a.epub {page}")), "{error:?}");
         t.highlight("a", &["1"]);
         t.annotated("a");
         t.flush(Trigger::Close);
@@ -355,7 +356,7 @@ fn a_server_without_the_api_is_remembered_until_test_connection() {
         t.annotated("a");
         t.fail(Some(error.clone()));
         if push {
-            t.push("/body/p[5]")
+            t.push(&format!("/body/p[{}]", i + 5))
         } else {
             t.flush(Trigger::Close)
         }

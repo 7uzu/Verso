@@ -313,16 +313,16 @@ impl Worker {
             && state.due.iter().any(|id| self.state.pushed.contains_key(id) && !(self.hooks.skip_book)(id))
     }
 
+    /// [`Self::backfill_highlights`] hasn't run for this login and switch-on.
+    pub(super) fn owes_highlights_backfill(&self, config: &Config) -> bool {
+        let highlights = &self.highlights;
+        config.send_highlights() && highlights.loaded && !highlights.state.backfilled && !highlights.state.unsupported
+    }
+
     /// Marks every highlighted library book due, once per login and
     /// switch-on. Not at sleep, which has no time for it.
     pub(super) fn backfill_highlights(&mut self, config: &Config) {
-        let highlights = &self.highlights;
-        if !config.send_highlights()
-            || !highlights.loaded
-            || highlights.state.backfilled
-            || highlights.state.unsupported
-            || self.deadline.is_some()
-        {
+        if !self.owes_highlights_backfill(config) || self.deadline.is_some() {
             return;
         }
         let hooks = &self.hooks.highlights;

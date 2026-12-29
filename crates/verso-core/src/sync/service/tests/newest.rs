@@ -530,6 +530,18 @@ fn pages_read_while_sync_is_off_go_once_it_is_on() {
     }
 }
 
+/// *Sync now* still sent this page when sync went off and the app was left.
+#[test]
+fn a_page_the_server_has_does_not_wait_while_sync_is_off() {
+    let t = phone(Preset::BookOrbit);
+    t.sent();
+    lock(&t.config).on = false;
+    t.push("/body/p[1]");
+    assert!(t.state().pending.is_empty());
+    t.push("/body/p[2]");
+    assert!(t.state().pending.contains_key("a"));
+}
+
 #[test]
 fn a_connection_is_tested_before_sync_is_switched_on() {
     let t = phone(Preset::BookOrbit);

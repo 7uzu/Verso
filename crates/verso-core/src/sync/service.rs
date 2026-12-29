@@ -66,8 +66,9 @@
 //!   send reads the server first like any other, so a record from another
 //!   device that we haven't seen stops it and the check offers that. A page of
 //!   the open book that really went is reported back ([`Service::take_sent`]),
-//!   so the reader doesn't queue it again. A quit doesn't wait for that: a page
-//!   it queues that the server has by then is dropped ([`Worker::has_page`]).
+//!   so the reader doesn't queue it again. A close, sleep or quit doesn't wait
+//!   for that: a page it brings that the server has by then isn't queued
+//!   ([`Worker::has_page`]).
 //! - **Off** does nothing. Checking and sending are each Automatic or
 //!   Manual: Manual waits for *Sync now* (pushes still queue), Automatic
 //!   pulls or sends on its triggers. Automatic checking asks at an open or
@@ -1370,10 +1371,16 @@ impl Worker {
                 }
             }
             Job::Push { book, local, trigger, battery } => {
-                if !self.queue(&config, &book, local) {
+                // *Sync now* may have sent it since the reader last knew: then
+                // only what else waits goes, as for a flush.
+                let has = self.has_page(&config, &book, &local);
+                if !has && !self.queue(&config, &book, local) {
                     return;
                 }
-                if self.sends(&config) && !self.blocked() {
+                let waits = !self.state.pending.is_empty()
+                    || self.highlights_due(&config)
+                    || self.owes_highlights_backfill(&config);
+                if waits && self.sends(&config) && !self.blocked() {
                     let Ok(_hold) = (self.hooks.reach)(trigger, battery, config.wifi) else { return };
                     self.deadline = (trigger == Trigger::Sleep).then(|| Instant::now() + SLEEP_SEND);
                     if clippings::went_through(&self.flush(&config, Some(&book))) {
@@ -1383,7 +1390,6 @@ impl Worker {
                 }
             }
             Job::Queue { book, local } => {
-                // *Sync now* may have sent it since the reader last knew.
                 if !self.has_page(&config, &book, &local) {
                     self.queue(&config, &book, local);
                 }
@@ -1677,18 +1683,27 @@ impl Worker {
     /// The server has this page from us, as far as we know: nothing else was
     /// to be sent since, and the reader didn't deal with a newer record. After
     /// that they may have gone to its place and turned back, or this page was
-    /// refused.
-    fn has_page(&self, config: &Config, book: &Book, local: &Local) -> bool {
+    /// refused. Then the reader is told, as handing over the page dropped what
+    /// it hadn't read yet about the send.
+    pub(super) fn has_page(&mut self, config: &Config, book: &Book, local: &Local) -> bool {
+        if self.state.places.get(&book.id) != Some(&local.position) || !self.takes_book(config, &book.id, &book.path) {
+            return false;
+        }
+        // Forgets the push when the book has another key now.
+        let Some(key) = self.key(config, book) else { return false };
         let Some(pushed) = self.state.pushed.get(&book.id) else { return false };
         let login = config.login().fingerprint();
-        let key = self.state.last_key(&book.id, config.matching);
         let seen = self.newest_seen(&book.id, book.seen.as_ref(), |seen| {
-            seen.covers_key(config.matching, key.as_ref(), Some(&login))
+            seen.covers_key(config.matching, Some(&key), Some(&login))
         });
-        self.state.places.get(&book.id) == Some(&local.position)
-            && !self.state.pending.contains_key(&book.id)
+        let has = !self.state.pending.contains_key(&book.id)
             && !self.state.refused.contains_key(&book.id)
-            && seen.is_none_or(|seen| seen.timestamp <= *pushed)
+            && seen.is_none_or(|seen| seen.timestamp <= *pushed);
+        if has {
+            self.last_page = Some(book.id.clone());
+            self.page_sent(&book.id, &local.position);
+        }
+        has
     }
 
     /// Tells the reader the server has `position` of book `id`, unless it came

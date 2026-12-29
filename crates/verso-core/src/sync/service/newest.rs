@@ -241,11 +241,15 @@ impl Worker {
         if !self.hooks.newest || !self.loaded() || self.state.login.is_empty() || !syncable(&book.path) {
             return;
         }
+        let same = config.has_login() && config.login().fingerprint() == self.state.login;
+        if same && self.has_page(config, &book, &local) {
+            return;
+        }
         self.state.pending.insert(book.id.clone(), local);
         self.last_page = Some(book.id.clone());
         self.state.from_backfill.remove(&book.id);
         lock(&self.shared).stopped.remove(&book.id);
-        if config.has_login() && config.login().fingerprint() == self.state.login {
+        if same {
             self.weigh_again(config, &book.id);
         }
         self.state.details.insert(book.id, book.details);

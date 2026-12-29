@@ -1202,6 +1202,12 @@ fn a_page_sync_now_sent_goes_again_only_when_the_server_needs_it() {
         t.record("PHONE", 5000);
         r.record_sync_seen(&phone(Some("/s")), false);
     }
+    fn there_and_back(t: &Setup, r: &mut Reader) {
+        for name in ["other", "reader"] {
+            change_sync(t, r, |c| c.username = name.into());
+            r.after_present();
+        }
+    }
     let none: Step = |_, _| ();
     let quit: Step = |_, r| r.on_quit().unwrap();
     let close: Step = |_, r| r.close().unwrap();
@@ -1214,7 +1220,7 @@ fn a_page_sync_now_sent_goes_again_only_when_the_server_needs_it() {
     }
     // Whether *Sync now* gets through, what happens then, how the session
     // ends, and what is sent or queued after *Sync now*.
-    let cases: [(&str, bool, Step, Step, &[&str]); 15] = [
+    let cases: [(&str, bool, Step, Step, &[&str]); 17] = [
         ("quit", true, none, quit, &[]),
         ("close", true, none, close, &[]),
         ("sleep", true, none, sleep, &[]),
@@ -1268,6 +1274,8 @@ fn a_page_sync_now_sent_goes_again_only_when_the_server_needs_it() {
             &["page-1b"],
         ),
         ("another login", true, |t, r| change_sync(t, r, |c| c.username = "other".into()), quit, &["page-1"]),
+        ("another login and back, close", true, there_and_back, close, &[]),
+        ("another login and back, sleep", true, there_and_back, sleep, &[]),
         (
             "another login, new layout",
             true,
@@ -1295,6 +1303,49 @@ fn a_page_sync_now_sent_goes_again_only_when_the_server_needs_it() {
         let mut out = sent(&t).split_off(before);
         out.extend(t.state().pending.get("a").map(|l| l.position.0.clone()));
         assert_eq!(out, expected, "{name}");
+    }
+}
+
+/// A session that ends while *Sync now* is still sending its page leaves
+/// nothing behind: neither a second send nor a page that waits.
+#[test]
+fn ending_while_sync_now_sends_the_page_sends_it_once() {
+    type End = fn(&mut Reader);
+    let ends: [(&str, End); 3] =
+        [("close", |r| r.close().unwrap()), ("sleep", |r| r.on_sleep()), ("quit", |r| r.on_quit().unwrap())];
+    for (name, end) in ends {
+        for direction in [Direction::Automatic, Direction::Manual] {
+            for offline in [false, true] {
+                // Wi-Fi is gone for the end's own send.
+                let reach: Box<Reach> =
+                    Box::new(
+                        move |trigger, _, _| {
+                            if offline && trigger != Trigger::SyncNow { Err(Offline) } else { Ok(None) }
+                        },
+                    );
+                let t = setup_with(Some(direction), reach);
+                let mut reader = opened_at_0(&t);
+                show(&mut reader, 1);
+                // Holds the request.
+                let records = t.fake.records.lock().unwrap();
+                t.service.ask(verso_core::sync::service::Asker::Drawer, verso_core::sync::service::Ask::SyncNow);
+                end(&mut reader);
+                drop(records);
+                let case = format!("{name}, {direction:?}, offline {offline}");
+                assert_eq!(sent(&t), ["page-1"], "{case}");
+                assert!(t.state().pending.is_empty(), "{case}");
+                if name == "sleep" {
+                    // The phone reads on, and they keep this page.
+                    t.record("PHONE", 5000);
+                    reader.sync_on_wake();
+                    present(&mut reader, 1);
+                    reader.record_sync_seen(&phone(Some("/s")), false);
+                    reader.close().unwrap();
+                    assert_eq!(sent(&t), ["page-1"], "{case}, stayed");
+                    assert!(t.state().pending.is_empty(), "{case}, stayed");
+                }
+            }
+        }
     }
 }
 

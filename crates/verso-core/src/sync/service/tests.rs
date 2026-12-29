@@ -2379,28 +2379,61 @@ fn a_sent_page_is_told_to_its_own_open_and_login_until_another_comes() {
         assert_eq!(sent.as_deref(), told.then_some("/body/p[1]"), "{name}");
         assert_eq!(t.service.take_sent(generation, &config), None, "{name}: once");
     }
-}
-
-/// Quitting right after *Sync now* queues the page it is still sending: the
-/// server has it by then. Turned back to from a newer record's place, or from
-/// another page, it waits.
-#[test]
-fn quitting_queues_no_page_the_server_has() {
+    // The later page came while the first was being sent, and waits.
     let t = setup(Some(Direction::Manual));
     t.service.set_open(t.book.clone(), 1);
     let page = |position: &str| Local { position: Position(position.into()), progress: 5000, at: 1 };
     t.service.set_page(1, page("/body/p[1]"));
-    assert_eq!(t.sync_now(), Ok(()));
-    let queued = |book: &Book, position: &str| {
-        t.service.send(Job::Queue { book: book.clone(), local: page(position) });
-        t.service.wait_idle();
-        t.state().pending.contains_key("a")
-    };
-    assert!(!queued(&t.book, "/body/p[1]"));
-    let phone = Seen { timestamp: 5000, device_id: "PHONE".into(), ..Default::default() };
-    assert!(queued(&Book { seen: Some(phone), ..t.book.clone() }, "/body/p[1]"));
-    // The same page again replaces another one still waiting.
-    assert!(queued(&t.book, "/body/p[2]") && queued(&t.book, "/body/p[1]"));
+    let records = lock(&t.fake.records);
+    t.service.ask(Asker::Drawer, Ask::SyncNow);
+    t.service.send(Job::Queue { book: t.book.clone(), local: page("/body/p[2]") });
+    drop(records);
+    t.service.wait_idle();
+    assert_eq!(t.state().places["a"].0, "/body/p[1]");
+    assert_eq!(t.service.take_sent(1, &lock(&t.config).clone()), None, "a later page waits");
+}
+
+/// Closing, sleeping or quitting right after *Sync now* brings the page it is
+/// still sending: the server has it by then, and it doesn't wait again. What
+/// else waits still goes. Turned back to from a newer record's place or from
+/// another page, or once the file has another name there, it goes.
+#[test]
+fn a_page_the_server_has_is_not_queued_again() {
+    let page = |position: &str| Local { position: Position(position.into()), progress: 5000, at: 1 };
+    let push = |book, local| Job::Push { book, local, trigger: Trigger::Close, battery: None };
+    let queue = |book, local| Job::Queue { book, local };
+    let jobs: [&dyn Fn(Book, Local) -> Job; 2] = [&push, &queue];
+    for job in jobs {
+        let t = setup(Some(Direction::Manual));
+        lock(&t.config).matching = Matching::Filename;
+        t.service.set_open(t.book.clone(), 1);
+        t.service.set_page(1, page("/body/p[1]"));
+        assert_eq!(t.sync_now(), Ok(()));
+        let queued = |book: &Book, position: &str| {
+            t.service.send(job(book.clone(), page(position)));
+            t.service.wait_idle();
+            t.state().pending.contains_key("a")
+        };
+        assert!(!queued(&t.book, "/body/p[1]"));
+        assert!(t.service.take_sent(1, &lock(&t.config).clone()).is_some(), "the reader is told");
+        let renamed = Book { path: t.file("renamed.epub"), ..t.book.clone() };
+        assert!(queued(&renamed, "/body/p[1]"));
+        assert_eq!(t.sync_now(), Ok(()));
+        let phone =
+            Seen { timestamp: 5000, device_id: "PHONE".into(), matching: Matching::Filename, ..Default::default() };
+        assert!(queued(&Book { seen: Some(phone), ..renamed.clone() }, "/body/p[1]"));
+        // The same page again replaces another one still waiting.
+        assert!(queued(&renamed, "/body/p[2]") && queued(&renamed, "/body/p[1]"));
+    }
+    // Another book waits.
+    let t = setup(Some(Direction::Automatic));
+    t.push("/body/p[1]");
+    let b = Book { id: "b".into(), path: t.file("b.epub"), ..t.book.clone() };
+    t.service.send(queue(b, page("/other")));
+    t.service.wait_idle();
+    let before = t.fake.requests().len();
+    t.push("/body/p[1]");
+    assert_eq!(t.fake.requests()[before..], ["GET b.epub", "PUT b.epub /other", "GET b.epub"]);
 }
 
 /// A page another device's record stopped is still reported after a restart,
