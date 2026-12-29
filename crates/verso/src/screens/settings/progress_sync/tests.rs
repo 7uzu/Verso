@@ -935,3 +935,67 @@ fn a_401_under_readest_says_readest_signed_this_device_out() {
     assert_eq!(note(&page, "test").as_deref(), Some(expected.as_str()));
     let _ = (t, screen);
 }
+
+/// The pages in their fullest states on every screen: the note names a long
+/// device and title, and the Server page has every row, before a test and
+/// with each answer to one.
+#[test]
+fn the_longest_notes_fit_every_screen() {
+    use verso_core::sync::{Newer, SyncError};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data"));
+    let config = |preset| Config {
+        on: true,
+        preset,
+        address: "http://192.168.100.200:3000".into(),
+        username: "a-long-user-name@example.com".into(),
+        key: "5f4dcc3b5aa765d61d8327deb882cf99".into(),
+        ..Config::default()
+    };
+    let newer =
+        Newer { book: "A Long Title, ".repeat(30), device: "Living Room Tablet ".repeat(20), percent: Some(64) };
+    let answers = [
+        Ok(()),
+        Err(SyncError::Unauthorized),
+        Err(SyncError::Forbidden),
+        Err(SyncError::TooManyRequests { retry_after: None }),
+        Err(SyncError::Status(500)),
+        Err(SyncError::Network(String::new())),
+        Err(SyncError::Unreadable),
+        Err(SyncError::NotSyncServer),
+        Err(SyncError::NotKept),
+        Err(SyncError::Storage),
+    ];
+    let mut errors = Vec::new();
+    for &l10n in crate::i18n::locales() {
+        store.update_settings(|s| s.language = l10n.code().into()).unwrap();
+        for (w, h, dpi) in crate::ui::fit::SCREENS {
+            let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
+            let mut check = |what: &str, found: Vec<String>| {
+                errors.extend(found.into_iter().map(|e| format!("{} {what}: {e}", l10n.code())));
+            };
+            store.update_settings(|s| s.progress_sync = config(Preset::Other)).unwrap();
+            store.sync().set_status(Status {
+                last: Some((0, Err(SyncError::Conflict(newer.clone())))),
+                last_login: Some(config(Preset::Other).login()),
+                ..Default::default()
+            });
+            let page = SettingsPage::new(&t, screen, store.clone(), ProgressSyncPage::new(env(&store)));
+            check("conflict", page.fit_errors(&t, screen));
+            for (preset, highlights) in [(Preset::CrossPoint, false), (Preset::Other, false), (Preset::Other, true)] {
+                let mut sync = config(preset);
+                sync.set_send_highlights(highlights);
+                store.update_settings(|s| s.progress_sync = sync.clone()).unwrap();
+                for tested in std::iter::once(None).chain(answers.iter().cloned().map(Some)) {
+                    let mut server = SyncServerPage::new(screen, env(&store));
+                    let what = format!("{preset:?}, highlights {highlights}, {tested:?}");
+                    if let Some(tested) = tested {
+                        server.set_tested(tested);
+                    }
+                    check(&what, SettingsPage::new(&t, screen, store.clone(), server).fit_errors(&t, screen));
+                }
+            }
+        }
+    }
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
