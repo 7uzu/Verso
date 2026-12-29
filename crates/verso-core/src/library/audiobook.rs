@@ -344,5 +344,9 @@ mod tests {
         for name in ["", ".", "..", "../a.mp3", "sub/a.mp3", "/a.mp3", "a.mp3/"] {
             assert!(!is_file_name(name), "{name}");
         }
+        // There these open another file's stream, another file and a device.
+        for name in ["01.mp3:x", "01.mp3.", "nul.mp3"] {
+            assert_eq!(is_file_name(name), !cfg!(windows), "{name}");
+        }
     }
 }

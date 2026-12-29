@@ -147,8 +147,12 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         root
     }
+    /// `path` as an absolute one: on Windows only with a drive.
+    fn whole(path: &str) -> String {
+        if cfg!(windows) { format!("C:{path}") } else { path.to_owned() }
+    }
     fn kindle() -> Vec<PathBuf> {
-        vec![PathBuf::from("/mnt/us/koreader/data/dict")]
+        vec![whole("/mnt/us/koreader/data/dict").into()]
     }
 
     #[test]
@@ -160,8 +164,8 @@ mod tests {
         assert_eq!(store.dictionary_folders().folders, store.default_dictionary_folders());
         store.save_dictionary_folders(&[])?;
         assert_eq!(load(&path, kindle), DictionaryFolders::default(), "removed KOReader is not reseeded");
-        store.save_dictionary_folders(&["/a/./b/../c".into(), "/a/c".into(), "/a".into()])?;
-        assert_eq!(load(&path, kindle).folders, vec![PathBuf::from("/a/c"), PathBuf::from("/a")]);
+        store.save_dictionary_folders(&["/a/./b/../c", "/a/c", "/a"].map(|f| whole(f).into()))?;
+        assert_eq!(load(&path, kindle).folders, ["/a/c", "/a"].map(|f| PathBuf::from(whole(f))));
         assert!(!root.join("dictionary-folders.json.tmp").exists());
         std::fs::remove_dir_all(root)?;
         Ok(())
@@ -173,15 +177,18 @@ mod tests {
         let path = root.join(FILE);
         let many = format!(
             r#"{{"version":1,"folders":[{}]}}"#,
-            (0..=MAX_DICTIONARY_FOLDERS).map(|i| format!("\"/d{i}\"")).collect::<Vec<_>>().join(",")
+            (0..=MAX_DICTIONARY_FOLDERS)
+                .map(|i| format!("\"{}\"", whole(&format!("/d{i}"))))
+                .collect::<Vec<_>>()
+                .join(",")
         );
         let cases = [
             ("{broken".to_owned(), "Invalid"),
             (r#"{"version":2,"folders":[]}"#.to_owned(), "version 2"),
-            (r#"{"folders":["/a"]}"#.to_owned(), "Invalid"),
+            (r#"{"folders":[]}"#.to_owned(), "Invalid"),
             (r#"{"version":1,"folders":["relative/dict"]}"#.to_owned(), "absolute"),
             (many, "More than"),
-            (format!(r#"{{"version":1,"folders":["/a"],"pad":"{}"}}"#, "x".repeat(70000)), "too large"),
+            (format!(r#"{{"version":1,"folders":[],"pad":"{}"}}"#, "x".repeat(70000)), "too large"),
         ];
         for (text, message) in cases {
             std::fs::write(&path, &text)?;
@@ -201,7 +208,7 @@ mod tests {
         let root = temp();
         let real = root.join("real");
         std::fs::create_dir_all(real.join("child"))?;
-        std::os::unix::fs::symlink(&real, root.join("alias"))?;
+        disk::testing::symlink(&real, root.join("alias"))?;
         let folders = vec![real.clone(), root.join("gone")];
         assert_eq!(with_dictionary_folder(&folders, &root.join("real/./child/..")), Err(0));
         assert_eq!(with_dictionary_folder(&folders, &root.join("alias")), Err(0), "same real directory");

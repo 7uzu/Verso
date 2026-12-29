@@ -1252,12 +1252,12 @@ impl Drop for DiedOnPanic {
     }
 }
 
-/// Checks a downloaded archive's size and hash against the catalog.
 /// Whether a file can be called `name` here, once it is a safe path.
 fn usable(name: &str) -> bool {
     disk::not_a_device(name.to_owned()) == name
 }
 
+/// Checks a downloaded archive's size and hash against the catalog.
 fn check_archive(path: &Path, pack: &Pack) -> Result<(), InstallError> {
     use sha2::{Digest, Sha256};
     let mut file = fs::File::open(path).map_err(io_error)?;

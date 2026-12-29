@@ -76,3 +76,7 @@ verso-dict = { path = "../verso-dict", features = ["build"] }
 verso-update = { path = "../verso-update", features = ["release"] }
 # Tests build word-form packs with the builder.
 verso-wordforms = { path = "../verso-wordforms", features = ["build"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# Tests make sparse files.
+windows-sys = { version = "0.61.2", features = ["Win32_System_IO", "Win32_System_Ioctl"] }

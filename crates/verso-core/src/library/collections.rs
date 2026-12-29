@@ -519,6 +519,19 @@ mod tests {
         assert_eq!(tree.children(Some(Path::new("/n"))), ["/n/Vol 1", "/n/vol 2", "/n/Vol 10"].map(PathBuf::from));
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_root_is_one_folder_however_it_and_its_books_are_spelled() {
+        let paths = [r"c:\books\Fiction\one.epub", r"\\?\C:\Books\two.epub", "C:/BOOKS/three.epub"];
+        let books = paths.iter().enumerate().map(|(i, p)| crate::library::Book { path: p.into(), ..book(i) });
+        let index = LibraryIndex { books: books.collect(), ..Default::default() };
+        let roots = [r"C:\Books", "c:/books/", r"\\?\C:\BOOKS\Fiction"].map(PathBuf::from);
+        let tree = Collections::from_index(&index, &roots, None);
+        let root = Path::new(r"C:\Books");
+        assert_eq!((tree.roots.len(), tree.folders[root].count), (1, 3));
+        assert_eq!(tree.children(Some(root)), [root.join("Fiction")]);
+    }
+
     #[test]
     fn linked_books_are_shown_in_their_chosen_folders_without_slots() {
         let paths = [

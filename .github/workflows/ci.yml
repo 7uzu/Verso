@@ -54,15 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-latest
-            crates: >-
-              --features verso-core/audio
-              -p crengine-sys -p mupdf-sys -p hunspell-sys -p verso-dict
-              -p verso-wordforms -p verso-update -p verso-core
-          # Only the crates that build with MSVC so far.
-          - os: windows-latest
-            crates: --features crengine-sys/audio -p crengine-sys -p mupdf-sys -p hunspell-sys
+        os: [macos-latest, windows-latest]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -77,7 +69,10 @@ jobs:
 
       - name: Test
         shell: bash
-        run: cargo test --locked --no-fail-fast ${{ matrix.crates }}
+        run: >-
+          cargo test --locked --no-fail-fast --features verso-core/audio
+          -p crengine-sys -p mupdf-sys -p hunspell-sys -p verso-dict
+          -p verso-wordforms -p verso-update -p verso-core
 
   android:
     name: Android host tests & Kotlin compile

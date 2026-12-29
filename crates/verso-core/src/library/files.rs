@@ -814,6 +814,7 @@ pub fn is_empty(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::disk::testing::lock;
     use crate::document::Position;
     use crate::library::worker::scan;
     use crate::store::BookState;
@@ -899,6 +900,7 @@ mod tests {
         std::fs::write(dest.join("Book.epub"), b"existing")?;
         let refused = rename_free(&book, &dest.join("Book.epub")).unwrap_err();
         assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        #[cfg(unix)]
         assert!(rename_checked(&book, &dest.join("Book.epub")).is_err());
         assert_eq!(std::fs::read(dest.join("Book.epub"))?, b"existing");
         assert_eq!(std::fs::read(book)?, b"book");
@@ -918,8 +920,7 @@ mod tests {
         let locked = root.join("kept.sdr/locked");
         std::fs::create_dir_all(&locked)?;
         std::fs::write(locked.join("metadata.lua"), b"data")?;
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555))?;
+        let lock = lock(&locked, 0o555);
         let mut books: Vec<_> = ["blocked.epub", "good.epub", "Folder/nested.epub", "kept.epub"]
             .iter()
             .enumerate()
@@ -952,7 +953,7 @@ mod tests {
             1,
             "deleting a selection removes every state in one remove_books call"
         );
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))?;
+        drop(lock);
         assert_eq!(result.deleted, 3, "a book whose sidecar stayed behind is still deleted");
         assert_eq!(result.errors.len(), 1);
         assert!(result.errors[0].contains("blocked.epub"));
@@ -981,12 +982,18 @@ mod tests {
         {
             assert!(validate_name(&root, name).is_err(), "{name:?}");
         }
+        for name in ["COM1", "Volume 1."] {
+            assert_eq!(validate_name(&root, name).is_err(), cfg!(windows), "{name:?}");
+        }
         let folder = create_folder(&root, "  Толкин  ")?;
         assert_eq!(folder.file_name().unwrap(), "Толкин");
         assert!(create_folder(&root, "Толкин").is_err());
         let occupied = create_folder(&root, "Occupied")?;
         assert!(rename_folder(&folder, "Occupied").is_err());
         assert!(occupied.exists(), "an empty destination must never be replaced");
+        // A change of case alone is a new name, also where both find the folder.
+        rename_folder(&occupied, "OCCUPIED")?;
+        assert!(names(&root)?.contains(&"OCCUPIED".into()));
         std::fs::create_dir(folder.join("nested"))?;
         std::fs::write(folder.join("nested/Book.EPUB"), b"book")?;
         std::fs::write(folder.join("nested/notes.md"), b"# Notes")?;
@@ -1032,14 +1039,13 @@ mod tests {
 
     #[test]
     fn a_partial_delete_forgets_only_the_books_already_gone() -> Result<()> {
-        use std::os::unix::fs::PermissionsExt;
         let root = temp_root("verso-partial-delete");
         let folder = root.join("Folder");
         let locked = folder.join("locked");
         std::fs::create_dir_all(&locked)?;
         // "gone.epub" models a book removed before the delete stopped.
         std::fs::write(locked.join("stays.epub"), b"book")?;
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555))?;
+        let lock = lock(&locked, 0o555);
         let book = |id: &str, path: PathBuf| super::super::Book {
             id: id.into(),
             path,
@@ -1054,7 +1060,7 @@ mod tests {
         store.save_book("gone", &state)?;
         store.save_book("stays", &state)?;
         let deletion = delete_folder(&folder, &index, &store);
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))?;
+        drop(lock);
         // Permissions don't stop root, so there is no partial delete to check.
         if deletion.error.is_some() {
             assert_eq!(deletion.books, [("gone".to_owned(), folder.join("gone.epub"))]);
@@ -1182,7 +1188,6 @@ mod tests {
     }
     #[test]
     fn koreader_data_that_cant_be_read_or_restored_stays_with_its_book() -> Result<()> {
-        use std::os::unix::fs::PermissionsExt;
         let root = temp_root("verso-sidecar-errors");
         let (source, dest) = (root.join("Source"), root.join("Dest"));
         shared_sidecar(&source)?;
@@ -1203,10 +1208,10 @@ mod tests {
 
         // An unreadable sidecar stops the move before anything changes.
         let pdf = source.join("Book.pdf");
-        std::fs::set_permissions(source.join("Book.sdr"), std::fs::Permissions::from_mode(0o000))?;
+        let lock = lock(&source.join("Book.sdr"), 0o000);
         let unreadable = std::fs::read_dir(source.join("Book.sdr")).is_err();
         let result = move_book(&pdf, &dest, None);
-        std::fs::set_permissions(source.join("Book.sdr"), std::fs::Permissions::from_mode(0o755))?;
+        drop(lock);
         // Permissions don't stop root, so there is no read error to check.
         if unreadable {
             assert!(result.is_err());
@@ -1254,14 +1259,11 @@ mod tests {
         assert!(book.exists() && inside.is_dir() && dest.join("Plain.epub").exists());
 
         // A link into the folder is refused too.
-        #[cfg(unix)]
-        {
-            let link = root.join("Link");
-            std::os::unix::fs::symlink(&kepub, &link)?;
-            assert!(create_folder(&link, "New").is_err());
-            assert!(move_book(&dest.join("Plain.epub"), &link, None).is_err());
-            assert!(dest.join("Plain.epub").exists());
-        }
+        let link = root.join("Link");
+        disk::testing::symlink(&kepub, &link)?;
+        assert!(create_folder(&link, "New").is_err());
+        assert!(move_book(&dest.join("Plain.epub"), &link, None).is_err());
+        assert!(dest.join("Plain.epub").exists());
 
         // A selection delete refuses store items too.
         let mut store_book = crate::library::selection_tests::book(0);

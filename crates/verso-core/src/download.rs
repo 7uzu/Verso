@@ -111,3 +111,21 @@ fn space(path: &Path) -> io::Result<(u64, u64)> {
 }
 #[cfg(windows)]
 use crate::disk::space;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn space_is_that_of_the_drive_holding_a_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Книга");
+        std::fs::write(&file, b"book").unwrap();
+        // Of a file, and of a folder that is still to be made.
+        for path in [&file, &dir.path().join("new/folder")] {
+            let (free, total) = storage_space(path).unwrap();
+            assert!(0 < free && free <= total, "{free} of {total}");
+        }
+        assert!(free_space(&dir.path().join("new")).is_err());
+    }
+}

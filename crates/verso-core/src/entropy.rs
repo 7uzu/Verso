@@ -19,3 +19,17 @@ pub(crate) fn fill(bytes: &mut [u8]) -> io::Result<()> {
         status => Err(io::Error::other(format!("BCryptGenRandom failed: {status:#x}"))),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn random_bytes_differ_each_time() {
+        let draw = || {
+            let mut bytes = [0; 16];
+            super::fill(&mut bytes).unwrap();
+            bytes
+        };
+        let (first, second) = (draw(), draw());
+        assert!(first != [0; 16] && first != second);
+    }
+}

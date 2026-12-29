@@ -1341,19 +1341,16 @@ mod tests {
             assert_ne!(key(&book, ColorMode::Gray8, false), k);
             // A book that fails to read in passing (here, permission denied)
             // is retried later, not remembered as having no art.
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let locked = root.join("locked.epub");
-                std::fs::copy(&book.path, &locked)?;
-                std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))?;
-                let saved = std::mem::replace(&mut book.path, locked);
-                // Root reads it anyway.
-                if std::fs::File::open(&book.path).is_err() {
-                    assert!(listed_generate(&book, &store, &[]).is_err());
-                }
-                std::fs::remove_file(std::mem::replace(&mut book.path, saved))?;
+            let locked = root.join("locked.epub");
+            std::fs::copy(&book.path, &locked)?;
+            let lock = crate::disk::testing::lock(&locked, 0o000);
+            let saved = std::mem::replace(&mut book.path, locked);
+            // Root reads it anyway.
+            if std::fs::File::open(&book.path).is_err() {
+                assert!(listed_generate(&book, &store, &[]).is_err());
             }
+            drop(lock);
+            std::fs::remove_file(std::mem::replace(&mut book.path, saved))?;
             book.metadata.cover = None;
             assert!(matches!(listed_generate(&book, &store, &[])?, Cover::Unavailable(_)));
         }
@@ -1842,16 +1839,13 @@ mod tests {
         assert!(sleep_cover(&escaping, WIDTH, HEIGHT, 255, ColorMode::Gray8, false).is_err());
         assert!(matches!(listed_generate(&escaping, &store, &[])?, Cover::Unavailable(_)));
 
-        #[cfg(unix)]
-        {
-            let outside_dir = tempfile::tempdir()?;
-            std::fs::copy(fixtures.join("markdown-cover.png"), outside_dir.path().join("secret.png"))?;
-            std::os::unix::fs::symlink(outside_dir.path().join("secret.png"), root.join("escape.png"))?;
-            let mut symlink_book = prose;
-            symlink_book.metadata.cover = Some("escape.png".into());
-            assert!(sleep_cover(&symlink_book, WIDTH, HEIGHT, 255, ColorMode::Gray8, false).is_err());
-            assert!(matches!(listed_generate(&symlink_book, &store, &[])?, Cover::Unavailable(_)));
-        }
+        let outside_dir = tempfile::tempdir()?;
+        std::fs::copy(fixtures.join("markdown-cover.png"), outside_dir.path().join("secret.png"))?;
+        crate::disk::testing::symlink(outside_dir.path().join("secret.png"), root.join("escape.png"))?;
+        let mut symlink_book = prose;
+        symlink_book.metadata.cover = Some("escape.png".into());
+        assert!(sleep_cover(&symlink_book, WIDTH, HEIGHT, 255, ColorMode::Gray8, false).is_err());
+        assert!(matches!(listed_generate(&symlink_book, &store, &[])?, Cover::Unavailable(_)));
 
         Ok(())
     }

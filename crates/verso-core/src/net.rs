@@ -695,6 +695,12 @@ fn wraps<T: std::error::Error + 'static>(e: &std::io::Error, _variant: fn(T) -> 
     e.get_ref().is_some_and(|inner| inner.is::<T>())
 }
 
+/// The system's text for `e`. Windows' is in the user's language, so there the
+/// kind comes first, in words [`FetchError::reason`] knows.
+fn described(e: &std::io::Error) -> String {
+    if cfg!(windows) { format!("{}: {e}", e.kind()) } else { e.to_string() }
+}
+
 fn classify(error: ureq::Error, limit: u64) -> FetchError {
     use ureq::Error as E;
     match error {
@@ -712,7 +718,7 @@ fn classify(error: ureq::Error, limit: u64) -> FetchError {
             | ErrorKind::HostUnreachable
             | ErrorKind::NetworkUnreachable
             | ErrorKind::NetworkDown
-            | ErrorKind::AddrNotAvailable => FetchError::Unreachable(e.to_string()),
+            | ErrorKind::AddrNotAvailable => FetchError::Unreachable(described(&e)),
             _ => FetchError::Other(e.to_string()),
         },
         E::Rustls(e) => FetchError::Tls(e.to_string()),
@@ -861,7 +867,7 @@ mod tests {
 
     /// A port that refuses connections: a socket is bound to it but never
     /// listens. A released port could go to another test's server meanwhile.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     fn refusing_port() -> (std::os::fd::OwnedFd, u16) {
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
         let error = std::io::Error::last_os_error;
@@ -889,10 +895,20 @@ mod tests {
         ((), listener.local_addr().unwrap().port())
     }
 
+    /// The near end of a connection has a port too, and nothing listens on it.
+    #[cfg(windows)]
+    fn refusing_port() -> ((TcpListener, std::net::TcpStream), u16) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let near = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let port = near.local_addr().unwrap().port();
+        ((listener, near), port)
+    }
+
     #[test]
     fn nothing_listening_is_unreachable() {
         let (_reserved, port) = refusing_port();
-        let result = client(1000).get(&format!("http://127.0.0.1:{port}/latest.json"), 100);
+        // Windows asks again for about two seconds before it believes it.
+        let result = client(20_000).get(&format!("http://127.0.0.1:{port}/latest.json"), 100);
         assert!(matches!(result, Err(FetchError::Unreachable(_))), "{result:?}");
     }
 
@@ -915,10 +931,19 @@ mod tests {
     /// `reason` says why without the host: the sync log keeps it.
     #[test]
     fn reasons_leave_out_the_host() {
+        #[cfg(unix)]
+        const REFUSED: i32 = libc::ECONNREFUSED;
+        #[cfg(unix)]
+        const NO_NETWORK: i32 = libc::ENETUNREACH;
+        // WSAECONNREFUSED and WSAENETUNREACH.
+        #[cfg(windows)]
+        const REFUSED: i32 = 10061;
+        #[cfg(windows)]
+        const NO_NETWORK: i32 = 10051;
         for (error, want) in [
             (FetchError::Unreachable("host not found".into()), "name not found (DNS)"),
-            (FetchError::Unreachable("Connection refused (os error 111)".into()), "connection refused"),
-            (FetchError::Unreachable("Network is unreachable (os error 101)".into()), "no network route"),
+            (classify(std::io::Error::from_raw_os_error(REFUSED).into(), 0), "connection refused"),
+            (classify(std::io::Error::from_raw_os_error(NO_NETWORK).into(), 0), "no network route"),
             (FetchError::Tls("io: invalid peer certificate: UnknownIssuer".into()), "certificate from an unknown issuer (self-signed?)"),
             (
                 FetchError::Tls(r#"invalid peer certificate: certificate not valid for name "nas.example"; certificate is only valid for other.example"#.into()),

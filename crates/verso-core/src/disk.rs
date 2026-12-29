@@ -152,6 +152,12 @@ mod windows {
                 return None;
             }
         }
+        // `\\?\UNC\nas\books` has no root of its own, but `\\nas\books\Dune.epub`
+        // has one after the share.
+        let mut below = rest.clone();
+        if below.next() == Some(Component::RootDir) {
+            rest = below;
+        }
         Some(rest.as_path())
     }
 
@@ -262,9 +268,192 @@ mod windows {
     }
 }
 
+/// What tests across the core need done differently on each system.
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::io;
+    use std::path::Path;
+
+    /// Makes `link` lead to `original`, which exists: Windows has one kind of
+    /// link for files and one for folders. It lets only administrators and
+    /// its developer mode make them.
+    pub fn symlink(original: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
+        #[cfg(unix)]
+        return std::os::unix::fs::symlink(original, link);
+        #[cfg(windows)]
+        if original.as_ref().is_dir() {
+            std::os::windows::fs::symlink_dir(original, link)
+        } else {
+            std::os::windows::fs::symlink_file(original, link)
+        }
+    }
+
+    /// The same for two paths, or one path at two times, when they name the
+    /// same file. Keep the file open in between: numbers are given out again.
+    pub fn file_id(path: &Path) -> (u64, u64) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let meta = std::fs::metadata(path).unwrap();
+            (meta.dev(), meta.ino())
+        }
+        #[cfg(windows)]
+        {
+            let (volume, number) = super::identity(path).unwrap();
+            (volume.into(), number)
+        }
+    }
+
+    /// `path`, written with `/`, as the system writes it.
+    pub fn native(path: &str) -> String {
+        path.replace('/', std::path::MAIN_SEPARATOR_STR)
+    }
+
+    /// A new file whose unwritten stretches take no space, nor time to write.
+    /// Only Windows has to be asked for that.
+    pub fn sparse_file(path: &Path) -> std::fs::File {
+        let file = std::fs::File::create(path).unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            use std::ptr::{null, null_mut};
+            use windows_sys::Win32::System::{IO::DeviceIoControl, Ioctl::FSCTL_SET_SPARSE};
+            // SAFETY: an open handle; the call takes and gives no data. Where
+            // it fails the file is only slower to write.
+            unsafe {
+                let mut given = 0;
+                DeviceIoControl(
+                    file.as_raw_handle(),
+                    FSCTL_SET_SPARSE,
+                    null(),
+                    0,
+                    null_mut(),
+                    0,
+                    &mut given,
+                    null_mut(),
+                );
+            }
+        }
+        file
+    }
+
+    /// A file or folder others can't use until this is dropped.
+    pub struct Locked {
+        #[cfg(unix)]
+        before: (std::path::PathBuf, std::fs::Permissions),
+        #[cfg(windows)]
+        _alone: std::fs::File,
+    }
+
+    /// Locks `path`: on Unix with `mode`, which doesn't stop root, and on
+    /// Windows, where permissions are no mode, by opening it for itself alone.
+    pub fn lock(path: &Path, mode: u32) -> Locked {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let before = std::fs::metadata(path).unwrap().permissions();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+            Locked { before: (path.to_owned(), before) }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+            let _ = mode;
+            let mut options = std::fs::File::options();
+            options.read(true).share_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+            Locked { _alone: super::retrying(|| options.open(path)).unwrap() }
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Locked {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.before.0, self.before.1.clone());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_replaced_whatever_holds_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (new, old) = (dir.path().join("new"), dir.path().join("old"));
+        let write = |text| {
+            std::fs::write(&new, text).unwrap();
+        };
+        write("0");
+        replace(&new, &old).unwrap();
+
+        // A scanner has it to itself for a moment.
+        write("1");
+        let scanner = testing::lock(&old, 0o400);
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(60));
+                drop(scanner);
+            });
+            replace(&new, &old).unwrap();
+        });
+        assert_eq!(std::fs::read(&old).unwrap(), b"1");
+
+        // A reader goes on with the file it opened.
+        write("2");
+        let mut reader = std::fs::File::open(&old).unwrap();
+        replace(&new, &old).unwrap();
+        assert_eq!(std::fs::read(&old).unwrap(), b"2");
+        assert_eq!(io::read_to_string(&mut reader).unwrap(), "1");
+        assert!(!new.exists());
+    }
+
+    #[test]
+    fn a_folder_is_known_by_every_spelling_the_system_gives_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = real(dir.path()).unwrap().join("Книги");
+        let book = folder.join("Sub/Dune.epub");
+        assert_eq!(tail(&book, &folder), Some(Path::new("Sub/Dune.epub")));
+        assert!(same(&folder, &folder.join("")) && within(&folder, &folder));
+        assert!(!within(&folder, &book) && !within(&folder.with_file_name("Книги 2"), &folder));
+        // Case tells names apart, except on Windows.
+        let other = folder.with_file_name("КНИГИ");
+        assert_eq!((within(&book, &other), same(&other, &folder)), (cfg!(windows), cfg!(windows)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_change_of_case_alone_is_a_rename_to_a_free_name() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("dune.epub"), b"book").unwrap();
+        rename_new(&dir.path().join("dune.epub"), &dir.path().join("Dune.epub")).unwrap();
+        let names = std::fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap().file_name());
+        assert_eq!(names.collect::<Vec<_>>(), ["Dune.epub"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths_are_kept_as_the_user_knows_them() {
+        for (path, shown) in [
+            (r"\\?\C:\Books\Dune.epub", r"C:\Books\Dune.epub"),
+            (r"\\?\UNC\nas\books\Dune.epub", r"\\nas\books\Dune.epub"),
+            (r"C:\Books", r"C:\Books"),
+            // Without the prefix these are other files.
+            (r"\\?\C:\Books\nul.epub", r"\\?\C:\Books\nul.epub"),
+            (r"\\?\C:\Books \Dune.epub", r"\\?\C:\Books \Dune.epub"),
+        ] {
+            assert_eq!(plain(Path::new(path)).as_os_str(), shown, "{path}");
+        }
+        for (path, folder) in [
+            (r"c:/books/Sub/Dune.epub", r"C:\Books\"),
+            (r"\\?\C:\Books\Sub\Dune.epub", r"c:\BOOKS"),
+            (r"\\NAS\Books\Sub\Dune.epub", r"\\?\UNC\nas\books"),
+        ] {
+            assert_eq!(tail(Path::new(path), Path::new(folder)), Some(Path::new(r"Sub\Dune.epub")), "{path}");
+        }
+        assert!(!within(Path::new(r"D:\Books\Dune.epub"), Path::new(r"C:\Books")));
+    }
 
     #[test]
     fn names_windows_would_change_are_known() {

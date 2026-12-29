@@ -1000,7 +1000,7 @@ mod tests {
             assert!(matches!(refused, Err(Error::DestinationAlias)), "{folder}");
         }
         // A link spelled as listed still leads to the unlisted spelling.
-        std::os::unix::fs::symlink(library_dir.join("HIDDEN~1"), library_dir.join("Shelf")).unwrap();
+        disk::testing::symlink(library_dir.join("HIDDEN~1"), library_dir.join("Shelf")).unwrap();
         let shelf = library_dir.join("Shelf");
         assert!(matches!(
             validate_destination(shelf.to_str().unwrap(), &roots, fat_listing),
@@ -1077,5 +1077,8 @@ mod tests {
         assert_eq!(sanitize_book_name("Saga: 1?.CBZ").unwrap(), "Saga_ 1_.CBZ");
         assert_eq!(sanitize_book_name("Tale: 2?.fb2.zip").unwrap(), "Tale_ 2_.fb2.zip");
         assert!(sanitize_book_name("Saga.cbr").is_err(), "RAR comics aren't supported");
+        // On Windows these would open a device.
+        let (book, folder) = if cfg!(windows) { ("_nul.epub", "_Aux") } else { ("nul.epub", "Aux") };
+        assert_eq!((&*sanitize_book_name("nul.epub").unwrap(), &*fit_folder_name("Aux")), (book, folder));
     }
 }

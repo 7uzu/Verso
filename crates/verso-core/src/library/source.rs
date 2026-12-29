@@ -605,6 +605,11 @@ fn seen(file: &File) -> Option<(u64, SystemTime)> {
 }
 
 fn is_seekable(file: &File) -> bool {
+    // Windows may give a pipe a place and call it a file.
+    #[cfg(windows)]
+    if is_pipe(file) {
+        return false;
+    }
     file.metadata().is_ok_and(|meta| meta.is_file()) && (&*file).stream_position().is_ok()
 }
 
@@ -725,25 +730,30 @@ fn stage(mut from: File, staging: &Staging, stop: &AtomicBool) -> io::Result<Fil
     }
 }
 
+#[cfg(windows)]
+fn is_pipe(file: &File) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType};
+    // SAFETY: the handle stays open for the call.
+    unsafe { GetFileType(std::os::windows::io::AsRawHandle::as_raw_handle(file)) == FILE_TYPE_PIPE }
+}
+
 /// Whether a read won't wait, asked for up to [`PATIENCE`].
 #[cfg(windows)]
 fn readable(file: &File) -> io::Result<bool> {
     use std::os::windows::io::AsRawHandle;
     use std::ptr::null_mut;
-    use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType};
     use windows_sys::Win32::System::Pipes::PeekNamedPipe;
-    let handle = file.as_raw_handle();
-    // SAFETY: the handle stays open for both calls, and the pipe's bytes are
-    // only counted, into a number that outlives the call.
-    unsafe {
-        if GetFileType(handle) != FILE_TYPE_PIPE {
-            return Ok(true);
-        }
-        let mut waiting = 0;
-        // A closed pipe fails here, and its end is there to read.
-        if PeekNamedPipe(handle, null_mut(), 0, null_mut(), &mut waiting, null_mut()) == 0 || waiting > 0 {
-            return Ok(true);
-        }
+    if !is_pipe(file) {
+        return Ok(true);
+    }
+    let mut waiting = 0;
+    // SAFETY: the handle stays open for the call, and the pipe's bytes are
+    // only counted, into a number that outlives it.
+    let peeked =
+        unsafe { PeekNamedPipe(file.as_raw_handle(), null_mut(), 0, null_mut(), &mut waiting, null_mut()) } != 0;
+    // A closed pipe fails, and its end is there to read.
+    if !peeked || waiting > 0 {
+        return Ok(true);
     }
     std::thread::sleep(PATIENCE);
     Ok(false)
