@@ -77,7 +77,7 @@ jobs:
 
       - name: Test
         shell: bash
-        run: cargo test --locked ${{ matrix.crates }}
+        run: cargo test --locked --no-fail-fast ${{ matrix.crates }}
 
   android:
     name: Android host tests & Kotlin compile

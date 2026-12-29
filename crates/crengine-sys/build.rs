@@ -1930,6 +1930,9 @@ static bool isIndentDropped( css_style_ref_t style, bool is_rtl ) {
         "#elif defined(_MSC_VER)\n",
         "#elif defined(_MSC_VER)\n#  ifndef __clang__\n#    define __attribute__(x)\n#  endif\n",
     ),
+    // cl.exe knows neither the `not` operator nor GCC's limit macros.
+    ("crengine/src/hyphman.cpp", "&& not reload )", "&& !reload )"),
+    ("crengine/src/lvstring.cpp", "__INT64_MAX__/10", "LLONG_MAX/10"),
     // The caller frees this with free(), and 64-bit Windows' malloc() already
     // aligns to 16 bytes.
     (
