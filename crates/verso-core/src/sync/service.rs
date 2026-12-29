@@ -30,7 +30,8 @@
 //!   before the book was started again elsewhere.
 //! - A refused page is dropped from `pending`, and the reader sends it again
 //!   once its offer is dealt with ([`Service::stopped`]). Until then a *Sync
-//!   now* with nothing else to send reports it again, not success.
+//!   now* with nothing else to send reports it again, not success, after a
+//!   restart too (from `refused`, for a book still in the library).
 //! - Pending positions go out with the open book first, then newest first.
 //!   A `PUT` the server rejects with 404 or 422 (a book BookOrbit doesn't
 //!   have), or 400 under Readest, drops only that book; the rest still go,
@@ -421,8 +422,9 @@ struct Shared {
     pages: u64,
     pages_before: u64,
     /// Books whose last send a newer record stopped, until the next one is
-    /// queued, with what the message says about it.
-    stopped: HashMap<String, Newer>,
+    /// queued, with what the message says about it: None after a restart, until
+    /// it is asked for ([`Worker::still_stopped`]).
+    stopped: HashMap<String, Option<Newer>>,
     /// Verso is quitting: sending highlights stops for the jobs behind it.
     quitting: bool,
     /// How many times the device went to sleep: each ends *Sync now*'s
@@ -1106,7 +1108,17 @@ impl Worker {
             pings: Vec::new(),
         };
         worker.init_sign_in_step();
+        worker.stopped_before();
         worker
+    }
+
+    /// The saved records that stopped a send still do, as before the restart.
+    /// Where the newest position wins, `refused` holds every unanswered record.
+    fn stopped_before(&self) {
+        if !self.hooks.newest {
+            let ids = self.state.refused.keys().map(|id| (id.clone(), None));
+            lock(&self.shared).stopped.extend(ids);
+        }
     }
 
     /// The current time's source (a fake clock in tests).
@@ -1534,6 +1546,7 @@ impl Worker {
             && let Some(state) = load_state(&self.path)
         {
             (self.state, self.loaded) = (state, true);
+            self.stopped_before();
         }
         self.loaded
     }
@@ -2023,7 +2036,7 @@ impl Worker {
         self.state.from_backfill.remove(id);
         self.state.details.remove(id);
         if let SendOutcome::Refused(newer) = &outcome {
-            lock(&self.shared).stopped.insert(id.to_owned(), newer.clone());
+            lock(&self.shared).stopped.insert(id.to_owned(), Some(newer.clone()));
         }
         Ok(outcome)
     }
@@ -2051,7 +2064,10 @@ impl Worker {
 
     /// What the message about `remote`, which stops book `id`'s send, says.
     fn newer(&self, id: &str, remote: &Remote) -> Newer {
-        let details = self.state.details.get(id);
+        self.newer_in(id, remote, self.state.details.get(id))
+    }
+
+    fn newer_in(&self, id: &str, remote: &Remote, details: Option<&Details>) -> Newer {
         let title = details.map(|d| d.title.trim().to_owned()).filter(|title| !title.is_empty());
         let book = title.or_else(|| {
             let stem = self.state.cached_path(id)?.file_stem()?;
@@ -2072,13 +2088,26 @@ impl Worker {
             return None;
         }
         let stopped = lock(&self.shared).stopped.clone();
-        let waiting = stopped.into_iter().filter_map(|(id, newer)| {
-            let remote = self.state.refused.get(&id)?;
-            let pushed = self.pushed(&id, Some(remote), None);
-            fresh(remote, &self.state.device_id, (self.hooks.seen)(&id).as_ref(), pushed)
-                .then_some((remote.timestamp, newer))
-        });
-        waiting.max_by_key(|(at, _)| *at).map(|(_, newer)| newer)
+        let mut waiting: Vec<_> = stopped
+            .into_iter()
+            .filter_map(|(id, newer)| {
+                let remote = self.state.refused.get(&id)?;
+                let pushed = self.pushed(&id, Some(remote), None);
+                fresh(remote, &self.state.device_id, (self.hooks.seen)(&id).as_ref(), pushed)
+                    .then_some((id, remote, newer))
+            })
+            .collect();
+        waiting.sort_by_key(|(_, remote, _)| std::cmp::Reverse(remote.timestamp));
+        // From before a restart: its title is the library's. A book that is
+        // gone from there can't be opened to answer, so it isn't named.
+        let mut library = None;
+        waiting.into_iter().find_map(|(id, remote, newer)| {
+            newer.or_else(|| {
+                let books = library.get_or_insert_with(|| (self.hooks.opened_books)().unwrap_or_default());
+                let book = books.iter().find(|book| book.id == id)?;
+                Some(self.newer_in(&id, remote, Some(&book.details)))
+            })
+        })
     }
 
     /// The timestamp up to which `remote` counts as ours or older:

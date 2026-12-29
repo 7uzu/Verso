@@ -129,11 +129,7 @@ fn the_position_read_last_wins_where_the_order_is_known() {
 /// The phone app started again over the same data.
 fn restarted(phone: Phone) -> Phone {
     let mut t = phone.0;
-    let reach = Box::new(|_, _, _| Ok(None));
-    let mut hooks = hooks(&t.fake, &t.config, &t.stored, &t.opened, reach, &t.readest_base, &t.clock);
-    hooks.newest = true;
-    t.service = Arc::new(Service::with(State::path(&t.data), hooks));
-    t.service.wait_idle();
+    t.restart(true);
     Phone(t)
 }
 
@@ -545,4 +541,20 @@ fn a_connection_is_tested_before_sync_is_switched_on() {
         assert_eq!(t.service.answer(id), Some(expected));
     }
     assert_eq!(t.sync_now(), Err(SyncError::Off));
+}
+
+/// What a check keeps to offer stopped no send: *Sync now* reports nothing,
+/// after a restart either.
+#[test]
+fn an_offer_kept_over_a_restart_is_no_failure() {
+    let t = phone(Preset::BookOrbit);
+    // The first *Sync now* queues every book.
+    *lock(&t.opened) = Some(Vec::new());
+    assert_eq!(t.sync_now(), Ok(()));
+    t.reading(&["b"]);
+    t.kindle("b.epub", 0);
+    assert_eq!(t.sync_now(), Ok(()));
+    let t = restarted(t);
+    assert_eq!(t.offers().len(), 1);
+    assert_eq!((t.sync_now(), t.service.stopped("b")), (Ok(()), false));
 }

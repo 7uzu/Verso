@@ -400,6 +400,16 @@ impl Setup {
         std::fs::write(&path, format!("book {name}")).unwrap();
         path
     }
+    /// Starts the service again over the same data; `newest` as in [`setup_as`].
+    #[cfg(test)]
+    fn restart(&mut self, newest: bool) {
+        let reach = Box::new(|_, _, _| Ok(None));
+        let mut hooks =
+            hooks(&self.fake, &self.config, &self.stored, &self.opened, reach, &self.readest_base, &self.clock);
+        hooks.newest = newest;
+        self.service = Arc::new(Service::with(State::path(&self.data), hooks));
+        self.service.wait_idle();
+    }
     pub fn sync_now(&self) -> Result<(), SyncError> {
         let id = self.service.ask(Asker::Settings, Ask::SyncNow);
         self.service.wait_idle();
@@ -2390,4 +2400,55 @@ fn quitting_queues_no_page_the_server_has() {
     assert!(queued(&Book { seen: Some(phone), ..t.book.clone() }, "/body/p[1]"));
     // The same page again replaces another one still waiting.
     assert!(queued(&t.book, "/body/p[2]") && queued(&t.book, "/body/p[1]"));
+}
+
+/// A page another device's record stopped is still reported after a restart,
+/// under the book's title, until the reader has dealt with the record, the
+/// server has another or none, the login changes or the book is gone.
+#[test]
+fn sync_now_still_reports_a_stopped_page_after_a_restart() {
+    type Then = fn(&Setup);
+    fn check(t: &Setup) {
+        t.pull(Trigger::Open);
+    }
+    let cases: [(&str, Then, bool); 7] = [
+        ("restarted", |_| (), true),
+        ("the same record", check, true),
+        ("answered", |t| *lock(&t.stored) = t.state().refused.get("a").map(Seen::of), false),
+        (
+            "gone",
+            |t| {
+                lock(&t.fake.records).clear();
+                check(t);
+            },
+            false,
+        ),
+        (
+            "replaced",
+            |t| {
+                t.record("PHONE", 600);
+                check(t);
+            },
+            false,
+        ),
+        ("another login", |t| lock(&t.config).username = "other".into(), false),
+        ("the book is gone", |t| *lock(&t.opened) = Some(Vec::new()), false),
+    ];
+    for (name, then, reported) in cases {
+        let mut t = setup(Some(Direction::Automatic));
+        t.book.details = Details { title: "Dune".into(), ..Details::default() };
+        let book = OpenedBook { details: t.book.details.clone(), ..opened("a", t.book.path.clone(), "/body/p[1]", 1) };
+        *lock(&t.opened) = Some(vec![book]);
+        t.record("PHONE", 500);
+        t.push("/body/p[1]");
+        let conflict = Err(SyncError::Conflict(phone_at_90("Dune")));
+        assert_eq!(t.sync_now(), conflict, "{name}");
+        t.restart(false);
+        then(&t);
+        if name == "another login" {
+            // Its first *Sync now* sends every book: nothing is left to stop.
+            lock(&t.fake.records).clear();
+        }
+        assert_eq!(t.sync_now(), if reported { conflict } else { Ok(()) }, "{name}");
+    }
 }

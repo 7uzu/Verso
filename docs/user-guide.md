@@ -1489,7 +1489,7 @@ that moves you, and it leaves a way back.
 A newer position can be earlier in the book. If another device has a new
 position you haven't seen, Verso keeps it on the server and doesn't send
 yours. **Sync now** then names the device, the book and the place. It says so
-again until you open the book and choose. Verso remembers the position so it
+again until you open the book and choose, also after Verso restarts. Verso remembers the position so it
 can offer it the next time you open the book, even with checking on Manual
 or without a network.
 
