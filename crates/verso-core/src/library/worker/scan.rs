@@ -414,7 +414,7 @@ fn scan_once(
     // Ringtones and alerts don't, unless imported.
     let shows = |book: &Book| {
         let sound = book.audio.is_none() && is_sound(book.metadata.duration_ms);
-        !(sound && rules.imports.as_ref().is_none_or(|imports| !book.path.starts_with(imports)))
+        !(sound && rules.imports.as_ref().is_none_or(|imports| !disk::within(&book.path, imports)))
             && (!is_store(&book.path) || (!book.drm_protected && book.error.is_none()))
     };
     let old: HashMap<_, _> = previous.books.iter().map(|b| (b.path.as_path(), b)).collect();

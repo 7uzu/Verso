@@ -21,7 +21,7 @@ fn crengine(prev: u32, data: &[u8]) -> u32 {
 }
 
 fn zlib(prev: u32, data: &[u8]) -> u32 {
-    unsafe { crc32(prev.into(), data.as_ptr(), data.len() as c_uint) as u32 }
+    unsafe { crc32(prev as c_ulong, data.as_ptr(), data.len() as c_uint) as u32 }
 }
 
 #[test]

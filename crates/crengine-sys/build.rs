@@ -2053,6 +2053,20 @@ static std::wstring versoWidePath( const lString32 & path )
     return s;
 }
 
+/// Verso: opens a file on a drive, shared as POSIX does. A book names its
+/// images, and COM1.png is the serial port, in any folder before Windows 11.
+static HANDLE versoOpenFile( const lString32 & path, DWORD access, DWORD create )
+{
+    HANDLE file = CreateFileW( versoWidePath( path ).c_str(), access, FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                               NULL, create, FILE_ATTRIBUTE_NORMAL, NULL );
+    if ( file != INVALID_HANDLE_VALUE && GetFileType( file ) != FILE_TYPE_DISK ) {
+        CloseHandle( file );
+        SetLastError( ERROR_FILE_NOT_FOUND );
+        return INVALID_HANDLE_VALUE;
+    }
+    return file;
+}
+
 /// Verso: a file name Windows returned
 static lString32 versoFromWide( const wchar_t * s )
 {
@@ -2072,8 +2086,8 @@ static lString32 versoFromWide( const wchar_t * s )
     // document may still use it; if that failed, both would write to one file.
     (
         "crengine/src/lvstream.cpp",
-        "CreateFileW( fname.c_str(), m, s, NULL,",
-        "CreateFileW( versoWidePath( fname ).c_str(), m, FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE, NULL,",
+        "CreateFileW( fname.c_str(), m, s, NULL, c, FILE_ATTRIBUTE_NORMAL, NULL);",
+        "versoOpenFile( fname, m, c );",
     ),
     ("crengine/src/lvstream.cpp", "(lUInt32)m_hFile", "(lUInt32)(size_t)m_hFile"),
     ("crengine/src/lvstream.cpp", "FindFirstFileW(fn.c_str(),", "FindFirstFileW(versoWidePath( fn ).c_str(),"),

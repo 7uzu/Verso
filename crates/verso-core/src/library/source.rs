@@ -633,14 +633,19 @@ static COPIES: Mutex<Vec<(PathBuf, u64, u64)>> = Mutex::new(Vec::new());
 
 #[cfg(target_os = "macos")]
 fn staged(dir: &Path) -> bool {
-    let copies = COPIES.lock_unpoisoned();
+    let mut copies = COPIES.lock_unpoisoned();
     let Ok(open) = std::fs::read_dir("/dev/fd") else { return false };
-    open.flatten().filter_map(|fd| fd.file_name().to_str()?.parse::<libc::c_int>().ok()).any(|fd| {
+    let any_open = open.flatten().filter_map(|fd| fd.file_name().to_str()?.parse::<libc::c_int>().ok()).any(|fd| {
         // SAFETY: fstat fills the zeroed struct, or fails on a closed number.
         let mut stat: libc::stat = unsafe { std::mem::zeroed() };
         (unsafe { libc::fstat(fd, &mut stat) }) == 0
             && copies.iter().any(|(at, dev, ino)| at == dir && *dev == stat.st_dev as u64 && *ino == stat.st_ino)
-    })
+    });
+    if !any_open {
+        // Closed copies are gone, and other file systems reuse their inodes.
+        copies.retain(|(at, ..)| at != dir);
+    }
+    any_open
 }
 
 /// Deletes the copies nobody has open on the way (see the module comment).

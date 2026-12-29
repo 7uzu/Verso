@@ -228,9 +228,9 @@ impl Collections {
 
     /// The folder `book` is shown in, if the tree has it.
     pub fn folder_of(&self, book: &super::Book) -> Option<PathBuf> {
-        let path = normalize(&book.path);
+        let path = spelled_under(normalize_cow(&book.path), &self.roots);
         if book.audio.is_some() {
-            let own = super::source::own_folder(&path).map_or_else(|| path.clone(), |(_, own)| own);
+            let own = super::source::own_folder(&path).map_or_else(|| path.to_path_buf(), |(_, own)| own);
             if self.folders.contains_key(&own) {
                 return Some(own);
             }
@@ -378,11 +378,15 @@ impl Collections {
 /// `path` with the start of it spelled as the root it is in, for a tree whose
 /// folders are looked up by path. Only Windows has other spellings of one:
 /// `c:\books\Dune.epub` is in `C:\Books`.
-fn spelled_under<'a>(path: Cow<'a, Path>, roots: &[PathBuf]) -> Cow<'a, Path> {
-    if !cfg!(windows) || roots.iter().any(|root| path.starts_with(root)) {
+fn spelled_under<'a, 'r>(
+    path: Cow<'a, Path>,
+    roots: impl IntoIterator<Item = &'r PathBuf, IntoIter: Clone>,
+) -> Cow<'a, Path> {
+    let mut roots = roots.into_iter();
+    if !cfg!(windows) || roots.clone().any(|root| path.starts_with(root)) {
         return path;
     }
-    let found = roots.iter().find_map(|root| Some((root, disk::tail(&path, root)?)));
+    let found = roots.find_map(|root| Some((root, disk::tail(&path, root)?)));
     match found {
         Some((root, tail)) if tail.as_os_str().is_empty() => Cow::Owned(root.clone()),
         Some((root, tail)) => Cow::Owned(root.join(tail)),
@@ -530,6 +534,7 @@ mod tests {
         let root = Path::new(r"C:\Books");
         assert_eq!((tree.roots.len(), tree.folders[root].count), (1, 3));
         assert_eq!(tree.children(Some(root)), [root.join("Fiction")]);
+        assert_eq!(tree.folder_of(&index.books[0]), Some(root.join("Fiction")));
     }
 
     #[test]
