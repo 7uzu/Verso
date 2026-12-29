@@ -64,10 +64,9 @@ month-genitive-9 = September
 month-genitive-10 = Oktober
 month-genitive-11 = November
 month-genitive-12 = Dezember
-date-release = { $day } { $month } { $year }
-clock-date = { $day } { $month } { $year }
-clock-date-short = { $day } { $month }
-# The 12-hour clock in the reader's bars; $time is the hour and minutes (2:41).
+date-release = { $day }. { $month } { $year }
+clock-date = { $day }. { $month } { $year }
+clock-date-short = { $day }. { $month }
 clock-am = { $time } vorm.
 clock-pm = { $time } nachm.
 clock-since-today = heute um { $time }
@@ -79,15 +78,15 @@ clock-ago-yesterday = gestern
 clock-ago-days =
     { $count ->
         [one] vor { $count } Tag
-       *[other] { $count } Tagen zuvor
+       *[other] vor { $count } Tagen
     }
 
 ## Shared Formatting: Durations, Sizes & Domain Labels
 
-duration-under-min = < 1 Min.
-duration-min = { $minutes } Min.
-duration-hours = { $hours } Std.
-duration-hours-min = { $hours } Std. { $minutes } Min.
+duration-under-min = < 1 min
+duration-min = { $minutes } min
+duration-hours = { $hours } h
+duration-hours-min = { $hours } h { $minutes } min
 size-gb = { $value } GB
 size-mb = { $value } MB
 book-series-number = { $series } · Band { $number }
@@ -130,7 +129,7 @@ browse-count-groups =
 status-reading = Wird gelesen
 status-unread = Ungelesen
 status-finished = Beendet
-status-did-not-finish = Nicht beendet
+status-did-not-finish = Abgebrochen
 library-unknown-author = Unbekannter Autor
 library-standalones = Einzelbände
 library-count-standalones =
@@ -240,17 +239,17 @@ sort-series = Buchreihe
 sort-recently-read = Zuletzt gelesen
 sort-recently-added = Zuletzt hinzugefügt
 bar-item-chapter-title = Kapiteltitel
-bar-item-chapter-pages-left = Kapitel und verbleibende Seiten
+bar-item-chapter-pages-left = Kapitel & Seiten übrig
 bar-item-book-title = Buchtitel
 bar-item-author = Autor
-bar-item-pages-left = Verbleibende Seiten im Kapitel
+bar-item-pages-left = Kapitelseiten übrig
 bar-item-page-in-chapter = Seite im Kapitel
-bar-item-time-left-chapter = Verbleibende Zeit im Kapitel
+bar-item-time-left-chapter = Zeit im Kapitel übrig
 bar-item-percent = Prozent
 bar-item-page = Seite
 bar-item-page-total = Seite / Gesamt
 bar-item-book-page = Buchseite
-bar-item-time-left-book = Verbleibende Zeit im Buch
+bar-item-time-left-book = Zeit im Buch übrig
 bar-item-clock-24 = Uhrzeit (24 Std.)
 bar-item-clock-12 = Uhrzeit (12 Std.)
 bar-item-battery = Akku
@@ -269,7 +268,7 @@ reader-bar-time-left-chapter = { $time } im Kapitel übrig
 reader-bar-time-left-book = { $time } im Buch übrig
 annotation-style-highlight = Markieren
 annotation-style-underline = Unterstreichen
-annotation-style-strikethrough = Durchstreichen
+annotation-style-strikethrough = Gestrichen
 color-yellow = Gelb
 color-orange = Orange
 color-blue = Blau
@@ -293,7 +292,7 @@ update-err-http-status = Problem auf dem Update-Server (Fehler { $code }).
 update-err-too-large = Der Update-Server hat eine unerwartet große Datei gesendet.
 update-err-insecure = Die Update-Adresse ist nicht sicher (HTTPS erforderlich).
 update-err-fetch-other = Versionsinformationen konnten nicht heruntergeladen werden.
-update-err-no-keys = Dieser Build enthält keine Release-Schlüssel und kann daher nicht prüfen.
+update-err-no-keys = Diese Version enthält keine Update-Schlüssel und kann daher keine Updates prüfen.
 update-err-needs-newer = Diese Version benötigt ein neueres Verso. Installiere es manuell.
 update-err-manifest = Die Versionsinformationen sind beschädigt.
 update-err-unsigned = Die Version ist nicht von Verso signiert und wurde ignoriert.
@@ -334,10 +333,10 @@ update-dl-title-save = Update konnte nicht gespeichert werden
 update-dl-title-cancelled = Update abgebrochen
 update-dl-err-wifi-off = Aktiviere WLAN unter Einstellungen → WLAN & Übertragung und versuche es erneut.
 update-dl-err-not-connected = WLAN ist eingeschaltet, aber noch nicht verbunden. Versuche es gleich erneut.
-update-dl-err-manifest = Die Versionsinformationen sind beschädigt. Es wurde nichts heruntergeladen.
+update-dl-err-manifest = Die Versionsinformationen sind beschädigt. Es wurde nichts heruntergeladen. Versuche es später erneut.
 update-dl-err-unsigned = Die Version ist nicht von Verso signiert. Es wurde nichts heruntergeladen.
 update-dl-err-low-battery = Der Akku hat { $percent } %. Lade ihn auf { $min } % oder schließe ein Ladegerät an.
-update-dl-err-no-space = Das Update benötigt { $size } zusätzlichen Speicher auf dem { $device }. Entferne einige Bücher.
+update-dl-err-no-space = Das Update benötigt { $size } zusätzlichen Speicher auf dem { $device }. Entferne einige Bücher und versuche es erneut.
 update-dl-err-disk-full = Der Speicher des { $device } wurde beim Download voll. Entferne einige Bücher und versuche es erneut.
 update-dl-err-up-to-date = Verso ist bereits aktuell.
 update-dl-err-release-changed = Inzwischen ist Verso { $version } erschienen. Aktualisiere erneut.
@@ -346,7 +345,7 @@ update-dl-err-module-installed = Dieser Download ist bereits installiert.
 update-dl-err-module-unknown = Dieser Download wird nicht mehr angeboten.
 update-dl-err-not-installed = Dieser Download ist nicht installiert.
 update-dl-err-network = Der Download wurde unterbrochen. Versuche es erneut, um fortzufahren.
-update-dl-err-damaged = Das heruntergeladene Update ist beschädigt. Es wurde nichts geändert.
+update-dl-err-damaged = Das heruntergeladene Update ist beschädigt. Es wurde nichts geändert. Versuche es später erneut.
 update-dl-err-storage = Das Update konnte nicht auf dem { $device } gespeichert werden.
 update-dl-err-cancelled = Update abgebrochen.
 update-dl-title-part-damaged = Eine kopierte Datei ist beschädigt
@@ -365,10 +364,10 @@ dict-dl-err-stale = Der Server hat eine ältere Wörterbuchliste gesendet. Sie w
 dict-dl-err-not-offered = Dieses Wörterbuch wird nicht mehr angeboten.
 dict-dl-err-update-verso = Dieses Wörterbuch benötigt Verso { $version } oder neuer.
 dict-dl-err-low-battery = Der Akku hat { $percent } %. Lade ihn auf { $min } % oder schließe ein Ladegerät an.
-dict-dl-err-no-space = Benötigt werden { $needed } freier Speicher, verfügbar sind { $free }. Entferne Bücher oder Wörterbücher.
+dict-dl-err-no-space = Benötigt: { $needed }, frei: { $free }. Entferne zuerst Bücher oder Wörterbücher.
 dict-dl-err-disk-full = Der Speicher ist voll. Gib Speicherplatz frei und versuche es erneut.
 dict-dl-err-download = Der Download wurde angehalten. Versuche es erneut, um fortzufahren.
-dict-dl-err-damaged = Der Download ist beschädigt. Es wurde nichts installiert.
+dict-dl-err-damaged = Der Download ist beschädigt. Es wurde nichts installiert. Versuche es erneut.
 dict-dl-err-storage = Wörterbuch konnte nicht gespeichert werden: { $error }
 dict-dl-err-not-installed = Dieses Wörterbuch ist nicht installiert.
 dict-dl-err-not-set-aside = Es gibt nichts wiederherzustellen.
@@ -381,6 +380,8 @@ sync-err-network = Server nicht erreichbar: { $error }
 sync-err-unreadable = Die Serverantwort konnte nicht gelesen werden
 sync-err-not-sync-server = Die Adresse antwortet, aber nicht als Sync-Server. Prüfe die Adresse.
 sync-err-conflict = Ein anderes Gerät hat eine neuere Leseposition
+sync-err-conflict-at = { $device } hat neuere Position ({ $percent } %): { $book }
+sync-err-conflict-in = { $device } hat eine neuere Position: { $book }
 sync-err-not-kept = Der Server hat die Position nicht gespeichert. Prüfe Adresse und Benutzernamen.
 sync-err-off = Fortschrittssynchronisierung ist ausgeschaltet
 sync-err-no-login = Serveranmeldung ist nicht eingerichtet
@@ -455,7 +456,7 @@ toast-save-auto-brightness-failed = Automatische Helligkeit konnte nicht gespeic
 toast-auto-brightness-refused = Der Kindle konnte die automatische Helligkeit nicht aktivieren
 toast-save-dark-mode-failed = Dunkelmodus konnte nicht gespeichert werden
 toast-save-page-animation-failed = Seitenwechselanimation konnte nicht gespeichert werden
-toast-save-page-buttons-failed = Seitentasten konnten nicht gespeichert werden
+toast-save-page-buttons-failed = Blättertasten konnten nicht gespeichert werden
 toast-save-orientation-failed = Ausrichtung konnte nicht gespeichert werden
 toast-creating-report = Problembericht wird erstellt…
 toast-sync-setup-first = Richte zuerst die Fortschrittssynchronisierung in den Einstellungen ein
@@ -470,20 +471,20 @@ developer-keep-awake-error = „Wach halten“ konnte nicht geändert werden
 
 ## Top Drawer & Rotation
 
-tile-dark-mode = Dunkelmodus
-tile-orientation = Ausrichtung
-tile-refresh = Aktualisieren
+tile-dark-mode = Dunkel
+tile-orientation = Drehen
+tile-refresh = Erneuern
 tile-transfer = WLAN-Übertragung
 tile-transfer-short = Übertragen
 tile-calibre = Calibre
-tile-settings = Einstellungen
-tile-sleep = Ruhezustand
+tile-settings = Optionen
+tile-sleep = Standby
 tile-exit = Beenden
 tile-report = Bericht
 tile-page-animation = Seitenwechselanimation
-tile-swap-page-buttons = Blättertasten vertauschen
-tile-sync = Lesefortschritt synchronisieren
-tile-screenshot = Bildschirmfoto
+tile-swap-page-buttons = Tasten tauschen
+tile-sync = Sync
+tile-screenshot = Screenshot
 tile-about = Info
 drawer-turning-on = Wird eingeschaltet…
 drawer-turning-off = Wird ausgeschaltet…
@@ -506,8 +507,8 @@ drawer-to-device = An { $device }
 drawer-problem-report = Problembericht
 drawer-ram-cpu = RAM und CPU
 drawer-tile-animation = Animation
-drawer-tile-swap-keys = Tasten tauschen
-drawer-tile-sync = Synchronisieren
+drawer-tile-swap-keys = Tauschen
+drawer-tile-sync = Sync
 drawer-in-seconds = In { $seconds } Sekunden
 drawer-wifi-off = WLAN ist ausgeschaltet
 drawer-waiting-wifi = Warte auf WLAN…
@@ -525,7 +526,7 @@ orientation-landscape-left = Querformat links
 orientation-portrait-flipped = Hochformat auf dem Kopf
 orientation-landscape-flipped = Querformat auf dem Kopf
 rotation-tap-top = Tippe auf die Seite, die oben sein soll.
-rotation-auto-rotate = Automatisch drehen
+rotation-auto-rotate = Auto-Drehung
 keyboard-search = Suchen
 pager-counter = { $current } von { $total }
 
@@ -533,7 +534,7 @@ pager-counter = { $current } von { $total }
 
 # A note, synopsis or release notes that couldn't be laid out; $error is technical.
 paged-text-error = Dieser Text konnte nicht formatiert werden: { $error }
-contents-title = Inhaltsverzeichnis
+contents-title = Inhalt
 contents-leave-notes-out = Anmerkungen nicht mitzählen
 contents-loading = Inhaltsverzeichnis wird geladen…
 contents-empty = Dieses Buch hat kein Inhaltsverzeichnis
@@ -552,7 +553,7 @@ page-view-page = Seite
 page-view-width = Breite
 page-view-columns = Spalten
 page-view-grid = Raster
-page-view-panels = Bereiche
+page-view-panels = Panels
 page-view-direction = Rechts nach links
 
 ## Folders, Folder Choice, Dictionary Folders & KOReader Import
@@ -571,12 +572,12 @@ folder-picker-title = Ordner hinzufügen
 folder-open-error = Dieser Ordner konnte nicht geöffnet werden.
 folder-up-to = Bis { $folder }
 folder-no-subfolders = Keine Unterordner
-folder-choice-no-books = Noch keine Bücher auf diesem { $device }. Verso öffnet EPUB, PDF, FB2, TXT, Comics und Markdown, aber keine AZW3-, KFX- oder MOBI-Bücher von Amazon. Übertrage Bücher per WLAN vom Computer oder Smartphone.
-folder-choice-loose-cap = Über 1.000 Bücher liegen direkt im Hauptverzeichnis des { $device }, außerhalb von Ordnern. Verso findet sie dort nicht. Verschiebe sie per USB oder über Dateien in der WLAN-Übertragung in einen Ordner.
+folder-choice-no-books = Keine Bücher auf dem { $device }. Verso öffnet EPUB, PDF, FB2, TXT, Comics, Markdown, aber nicht Amazons AZW3, KFX, MOBI. Sende welche per WLAN vom Computer oder Handy.
+folder-choice-loose-cap = Über 1.000 Bücher liegen direkt auf dem { $device }, außerhalb von Ordnern. Verso findet sie dort nicht. Verschiebe sie per USB oder über „Dateien“ (WLAN) in einen Ordner.
 folder-choice-loose =
     { $count ->
-        [one] { $count } Buch liegt außerhalb der Ordner direkt auf dem { $device } und wird von Verso nicht gefunden. Verschiebe es per USB oder über „Dateien“ bei der WLAN-Übertragung in einen Ordner.
-       *[other] { $count } Bücher liegen außerhalb aller Ordner direkt auf dem { $device }. Verso findet sie dort nicht. Verschiebe sie per USB oder WLAN-Übertragung in einen Ordner.
+        [one] { $count } Buch liegt direkt auf dem { $device }, außerhalb von Ordnern. Verso findet es dort nicht. Verschiebe es per USB oder über „Dateien“ (WLAN) in einen Ordner.
+       *[other] { $count } Bücher liegen direkt auf dem { $device }, außerhalb von Ordnern. Verso findet sie dort nicht. Verschiebe sie per USB oder über „Dateien“ (WLAN) in einen Ordner.
     }
 folder-choice-zero-books = Keine Bücher
 folder-choice-cap-books = Über 1.000 Bücher
@@ -622,9 +623,7 @@ ko-import-action = Importieren
 ko-import-read-failed = KOReader-Daten konnten nicht gelesen werden.
 ko-import-failed = Import aus KOReader fehlgeschlagen.
 ko-import-save-failed =
-    { $imported }, then couldn't save: { $error }.
-
-    Starte den Import erneut, um den Rest abzuschließen.
+    { $imported }, dann konnte nicht gespeichert werden: { $error }.
 ko-import-scanning = KOReader-Daten werden gelesen…
 ko-import-scanning-progress = KOReader-Daten werden gelesen… { $done } von { $total }
 ko-import-importing-progress = Lesefortschritt wird importiert… { $done } von { $total }
@@ -632,23 +631,23 @@ ko-import-importing-highlights = Markierungen werden importiert… { $done } von
 ko-import-done-none = Nichts aus KOReader importiert
 ko-import-done-progress =
     { $count ->
-        [one] KOReader-Lesefortschritt für { $count } Buch importiert
-       *[other] KOReader-Lesefortschritt für { $count } Bücher importiert
+        [one] Lesefortschritt aus KOReader für { $count } Buch importiert
+       *[other] Lesefortschritt aus KOReader für { $count } Bücher importiert
     }
 ko-import-done-highlights =
     { $count ->
-        [one] KOReader-Markierungen für { $count } Buch importiert
-       *[other] KOReader-Markierungen für { $count } Bücher importiert
+        [one] Markierungen aus KOReader für { $count } Buch importiert
+       *[other] Markierungen aus KOReader für { $count } Bücher importiert
     }
 ko-import-done-both =
     { $progress ->
-        [one] KOReader-Lesefortschritt für { $progress } Buch und Markierungen für { $highlights } importiert
-       *[other] KOReader-Lesefortschritt für { $progress } Bücher und Markierungen für { $highlights } importiert
+        [one] Lesefortschritt aus KOReader für { $progress } Buch und Markierungen für { $highlights } importiert
+       *[other] Lesefortschritt aus KOReader für { $progress } Bücher und Markierungen für { $highlights } importiert
     }
 ko-import-partial-progress =
     { $total ->
-        [one] Lesefortschritt für { $done } von { $total } Buch importiert
-       *[other] Lesefortschritt für { $done } von { $total } Büchern importiert
+        [one] Fortschritt für { $done } von { $total } Buch importiert
+       *[other] Fortschritt für { $done } von { $total } Büchern importiert
     }
 ko-import-partial-highlights =
     { $highlights-total ->
@@ -657,18 +656,18 @@ ko-import-partial-highlights =
     }
 ko-import-partial-both =
     { $total ->
-        [one] Lesefortschritt für { $done } von { $total } Buch importiert
-       *[other] Lesefortschritt für { $done } von { $total } Büchern importiert
+        [one] Fortschritt für { $done } von { $total } Buch importiert
+       *[other] Fortschritt für { $done } von { $total } Büchern importiert
     } und { $highlights-total ->
         [one] Markierungen für { $highlights-done } von { $highlights-total } Buch importiert
        *[other] Markierungen für { $highlights-done } von { $highlights-total } Büchern importiert
     }
-ko-import-empty = Kein KOReader-Lesefortschritt und keine Markierungen gefunden.
-ko-import-empty-note = KOReader speichert den Lesefortschritt und Markierungen jedes Buchs in einem .sdr-Ordner neben dem Buch.
+ko-import-empty = Kein Fortschritt und keine Markierungen aus KOReader gefunden.
+ko-import-empty-note = KOReader speichert Fortschritt und Markierungen jedes Buchs in einem .sdr-Ordner daneben.
 ko-import-found-progress =
     { $count ->
-        [one] KOReader-Lesefortschritt für { $count } Buch gefunden:
-       *[other] KOReader-Lesefortschritt für { $count } Bücher gefunden:
+        [one] KOReader-Stand für { $count } Buch:
+       *[other] KOReader-Stand für { $count } Bücher:
     }
 ko-import-not-started =
     { $count ->
@@ -677,13 +676,13 @@ ko-import-not-started =
     }
 ko-import-newer-ko =
     { $count ->
-        [one] { "    " }{ $count } in KOReader neuer
-       *[other] { "    " }{ $count } in KOReader neuer
+        [one] { "    " }{ $count } neuer in KOReader
+       *[other] { "    " }{ $count } neuer in KOReader
     }
 ko-import-newer-verso =
     { $count ->
-        [one] { "    " }{ $count } in Verso neuer (beibehalten)
-       *[other] { "    " }{ $count } in Verso neuer (beibehalten)
+        [one] { "    " }{ $count } in Verso neuer (behalten)
+       *[other] { "    " }{ $count } in Verso neuer (behalten)
     }
 ko-import-up-to-date =
     { $count ->
@@ -692,8 +691,8 @@ ko-import-up-to-date =
     }
 ko-import-open-skipped =
     { $count ->
-        [one] { "    " }{ $count } im Lesemodus geöffnet (übersprungen)
-       *[other] { "    " }{ $count } im Lesemodus geöffnet (übersprungen)
+        [one] { "    " }{ $count } im Reader offen (übersprungen)
+       *[other] { "    " }{ $count } im Reader offen (übersprungen)
     }
 ko-import-finished-only =
     { $count ->
@@ -702,10 +701,10 @@ ko-import-finished-only =
     }
 ko-import-dnf-only =
     { $count ->
-        [one] { "    " }{ $count } als nicht beendet markiert
-       *[other] { "    " }{ $count } als nicht beendet markiert
+        [one] { "    " }{ $count } als abgebrochen markiert
+       *[other] { "    " }{ $count } als abgebrochen markiert
     }
-ko-import-finished-and-dnf = { "    " }{ $finished } als beendet markiert, { $dnf } nicht beendet
+ko-import-finished-and-dnf = { "    " }{ $finished } als beendet markiert, { $dnf } abgebrochen
 ko-import-hl-count =
     { $count ->
         [one] { $count } Markierung
@@ -723,23 +722,21 @@ ko-import-bm-count =
     }
 ko-import-with-highlights =
     { $books ->
-        [one] { $books } Buch mit neuen Markierungen: { $kinds }
-       *[other] { $books } Bücher mit neuen Markierungen: { $kinds }
+        [one] Neu in { $books } Buch: { $kinds }
+       *[other] Neu in { $books } Büchern: { $kinds }
     }
 ko-import-unreadable =
     { $count ->
-        [one] { $count } Buch konnte nicht gelesen werden: { $names }
-       *[other] { $count } Bücher konnten nicht gelesen werden: { $names }
+        [one] { $count } nicht lesbar: { $names }
+       *[other] { $count } nicht lesbar: { $names }
     }
 ko-import-unreadable-more =
     { $count ->
-        [one] { $count } Buch konnte nicht gelesen werden: { $names } und { $more } weitere
-       *[other] { $count } Bücher konnten nicht gelesen werden: { $names } und { $more } weitere
+        [one] { $count } nicht lesbar: { $names } und { $more } weitere
+       *[other] { $count } nicht lesbar: { $names } und { $more } weitere
     }
-ko-import-note-up-to-date = Nichts zu importieren: Verso hat bereits alle Daten.
-ko-import-note-one-way = Einmaliger Import: KOReader-Dateien bleiben unverändert.
-
-## Updates, Rollback & What's New
+ko-import-note-up-to-date = Nichts zu importieren: Verso hat bereits alles.
+ko-import-note-one-way = Nur Import; KOReader bleibt unverändert.
 
 update-blocked = Starte Verso normal, um Updates zu installieren.
 update-action = Aktualisieren
@@ -747,9 +744,7 @@ update-later = Später
 update-skip = Diese Version überspringen
 update-no-notes = Keine Hinweise zu dieser Version.
 update-meta-line = { $size } Download · veröffentlicht am { $date }
-update-meta-two-lines =
-    { $size } download
-    Veröffentlicht am { $date }
+update-meta-two-lines = { $size } Download Veröffentlicht am { $date }
 update-meta-file-line = Von einer Datei auf deinem { $device } · veröffentlicht am { $date }
 update-meta-file-two-lines =
     Aus einer Datei auf deinem { $device }
@@ -781,7 +776,7 @@ go-back-going = Wird zurückgesetzt…
 rollback-reason-exit = Beim Start mit Fehler { $code } beendet.
 rollback-reason-abort = Beim Start ist ein interner Fehler aufgetreten.
 rollback-reason-signal = Beim Start abgestürzt (Signal { $signal }).
-rollback-reason-hang = Verso wurde innerhalb von zwei Minuten nicht geöffnet.
+rollback-reason-hang = Es öffnete sich innerhalb von zwei Minuten nicht.
 rollback-reason-interrupted = Der Start wurde zweimal unterbrochen, etwa durch einen Neustart.
 rollback-reason-install = Die Dateien konnten nicht installiert werden.
 rollback-reason-other = Der Launcher gab folgenden Grund an: „{ $reason }“.
@@ -827,7 +822,7 @@ settings-page-library-folders = Bibliotheksordner
 settings-page-home = Startseite
 settings-page-home-card = Weiterlesen
 settings-page-covers = Cover
-settings-page-progress-bars = Fortschrittsbalken
+settings-page-progress-bars = Fortschritt
 settings-page-top-drawer = Schnellmenü
 settings-page-keyboard-layouts = Tastaturlayouts
 settings-page-text = Text
@@ -838,10 +833,10 @@ settings-page-highlights = Markierungen
 settings-page-text-files = Textdateien
 settings-page-interface = Oberfläche
 settings-page-interface-font = Oberflächenschrift
-settings-page-progress-sync = Lesefortschritt synchronisieren
+settings-page-progress-sync = Fortschritts-Sync
 settings-page-sync-server = Server
-settings-page-sync-options = Synchronisierungsoptionen
-settings-page-refresh = Bildschirm vollständig aktualisieren
+settings-page-sync-options = Sync-Optionen
+settings-page-refresh = Vollständige Aktualisierung
 settings-page-catalogs = Kataloge
 settings-page-catalog-one = Katalog
 settings-page-catalog-folder = Bücher speichern unter
@@ -849,10 +844,10 @@ settings-page-calibre = Calibre
 settings-page-calibre-folder = Bücher senden an
 settings-page-catalog-preset = Katalogvorlage
 settings-short-lookup = Wörterbücher
-settings-short-updates = Aktualisierungen
+settings-short-updates = Updates
 settings-short-about = Info
 settings-short-keyboard-layouts = Tastaturlayouts
-settings-short-sync-options = Synchronisierungsoptionen
+settings-short-sync-options = Sync-Optionen
 settings-kw-display = Bildschirm, Anzeige, Ausrichtung
 settings-kw-library = Bücher, Speicherort, Ordner
 settings-kw-lookup = Nachschlagen, Definitionen, Wörterbücher, Übersetzen
@@ -860,7 +855,7 @@ settings-kw-wifi = drahtlos, Netzwerk, Übertragung
 settings-kw-updates = Version, Aktualisierung, Updates
 settings-kw-help = Hilfe, Fehler, Bericht
 settings-kw-dark-mode = Nacht, Invertieren, Dunkel
-settings-kw-sleep-screen = Bildschirmschoner, Hintergrundbild, Cover, Ruhezustand
+settings-kw-sleep-screen = Bildschirmschoner, Hintergrundbild, Cover, Ruhebildschirm
 settings-kw-sleep-options = Bildschirmschoner, Hintergrundbild, Reihenfolge, Einpassen, Hintergrund, Bilder, Zufall, Ausgewählt
 settings-kw-sleep-picture = Bildschirmschoner, Hintergrundbild, Bild, Foto, Bild, Ausgewählt, Fest, Einzeln
 settings-kw-language = Sprache, Englisch, Russisch, Oberfläche
@@ -872,7 +867,7 @@ settings-kw-covers = Vorschaubilder, Kennzeichen, Strecken, Seitenverhältnis, R
 settings-kw-progress-bars = Lesen, Prozent, Punkte
 settings-kw-keyboard-layouts = Tippen, Sprache, Tastatur, Layout
 settings-kw-text = Schriftart, Schrift, Größe, Strichstärke, Fett, Zeilenabstand, Wortabstand, Kontrast, Ausrichtung, Blocksatz, Absätze, Einzug, Silbentrennung, Buchstile, css, Typografie
-settings-kw-page-layout = Ränder, Leisten, Obere Leiste, Untere Leiste, Kopfzeile, Fußzeile, Fortschrittslinie, Kapitelmarkierungen, Statusleiste, Zwei Seiten, Querformat, Seitlich
+settings-kw-page-layout = Ränder, Leisten, obere Leiste, untere Leiste, Kopfzeile, Fußzeile, Fortschrittslinie, Kapitelmarkierungen, Statusleiste, zwei Seiten, Querformat, seitlich, zweites Layout, Comics, Leisten ausblenden, Vollbild
 settings-kw-pages = Seitenzahlen, Buchseite, Verlag, Originalseiten, Nummerierung, Fußnoten, Endnoten, Notizen
 settings-kw-tap-zones = Berührung, Umblättern, Linkshändig, Hälften, Lesezeichen, rtl, Arabisch, Hebräisch, Rechts nach links
 settings-kw-highlights = Unterstreichen, Durchstreichen, Markierungen
@@ -909,10 +904,10 @@ settings-what-keyboard-layouts = Tastaturlayouts
 settings-what-kindle-store = Kindle-Shop-Einstellung
 settings-what-koreader = KOReader-Lesefortschritt
 settings-what-language = Sprache
-settings-what-notes-progress = Anmerkungen vom Fortschritt ausnehmen
+settings-what-notes-progress = Anmerkungen nicht mitzählen
 settings-what-orientation = Ausrichtung
 settings-what-page-animation = Seitenwechselanimation
-settings-what-page-buttons = Seitentasten
+settings-what-page-buttons = Blättertasten
 settings-what-double-tap = Doppeltippen
 settings-what-page-layout = Seitenlayout
 settings-what-page-chars = Zeichen pro Seite
@@ -920,7 +915,7 @@ settings-what-page-numbers = Seitenzahlen
 settings-what-page-refresh = Seitenaktualisierung
 settings-what-screen-refresh = Menüaktualisierung
 settings-what-progress-bars = Fortschrittsbalken
-settings-what-progress-sync = Lesefortschritt synchronisieren
+settings-what-progress-sync = Fortschritt synchronisieren
 settings-what-provider = Übersetzungsdienst
 settings-what-rtl-turns = Umblättern von rechts nach links
 settings-what-series-numbers = Reihennummern
@@ -931,11 +926,12 @@ settings-what-sleep-screen = Ruhebildschirm
 settings-what-store-books = Bücher aus dem Shop
 settings-what-stretch-covers = Cover strecken
 settings-what-sync-address = Synchronisierungsadresse
-settings-what-sync-options = Synchronisierungsoptionen
+settings-what-sync-options = Sync-Optionen
 settings-what-sync-password = Synchronisierungspasswort
 settings-what-sync-server = Synchronisierungsserver
 settings-what-sync-username = Synchronisierungsbenutzername
 settings-what-tap-zones = Tippbereiche
+settings-what-footer-tap = Tippen auf den unteren Rand
 settings-what-transfer-code = Übertragungscode
 settings-what-text = Texteinstellungen
 settings-what-text-files = Textdateien
@@ -964,10 +960,10 @@ about-verso-cpu = Verso-CPU
 about-load = Auslastung
 about-mib = { $value } MB
 about-with-share = { $value } · { $percent }%
-about-uptime-under-min = <1 Min.
-about-uptime-min = { $minutes } Min.
-about-uptime-hours-min = { $hours } Std. { $minutes } Min.
-about-uptime-days-hours = { $days } T. { $hours } Std.
+about-uptime-under-min = <1 min
+about-uptime-min = { $minutes } min
+about-uptime-hours-min = { $hours } h { $minutes } min
+about-uptime-days-hours = { $days } T. { $hours } h
 about-storage-gb = { $free } / { $total } GB
 about-storage-mb = { $free } / { $total } MB
 about-device = Gerät
@@ -987,7 +983,7 @@ advanced-shaping-light = Leicht
 advanced-shaping-full-note = HarfBuzz mit Ligaturen wie „fi“ und „Th“ sowie voller Unterstützung für Schriftsysteme wie Arabisch oder Hindi. Die langsamste Buchformatierung.
 advanced-shaping-light-note = HarfBuzz mit Kerning, aber ohne Ligaturen. Bücher werden 10–30 % schneller formatiert; für Arabisch, Hebräisch und andere komplexe Schriften wird automatisch die vollständige Formung verwendet. Standard.
 advanced-shaping-freetype-note = Einfachste Textformung. Bücher werden etwa dreimal schneller formatiert, aber ohne Ligaturen; Abstände und Silbentrennung können ungleichmäßig aussehen.
-advanced-summary-shaping = { $shaping } Textformung
+advanced-summary-shaping = Textformung: { $shaping }
 advanced-summary-hanging = hängende Satzzeichen
 advanced-summary-confirm-exit = Bestätigung beim Beenden
 advanced-summary-kindle-store-kept = Kindle-Shop läuft weiter
@@ -1004,29 +1000,29 @@ advanced-kw-prelayout = Akku, Laden, Bücher vorbereiten, Zwischenspeicher, Leis
 advanced-confirm-exit = Vor dem Beenden nachfragen
 advanced-confirm-exit-note = Vor dem Beenden von Verso nachfragen, auch ob laufendes SSH gestoppt werden soll.
 advanced-kindle-store = Kindle-Shop beenden
-advanced-kindle-store-note = Gibt etwa 10 MB frei, während Verso läuft. Wirkt ab dem nächsten Verso-Start.
+advanced-kindle-store-note = Gibt etwa 10 MB frei, solange Verso läuft. Ab dem nächsten Start.
 advanced-developer = Entwickler
 advanced-kw-shaping = Ligaturen, Schriftsysteme, Schriftarten
 advanced-kw-hanging = Typografie, Rand
 advanced-kw-confirm-exit = Beenden, Schließen, SSH
-advanced-kw-kindle-store = Arbeitsspeicher, ram, amazon, stored, Dienste
+advanced-kw-kindle-store = Speicher, RAM, Amazon, gespeichert, Dienste
 advanced-kw-developer = Fehlersuche
 
 ## Settings: Dark Mode & Display & Interface
 
-dark-preset-fewer-flashes = Weniger Aufblitzen
+dark-preset-fewer-flashes = Weniger blitzen
 dark-preset-fewer-flashes-note = Im Dunkelmodus wird nie aufgeblitzt. Geisterbilder sammeln sich über Seiten und Bilder an.
 dark-preset-balanced = Ausgewogen
 dark-preset-balanced-note = Blitzt so häufig wie im hellen Modus auf, bei Bildern aber nur in geänderten Bereichen. Standard.
-dark-preset-less-ghosting = Weniger Geisterbilder
+dark-preset-less-ghosting = Wenig Schatten
 dark-preset-less-ghosting-note = Blitzt alle 12 Seiten, am Kapitelanfang und bei Bildern auf. Die wenigsten Geisterbilder.
-dark-preset-custom = Benutzerdefiniert
+dark-preset-custom = Eigene
 dark-preset-custom-note = Deine eigene Kombination. Tippe auf eine Voreinstellung, um neu zu beginnen.
 dark-use = Dunkelmodus verwenden
 dark-preset = Voreinstellung
 dark-preset-search = Dunkelmodus-Voreinstellung
-dark-full-refresh = Vollständig aktualisieren
-dark-refresh-as-light = Wie im hellen Modus
+dark-full-refresh = Vollständige Aktualisierung
+dark-refresh-as-light = Wie Hell
 dark-refresh-every-6 = Alle 6
 dark-refresh-every-12 = Alle 12
 dark-refresh-every-24 = Alle 24
@@ -1122,12 +1118,12 @@ help-open-guide = Benutzerhandbuch
 help-open-guide-note = Versos Handbuch für diese Version: Installation, Lesen, Bibliothek, Wörterbücher und Einstellungen. Es ist auf Englisch.
 help-kw-guide = Handbuch, Anleitung, Hilfe
 help-run-setup = Einrichtung erneut starten
-help-run-setup-note = Die Einrichtungsseiten erneut: Bibliotheksordner, Umblättern, Seitenlayout und KOReader.
+help-run-setup-note = Die Einrichtungsseiten erneut: Bibliotheksordner, Umblättern, „Deine Seite“ und KOReader.
 help-create-report-note = Textdatei mit Version, Einstellungen und letztem Protokoll für einen Fehlerbericht. Buchtitel werden ausgelassen.
 help-kw-setup = Ersteinrichtung, Willkommen
 help-kw-report = Fehler, Protokoll, Rückmeldung, Hilfe
 # The user guide's title in the reader. The guide is in English, so this one is never translated.
-user-guide-title = Verso-Benutzerhandbuch
+user-guide-title = Verso User Guide
 library-preview-stack = Stapel
 library-preview-latest = Zuletzt gelesen
 library-preview-icon = Symbol
@@ -1170,8 +1166,8 @@ library-kw-calibre = calibre, Drahtloses Gerät, An Gerät senden
 library-reset-stats = Lesestatistik zurücksetzen
 library-reset-stats-note = Löscht Lesezeit, Seiten und Sitzungen aller Bücher. Abschlussdaten bleiben erhalten.
 library-reset-stats-title = Gesamte Lesestatistik zurücksetzen?
-library-reset-stats-message = Lesezeit, Seiten und Sitzungen aller Bücher werden gelöscht, ebenso Leseserien und Kalender. Abschlussdaten und Tagesziel bleiben erhalten. Dies kann nicht rückgängig gemacht werden.
-library-kw-reset-stats = Statistik, Lesezeit, Leseserien, Löschen, Zurücksetzen, Neuanfang
+library-reset-stats-message = Lesezeit, Seiten und Sitzungen aller Bücher werden gelöscht, ebenso deine Lesetage in Folge und der Kalender. Abschlussdaten und Tagesziel bleiben erhalten. Dies kann nicht rückgängig gemacht werden.
+library-kw-reset-stats = Statistik, Lesezeit, Lesetage in Folge, Löschen, Zurücksetzen, Neuanfang
 catalog-none = Keine
 catalog-count-one = 1 Katalog
 catalog-count =
@@ -1275,11 +1271,11 @@ home-card-sample-series = Die Meer-Trilogie
 home-card-sample-chapter = Der Hafen im Winter
 home-card-sample-synopsis = Eine stille Geschichte über einen Sommer am Wasser und die Menschen, die jedes Jahr dorthin zurückkehren.
 home-recent-books = Zuletzt geöffnete Bücher
-home-recent-books-note = Zeigt zuletzt geöffnete Bücher oder noch ungelesene Bücher, wenn du gerade keines liest.
+home-recent-books-note = Zeigt zuletzt geöffnete Bücher oder ungeöffnete Bücher, wenn du gerade keines liest.
 home-reading-stats = Lesestatistik
 home-reading-stats-note = Zeigt die Lesestatistik-Karte unten auf der Startseite. Die Lesezeit wird weiterhin erfasst.
 home-kw-recent = Lesen beginnen, Bücherregal, Cover
-home-kw-stats = Statistik, Zeit, Leseserie, Karte
+home-kw-stats = Statistik, Zeit, Lesetage in Folge, Karte
 covers-folder-previews = Ordnervorschau
 covers-stretch = Cover auf volle Größe strecken
 covers-stretch-note = Füllt den Coverrahmen ohne Ränder aus.
@@ -1329,33 +1325,36 @@ page-layout-progress-only = Nur Fortschrittsanzeige
 page-layout-none = Keine Leisten
 zones-standard = Standard
 zones-left-handed = Für Linkshänder
-zones-halves = Bildschirmhälften
+zones-halves = Hälften
 zones-standard-note = Links tippen, um zurückzublättern, und an anderer Stelle, um vorwärtszublättern.
 zones-left-handed-note = Rechts tippen, um zurückzublättern, und an anderer Stelle, um vorwärtszublättern.
 zones-halves-note = Auf die linke Hälfte tippen, um zurückzublättern, und auf die rechte Hälfte, um vorwärtszublättern.
 zones-swipe-tail = Durch Wischen nach links oder rechts kannst du ebenfalls umblättern. Tippe in die Mitte, um das Lesemenü zu öffnen.
 zones-rtl-turned-off = RTL-Umblättern aus
 zones-summary-corner = Lesezeichen per Eckentipp aus
+zones-summary-footer = Unterer Rand wechselt Layouts
 zones-summary-mark = Lesemarkierung aus
 zones-label = Tippbereiche
 zones-corner = Oben rechts tippen, um ein Lesezeichen zu setzen
+zones-footer = Tippe auf den unteren Rand, um das Seitenlayout zu wechseln
 zones-reading-mark = Seitenrand lange drücken, um eine Zeile zu markieren
 zones-rtl = Blätterrichtung für RTL-Bücher umkehren
 zones-rtl-note = Bei arabischen, hebräischen und anderen von rechts nach links geschriebenen Büchern laufen Tippen, Wischen, Seitenanimation, Fortschrittsanzeige und Menüregler von rechts nach links.
 zones-kw-label = Berührung, Umblättern, Linkshändig
 zones-kw-corner = Lesezeichen entfernen
-zones-kw-reading-mark = Lesemarkierung, Punkt, Lesestelle
-zones-kw-rtl = rtl, arabisch, hebräisch, rechts
+zones-kw-footer = Fußzeile, Leisten ausblenden, Vollbild
+zones-kw-reading-mark = Lesemarkierung, Punkt, Leseposition
+zones-kw-rtl = rtl, arabisch, hebräisch, von rechts nach links, Richtung
 tap-zone-back = Zurück
 tap-zone-next = Weiter
-tap-zone-menu = Menu
+tap-zone-menu = Menü
 pages-screen = Bildschirmseiten
 pages-book = Buchseiten
 pages-summary-notes-out = Anmerkungen nicht mitzählen
 pages-summary-notes-skipped = Anmerkungen übersprungen
 pages-numbers = Seitenzahlen
-pages-numbers-note = Wird im Inhaltsverzeichnis, Lesemenü und in den Listen der Markierungen und Suchergebnisse verwendet. Buchseiten sind unabhängig von der Textgröße.
-pages-hide-notes = Anmerkungen vom Fortschritt ausnehmen
+pages-numbers-note = Wird im Inhaltsverzeichnis, im Lesemenü und in den Listen der Markierungen und Suchergebnisse verwendet. Buchseiten stammen vom Verlag, wenn das Buch sie hat.
+pages-hide-notes = Anmerkungen nicht mitzählen
 pages-hide-notes-note = Für Bücher mit entsprechend gekennzeichneten Anmerkungen. Im Inhaltsverzeichnis lässt sich dies für einzelne Bücher festlegen.
 pages-skip-hidden = Ausgeblendete Abschnitte beim Blättern überspringen
 pages-skip-hidden-note = Beim Blättern im Haupttext werden Anmerkungen übersprungen, die vom Fortschritt ausgenommen sind.
@@ -1406,24 +1405,24 @@ sleep-bg-black = Schwarz
 sleep-cover-note = Das Cover des aktuellen oder zuletzt gelesenen Buches. Für eigene Bilder wähle „Bilder“.
 sleep-summary-cover-fill = Cover bildschirmfüllend
 sleep-summary-cover-on-white = weißer Hintergrund
-sleep-folder-note = Lege PNG- oder JPEG-Bilder per USB in verso/sleep ab oder über WLAN-Übertragung → Dateien → Ruhemodusbilder.
+sleep-folder-note = Lege PNG- oder JPEG-Bilder per USB in verso/sleep ab oder über WLAN-Übertragung → Dateien → Ruhebilder.
 sleep-subfolders-note = Bilder in Unterordnern von verso/sleep werden nicht verwendet.
 sleep-show = Anzeigen
 sleep-show-search = Ruhebildschirm zeigt
 sleep-cover-fill = Bildschirm mit Cover füllen
 sleep-cover-fill-search = Cover füllt den Ruhebildschirm
 sleep-cover-background = Cover-Hintergrund
-sleep-cover-background-search = Hintergrund des Ruhemodus-Covers
+sleep-cover-background-search = Hintergrund des Covers auf dem Ruhebildschirm
 sleep-order = Reihenfolge
-sleep-order-search = Reihenfolge der Ruhemodusbilder
+sleep-order-search = Reihenfolge der Ruhebilder
 sleep-picture = Bild
 sleep-none = Keine
 # $folder is sleep-folder-note.
 sleep-picture-empty = Noch keine Bilder verfügbar. { $folder }
 sleep-fit = Einpassen
-sleep-fit-search = Anpassung des Ruhemodusbilds
+sleep-fit-search = Anpassung des Ruhebilds
 sleep-background = Hintergrund
-sleep-background-search = Hintergrund des Ruhemodusbilds
+sleep-background-search = Hintergrund des Ruhebilds
 sleep-background-note = Wird durch transparente Bildbereiche und die Balken bei „Einpassen“ sichtbar. „Transparent“ zeigt den vorherigen Bildschirminhalt.
 # $folder is sleep-folder-note.
 sleep-pictures-note =
@@ -1497,7 +1496,7 @@ updates-go-back = Zurück zu { $version }
 updates-downloads = Downloads
 updates-installed-version = Installiert: Verso { $version }
 updates-kw-version = Info, Build
-updates-kw-check = Aktualisierung, neue Version
+updates-kw-check = Updates, neue Version
 updates-kw-whats-new = Versionshinweise, Änderungen
 updates-kw-go-back = Downgrade, Zurücksetzen, vorherige Version
 wifi-summary-on = an
@@ -1568,7 +1567,7 @@ sync-off-note = Lies auf einem Smartphone, im Webreader oder auf einem anderen E
 sync-check-server = Server prüfen
 sync-send-position = Meine Position senden
 # The row on Progress sync that opens Sync options; a short form of its title.
-sync-options-row = Synchronisierungsoptionen
+sync-options-row = Sync-Optionen
 sync-kw-sync = Synchronisieren, Position, BookOrbit, KOReader, CrossPoint, Readest, Server
 sync-kw-check = Synchronisieren, automatisch, manuell, abrufen
 sync-kw-send = Synchronisieren, automatisch, manuell, senden
@@ -1624,7 +1623,7 @@ sync-send-details = Buchdetails senden
 sync-send-details-note = Sendet Titel, Autor, Sprache und Dateinamen jedes Buchs mit seiner Leseposition, damit der Server es benennen kann.
 sync-server-kw-details = Synchronisieren, Metadaten, Titel, Autor, Dateiname
 sync-send-highlights = Markierungen senden
-sync-send-highlights-note = Sendet Markierungen und Notizen an den Server. Es werden keine zurückübertragen. Der Server kann sie an verbundene Dienste weitergeben.
+sync-send-highlights-note = Sendet deine Markierungen und ihre Notizen an den Server. Nichts wird zurückübertragen. Der Server kann sie an verbundene Dienste weitergeben.
 sync-send-highlights-readest-note = Notizen, Farben und Änderungen werden nicht übernommen.
 sync-send-highlights-unsupported = Der Server unterstützt keine Markierungen.
 sync-server-kw-highlights = Synchronisieren, Markierungen, Notizen, Auszüge
@@ -1650,11 +1649,11 @@ sync-opt-default = Standard
 sync-opt-check-open = Beim Öffnen eines Buchs prüfen
 sync-opt-check-wake = Beim Aufwachen des { $device } prüfen
 sync-opt-check-manual-note = Nur wenn die Serverprüfung auf Automatisch steht.
-sync-opt-both-checks-off-note = Sind beide aus, wird nur bei „Jetzt synchronisieren“ geprüft.
+sync-opt-both-checks-off-note = Sind beide aus, gilt dasselbe wie bei „Manuell“: Geprüft wird nur bei „Jetzt synchronisieren“.
 sync-opt-send-reading = Während des Lesens senden
-sync-opt-send-every-note = Sendet nach dieser Zeit beim Umblättern. Beim Schließen und Ruhezustand wird immer gesendet.
+sync-opt-send-every-note = Sendet beim Umblättern nach dieser Zeit. Beim Schließen und beim Wechsel in den Ruhezustand wird immer gesendet.
 sync-opt-send-manual-note = Nur wenn „Meine Position senden“ auf Automatisch steht.
-sync-opt-turn-wifi = WLAN zum Synchronisieren einschalten
+sync-opt-turn-wifi = WLAN zum Syncen einschalten
 sync-opt-wifi-auto-note = Beim Öffnen, Aufwachen oder Schließen eines Buchs ab diesem Akkustand oder beim Laden. „Jetzt synchronisieren“ aktiviert WLAN immer.
 sync-opt-wifi-manual-note = Nur mit automatischem WLAN (Einstellungen → WLAN & Übertragung).
 sync-opt-kw-check-open = Synchronisieren, Prüfen, Öffnen, Buch
@@ -1675,7 +1674,7 @@ dicts-warn-folder-settings = Wörterbuchordner-Einstellungen konnten nicht geles
 dicts-warn-folder-absent = { $folder } ist nicht verfügbar.
 dicts-warn-folder-limit = { $folder } enthält zu viele Dateien. Einige Wörterbücher fehlen möglicherweise.
 dicts-warn-sets-not-added = Neue Wörterbücher konnten den Sets nicht hinzugefügt werden. { $error }
-dicts-warn-prefs-unreadable = Wörterbucheinstellungen konnten nicht gelesen werden. Daher sind alle Wörterbücher in der gefundenen Reihenfolge aktiv. Änderungen ersetzen die gespeicherten Einstellungen. { $error }
+dicts-warn-prefs-unreadable = Wörterbucheinstellungen konnten nicht gelesen werden. Daher sind alle Wörterbücher in der gefundenen Reihenfolge aktiv. Wenn du ein Wörterbuch änderst, werden die gespeicherten Einstellungen ersetzt. { $error }
 dicts-err-forget-present = Nur fehlende Wörterbücher können vergessen werden. Suche zuerst erneut.
 dicts-err-delete-failed = Wörterbuch konnte nicht gelöscht werden. { $error }
 dicts-err-delete-missing = Dieses Wörterbuch ist nicht mehr installiert.
@@ -1693,7 +1692,7 @@ dicts-card-text-size = Textgröße
 dicts-card-text-size-hint = Automatisch folgt der Buchschriftgröße zwischen 9 und 14 pt. Auf der Karte kannst du die Größe auch mit Aa ändern.
 dicts-delete = Löschen
 dicts-delete-dictionary = Löschen…
-dicts-delete-dictionary-message = „{ $name }“ löschen? Seine Dateien werden aus Versos Wörterbuchordner entfernt und in allen Sets vergessen. Dies kann nicht rückgängig gemacht werden.
+dicts-delete-dictionary-message = „{ $name }“ löschen? Seine Dateien werden aus Versos Wörterbuchordner entfernt, und es wird in allen Sets vergessen. Dies kann nicht rückgängig gemacht werden.
 dicts-delete-dictionary-title = Wörterbuch löschen
 dicts-delete-set-message = „{ $name }“ löschen? Wörterbuchreihenfolge, Ein/Aus-Auswahl und Sprachen werden entfernt. Betroffene Bücher verwenden danach das Set ihrer Sprache oder Standard.
 dicts-delete-set-title = Set löschen
@@ -1713,7 +1712,7 @@ dicts-enter-set-name = Set-Namen eingeben
 dicts-folders = Ordner
 dicts-forget = Wörterbuch vergessen
 dicts-forget-sub = Einstellungen aus allen Sets entfernen
-dicts-get-dictionaries = Wörterbücher herunterladen
+dicts-get-dictionaries = Wörterbücher laden
 dicts-hint-languages = Sprachcodes durch Kommas getrennt: en, ru, fr. Leer lassen, um sie zu entfernen. Eine Sprache wird ihrem bisherigen Set entzogen.
 dicts-hint-new = In neuen Sets sind zunächst alle Wörterbücher aus. Aktiviere sie in der gewünschten Reihenfolge.
 dicts-hint-rename = Wähle einen Namen für dieses Wörterbuch-Set.
@@ -1741,7 +1740,7 @@ dicts-note-warnings = Einige Ordner oder Einstellungen haben Probleme. Tippe hie
 dicts-note-wordforms = Ermittelt Grundformen, wenn ein Wörterbuch keinen Eintrag für ein Wort hat. Tippe auf eine Zeile für Details.
 dicts-problems-title = Wörterbuchprobleme
 dicts-rename = Umbenennen
-dicts-rescan = Erneut durchsuchen
+dicts-rescan = Erneut suchen
 dicts-retry-reading = Erneut lesen
 dicts-save-prefs-error = Wörterbucheinstellungen konnten nicht gespeichert werden: { $error }
 dicts-save-setting-error = Einstellung konnte nicht gespeichert werden
@@ -1778,7 +1777,7 @@ dicts-wordforms-offer-sub = Nicht installiert · Download: { $size }
 dicts-wordforms-pack-detail = Quelle: { $source }
 dicts-wordforms-row-title = { $language }-Wortformen
 dicts-wordforms-russian-available = Russisch verfügbar
-dicts-wordforms-unsupported-detail = Das Hunspell-Wörterbuch { $dictionary } nutzt die nicht unterstützte Kodierung { $encoding }. Für { $language } gibt es deshalb keine Grundformen. Installiere eine UTF-8-Version und suche erneut.
+dicts-wordforms-unsupported-detail = Das Hunspell-Wörterbuch { $dictionary } nutzt die nicht unterstützte Kodierung { $encoding }. Für { $language } gibt es deshalb keine Grundformen. Installiere eine UTF-8-Version und tippe auf „Erneut durchsuchen“.
 dicts-wordforms-unsupported-sub = Nicht unterstützte Kodierung { $encoding } · UTF-8-Version verwenden
 dicts-wordforms-unused-first = nur das erste nach Namen wird verwendet
 dicts-wordforms-unused-own = { $language } verwendet eigene Wortformen
@@ -1885,7 +1884,7 @@ online-err-connecting = Versuche es gleich noch einmal.
 online-err-no-article = Der Artikel wurde möglicherweise verschoben oder gelöscht.
 online-err-no-connection = Prüfe, ob ein gespeichertes Netzwerk in Reichweite ist, und versuche es erneut.
 online-err-query-too-long = Schlage jeweils nur wenige Wörter nach.
-online-err-quota = Du hast dein monatliches Zeichenlimit erreicht. Wechsle in den Einstellungen zu Google oder erhöhe dein Kontingent.
+online-err-quota = Du hast dein monatliches Zeichenlimit erreicht. Wechsle in den Einstellungen zu Google oder versuche es später erneut.
 online-err-refused = Antwort: „{ $code }“. Versuche es später erneut.
 online-err-status = Antwort mit Fehler { $code }. Versuche es später erneut.
 online-err-text-too-long = Wähle höchstens 4.000 Zeichen auf einmal aus.
@@ -1907,7 +1906,7 @@ online-err-title-unreachable = { $service } nicht erreichbar
 online-err-title-wifi-off = WLAN ist ausgeschaltet
 online-err-tls = Prüfe Datum und Uhrzeit auf { $device } und versuche es erneut.
 online-err-too-large = Die Antwort ist zu groß, um angezeigt zu werden.
-online-err-unauthorized = Prüfe deinen DeepL-API-Schlüssel unter Einstellungen → Wörterbücher und Übersetzung → Übersetzung.
+online-err-unauthorized = Prüfe deinen DeepL-API-Schlüssel unter Einstellungen → Wörterbücher & Übersetzung → Übersetzen oder füge ihn in der WLAN-Übertragung ein.
 online-err-unreachable = Dieses Netzwerk hat möglicherweise keinen Internetzugang.
 online-err-unreadable = Die Antwort konnte nicht gelesen werden.
 online-err-wifi-off = Aktiviere WLAN über die obere Schnellleiste oder in den Einstellungen von { $device } und versuche es erneut.
@@ -1927,8 +1926,8 @@ setup-finish = Lesen beginnen
 setup-skip-setup = Einrichtung überspringen
 setup-start = Starten
 setup-add-folder = Weiteren Ordner hinzufügen…
-setup-welcome-subtitle = Ein paar Einstellungen vor dem Start. Du kannst sie später jederzeit ändern.
-setup-library-intro = Verso zeigt EPUB-, PDF-, FB2-, Comic-, Markdown- und Textbücher aus den hier aktivierten Ordnern sowie weitere unterstützte Bücher an.
+setup-welcome-subtitle = Ein paar Einstellungen vor dem Start. Du kannst sie später jederzeit in den Einstellungen ändern.
+setup-library-intro = Verso zeigt EPUB-, PDF-, FB2-, Comic-, Markdown- und Textbücher aus den hier aktivierten Ordnern und ihren Unterordnern an.
 setup-library-store-books = DRM-freie Bücher aus dem Shop von { $device } werden automatisch aufgenommen.
 setup-turning-hint-portrait = Tippe oben auf die Seite, um es auszuprobieren. Wischen nach links oder rechts blättert ebenfalls um.
 setup-turning-hint-landscape = Tippe links auf die Seite, um es auszuprobieren. Wischen nach links oder rechts blättert ebenfalls um.
@@ -1943,7 +1942,7 @@ setup-gesture-lookup = Halte ein Wort gedrückt, um es im Wörterbuch nachzuschl
 setup-gesture-bookmark = Tippe oben rechts, um ein Lesezeichen zu setzen.
 setup-updates-every = Alle { $hours } Stunden, aber nur bei bereits aktiviertem WLAN.
 setup-ready-rerun = Einrichtung erneut starten: Einstellungen → Hilfe.
-setup-koreader-intro = Übernimm Lesefortschritt, Markierungen, Notizen und Lesezeichen aus KOReader für alle Bücher deiner Bibliothek.
+setup-koreader-intro = Übernimm aus KOReader Fortschritt, Markierungen, Notizen und Lesezeichen aller Bücher.
 setup-waiting-library = Bibliothek wird noch eingelesen …
 setup-page-count = { $current } von { $total }
 transfer-stop-title = WLAN-Übertragung beenden?
@@ -1980,7 +1979,7 @@ transfer-code-note = Nur im selben WLAN. Der QR-Code enthält den Zugangscode.
 transfer-locked-label = Anmeldung gesperrt
 transfer-locked-note = Zu viele falsche Codes. Tippe auf „Fertig“ und öffne die WLAN-Übertragung erneut, um einen neuen Code zu erhalten.
 transfer-no-code-label = Kein Code erforderlich
-transfer-no-code-note = Alle in diesem WLAN können darauf zugreifen. Aktiviere den Code wieder unter Einstellungen → WLAN und Übertragung.
+transfer-no-code-note = Alle in diesem WLAN können darauf zugreifen. Aktiviere den Code wieder unter Einstellungen → WLAN & Übertragung.
 transfer-received-label = Empfangen
 transfer-received-empty = Gesendete Bücher und Wörterbücher erscheinen hier.
 transfer-activity-receiving = wird empfangen …
@@ -2035,7 +2034,7 @@ calibre-connect-note = Klicke zuerst in Calibre auf „Verbinden/Teilen“ und d
 calibre-kw-connect = calibre, drahtlos, An Gerät senden
 calibre-address = Calibre-Adresse
 calibre-address-automatic = Automatisch
-calibre-address-note = „Automatisch“ sucht Calibre in deinem WLAN. Falls das nicht funktioniert, gib die Adresse manuell ein.
+calibre-address-note = „Automatisch“ sucht Calibre in deinem WLAN. Falls das nicht klappt, gib die Adresse ein, die Calibre anzeigt, zum Beispiel 192.168.1.20:9090.
 calibre-kw-address = IP, Host, Port, Server
 calibre-address-invalid = Gib eine Adresse wie 192.168.1.20:9090 ein.
 calibre-address-is-catalog = Katalogadressen gehören unter Bibliothek → Kataloge.
@@ -2063,15 +2062,15 @@ downloads-row-available = Download: { $size }
 downloads-row-from-file = Aus einer Datei auf { $device } · { $size }
 downloads-row-update-first = Download: { $size } · Zuerst Verso aktualisieren
 downloads-checking = Downloads werden geprüft …
-downloads-note = Beim Installieren oder Entfernen von Schriftarten oder Wortformen wird Verso neu gestartet. Deine Bücher und Einstellungen bleiben erhalten.
+downloads-note = Das Installieren oder Entfernen von Schriftarten oder Wortformen startet Verso neu. Deine Bücher, Einstellungen und Lesepositionen bleiben unverändert.
 downloads-empty-title = Noch keine Downloads
 downloads-empty-note = Optionale Schriftarten und Wortformen erscheinen hier, sobald sie in einer Version angeboten werden.
 downloads-update-first = Zuerst Verso aktualisieren
-downloads-update-first-note = Downloads stammen aus der neuesten Version, Verso { $version }. Aktualisiere unter Einstellungen → Updates und Downloads.
+downloads-update-first-note = Downloads stammen aus der neuesten Version, Verso { $version }. Aktualisiere unter Einstellungen → Updates & Downloads.
 module-remove-title = { $name } entfernen?
-module-remove-message = Verso startet zur Startseite neu, um das Modul zu entfernen. Die Dateien ({ $size }) werden beim nächsten Start gelöscht.
+module-remove-message = Verso startet zur Startseite neu, um es zu entfernen. Seine Dateien ({ $size }) werden beim nächsten Update oder Download gelöscht.
 module-install-message = { $about }Download: { $download }, nach Installation: { $unpacked }. Verso startet zur Startseite neu.
-module-install-from-file-message = { $about }Installation aus der Datei ({ $size }) auf { $device }, ohne Download. Installiert: { $unpacked }.
+module-install-from-file-message = { $about }Aus der Datei ({ $size }) auf { $device }, ohne Download. Danach { $unpacked }. Verso startet dazu zur Startseite neu.
 module-fonts-reopen-note = Verso muss die Bücher neu umbrechen. Beim ersten Öffnen kann das länger dauern.
 module-blocked-remove = Starte Verso normal, um Downloads zu entfernen.
 module-blocked-install = Starte Verso normal, um Downloads zu installieren.
@@ -2104,7 +2103,7 @@ pack-sheet-removing = Entfernt: { $unpacked }.
 pack-sheet-large = Großer Download: { $download }, installiert { $unpacked }. Schließe zuerst das Ladegerät an.
 pack-sheet-update = Update: Download { $download }, installiert { $unpacked }.
 pack-sheet-available = Download { $download }, installiert { $unpacked }.
-pack-sheet-needs-newer = Benötigt Verso { $version } oder neuer. Aktualisiere Verso unter Einstellungen → Updates und Downloads.
+pack-sheet-needs-newer = Benötigt Verso { $version } oder neuer. Aktualisiere Verso unter Einstellungen → Updates & Downloads.
 get-dicts-action-update = Aktualisieren
 get-dicts-action-stop = Stoppen
 
@@ -2133,33 +2132,45 @@ stats-books-empty-all = Noch keine Bücher gelesen.
 stats-books-empty-finished = Noch keine Bücher beendet.
 stats-books-finished-count =
     { $count ->
-        [one] { $count } abgeschlossen
-       *[other] { $count } abgeschlossen
+        [one] { $count } beendet
+       *[other] { $count } beendet
     }
-stats-calendar-landscape-note = { $duration } · { $days }d
+stats-calendar-landscape-note = { $duration } · { $days } T.
 stats-calendar-tap-hint = Tippe auf einen Tag, um die Lesesitzungen anzuzeigen
-stats-cell-hours-min = { $hours } Std. { $minutes } Min.
+stats-cell-hours-min = { $hours }h{ $minutes }
 stats-chart-daily = Täglich gelesen
-stats-chart-days-read = { $days } Lesetage
-stats-chart-days-read-goal = { $days } Lesetage · Ziel: { $goal }
+stats-chart-days-read =
+    { $days ->
+        [one] { $days } Lesetag
+       *[other] { $days } Lesetage
+    }
+stats-chart-days-read-goal =
+    { $days ->
+        [one] { $days } Lesetag · Ziel: { $goal }
+       *[other] { $days } Lesetage · Ziel: { $goal }
+    }
 stats-chart-monthly = Monatlich gelesen
 stats-chart-weekly = Wöchentlich gelesen
 stats-chart-yearly = Jährlich gelesen
-stats-chart-pages-goal = { $days } Lesetage · Seitenziel: { $goal }
-stats-compact-min = { $minutes } Min.
+stats-chart-pages-goal =
+    { $days ->
+        [one] { $days } Lesetag · Seitenziel: { $goal }
+       *[other] { $days } Lesetage · Seitenziel: { $goal }
+    }
+stats-compact-min = { $minutes } min
 stats-compact-pages = { $pages } S.
 stats-daily-goal-heading = Tägliches Leseziel
 stats-daily-goal-label = Tagesziel
 stats-day-empty = Für diesen Tag wurde keine Lesezeit erfasst.
-stats-day-summary = { $duration } · { $pages } · { $sessions }
+stats-day-summary = { $duration }·{ $pages }·{ $sessions }
 stats-day-title = { $weekday }, { $date }
 stats-days =
     { $count ->
         [one] { $count } Tag
        *[other] { $count } Tage
     }
-stats-days-compact = { $days } Tage
-stats-empty-note = Öffne ein Buch und lies ein paar Seiten. Deine Lesezeit, Leseserien und dein Verlauf erscheinen dann hier.
+stats-days-compact = { $days } T.
+stats-empty-note = Öffne ein Buch und lies ein paar Seiten. Deine Lesezeit, deine Lesetage in Folge und dein Verlauf erscheinen dann hier.
 stats-empty-title = Noch keine Lesestatistik
 stats-filter-all = Alle
 stats-filter-finished = Beendet
@@ -2204,7 +2215,7 @@ stats-legend-more = Mehr
 stats-longest-label = Längste
 stats-month-finished =
     { $count ->
-       *[other] { $count } abgeschlossen
+       *[other] { $count } beendet
     }
 stats-no-sessions = Keine Sitzungen
 stats-no-time-logged = Keine Lesezeit erfasst
@@ -2223,7 +2234,7 @@ stats-removed-tag = Entfernt
 stats-reset = Zurücksetzen
 stats-reset-book = Zurücksetzen
 stats-reset-book-title = Lesestatistik zurücksetzen?
-stats-reset-book-message = Lesezeit, Seiten und Sitzungen für { $title } werden gelöscht. Das Abschlussdatum bleibt erhalten.
+stats-reset-book-message = Lesezeit, Seiten und Sitzungen für { $title } werden gelöscht. Das Abschlussdatum bleibt erhalten. Das kann nicht rückgängig gemacht werden.
 stats-reset-done = Lesestatistik zurückgesetzt
 stats-reset-error = Lesestatistik konnte nicht zurückgesetzt werden
 stats-save-goal-error = Ziel konnte nicht gespeichert werden
@@ -2234,40 +2245,38 @@ stats-sessions-count =
        *[other] { $count } Sitzungen
     }
 stats-set-goal = Ziel festlegen
-stats-short-hours = { $hours } Std.
-stats-short-hours-min = { $hours } Std. { $minutes } Min.
+stats-short-hours = { $hours }h
+stats-short-hours-min = { $hours }h { $minutes }m
 stats-short-kpages = { $thousands }k
 stats-span-all-time = Gesamt
 stats-span-month = Monat
 stats-span-week = Woche
 stats-span-year = Jahr
 stats-status-finished = Beendet
-stats-status-rereading = Erneut lesen
-stats-streak-label = Leseserie
+stats-status-rereading = Wird erneut gelesen
+stats-streak-label = Lesetage in Folge
 stats-tab-books = Bücher
 stats-tab-calendar = Kalender
 stats-tab-overview = Übersicht
 stats-thousands-sep = .
 stats-title = Lesestatistik
-stats-under-min-short = <1 Min.
+stats-under-min-short = <1 min
 stats-untimed-finished = Als beendet markiert. In Verso wurde keine Lesezeit erfasst (importiert oder früher beendet).
 stats-untimed-finished-on = Am { $date } als beendet markiert. In Verso wurde keine Lesezeit erfasst (importiert oder früher beendet).
 stats-untitled = Ohne Titel
 stats-zero-mins = 0 min
 
-## Wi-Fi Transfer Web App (#27)
-
 web-book-added = „{ $title }“ hinzugefügt.
 web-book-added-as = „{ $title }“ hinzugefügt (gespeichert als { $filename }).
-web-book-dnf = nicht beendet
-web-book-dnf-progress = nicht beendet · { $percent } %
-web-book-done = Fertig gelesen
-web-book-done-rereading = beendet · erneut gelesen: { $percent } %
+web-book-dnf = abgebrochen
+web-book-dnf-progress = abgebrochen · { $percent } %
+web-book-done = beendet
+web-book-done-rereading = beendet · wird erneut gelesen: { $percent } %
 web-book-download-title = { $name } herunterladen
 web-book-finished-title = Beendet am { $date }
-web-book-invalid-header = { $name }: Keine gültige { $format }-Datei. Verwende für andere Dateien den Reiter „Dateien“.
+web-book-invalid-header = { $name }: Keine gültige { $format }-Datei. Verwende für andere Dateien die Registerkarte „Dateien“.
 web-book-new = neu
-web-book-unsupported = { $name }: Es können nur EPUB-, PDF-, FB2-, Comic- (CBZ, CBT), Markdown- und Textbücher (TXT) hochgeladen werden.
+web-book-unsupported = { $name }: Hier können nur Bücher in EPUB, PDF, FB2, Comics (CBZ, CBT), Markdown und Text (TXT) hinzugefügt werden. Nutze für andere Dateien die Registerkarte „Dateien“.
 web-book-word = Buch
 web-books-drop = Bücher hier ablegen oder
 web-books-empty = Noch keine Bücher in der Bibliothek.
@@ -2275,7 +2284,7 @@ web-books-formats = Unterstützt .epub, .pdf, .fb2, .fbz, .fb2.zip, .cbz, .cbt, 
 web-books-group-loose = Bücher ohne Ordner
 web-books-group-root-loose = { $root } (ohne Ordner)
 web-books-group-store-books = Bücher aus dem Shop
-web-books-readonly = Bücher sind bis zum Neustart von Verso schreibgeschützt, da du auf { $device } unter „Dateien“ Daten geändert hast.
+web-books-readonly = Bücher sind bis zum Neustart von Verso schreibgeschützt, weil du Versos Daten unter „Dateien“ geändert hast. Tippe auf { $device } auf „Fertig“, dann auf „Neustart“.
 web-books-search-empty = Keine Bücher zu „{ $query }“ gefunden.
 web-cancel = Abbrechen
 web-catalog-add = Katalog hinzufügen
@@ -2287,10 +2296,10 @@ web-catalog-empty = Noch keine Kataloge. Füge einen hinzu, um Bücher daraus au
 web-catalog-http-hint = Dieser Katalog verwendet keine Verschlüsselung. Deine Zugangsdaten können im Netzwerk mitgelesen werden.
 web-catalog-name = Name
 web-catalog-password = Passwort
-web-catalog-password-hint = Das Passwort wird nicht erneut angezeigt. Lasse das Feld leer, um das gespeicherte Passwort zu behalten.
+web-catalog-password-hint = Das Passwort wird nie wieder angezeigt: Lasse es leer, um das gespeicherte zu behalten. Diese Seite ist nicht verschlüsselt, sodass andere im Netzwerk die Anmeldung lesen könnten: Gib sie nur in einem Netzwerk ein, dem du vertraust.
 web-catalog-password-placeholder = Gespeichert (leer lassen, um es zu behalten)
 web-catalog-preset = Voreinstellung
-web-catalog-readonly = Kataloge sind bis zum Neustart von Verso schreibgeschützt, da du auf { $device } die Daten unter „Dateien“ geändert hast.
+web-catalog-readonly = Kataloge sind bis zum Neustart von Verso schreibgeschützt, weil du Versos Daten unter „Dateien“ geändert hast. Tippe auf { $device } auf „Fertig“, dann auf „Neustart“.
 web-catalog-remove = Entfernen
 web-catalog-save = Katalog hinzufügen
 web-catalog-save-edited = Katalog gespeichert.
@@ -2308,7 +2317,7 @@ web-confirm-delete-folder-fallback = Der Ordner und sein gesamter Inhalt werden 
 web-confirm-delete-koreader = KOReader mit allen Einstellungen, dem Lesefortschritt und den Markierungen wird gelöscht. Dies kann nicht rückgängig gemacht werden.
 web-confirm-delete-library = Dieser Ordner ist ein Bibliotheksordner oder enthält einen. Alle darin enthaltenen Bücher und ihr Lesefortschritt werden gelöscht.
 web-confirm-delete-link = Die Verknüpfung wird von { $device } entfernt (das Ziel bleibt erhalten).
-web-confirm-delete-shot = Das Bildschirmfoto wird von { $device } entfernt.
+web-confirm-delete-shot = Dieser Screenshot wird von { $device } entfernt.
 web-confirm-delete-title = „{ $name }“ löschen?
 web-create = Erstellen
 web-deepl-key-hint = Kostenlose Schlüssel (bis zu 500.000 Zeichen pro Monat bei deepl.com) enden auf :fx. Pro-Schlüssel werden automatisch erkannt. Für nicht unterstützte Sprachen wird Google Übersetzer verwendet. Dein Schlüssel wird nur auf { $device } gespeichert und nicht in Problemberichte aufgenommen. Diese Seite ist unverschlüsselt; füge den Schlüssel nur in einem vertrauenswürdigen Netzwerk ein.
@@ -2326,15 +2335,15 @@ web-delete-dict-failed = Wörterbuch konnte nicht gelöscht werden.
 web-delete-everything = Alles löschen
 web-delete-failed = Löschen fehlgeschlagen.
 web-delete-label = { $name } löschen
-web-delete-shot-failed = Bildschirmfoto konnte nicht gelöscht werden.
+web-delete-shot-failed = Screenshot konnte nicht gelöscht werden.
 web-deleted-item = „{ $name }“ gelöscht.
 web-dict-fallback-name = Wörterbuch
 web-dict-incomplete = Wörterbuchdateien sind unvollständig.
 web-dict-installed = { $name } installiert.
 web-dict-start-failed = Wörterbuch-Upload konnte nicht gestartet werden.
 web-dict-unpacking = Wird entpackt…
-web-dict-unsupported-archive = { $name }: Nicht unterstütztes Archivformat. Entpacke das Archiv zuerst oder packe es in einem unterstützten Format neu.
-web-dict-unsupported-file = { $name }: Sende ein .zip-, .tar.gz- oder .tar.bz2-Archiv oder einzelne StarDict-Dateien.
+web-dict-unsupported-archive = { $name }: Nicht unterstütztes Archivformat. Entpacke es zuerst oder packe es erneut als .zip, .tar.gz oder .tar.bz2.
+web-dict-unsupported-file = { $name }: Sende ein Archiv (.zip, .tar.gz oder .tar.bz2) oder einzelne StarDict-Dateien. Nutze für andere Dateien die Registerkarte „Dateien“.
 web-dict-upload-cancelled = Wörterbuch-Upload abgebrochen.
 web-dict-upload-incomplete = Der Wörterbuch-Upload wurde nicht abgeschlossen. Versuche es erneut.
 web-dict-words =
@@ -2366,9 +2375,9 @@ web-files-folders-count =
         [one] { $count } Ordner
        *[other] { $count } Ordner
     }
-web-files-locked = Schreibgeschützt: Verso oder der Jailbreak benötigt diese Datei unverändert. Zum Bearbeiten auf { $device } muss der Schutz aufgehoben werden.
+web-files-locked = Schreibgeschützt: Verso oder der Jailbreak benötigt dies unverändert. Zum Ändern schalte auf dem { $device } den Entwicklermodus ein: Tippe in „Einstellungen → Updates & Downloads“ fünfmal auf die Versionszeile.
 web-files-locked-system = Auch im Entwicklermodus schreibgeschützt: Das System von { $device } benötigt diese Datei.
-web-files-live-note = Verso übernimmt Änderungen hier nach einem Neustart: Tippe auf { $device } auf „Fertig“.
+web-files-live-note = Verso übernimmt Änderungen hier erst nach einem Neustart: Tippe auf { $device } auf „Fertig“, dann auf „Neustart“. Bis dahin ist die Registerkarte „Bücher“ schreibgeschützt.
 web-restart-first = Starte Verso zuerst neu, um deine Änderungen zu übernehmen: Tippe auf { $device } auf „Fertig“.
 web-files-protected = Du kannst diesen Ordner öffnen und Dateien hinzufügen, ihn aber auf { $device } nicht umbenennen, verschieben oder löschen.
 web-files-show-hidden = Versteckte Dateien anzeigen
@@ -2376,8 +2385,8 @@ web-files-shortcut-books = Bücher
 web-files-shortcut-fonts = Schriftarten
 web-files-shortcut-dictionaries = Wörterbücher
 web-files-shortcut-exports = Exporte
-web-files-shortcut-screenshots = Bildschirmfotos
-web-files-shortcut-sleep = Ruhemodusbilder
+web-files-shortcut-screenshots = Screenshots
+web-files-shortcut-sleep = Ruhebilder
 web-files-shortcut-reports = Berichte
 web-files-shortcut-everything = Alles
 web-folder-create-failed = Ordner konnte nicht erstellt werden.
@@ -2473,7 +2482,7 @@ web-needs-documents-rename = { $device } speichert Bücher in „documents“. N
 web-needs-koreader-move = KOReader benötigt diesen Ordner. Nach dem Verschieben startet KOReader nicht mehr.
 web-needs-koreader-rename = KOReader benötigt diesen Ordner. Nach dem Umbenennen startet KOReader nicht mehr.
 web-needs-library-move = Dieser Ordner ist ein Bibliotheksordner von Verso oder enthält einen. Nach dem Verschieben zeigt Verso die darin enthaltenen Bücher nicht mehr an.
-web-needs-library-rename = Dieser Ordner ist ein Bibliotheksordner von Verso oder enthält einen. Nach dem Umbenennen zeigt Verso die darin enthaltenen Bücher nicht mehr an.
+web-needs-library-rename = Das ist einer von Versos Bibliotheksordnern oder enthält einen: Nach dem Umbenennen zeigt Verso seine Bücher erst wieder an, wenn du den neuen Ort unter „Einstellungen → Bibliothek“ hinzufügst.
 web-new-folder-btn = + Neuer Ordner
 web-new-folder-label = Neuer Ordnername
 web-new-name-label = Neuer Name
@@ -2497,19 +2506,19 @@ web-settings-catalogs = Kataloge
 web-settings-sync = Synchronisierung
 web-settings-translation = Übersetzung
 web-shot-close = Vorschau schließen
-web-shot-next = Nächstes Bildschirmfoto
-web-shot-prev = Vorheriges Bildschirmfoto
+web-shot-next = Nächster Screenshot
+web-shot-prev = Vorheriger Screenshot
 web-shot-view = { $name } anzeigen
-web-shot-viewer-label = Bildschirmfoto-Vorschau: Mit den Pfeiltasten links und rechts blättern, mit Escape schließen
+web-shot-viewer-label = Screenshot-Vorschau: Mit den Pfeiltasten links und rechts blättern, mit Escape schließen
 web-shots-count =
     { $count ->
         [one] { $count } Screenshot
        *[other] { $count } Screenshots
     }
-web-shots-empty = Noch keine Bildschirmfotos. Tippe auf { $device } in der oberen Schnellleiste auf „Bildschirmfoto“, um eines aufzunehmen.
+web-shots-empty = Noch keine Screenshots. Tippe auf { $device } in der oberen Schnellleiste auf „Screenshot“, um nach 3 Sekunden einen aufzunehmen.
 web-shots-newest = Neueste zuerst
 web-shots-oldest = Älteste zuerst
-web-shots-sort-label = Bildschirmfotos sortieren
+web-shots-sort-label = Screenshots sortieren
 web-signin-code-label = Code
 web-signin-connect = Verbinden
 web-signin-prompt = Gib den auf { $device } angezeigten Code ein.
@@ -2527,15 +2536,15 @@ web-sync-enter-password = Gib zuerst das Passwort ein.
 web-sync-http-hint = Dieser Server verwendet keine Verschlüsselung. Deine Zugangsdaten und Lesepositionen können im Netzwerk mitgelesen werden.
 web-sync-koreader-hint = Der öffentliche KOReader-Server wird auf { $device } ausgewählt. Deshalb wird die Adresse nicht verwendet.
 web-sync-crosspoint-hint = Der gehostete CrossPoint-Sync-Server wird auf { $device } ausgewählt. Deshalb wird die Adresse nicht verwendet.
-web-sync-readest-hint = Die Anmeldung bei Readest erfolgt auf { $device } unter Einstellungen → Lesen → Fortschrittssynchronisierung.
-web-sync-readest-signed-in-hint = Bei Readest angemeldet. Die Anmeldung erfolgt auf { $device } unter Einstellungen → Lesen → Fortschrittssynchronisierung.
+web-sync-readest-hint = Die Anmeldung bei Readest erfolgt auf { $device } unter Einstellungen → Lesen → Fortschritts-Sync.
+web-sync-readest-signed-in-hint = Bei Readest angemeldet. Die Anmeldung erfolgt auf { $device } unter Einstellungen → Lesen → Fortschritts-Sync.
 web-sync-login = Anmeldung für Fortschrittssynchronisierung
-web-sync-mode-off = Fortschrittssynchronisierung ist deaktiviert. Aktiviere sie und wähle den Server auf { $device } unter Einstellungen → Lesen → Fortschrittssynchronisierung.
-web-sync-mode-on = Aktiviere oder deaktiviere die Synchronisierung und wähle den Server auf { $device } unter Einstellungen → Lesen → Fortschrittssynchronisierung.
+web-sync-mode-off = Fortschrittssynchronisierung ist deaktiviert. Aktiviere sie und wähle den Server auf { $device } unter Einstellungen → Lesen → Fortschritts-Sync.
+web-sync-mode-on = Aktiviere oder deaktiviere die Synchronisierung und wähle den Server auf { $device } unter Einstellungen → Lesen → Fortschritts-Sync.
 web-sync-password = Passwort
-web-sync-password-hint = Auf { $device } wird nur ein Hash des Passworts gespeichert. Es wird nie wieder angezeigt. Lasse das Feld leer, um das gespeicherte Passwort zu behalten.
+web-sync-password-hint = Auf diesem { $device } wird nur ein Hash des Passworts gespeichert und er wird nie wieder angezeigt: Lasse das Passwort leer, um das gespeicherte zu behalten. Diese Seite ist nicht verschlüsselt, sodass andere im Netzwerk die Anmeldung lesen könnten: Gib sie nur in einem Netzwerk ein, dem du vertraust.
 web-sync-password-placeholder = Gespeichert (leer lassen, um es zu behalten)
-web-sync-readonly = Synchronisierungseinstellungen sind bis zum Neustart von Verso schreibgeschützt, da du Daten unter „Dateien“ geändert hast. Tippe auf { $device } auf „Fertig“.
+web-sync-readonly = Die Synchronisierungseinstellungen sind bis zum Neustart von Verso schreibgeschützt, weil du Versos Daten unter „Dateien“ geändert hast. Tippe auf { $device } auf „Fertig“, dann auf „Neustart“.
 web-sync-save-failed = Synchronisierungseinstellungen konnten nicht gespeichert werden.
 sync-web-address-too-long = Die Adresse ist zu lang.
 sync-web-address-spaces = Eine Adresse darf keine Leerzeichen enthalten.
@@ -2550,12 +2559,12 @@ web-tab-books = Bücher
 web-tab-dictionaries = Wörterbücher
 web-tab-files = Dateien
 web-tab-highlights = Markierungen
-web-tab-screenshots = Bildschirmfotos
+web-tab-screenshots = Screenshots
 web-tab-settings = Einstellungen
 web-translate-hint-deepl = DeepL ({ $tier }) ist für unterstützte Sprachen aktiv. Für andere Sprachen wird Google Übersetzer verwendet.
 web-translate-hint-deepl-no-key = DeepL ist ausgewählt, aber noch kein API-Schlüssel gespeichert. Bis du unten einen eingibst, wird Google Übersetzer verwendet.
 web-translate-hint-google = Google Übersetzer ist aktiv und funktioniert ohne API-Schlüssel.
-web-translate-readonly = Übersetzungseinstellungen sind bis zum Neustart von Verso schreibgeschützt, da du auf { $device } Daten unter „Dateien“ geändert hast.
+web-translate-readonly = Die Übersetzungseinstellungen sind bis zum Neustart von Verso schreibgeschützt, weil du Versos Daten unter „Dateien“ geändert hast. Tippe auf { $device } auf „Fertig“, dann auf „Neustart“.
 web-translate-save-failed = Übersetzungseinstellungen konnten nicht gespeichert werden.
 web-translate-switched-deepl = Zu DeepL gewechselt.
 web-translate-switched-google = Zu Google Übersetzer gewechselt.
@@ -2602,9 +2611,9 @@ font-loading = Schriftarten werden geladen …
 font-more = Weitere Schriftarten…
 font-more-faces = { $faces } · Download: { $size }
 font-more-size = Download: { $size }
-reader-menu-contents = Inhaltsverzeichnis
+reader-menu-contents = Inhalt
 reader-menu-notes = Notizen
-reader-menu-view = Ansicht
+reader-menu-view = Seite
 reader-menu-layout = Layout
 layout-title = Seitenlayout
 layout-bar-top = Obere Leiste
@@ -2641,7 +2650,7 @@ reader-save-translate-lang-error = Übersetzungssprache konnte nicht gespeichert
 reader-save-translate-service-error = Übersetzungsdienst konnte nicht gespeichert werden
 reader-save-card-size-error = Kartengröße konnte nicht gespeichert werden
 reader-save-lookup-text-size-error = Schriftgröße konnte nicht gespeichert werden
-reader-back-previous = Zurück zur vorherigen Lesestelle
+reader-back-previous = Zurück zur vorherigen Leseposition
 reader-back-page = Zurück zu S. { $page }
 end-read-in = Gelesen in { $time }
 end-read-in-days =
@@ -2656,10 +2665,10 @@ end-finished = Beendet
 offer-lost = Deine KOReader-Position wurde nicht gefunden. Das Buch wurde am Anfang geöffnet.
 offer-another-device = Anderes Gerät
 offer-card-title = { $device }: S. { $page } · { $percent } %
-offer-ahead = Weiter vorne als diese Seite
-offer-behind = Weiter hinten als diese Seite
-offer-ahead-at = { $age } · weiter vorne als diese Seite
-offer-behind-at = { $age } · weiter hinten als diese Seite
+offer-ahead = Nach dieser Seite
+offer-behind = Vor dieser Seite
+offer-ahead-at = { $age } · nach dieser Seite
+offer-behind-at = { $age } · vor dieser Seite
 offer-go-there = Dorthin
 offer-stay-here = Hier bleiben
 sync-pill-go-there = { $device }: S. { $page } · Dorthin
@@ -2674,7 +2683,7 @@ search-submit = Suchen
 search-return = Zurück
 search-return-page = Zurück zu Seite { $page }
 search-result-page = { $chapter } · Seite { $page }
-search-results = Ergebnisse
+search-results = Treffer
 search-show-bar = Leiste anzeigen
 search-counter = { $current } von { $total }
 search-prompt = Wort oder Ausdruck eingeben
@@ -2693,8 +2702,8 @@ search-matches =
     }
 search-first-matches =
     { $count ->
-        [one] Erste { $count } Übereinstimmung
-       *[other] Erste { $count } Übereinstimmungen
+        [one] Erster Treffer
+       *[other] Erste { $count } Treffer
     }
 notes-title = Notizen
 notes-note-title = Notiz
@@ -2754,7 +2763,7 @@ notes-import-summary =
     }, { $bookmarks ->
         [one] { $bookmarks } Lesezeichen
        *[other] { $bookmarks } Lesezeichen
-    } · { $duplicates } bereits importiert · { $unresolved } ungeklärt · { $unsupported } nicht unterstützt
+    } · { $duplicates } bereits importiert · { $unresolved } nicht zugeordnet · { $unsupported } nicht unterstützt
 notes-import-unresolved-highlights = Nicht zugeordnete Markierungen werden ohne Seitenangabe importiert.
 notes-import-unresolved-bookmarks = Nicht zugeordnete Lesezeichen werden ausgelassen.
 notes-import-one-way = Einmaliger Import. Die KOReader-Dateien bleiben unverändert.
@@ -2784,10 +2793,10 @@ book-stats-heading = Lesestatistik
 book-stats-pace = Lesetempo: { $pace } Wörter/Min.
 book-stats-pages-read = Gelesene Seiten: { $pages }
 book-stats-time-read = Lesezeit: { $duration }
-book-status-did-not-finish = Nicht beendet
+book-status-did-not-finish = Abgebrochen
 book-status-finished = Beendet
 book-status-new = Neu
-book-status-rereading = erneut gelesen: { $percent } %
+book-status-rereading = wird erneut gelesen: { $percent } %
 home-card-library = Bibliothek
 home-card-stats = Lesestatistik
 home-card-stats-short = Statistik
@@ -2805,7 +2814,7 @@ home-open-library-prompt = Öffne ein Buch aus der Bibliothek, um mit dem Lesen 
 home-recent-heading = Zuletzt geöffnet
 home-send-books = Bücher über WLAN senden
 home-start-reading = Lesen beginnen
-home-stats-goal-met = Ziel erreicht · heute { $amount }
+home-stats-goal-met = Ziel erreicht · { $amount }
 home-stats-goal-met-short = Tagesziel erreicht
 home-stats-goal-min = Heute: { $done } / { $goal }
 home-stats-goal-min-short = { $done }/{ $goal }
@@ -2821,9 +2830,9 @@ home-stats-goal-pages-today =
     }
 home-stats-none-week = Diese Woche keine
 home-stats-none-yet = Noch nichts gelesen
-home-stats-pages-week = Diese Woche { $amount }
+home-stats-pages-week = Woche: { $amount }
 home-stats-today = Heute { $duration }
-home-stats-week = Diese Woche { $duration }
+home-stats-week = Woche: { $duration }
 home-title = Startseite
 home-update-action = Aktualisieren
 home-update-available = Verso { $version } ist verfügbar
@@ -2837,7 +2846,7 @@ library-action-mark-all-unfinished = Alle als nicht beendet markieren
 library-action-mark-dnf = Als abgebrochen markieren
 library-action-mark-finished = Als beendet markieren
 library-action-mark-unfinished = Als nicht beendet markieren
-library-action-move = Verschieben
+library-action-move = Wohin
 library-action-new-folder = Neuer Ordner …
 library-action-open = Öffnen
 library-action-paste = Einfügen
@@ -2847,10 +2856,10 @@ library-action-rename = Umbenennen…
 library-action-search-folder = In diesem Ordner suchen
 library-action-search-group = In dieser Gruppe suchen
 library-action-select = Auswählen
-library-action-select-all = Alle auswählen
+library-action-select-all = Alle
 library-action-synopsis = Inhaltsangabe
 library-action-unpin = Von Startseite lösen
-library-add-books-hint = Füge Bücher hinzu und tippe dann auf „Aktualisieren“.
+library-add-books-hint = Füge Bücher hinzu und tippe dann auf „Erneuern“.
 library-clash-apply-all = Auf verbleibende anwenden
 library-clash-book = „{ $name }“ oder die zugehörigen KOReader-Daten sind hier bereits vorhanden.
 library-clash-file = „{ $name }“ ist hier bereits vorhanden.
@@ -2936,7 +2945,7 @@ library-mark-folder-unfinished-body =
        *[other] { $count } Bücher in „{ $name }“ und dessen Unterordnern als nicht beendet markieren? Sie öffnen sich wieder an der letzten Leseposition.
     }
 library-mark-folder-unfinished-title = Ordner als nicht beendet markieren?
-library-mark-folder-unfinished-unknown-body = Alle Bücher in „{ $name }“ und seinen Unterordnern als nicht beendet markieren? Sie öffnen sich an der letzten Lesestelle.
+library-mark-folder-unfinished-unknown-body = Alle Bücher in „{ $name }“ und seinen Unterordnern als nicht beendet markieren? Sie öffnen sich an der letzten Leseposition.
 library-mark-group-finished-body =
     { $count ->
         [one] 1 Buch in „{ $name }“ als beendet markieren? Lesepositionen bleiben erhalten.
@@ -2950,7 +2959,7 @@ library-mark-group-unfinished-body =
        *[other] { $count } Bücher in „{ $name }“ als nicht beendet markieren? Sie öffnen sich wieder an der letzten Leseposition.
     }
 library-mark-group-unfinished-title = Alle als nicht beendet markieren?
-library-mark-group-unfinished-unknown-body = Alle Bücher in „{ $name }“ als nicht beendet markieren? Sie öffnen sich an der letzten Lesestelle.
+library-mark-group-unfinished-unknown-body = Alle Bücher in „{ $name }“ als nicht beendet markieren? Sie öffnen sich an der letzten Leseposition.
 library-marked-dnf = Als abgebrochen markiert
 library-marked-finished = Als beendet markiert
 library-marked-group-finished = { $books } in „{ $name }“ als beendet markiert
@@ -2965,8 +2974,8 @@ library-missing-folders-line1 =
     }
 library-missing-folders-line2 =
     { $count ->
-        [1] Wähle die Ordner erneut aus oder tippe auf „Aktualisieren“, wenn er wieder vorhanden ist.
-       *[other] Wähle die Ordner erneut aus oder tippe auf „Aktualisieren“, wenn sie wieder vorhanden sind.
+        [1] Wähle die Ordner erneut aus oder tippe auf „Erneuern“, wenn er wieder vorhanden ist.
+       *[other] Wähle die Ordner erneut aus oder tippe auf „Erneuern“, wenn sie wieder vorhanden sind.
     }
 library-move-cancelled =
     { $skipped ->
