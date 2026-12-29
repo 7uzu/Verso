@@ -577,6 +577,17 @@ fn an_accepted_offers_page_is_not_sent_back() {
             reader.after_present();
             reader.on_sleep();
             assert!(sent(&t).is_empty(), "{name}, pill {pill}: laid out again");
+            // Nor after a look at the next page and back.
+            show(&mut reader, 10);
+            let page = relaid(&reader, 8, "page-9c");
+            display(&mut reader, page);
+            reader.after_present();
+            relayout(&mut reader);
+            let page = relaid(&reader, 7, "page-9d");
+            display(&mut reader, page);
+            reader.after_present();
+            reader.on_sleep();
+            assert!(sent(&t).is_empty(), "{name}, pill {pill}: turned and back");
             show(&mut reader, 10);
             reader.close().unwrap();
             assert_eq!(sent(&t), ["page-10"], "{name}, pill {pill}: the next turn");

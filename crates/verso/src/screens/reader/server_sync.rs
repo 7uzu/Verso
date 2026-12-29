@@ -239,6 +239,8 @@ impl Reader {
                 Transition::Relayout => {}
                 Transition::None => {
                     self.sync.moved |= self.sync.presented.as_ref().is_some_and(|(p, _)| *p != page.position);
+                    // Back on the page last sent: nothing is left to send.
+                    self.sync.moved &= !self.sync.triggers.is_sent(&page.position);
                 }
             }
             self.sync.presented = Some((page.position.clone(), page.progress));

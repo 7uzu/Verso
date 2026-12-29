@@ -67,7 +67,10 @@ impl Session {
     fn current_storyteller_position(&self) -> Option<StorytellerPosition> {
         let page = self.shown.as_ref()?;
         let mut locator = page.storyteller_locator.clone()?;
-        if let Some(title) = verso_core::reader::chapter_title(&self.toc, page.number) {
+        // While a new layout is under way the Contents may be its already.
+        if page.generation == self.cache.generation
+            && let Some(title) = verso_core::reader::chapter_title(&self.toc, page.number)
+        {
             locator.set_title(&title);
         }
         let timestamp = self.storyteller.read_at_ms;
@@ -417,4 +420,27 @@ fn settling_without_a_jump_sets_the_floor_for_the_next_turn() {
     assert_eq!(reader.storyteller.read_at_ms, base + 5, "reading past the offer settles it before the turn");
     reader.storyteller_presented(true, false, now);
     assert_eq!(reader.storyteller.read_at_ms, base + 6);
+}
+
+/// Closing between a new layout's Contents and its first page: the page still
+/// up has the old layout's number, which names another chapter by then.
+#[cfg(test)]
+#[test]
+fn a_page_of_the_old_layout_takes_no_title_from_the_new_contents() {
+    use super::tests::{Shelf, laid_out, present};
+    use verso_core::lock::MutexExt;
+
+    let shelf = Shelf::new(&["reader.epub"]);
+    let session = shelf.open("reader.epub");
+    let (_, page) = laid_out(&session);
+    assert!(present(&session, &page));
+    let mut reader = session.state.lock_unpoisoned();
+    let mut shown = (**reader.shown.as_ref().unwrap()).clone();
+    shown.storyteller_locator = Some(Default::default());
+    reader.shown = Some(std::sync::Arc::new(shown));
+    let title = |reader: &Session| reader.current_storyteller_position().unwrap().locator.title;
+    assert!(title(&reader).is_some());
+    let next = reader.cache.generation + 1;
+    reader.cache.reset(next);
+    assert_eq!(title(&reader), None);
 }

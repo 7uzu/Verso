@@ -131,6 +131,11 @@ impl Triggers {
         self.dealt = false;
     }
 
+    /// `page` is the one that counts as sent.
+    pub fn is_sent(&self, page: &Position) -> bool {
+        self.sent.as_ref() == Some(page)
+    }
+
     /// The page shown is `page` now, the same place in another layout: that
     /// is no move, and a refused send still goes again.
     pub fn laid_out_again(&mut self, page: &Position) {
