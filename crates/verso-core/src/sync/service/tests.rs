@@ -2382,7 +2382,8 @@ fn a_sent_page_is_told_to_its_own_open_and_login_until_another_comes() {
 }
 
 /// Quitting right after *Sync now* queues the page it is still sending: the
-/// server has it by then. Kept over a newer record, or another page, it waits.
+/// server has it by then. Turned back to from a newer record's place, or from
+/// another page, it waits.
 #[test]
 fn quitting_queues_no_page_the_server_has() {
     let t = setup(Some(Direction::Manual));
@@ -2444,6 +2445,7 @@ fn sync_now_still_reports_a_stopped_page_after_a_restart() {
         let conflict = Err(SyncError::Conflict(phone_at_90("Dune")));
         assert_eq!(t.sync_now(), conflict, "{name}");
         t.restart(false);
+        assert!(t.service.stopped("a"), "{name}: goes again once the reader stays");
         then(&t);
         if name == "another login" {
             // Its first *Sync now* sends every book: nothing is left to stop.

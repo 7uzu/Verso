@@ -16,8 +16,7 @@
 //! *Sync now* sends the handed page without the reader queueing it. The app
 //! passes on what the service really sent (`Service::take_sent`,
 //! [`Triggers::confirmed`]) before each decision here, so that page isn't
-//! queued again. It counts for that login only, and until the reader stays on
-//! their page over a newer record: that one replaced ours on the server.
+//! queued again. It counts for that login only.
 use crate::document::Position;
 use crate::sync::config::Config;
 use crate::sync::service::Trigger;
@@ -36,9 +35,6 @@ pub struct Triggers {
     /// The page the service sent last, and the login it went to: while set, it
     /// counts instead of `sent`.
     confirmed: Option<(Position, String)>,
-    /// A newer record took the confirmed page's place and the reader stayed
-    /// over it: whatever page they are on goes.
-    replaced: bool,
     /// The page shown, under its position in each layout since they came to it.
     here: Vec<Position>,
     /// The page last handed to the service for *Sync now*.
@@ -68,8 +64,8 @@ impl Triggers {
     /// [`Self::opened`], but what was sent last stays, so a page not sent yet
     /// still goes.
     pub fn turned_on(&mut self) {
-        let Self { sent, confirmed, replaced, here, .. } = std::mem::take(self);
-        *self = Self { sent, confirmed, replaced, here, ..Self::opened() };
+        let Self { sent, confirmed, here, .. } = std::mem::take(self);
+        *self = Self { sent, confirmed, here, ..Self::opened() };
     }
 
     /// A pull goes with the next page shown (`Trigger::Wake` after a wake).
@@ -129,10 +125,10 @@ impl Triggers {
         true
     }
 
-    /// The last send was refused and its offer has been dealt with since, or
-    /// the page sent was replaced: the page goes again though it hasn't moved.
+    /// The last send was refused and its offer has been dealt with since: the
+    /// page goes again though it hasn't moved.
     pub fn resends(&self, stopped: bool) -> bool {
-        self.replaced || self.dealt && stopped
+        self.dealt && stopped
     }
 
     /// The service sent `page`, handed over or pushed in this open, to `login`
@@ -143,7 +139,6 @@ impl Triggers {
             _ => page,
         };
         self.confirmed = Some((page, login));
-        self.replaced = false;
         self.dealt = false;
     }
 
@@ -168,12 +163,6 @@ impl Triggers {
     /// The reader dealt with a newer record and didn't take its place.
     pub fn offer_dealt_with(&mut self) {
         self.dealt = true;
-        self.page_replaced();
-    }
-
-    /// The server has another device's record, not the page it was sent.
-    pub fn page_replaced(&mut self) {
-        self.replaced |= self.confirmed.take().is_some();
     }
 
     /// The login changed: an answer to the old server's offer says nothing
@@ -187,14 +176,13 @@ impl Triggers {
     pub fn on_server(&mut self, page: &Position) {
         self.sent = Some(page.clone());
         self.confirmed = None;
-        self.replaced = false;
         self.dealt = false;
     }
 
     /// `page` is the one that counts as sent.
     pub fn is_sent(&self, page: &Position) -> bool {
         let sent = self.confirmed.as_ref().map(|(page, _)| page).or(self.sent.as_ref());
-        !self.replaced && sent == Some(page)
+        sent == Some(page)
     }
 
     /// The page shown is `page` now, the same place in another layout: that

@@ -664,9 +664,9 @@ fn an_offer_overlays_the_page_without_changing_its_layout() {
 }
 
 /// The page *Sync now* sent doesn't go again when the app leaves, in a new
-/// layout either. Kept over a newer record it does.
+/// layout or kept over a newer record either.
 #[test]
-fn a_page_sync_now_sent_goes_again_only_over_a_newer_record() {
+fn a_page_sync_now_sent_does_not_go_again() {
     for (case, relaid, stays) in [("left", false, false), ("laid out anew", true, false), ("stay", false, true)] {
         let world = world(SyncServer::BookOrbit, false);
         *world.record.lock_unpoisoned() = None;
@@ -693,6 +693,6 @@ fn a_page_sync_now_sent_goes_again_only_over_a_newer_record() {
         }
         session.close_book().unwrap();
         closed(&session);
-        assert_eq!(world.asked().contains(&"PUT".to_owned()), stays, "{case}");
+        assert!(!world.asked().contains(&"PUT".to_owned()), "{case}");
     }
 }

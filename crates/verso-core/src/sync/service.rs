@@ -1675,7 +1675,9 @@ impl Worker {
     }
 
     /// The server has this page from us, as far as we know: nothing else was
-    /// to be sent since, and the reader stayed over no newer record.
+    /// to be sent since, and the reader didn't deal with a newer record. After
+    /// that they may have gone to its place and turned back, or this page was
+    /// refused.
     fn has_page(&self, config: &Config, book: &Book, local: &Local) -> bool {
         let Some(pushed) = self.state.pushed.get(&book.id) else { return false };
         let login = config.login().fingerprint();

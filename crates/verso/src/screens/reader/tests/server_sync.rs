@@ -161,8 +161,9 @@ fn a_refusal_shows_at_the_next_open_or_wake_without_checking() {
     }
 }
 
-/// Once the reader stayed on their page over the offer it goes out at close:
-/// one whose send was refused, and one sent before the phone read on.
+/// A page whose send was refused goes out at close once the reader stayed on
+/// it over the offer. One that was sent doesn't go again over a phone that
+/// read on since.
 #[test]
 fn staying_sends_the_refused_page_at_close() {
     for refused in [true, false] {
@@ -189,7 +190,7 @@ fn staying_sends_the_refused_page_at_close() {
         reader.close().unwrap();
         t.service.wait_idle();
         let sent = t.fake.requests()[before..].iter().any(|r| r == "PUT a.epub page-1");
-        assert!(sent, "refused {refused}");
+        assert_eq!(sent, refused, "refused {refused}");
     }
 }
 
@@ -1187,12 +1188,20 @@ fn another_login_keeps_what_is_still_to_send() {
 }
 
 /// The page *Sync now* sent counts as sent: closing, sleeping or quitting
-/// doesn't send or queue it again, in a new layout either. One it couldn't
-/// send, one turned to since, one kept over a newer record and one another
+/// doesn't send or queue it again, in a new layout or over a phone that read on
+/// since either. One it couldn't send, one turned to since and one another
 /// login hasn't got still go.
 #[test]
 fn a_page_sync_now_sent_goes_again_only_when_the_server_needs_it() {
     type Step = fn(&Setup, &mut Reader);
+    fn sync_now(t: &Setup) {
+        t.service.ask(verso_core::sync::service::Asker::Drawer, verso_core::sync::service::Ask::SyncNow);
+        t.service.wait_idle();
+    }
+    fn stayed(t: &Setup, r: &mut Reader) {
+        t.record("PHONE", 5000);
+        r.record_sync_seen(&phone(Some("/s")), false);
+    }
     let none: Step = |_, _| ();
     let quit: Step = |_, r| r.on_quit().unwrap();
     let close: Step = |_, r| r.close().unwrap();
@@ -1205,7 +1214,7 @@ fn a_page_sync_now_sent_goes_again_only_when_the_server_needs_it() {
     }
     // Whether *Sync now* gets through, what happens then, how the session
     // ends, and what is sent or queued after *Sync now*.
-    let cases: [(&str, bool, Step, Step, &[&str]); 11] = [
+    let cases: [(&str, bool, Step, Step, &[&str]); 15] = [
         ("quit", true, none, quit, &[]),
         ("close", true, none, close, &[]),
         ("sleep", true, none, sleep, &[]),
@@ -1220,15 +1229,43 @@ fn a_page_sync_now_sent_goes_again_only_when_the_server_needs_it() {
         ("offline", false, none, quit, &["page-1"]),
         ("turned", true, |_, r| show(r, 2), quit, &["page-2"]),
         ("turned back", true, |_, r| show(r, 0), quit, &["page-0"]),
+        ("stayed, close", true, stayed, close, &[]),
+        ("stayed, quit", true, stayed, quit, &[]),
         (
-            "stayed",
+            "refused since, stayed",
             true,
             |t, r| {
                 t.record("PHONE", 5000);
-                r.record_sync_seen(&phone(Some("/s")), false);
+                sync_now(t);
+                stayed(t, r);
             },
-            close,
+            quit,
             &["page-1"],
+        ),
+        (
+            "went to the phone's place, turned back",
+            true,
+            |t, r| {
+                t.record("PHONE", 5000);
+                take_offer(r, true, Some("/s"));
+                jumped(r, test_page(1, 9));
+                r.after_present();
+                show(r, 1);
+            },
+            quit,
+            &["page-1"],
+        ),
+        (
+            "turned while off, new layout",
+            true,
+            |t, r| {
+                change_sync(t, r, |c| c.on = false);
+                show(r, 2);
+                laid_out(t, r);
+                change_sync(t, r, |c| c.on = true);
+            },
+            quit,
+            &["page-1b"],
         ),
         ("another login", true, |t, r| change_sync(t, r, |c| c.username = "other".into()), quit, &["page-1"]),
         (
@@ -1250,7 +1287,7 @@ fn a_page_sync_now_sent_goes_again_only_when_the_server_needs_it() {
         let mut reader = opened_at_0(&t);
         reader.book_path = Some(t.book.path.clone());
         show(&mut reader, 1);
-        t.service.ask(verso_core::sync::service::Asker::Drawer, verso_core::sync::service::Ask::SyncNow);
+        sync_now(&t);
         let before = sent(&t).len();
         assert_eq!(before, usize::from(online), "{name}");
         then(&t, &mut reader);
@@ -1259,4 +1296,25 @@ fn a_page_sync_now_sent_goes_again_only_when_the_server_needs_it() {
         out.extend(t.state().pending.get("a").map(|l| l.position.0.clone()));
         assert_eq!(out, expected, "{name}");
     }
+}
+
+/// Laid out anew while *Sync now* is still sending it, the page counts as
+/// sent once it went.
+#[test]
+fn a_page_laid_out_anew_while_sync_now_sends_it_is_not_sent_again() {
+    let t = setup_with(Some(Direction::Automatic), always());
+    let mut reader = opened_at_0(&t);
+    show(&mut reader, 1);
+    // Holds the request.
+    let records = t.fake.records.lock().unwrap();
+    t.service.ask(verso_core::sync::service::Asker::Drawer, verso_core::sync::service::Ask::SyncNow);
+    relayout(&mut reader);
+    let page = relaid(&reader, 2, "page-1b");
+    display(&mut reader, page);
+    reader.after_present();
+    drop(records);
+    assert_eq!(sent(&t), ["page-1"]);
+    reader.on_quit().unwrap();
+    assert_eq!(sent(&t), ["page-1"]);
+    assert!(t.state().pending.is_empty());
 }

@@ -9,8 +9,8 @@
 //!   closing and every few minutes of reading send the page once the reader
 //!   moved. A page only looked at, turned back to after its send, or moved by
 //!   a new layout, isn't sent, nor is one *Sync now* already sent. One whose
-//!   send a newer record refused, or that a newer record replaced, goes again
-//!   once the reader stayed over that offer. The jobs go out with sync
+//!   send a newer record refused goes again once the reader stayed over that
+//!   offer. The jobs go out with sync
 //!   off too: the service keeps what it can send later.
 //! - **Forms.** A record found while nothing was touched since the book opened
 //!   or the app came back is a card, later a pill. With automatic moves on,
@@ -542,9 +542,6 @@ impl Session {
     /// `taken`: they went to it.
     fn answer_sync(&mut self, remote: &Remote, taken: bool) {
         let seen = Seen::of(remote);
-        if !taken {
-            self.note_sent();
-        }
         let Some(book) = &mut self.sync.book else { return };
         book.seen = Some(seen.clone());
         if !taken {

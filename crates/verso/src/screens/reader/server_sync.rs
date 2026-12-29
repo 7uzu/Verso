@@ -248,7 +248,6 @@ impl Reader {
         if taken.passed {
             let back = self.sync.triggers.is_sent(position);
             self.record_sync_seen(&taken.remote, !back);
-            self.sync.triggers.page_replaced();
             self.sync.moved = !back;
         } else {
             self.record_sync_seen(&taken.remote, true);
@@ -480,10 +479,8 @@ impl Reader {
     /// The server's position was offered and dealt with: later pulls and
     /// pushes for this open see it, and the next open reads it from
     /// `books/<id>.json`. `taken`: the reader went there, so a page still to
-    /// send is given up; otherwise one that was refused, or that the record
-    /// replaced, may go again.
+    /// send is given up; otherwise one that was refused may go again.
     pub(super) fn record_sync_seen(&mut self, remote: &Remote, taken: bool) {
-        self.note_sent();
         // One dismissed on the way to `remote` may be newer: it stays seen.
         let newer = self.sync.book.as_ref().and_then(|book| book.seen.clone());
         let newer = newer.filter(|seen| seen.covers(remote) && seen.timestamp > remote.timestamp);
