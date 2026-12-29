@@ -24,6 +24,10 @@ impl Reader {
                 self.open_end(cx);
             }
         } else if let Some((page, part)) = self.neighbour(step > 0) {
+            // Reading on from the page the offer card is over: Stay here.
+            if self.card_visible() {
+                self.offer_answer(offer::Answer::Stay, Some(cx));
+            }
             self.go_to_part(page, part, true, None, cx);
         }
     }

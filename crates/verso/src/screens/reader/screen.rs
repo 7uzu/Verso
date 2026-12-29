@@ -89,7 +89,6 @@ impl Screen for Reader {
     }
 
     fn top_drawer_opened(&mut self) {
-        self.offer_answer(offer::Answer::Stay, None);
         // Settings opens from the drawer: a pending text or layout save would
         // otherwise be written over what it changes. A failure shows in the pill.
         let _ = self.flush_text_settings();
@@ -245,9 +244,6 @@ impl Screen for Reader {
     /// zone, and page an open list or card as a swipe on it would; over a
     /// selection or other overlays they do nothing.
     fn on_key(&mut self, key: KeyAction, cx: &mut EventCx) -> Action {
-        if self.card_visible() {
-            self.offer_answer(offer::Answer::Stay, Some(cx));
-        }
         // Over the end-of-book sheet, back closes it and turns back.
         if matches!(self.overlay, Overlay::End(_)) {
             if key.step() < 0 {

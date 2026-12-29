@@ -1481,10 +1481,17 @@ The **Sync options** page sets when the Automatic directions run:
 
 When another device has a newer position, Verso shows a card like
 *"Phone: p. 214 · 62% · 2 hours ago"*, with **Stay here**
-and **Go there**. An answer that arrives after you've turned the page, or after
-the Kindle wakes, shows as a small pill over the page instead. It goes away on
-the next turn, or when you tap its `×`. Verso never jumps on its own: **Go there** is the only thing
-that moves you, and it leaves a way back.
+and **Go there**. Turning the page counts as **Stay here**. Opening the menu
+only hides the card: it comes back when you close the menu. If you go to
+another page in a different way, such as from Contents, the offer moves to a
+small pill over the page. An answer that arrives after you've turned the page,
+or after the Kindle wakes, shows in the pill too. The pill goes away on the next
+turn, or when you tap its `×`. Verso never jumps on its own: **Go there** is
+the only thing that moves you, and it leaves a way back.
+
+Until you answer, Verso doesn't send your place over the other device's. If you
+close the book without answering, Verso offers the position again the next time
+you open it.
 
 A newer position can be earlier in the book. If another device has a new
 position you haven't seen, Verso keeps it on the server and doesn't send

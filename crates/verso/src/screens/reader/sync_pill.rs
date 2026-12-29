@@ -85,10 +85,14 @@ impl Reader {
         }
     }
     /// A page reached the reader: one other than the page the pill was
-    /// drawn over dismisses it, and a relayout finds its page again.
+    /// drawn over dismisses it, and a relayout finds its page again. An
+    /// unanswered card's position goes on to the pill.
     pub(super) fn pill_shown(&mut self, cx: &mut EventCx) {
-        let Some(page) = &self.shown else { return };
+        let Some(page) = self.shown.clone() else { return };
         let here = (page.generation, page.number);
+        if self.offer.card().is_some_and(|card| card.here != here) {
+            self.offer_passed();
+        }
         if let Some(pill) = &self.sync.pill {
             if pill.generation != page.generation {
                 self.sync.pill = None;

@@ -3,10 +3,15 @@
 //! (`verso-sync` pulls it, `server_sync` filters it). The rules, one offer
 //! at a time and when it is offered or recorded silently, are
 //! `verso_core::reader::offer`. A position on another page gets a card over
-//! the page the book opened at. Anything other than *Go there* counts as
-//! *Stay here*.
+//! the page the book opened at. *Stay here*, *Go there* and turning the page
+//! answer it, and only an answer records it. A menu, sheet, selection or
+//! search over the page hides it until the bare page is back; the Top Drawer
+//! covers it like the rest of the page. Going to another page any other way,
+//! or a new layout, passes it by unanswered (`offer_passed`), and close,
+//! sleep and quit leave it as it is: *Sync now* mustn't overwrite a position
+//! nobody answered.
 //! The reader's side: `koreader_checked`, `offer_server`, `offer_locate`,
-//! `offer_located`, `card_visible`, `offer_answer`.
+//! `offer_located`, `offer_passed`, `card_visible`, `offer_answer`.
 use super::*;
 use crate::gfx::{HAlign, Weight};
 use crate::i18n::L10n;
@@ -182,6 +187,10 @@ impl Reader {
     /// reader is still on the page it opened at, and not after a wake;
     /// otherwise it waits for the pill.
     pub(super) fn offer_server(&mut self, remote: Remote, pushed: u64, cx: &mut EventCx) {
+        // The check after a wake finds the one the card still offers.
+        if self.offer.card().is_some_and(|card| matches!(&card.source, Source::Server(r, _) if *r == remote)) {
+            return;
+        }
         let here = self.shown.as_ref().map(|p| (p.generation, p.number));
         if self.sync.woke || !self.offer.on_opened_page(here) {
             self.sync_later(remote, pushed);
@@ -257,6 +266,13 @@ impl Reader {
             self.sync_later(remote, pushed);
         }
     }
+    /// The reader went on to another page or layout without answering the
+    /// card, by Contents or a new font, say: not recorded, so the server's
+    /// waits for the pill and KOReader's comes up on the next open.
+    pub(super) fn offer_passed(&mut self) {
+        let source = self.offer.take_card().map(|card| card.source);
+        self.offer_dropped(source);
+    }
     /// Records an offer as dealt with, through the position writer.
     fn offer_record(&mut self, source: offer::Source) {
         match source {
@@ -265,7 +281,7 @@ impl Reader {
         }
     }
     /// The card shows over the page it was offered on, with nothing else
-    /// over it.
+    /// over it and no jump to another page under way.
     pub(super) fn card_visible(&self) -> bool {
         let Some(card) = self.offer.card() else { return false };
         matches!(self.overlay, Overlay::None)
@@ -273,10 +289,11 @@ impl Reader {
             && !self.selection.extending
             && self.search_bar.is_none()
             && !self.layout.busy()
-            && self.shown.as_ref().is_some_and(|p| (p.generation, p.number) == card.here)
+            && self.jump == 0
+            && self.shown.as_ref().is_some_and(|p| (p.generation, p.number) == card.here && self.is_target(p))
     }
     /// Closes the card: *Go there* jumps, with the way back offered;
-    /// anything else is *Stay here*. Either way the position is recorded as
+    /// `Stay` is *Stay here* or a page turn. Either way the position is recorded as
     /// dealt with, a server's gone to only once its page is on screen
     /// (`sync_landed`).
     pub(super) fn offer_answer(&mut self, answer: offer::Answer, cx: Option<&mut EventCx>) {
