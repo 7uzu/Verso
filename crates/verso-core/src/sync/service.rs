@@ -38,7 +38,10 @@
 //!   every book was rejected. A book whose record can't be read is skipped
 //!   the same way but stays pending; *Sync now* reports it only when no book
 //!   went through. So is a 409: Komga holds two copies of the book and can't
-//!   tell which is meant.
+//!   tell which is meant. And so is a 413: a record is a few hundred bytes, so
+//!   it's this book's details or a limit in front of the server, not the place
+//!   in it. It stays right, and goes once the details are off or the limit is
+//!   raised.
 //! - Readest takes EPUB books only ([`Config::takes`]): pulls, pushes,
 //!   backfill and wake sends skip a book it doesn't take, so PDFs and comics
 //!   cost no request; a pending PDF or comic found under Readest is dropped
@@ -1762,7 +1765,7 @@ impl Worker {
     /// first, tie-broken by `id`), each after reading the server's record.
     /// Stops at the first error, keeping the rest pending, except a book's
     /// `PUT` 404/422 (or 400 under Readest) (dropped), or an unreadable
-    /// record or a 409 (kept): those skip it.
+    /// record, a 409 or a 413 (kept): those skip it.
     fn flush(&mut self, config: &Config, open: Option<&Book>) -> Result<(), SyncError> {
         let open_id = open.map(|b| b.id.as_str());
         let mut ids: Vec<String> = self.state.pending.keys().cloned().collect();
@@ -1838,7 +1841,7 @@ impl Worker {
                 }
                 // One book's record says nothing about the others, nor
                 // about the network: no back-off (but see below).
-                Err(e @ (SyncError::Unreadable | SyncError::NotKept | SyncError::Status(409))) => {
+                Err(e @ (SyncError::Unreadable | SyncError::NotKept | SyncError::Status(409 | 413))) => {
                     log::info!("sync: book {id}: {}; keeping it for later", loggable(&e));
                     not_kept += usize::from(e == SyncError::NotKept);
                     unreadable = Some(e);

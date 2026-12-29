@@ -340,7 +340,7 @@ fn an_answer_ends_only_the_undated_record_it_was_for() {
 /// still asks about the others.
 #[test]
 fn sync_now_checks_the_other_books_past_one_it_cant_send() {
-    for error in [SyncError::Unreadable, SyncError::Status(409)] {
+    for error in [SyncError::Unreadable, SyncError::Status(409), SyncError::Status(413)] {
         let t = phone(Preset::BookOrbit);
         // The first *Sync now* queues every book.
         *lock(&t.opened) = Some(Vec::new());
