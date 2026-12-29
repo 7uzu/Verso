@@ -1903,6 +1903,13 @@ static bool isIndentDropped( css_style_ref_t style, bool is_rtl ) {
         "/// update page numbers for items\nvoid LVDocView::updatePageNumbers(LVTocItem * item) {\n\tif (!item->getXPointer().isNull()) {\n\t\tlvPoint p = item->getXPointer().toPoint();\n\t\tint y = p.y;\n\t\tint h = GetFullHeight();\n\t\tint page = getBookmarkPage(item->_position);\n\t\tif (page >= 0 && page < getPageCount())\n\t\t\titem->_page = page;\n\t\telse\n\t\t\titem->_page = -1;\n\t\tif (y >= 0 && y < h && h > 0)\n\t\t\titem->_percent = (int) ((lInt64) y * 10000 / h); // % * 100\n\t\telse\n\t\t\titem->_percent = -1;\n\t} else {\n\t\t//CRLog::error(\"Page position is not found for path %s\", LCSTR(item->getPath()) );\n\t\t// unknown position\n                // Don't update _page of root toc item, as it carries the alternative TOC flag\n                if (item->_level > 0)\n                    item->_page = -1;\n\t\t// And have its _percent carries the number of visible page numbers\n\t\t// with which toc item pages have been computed\n\t\titem->_percent = - getVisiblePageNumberCount(); // (as a negative number to make sure it's not used as %)\n\t}\n\tfor (int i = 0; i < item->getChildCount(); i++) {\n\t\tupdatePageNumbers(item->getChild(i));\n\t}\n}",
         "/// update page numbers for items\nvoid LVDocView::updatePageNumbers(LVTocItem * item) {\n\tupdatePageNumber(item);\n\tfor (int i = 0; i < item->getChildCount(); i++) {\n\t\tupdatePageNumbers(item->getChild(i));\n\t}\n}\n\n/// Verso: one item's page, without its children. Resolves the item's\n/// position once (getBookmarkPage() resolved it a second time).\nvoid LVDocView::updatePageNumber(LVTocItem * item) {\n\tif (!item->getXPointer().isNull()) {\n\t\tlvPoint p = item->getXPointer().toPoint();\n\t\tint y = p.y;\n\t\tint h = GetFullHeight();\n\t\tint page = y < 0 ? 0 : getExternalPageNumber(m_pages.FindNearestPage(y, 0));\n\t\tif (page >= 0 && page < getPageCount())\n\t\t\titem->_page = page;\n\t\telse\n\t\t\titem->_page = -1;\n\t\tif (y >= 0 && y < h && h > 0)\n\t\t\titem->_percent = (int) ((lInt64) y * 10000 / h); // % * 100\n\t\telse\n\t\t\titem->_percent = -1;\n\t} else {\n\t\t// Don't update _page of root toc item, as it carries the alternative TOC flag\n\t\tif (item->_level > 0)\n\t\t\titem->_page = -1;\n\t\t// And have its _percent carries the number of visible page numbers\n\t\t// with which toc item pages have been computed\n\t\titem->_percent = - getVisiblePageNumberCount(); // (as a negative number to make sure it's not used as %)\n\t}\n}",
     ),
+    // A file that ended with CR LF, or without a line end, got a 0 added as its
+    // last character. In a style sheet it hid all the CSS appended after it.
+    (
+        "crengine/src/lvxml.cpp",
+        "        lString32 line = reader.ReadLine( 4096, flags );\n",
+        "        lString32 line = reader.ReadLine( 4096, flags );\n        if ( reader.Eof() && !line.empty() && line[line.length()-1] == 0 )\n            line.erase( line.length()-1, 1 );\n",
+    ),
     // ---- Windows (MSVC). Other systems compile what they did. ----
     // long is 32-bit there, so crengine typed its 32-bit integers with it. As
     // int, overloads, formats and symbol names are the same on every system.
@@ -1915,6 +1922,12 @@ static bool isIndentDropped( css_style_ref_t style, bool is_rtl ) {
         "crengine/include/lvtypes.h",
         "        return ((lInt64)ts.dwLowDateTime)/10000 + ((lInt64)ts.dwHighDateTime)*1000;",
         "        return (lInt64)((((lUInt64)ts.dwHighDateTime) << 32 | ts.dwLowDateTime) / 10000 - 11644473600000ULL);",
+    ),
+    // The log's clock counts from 1601 too.
+    (
+        "crengine/src/lvstring.cpp",
+        "(((lUInt64)ft.dwHighDateTime) << 32)) / 10000;",
+        "(((lUInt64)ft.dwHighDateTime) << 32)) / 10000 - 11644473600000ULL;",
     ),
     // Only cl.exe, which doesn't define __SIZEOF_POINTER__, gets to read these.
     (

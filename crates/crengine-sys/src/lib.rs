@@ -980,9 +980,15 @@ mod tests {
             r#"<p class="r i"><img src="s5.png"/> end</p>"#,
             r#"</body></html>"#,
         );
-        let css =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../third_party/crengine/cr3gui/data/epub.css");
-        let ccss = CString::new(css.to_str().unwrap()).unwrap();
+        // Verso's rules follow epub.css, which follows the html5.css it imports,
+        // whatever ends those files: CR LF as Git checks out on Windows, or no
+        // line end at all.
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../third_party/crengine/cr3gui/data");
+        for (name, end) in [("html5.css", "\r\n"), ("epub.css", "")] {
+            let text = std::fs::read_to_string(data.join(name)).unwrap().replace("\r\n", "\n");
+            std::fs::write(dir.join(name), text.trim_end().replace('\n', "\r\n") + end).unwrap();
+        }
+        let ccss = CString::new(dir.join("epub.css").to_str().unwrap()).unwrap();
         let cdir = CString::new(dir.to_str().unwrap()).unwrap();
         let cname = CString::new("para.xhtml").unwrap();
         let clang = CString::new("en").unwrap();
