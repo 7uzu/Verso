@@ -708,26 +708,34 @@ fn changing_matching_preserves_pushes_until_the_other_key_changes() -> anyhow::R
     use Matching::*;
     let stamp = Stamp { size: 10, modified_secs: 1, modified_nanos: 0 };
     let book = Path::new("book.epub");
-    for (active, other) in [(Contents, Filename), (Filename, Contents)] {
+    for (active, other, switching) in
+        [(Contents, Filename, false), (Filename, Contents, false), (Contents, Filename, true)]
+    {
         let mut state = State::default();
         for (login, matching, previous, timestamp) in [
             ("active", active, None, 1),
             ("other", other, None, 2),
             ("active", active, Some(1), 3),
             ("other", other, Some(2), 4),
-            ("active", active, Some(3), 5),
         ] {
             state.for_login(login);
             state.key("a", book, &stamp, matching, || Ok(Key(login.into())))?;
             assert_eq!(state.pushed.insert("a".into(), timestamp), previous);
         }
+        state.for_login("active");
+        if !switching {
+            state.key("a", book, &stamp, active, || Ok(Key("active".into())))?;
+        }
         match active {
-            Contents => state.key("a", Path::new("renamed.epub"), &stamp, active, || panic!("cached"))?,
+            Contents => state.key("a", Path::new("renamed.epub"), &stamp, active, || {
+                assert!(switching, "already cached");
+                Ok(Key("active".into()))
+            })?,
             Filename => {
                 state.key("a", book, &Stamp { size: 20, ..stamp.clone() }, active, || Ok(Key("active".into())))?
             }
         };
-        assert_eq!(state.pushed["a"], 5);
+        assert_eq!(state.pushed["a"], 3);
         state.for_login("other");
         assert!(state.pushed.is_empty());
     }

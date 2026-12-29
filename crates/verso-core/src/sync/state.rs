@@ -267,10 +267,11 @@ impl State {
                 self.last_sent.remove(id);
                 self.refused.remove(id);
             }
-            // The active key may still hold while the other matching's key changed.
+            // A rename can first show up on the switch to Contents, when
+            // the old filename's timestamp has just been parked.
             if changed
                 || (cached.matching == Matching::Filename && replaced)
-                || (cached.matching == Matching::Contents && renamed)
+                || (matching == Matching::Contents && renamed)
             {
                 self.forget_parked(id);
             }
