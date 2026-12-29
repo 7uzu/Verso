@@ -662,3 +662,37 @@ fn an_offer_overlays_the_page_without_changing_its_layout() {
         world.idle();
     }
 }
+
+/// The page *Sync now* sent doesn't go again when the app leaves, in a new
+/// layout either. Kept over a newer record it does.
+#[test]
+fn a_page_sync_now_sent_goes_again_only_over_a_newer_record() {
+    for (case, relaid, stays) in [("left", false, false), ("laid out anew", true, false), ("stay", false, true)] {
+        let world = world(SyncServer::BookOrbit, false);
+        *world.record.lock_unpoisoned() = None;
+        let session = world.shelf.open(BOOK);
+        let (_, page) = laid_out(&session);
+        assert!(present(&session, &page));
+        turned(&session, page.page);
+        world.asked();
+        world.sync.sync_now().unwrap();
+        assert!(world.asked().contains(&"PUT".to_owned()), "{case}");
+        if relaid {
+            session.resize(ReaderScreen { width: 600, height: 400, dpi: 160, header_outside: false }).unwrap();
+            let (_, page) = laid_out(&session);
+            assert!(present(&session, &page));
+        }
+        if stays {
+            session.background().unwrap();
+            assert!(!world.asked().contains(&"PUT".to_owned()), "{case}: already sent");
+            *world.record.lock_unpoisoned() = record(0.9, verso_core::clock::unix_now() + 2);
+            session.foreground(true).unwrap();
+            world.idle();
+            assert!(told(&session).is_some(), "{case}");
+            assert!(session.dismiss_sync_offer().unwrap(), "{case}");
+        }
+        session.close_book().unwrap();
+        closed(&session);
+        assert_eq!(world.asked().contains(&"PUT".to_owned()), stays, "{case}");
+    }
+}

@@ -58,7 +58,10 @@
 //!   reader hands over (`Service::set_page`) whenever a new one reaches the
 //!   screen, moved since the open or not: the user asked to send it. Its
 //!   send reads the server first like any other, so a record from another
-//!   device that we haven't seen stops it and the check offers that.
+//!   device that we haven't seen stops it and the check offers that. A page of
+//!   the open book that really went is reported back ([`Service::take_sent`]),
+//!   so the reader doesn't queue it again. A quit doesn't wait for that: a page
+//!   it queues that the server has by then is dropped ([`Worker::has_page`]).
 //! - **Off** does nothing. Checking and sending are each Automatic or
 //!   Manual: Manual waits for *Sync now* (pushes still queue), Automatic
 //!   pulls or sends on its triggers. Automatic checking asks at an open or
@@ -244,6 +247,13 @@ pub enum Job {
     HighlightsOn,
 }
 
+impl Job {
+    /// Whether it brings a page to send.
+    fn brings_page(&self) -> bool {
+        matches!(self, Self::Push { .. } | Self::Queue { .. } | Self::SyncNow { page: Some(_), .. })
+    }
+}
+
 /// What Settings or the Top Drawer asks for; [`Service::ask`] sends it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ask {
@@ -400,6 +410,13 @@ struct Shared {
     /// The open's page on screen, with that open's generation, for *Sync
     /// now*.
     page: Option<(u64, Local)>,
+    /// The open's page the server has now, until the reader takes it
+    /// ([`Service::take_sent`]).
+    sent: Option<SentPage>,
+    /// How many jobs brought a page to send, and how many of them before the
+    /// open book was opened.
+    pages: u64,
+    pages_before: u64,
     /// Books whose last send a newer record stopped, until the next one is
     /// queued, with what the message says about it.
     stopped: HashMap<String, Newer>,
@@ -413,6 +430,14 @@ struct Shared {
     /// The newest Readest sign-in action asked for; older queued jobs don't
     /// change `sign_in`.
     sign_in_call: u64,
+}
+
+/// A page of the open book that was sent.
+struct SentPage {
+    generation: u64,
+    /// [`Login::fingerprint`].
+    login: String,
+    position: Position,
 }
 
 /// The handle in `Store`. Dropping it ends the thread after its job.
@@ -527,6 +552,12 @@ impl Service {
 
     /// Sends `job`; false when the thread isn't running.
     pub fn send(&self, job: Job) -> bool {
+        if job.brings_page() {
+            // What was sent before says nothing about this one.
+            let mut shared = lock(&self.shared);
+            shared.pages += 1;
+            shared.sent = None;
+        }
         lock(&self.jobs).as_ref().is_some_and(|tx| tx.send(Message::Job(Box::new(job))).is_ok())
     }
 
@@ -646,7 +677,11 @@ impl Service {
 
     /// The reader opened a book that syncs, or learned its `sync_seen`.
     pub fn set_open(&self, book: Book, generation: u64) {
-        lock(&self.shared).open = Some((book, generation));
+        let mut shared = lock(&self.shared);
+        if shared.open.as_ref().is_none_or(|(_, open)| *open != generation) {
+            shared.pages_before = shared.pages;
+        }
+        shared.open = Some((book, generation));
     }
 
     /// The reader closed the open with `generation`.
@@ -660,6 +695,14 @@ impl Service {
     /// that reached the screen.
     pub fn set_page(&self, generation: u64, page: Local) {
         lock(&self.shared).page = Some((generation, page));
+    }
+
+    /// The page of the open with `generation` that reached `config`'s login
+    /// last, with its fingerprint: once, and only while no later page was given
+    /// to send.
+    pub fn take_sent(&self, generation: u64, config: &Config) -> Option<(Position, String)> {
+        let sent = lock(&self.shared).sent.take_if(|sent| sent.generation == generation)?;
+        (sent.login == config.login().fingerprint()).then_some((sent.position, sent.login))
     }
 
     /// A newer record stopped the last send of book `id`, so the server
@@ -999,6 +1042,9 @@ struct Worker {
     round_due: bool,
     /// The login a 401 answered.
     stopped: Option<Login>,
+    /// How many jobs brought a page (`Shared::pages`), and the book of the last.
+    pages: u64,
+    last_page: Option<String>,
     /// A position request in this job got a proper answer: what is wrong
     /// with a highlights answer isn't the login or a Wi-Fi login page.
     answered: bool,
@@ -1042,6 +1088,8 @@ impl Worker {
             check_due: None,
             round_due: false,
             stopped: None,
+            pages: 0,
+            last_page: None,
             answered: false,
             rest: None,
             round: None,
@@ -1199,6 +1247,10 @@ impl Worker {
         // Before the gates: highlights made while sync is Off, or before
         // a login is set, still go later.
         self.load_highlights();
+        if job.brings_page() {
+            self.pages += 1;
+            self.last_page = None;
+        }
         match job {
             Job::Annotated { ref book } => return self.annotated(book),
             Job::HighlightsOn => return self.highlights_on(),
@@ -1314,7 +1366,10 @@ impl Worker {
                 }
             }
             Job::Queue { book, local } => {
-                self.queue(&config, &book, local);
+                // *Sync now* may have sent it since the reader last knew.
+                if !self.has_page(&config, &book, &local) {
+                    self.queue(&config, &book, local);
+                }
             }
             Job::Flush { trigger, battery } => {
                 let due = !self.state.pending.is_empty() || self.highlights_due(&config);
@@ -1591,6 +1646,33 @@ impl Worker {
         config.takes(path) && !(self.hooks.skip_book)(id)
     }
 
+    /// The server has this page from us, as far as we know: nothing else was
+    /// to be sent since, and the reader stayed over no newer record.
+    fn has_page(&self, config: &Config, book: &Book, local: &Local) -> bool {
+        let Some(pushed) = self.state.pushed.get(&book.id) else { return false };
+        let login = config.login().fingerprint();
+        let key = self.state.last_key(&book.id, config.matching);
+        let seen = self.newest_seen(&book.id, book.seen.as_ref(), |seen| {
+            seen.covers_key(config.matching, key.as_ref(), Some(&login))
+        });
+        self.state.places.get(&book.id) == Some(&local.position)
+            && !self.state.pending.contains_key(&book.id)
+            && !self.state.refused.contains_key(&book.id)
+            && seen.is_none_or(|seen| seen.timestamp <= *pushed)
+    }
+
+    /// Tells the reader the server has `position` of book `id`, unless it came
+    /// from an earlier open or another page is on its way here.
+    fn page_sent(&self, id: &str, position: &Position) {
+        let mut shared = lock(&self.shared);
+        let latest = self.last_page.as_deref() == Some(id) && self.pages == shared.pages;
+        let Some((_, generation)) = shared.open.as_ref().filter(|(book, _)| book.id == id) else { return };
+        if latest && self.pages > shared.pages_before {
+            let (generation, login) = (*generation, self.state.login.clone());
+            shared.sent = Some(SentPage { generation, login, position: position.clone() });
+        }
+    }
+
     /// Adds a position to `pending`; false when the server doesn't take the
     /// book or it can't be named.
     fn queue(&mut self, config: &Config, book: &Book, local: Local) -> bool {
@@ -1607,6 +1689,7 @@ impl Worker {
             return false;
         }
         self.state.pending.insert(book.id.clone(), local);
+        self.last_page = Some(book.id.clone());
         self.state.from_backfill.remove(&book.id);
         self.state.details.insert(book.id.clone(), book.details.clone());
         self.weigh_again(config, &book.id);
@@ -1915,6 +1998,8 @@ impl Worker {
                                 let at = kept.filter(|_| readest).map_or(timestamp, |r| timestamp.max(r.timestamp));
                                 self.state.pushed.insert(id.to_owned(), at);
                                 self.state.last_sent.insert(id.to_owned(), local.position.clone());
+                                self.state.places.insert(id.to_owned(), local.position.clone());
+                                self.page_sent(id, &local.position);
                                 if readest {
                                     self.state.sent.insert(id.to_owned(), local.position.clone());
                                 }

@@ -161,9 +161,8 @@ fn a_refusal_shows_at_the_next_open_or_wake_without_checking() {
     }
 }
 
-/// A page whose send was refused goes out at close once the reader stayed on
-/// it over the offer. One that was sent doesn't go again over a phone that
-/// read on since.
+/// Once the reader stayed on their page over the offer it goes out at close:
+/// one whose send was refused, and one sent before the phone read on.
 #[test]
 fn staying_sends_the_refused_page_at_close() {
     for refused in [true, false] {
@@ -190,7 +189,7 @@ fn staying_sends_the_refused_page_at_close() {
         reader.close().unwrap();
         t.service.wait_idle();
         let sent = t.fake.requests()[before..].iter().any(|r| r == "PUT a.epub page-1");
-        assert_eq!(sent, refused, "refused {refused}");
+        assert!(sent, "refused {refused}");
     }
 }
 
@@ -1184,5 +1183,80 @@ fn another_login_keeps_what_is_still_to_send() {
         after(&mut reader);
         reader.close().unwrap();
         assert_eq!(sent(&t), expected, "{name}");
+    }
+}
+
+/// The page *Sync now* sent counts as sent: closing, sleeping or quitting
+/// doesn't send or queue it again, in a new layout either. One it couldn't
+/// send, one turned to since, one kept over a newer record and one another
+/// login hasn't got still go.
+#[test]
+fn a_page_sync_now_sent_goes_again_only_when_the_server_needs_it() {
+    type Step = fn(&Setup, &mut Reader);
+    let none: Step = |_, _| ();
+    let quit: Step = |_, r| r.on_quit().unwrap();
+    let close: Step = |_, r| r.close().unwrap();
+    let sleep: Step = |_, r| r.on_sleep();
+    fn laid_out(_: &Setup, r: &mut Reader) {
+        relayout(r);
+        let page = relaid(r, 2, "page-1b");
+        display(r, page);
+        r.after_present();
+    }
+    // Whether *Sync now* gets through, what happens then, how the session
+    // ends, and what is sent or queued after *Sync now*.
+    let cases: [(&str, bool, Step, Step, &[&str]); 11] = [
+        ("quit", true, none, quit, &[]),
+        ("close", true, none, close, &[]),
+        ("sleep", true, none, sleep, &[]),
+        ("new layout", true, laid_out, quit, &[]),
+        (
+            "off and on",
+            true,
+            |t, r| [false, true].map(|on| change_sync(t, r, |c| c.on = on)).into_iter().collect(),
+            quit,
+            &[],
+        ),
+        ("offline", false, none, quit, &["page-1"]),
+        ("turned", true, |_, r| show(r, 2), quit, &["page-2"]),
+        ("turned back", true, |_, r| show(r, 0), quit, &["page-0"]),
+        (
+            "stayed",
+            true,
+            |t, r| {
+                t.record("PHONE", 5000);
+                r.record_sync_seen(&phone(Some("/s")), false);
+            },
+            close,
+            &["page-1"],
+        ),
+        ("another login", true, |t, r| change_sync(t, r, |c| c.username = "other".into()), quit, &["page-1"]),
+        (
+            "another login, new layout",
+            true,
+            |t, r| {
+                r.after_present();
+                change_sync(t, r, |c| c.username = "other".into());
+                laid_out(t, r);
+            },
+            quit,
+            &["page-1b"],
+        ),
+    ];
+    for (name, online, then, end, expected) in cases {
+        let reach: Box<Reach> =
+            Box::new(move |trigger, _, _| if trigger == Trigger::SyncNow && !online { Err(Offline) } else { Ok(None) });
+        let t = setup_with(Some(Direction::Automatic), reach);
+        let mut reader = opened_at_0(&t);
+        reader.book_path = Some(t.book.path.clone());
+        show(&mut reader, 1);
+        t.service.ask(verso_core::sync::service::Asker::Drawer, verso_core::sync::service::Ask::SyncNow);
+        let before = sent(&t).len();
+        assert_eq!(before, usize::from(online), "{name}");
+        then(&t, &mut reader);
+        end(&t, &mut reader);
+        let mut out = sent(&t).split_off(before);
+        out.extend(t.state().pending.get("a").map(|l| l.position.0.clone()));
+        assert_eq!(out, expected, "{name}");
     }
 }

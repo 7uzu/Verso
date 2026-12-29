@@ -26,13 +26,14 @@
 //! What is sent is the last page that reached the screen in a full layout
 //! (`State::presented`), never a Text preview or a page only received. The
 //! page an accepted offer leads to is the server's already, and the same
-//! place in another layout is no move: `sync_displayed` notes either when
+//! place in another layout is no move, nor is a page *Sync now* already sent
+//! (`note_sent`): `sync_displayed` notes the first two when
 //! the page arrives, and `sync_presented` tells `Triggers` once it is on
 //! screen. From accepting an offer until then nothing is sent, as the page
 //! still up is older than the one taken.
 //!
 //! The reader's side: `start_sync`, `sync_config_changed`, `login_changed`,
-//! `drop_server_offer`, `sync_displayed`, `sync_on_target`,
+//! `drop_server_offer`, `note_sent`, `sync_displayed`, `sync_on_target`,
 //! `sync_presented`, `sync_landed`, `send_or_flush`, `sync_closed`, `sync_on_wake`,
 //! `receive_sync`, `sync_later`, `jump_to_offer`, `record_sync_seen`.
 use super::{EventCx, Page, Reader};
@@ -113,6 +114,7 @@ impl Reader {
         self.sync.book = Some(book);
         self.sync.woke = false;
         self.sync.triggers.turned_on();
+        self.sync.login_is(&self.settings.progress_sync);
         sync.set_waker(self.worker.waker());
     }
 
@@ -167,6 +169,7 @@ impl Reader {
         self.sync.rect = Default::default();
         self.sync.touch = false;
         self.sync.triggers.clear_dealt();
+        self.sync.login_is(&self.settings.progress_sync);
         self.drop_server_offer();
         if self.settings.progress_sync.has_login() {
             self.sync.triggers.pull_with_next_page(Trigger::Open);
@@ -175,6 +178,18 @@ impl Reader {
 
     fn drop_server_offer(&mut self) {
         self.offer.drop_server(|card| matches!(card.source, Source::Server(..)));
+    }
+
+    /// The service sent the page it was handed or given since: it isn't sent
+    /// again. Asked before anything here depends on what counts as sent.
+    fn note_sent(&mut self) {
+        if self.sync.book.is_none() {
+            return;
+        }
+        if let Some((page, login)) = self.store.sync().take_sent(self.bars.opened, &self.settings.progress_sync) {
+            self.sync.triggers.confirmed(page, login);
+            self.sync.moved = self.sync.triggers.unsent();
+        }
     }
 
     /// Another page is about to replace the one shown (`display`).
@@ -229,9 +244,11 @@ impl Reader {
     /// reader went on from, but its page is a move to send, unless they are
     /// back on the page last sent: that is staying.
     fn sync_landed(&mut self, taken: &Taken, position: &Position) {
+        self.note_sent();
         if taken.passed {
             let back = self.sync.triggers.is_sent(position);
             self.record_sync_seen(&taken.remote, !back);
+            self.sync.triggers.page_replaced();
             self.sync.moved = !back;
         } else {
             self.record_sync_seen(&taken.remote, true);
@@ -271,6 +288,7 @@ impl Reader {
     /// While Off only the page is noted, for when sync is on again.
     pub(super) fn sync_presented(&mut self, now: Instant) {
         let Some(page) = self.shown.clone() else { return };
+        self.note_sent();
         // A preview sits at or just before the real page: nothing of it is
         // handed over or sent, as `lifecycle::save` saves nothing of it.
         let preview = self.bars.pages_stale;
@@ -282,9 +300,9 @@ impl Reader {
         if !preview && !unsaved {
             match std::mem::take(&mut self.sync.transition) {
                 Transition::ServerLanding(taken) => self.sync_landed(&taken, &page.position),
-                Transition::Relayout if !self.sync.moved => self.sync.triggers.laid_out_again(&page.position),
-                Transition::Relayout => {}
+                Transition::Relayout => self.sync.triggers.laid_out_again(&page.position, self.sync.moved),
                 Transition::None => {
+                    self.sync.triggers.shows(&page.position);
                     self.sync.moved |= self.sync.presented.as_ref().is_some_and(|(p, _)| *p != page.position);
                     // Back on the page last sent: nothing is left to send.
                     self.sync.moved &= !self.sync.triggers.is_sent(&page.position);
@@ -370,6 +388,7 @@ impl Reader {
         if self.sync.taken().is_some() {
             return None;
         }
+        self.note_sent();
         let stopped = self.send_stopped();
         let State { book: Some(book), presented: Some((position, progress)), triggers, moved, .. } = &mut self.sync
         else {
@@ -461,8 +480,10 @@ impl Reader {
     /// The server's position was offered and dealt with: later pulls and
     /// pushes for this open see it, and the next open reads it from
     /// `books/<id>.json`. `taken`: the reader went there, so a page still to
-    /// send is given up; otherwise one that was refused may go again.
+    /// send is given up; otherwise one that was refused, or that the record
+    /// replaced, may go again.
     pub(super) fn record_sync_seen(&mut self, remote: &Remote, taken: bool) {
+        self.note_sent();
         // One dismissed on the way to `remote` may be newer: it stays seen.
         let newer = self.sync.book.as_ref().and_then(|book| book.seen.clone());
         let newer = newer.filter(|seen| seen.covers(remote) && seen.timestamp > remote.timestamp);
@@ -502,6 +523,14 @@ impl State {
                     taken.passed = true;
                 }
             }
+        }
+    }
+
+    /// The login the open book syncs with: a page another one was sent isn't
+    /// on this server.
+    fn login_is(&mut self, config: &Config) {
+        if config.has_login() && self.triggers.login_is(&config.login().fingerprint()) {
+            self.moved = self.triggers.unsent();
         }
     }
 

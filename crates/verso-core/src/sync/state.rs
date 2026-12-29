@@ -1,6 +1,6 @@
 //! `<data>/sync-state.json`, owned by the sync thread alone: this device's
 //! id, each book's key by library stamp and [`Matching`], the server's timestamp of our last
-//! push per book, the positions still to send with each book's details, and the server records that
+//! push per book and the place it was for, the positions still to send with each book's details, and the server records that
 //! stopped one of our sends (`refused`, answered from memory when an open or
 //! wake doesn't reach the server; `service` drops them). `pushed`, `refused`
 //! and `backfilled` (the first *Sync now*'s backfill ran) belong to `login`;
@@ -42,6 +42,10 @@ pub struct State {
     /// The server's timestamp of our last push, by book id, or its number
     /// when the server gives none ([`super::next_number`]).
     pub pushed: BTreeMap<String, u64>,
+    /// The position of that push, by book id: which books changed since
+    /// `login` last got them. Missing for a push by an older build.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub places: BTreeMap<String, Position>,
     /// Under Readest, the position of that push (see [`Self::pushed_for`]).
     /// Cleared with the login, not parked: without it, `pushed` decides.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -89,6 +93,8 @@ pub struct State {
 struct ParkedPushed {
     login: String,
     pushed: BTreeMap<String, u64>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    places: BTreeMap<String, Position>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -188,19 +194,19 @@ impl State {
         }
         let old_login = std::mem::replace(&mut self.login, login.to_owned());
         let old_pushed = std::mem::take(&mut self.pushed);
-        let restored =
-            self.parked_pushed.iter().position(|p| p.login == login).map(|i| self.parked_pushed.remove(i).pushed);
+        let old_places = std::mem::take(&mut self.places);
+        let restored = self.parked_pushed.iter().position(|p| p.login == login).map(|i| self.parked_pushed.remove(i));
         let mut changed = !old_pushed.is_empty() || restored.is_some();
         if !old_pushed.is_empty() && !old_login.is_empty() {
             self.parked_pushed.retain(|p| p.login != old_login);
-            self.parked_pushed.push(ParkedPushed { login: old_login, pushed: old_pushed });
+            self.parked_pushed.push(ParkedPushed { login: old_login, pushed: old_pushed, places: old_places });
             if self.parked_pushed.len() > MAX_PARKED_PUSHED {
                 let excess = self.parked_pushed.len() - MAX_PARKED_PUSHED;
                 self.parked_pushed.drain(..excess);
             }
         }
-        if let Some(pushed) = restored {
-            self.pushed = pushed;
+        if let Some(parked) = restored {
+            (self.pushed, self.places) = (parked.pushed, parked.places);
         }
         changed |= !self.refused.is_empty() || self.backfilled;
         self.sent.clear();
@@ -212,6 +218,7 @@ impl State {
     fn forget_parked(&mut self, id: &str) {
         for parked in &mut self.parked_pushed {
             parked.pushed.remove(id);
+            parked.places.remove(id);
         }
         self.parked_pushed.retain(|p| !p.pushed.is_empty());
     }
@@ -263,6 +270,7 @@ impl State {
             };
             if changed {
                 self.pushed.remove(id);
+                self.places.remove(id);
                 self.sent.remove(id);
                 self.last_sent.remove(id);
                 self.refused.remove(id);

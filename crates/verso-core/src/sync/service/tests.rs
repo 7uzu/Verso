@@ -2310,3 +2310,79 @@ fn undated_pushes_and_pulls_start_at_one_after_a_dated_login() {
         }
     }
 }
+
+/// The reader hears which of its pages was sent only for the open and the
+/// login it was sent under, and not once a later page is on its way.
+#[test]
+fn a_sent_page_is_told_to_its_own_open_and_login_until_another_comes() {
+    type Then = fn(&Setup) -> u64;
+    let cases: [(&str, Then, bool); 5] = [
+        ("sent", |_| 1, true),
+        ("another open", |_| 2, false),
+        (
+            "reopened before it went",
+            |t| {
+                t.service.set_open(t.book.clone(), 2);
+                t.service.end_backoff();
+                t.service.wait_idle();
+                2
+            },
+            false,
+        ),
+        (
+            "another login",
+            |t| {
+                lock(&t.config).username = "other".into();
+                1
+            },
+            false,
+        ),
+        (
+            "a later page",
+            |t| {
+                *lock(&t.fake.error) = Some(SyncError::Network("off".into()));
+                t.push("/body/p[2]");
+                1
+            },
+            false,
+        ),
+    ];
+    for (name, then, told) in cases {
+        let t = setup(Some(Direction::Automatic));
+        t.service.set_open(t.book.clone(), 1);
+        t.service.set_page(1, Local { position: Position("/body/p[1]".into()), progress: 5000, at: 1 });
+        let reopened = name.starts_with("reopened");
+        *lock(&t.fake.error) = reopened.then(|| SyncError::Network("off".into()));
+        assert_eq!(t.sync_now().is_ok(), !reopened, "{name}");
+        *lock(&t.fake.error) = None;
+        let generation = then(&t);
+        if reopened {
+            assert!(t.state().pending.is_empty(), "{name}: sent");
+        }
+        let config = lock(&t.config).clone();
+        let sent = t.service.take_sent(generation, &config).map(|(position, _)| position.0);
+        assert_eq!(sent.as_deref(), told.then_some("/body/p[1]"), "{name}");
+        assert_eq!(t.service.take_sent(generation, &config), None, "{name}: once");
+    }
+}
+
+/// Quitting right after *Sync now* queues the page it is still sending: the
+/// server has it by then. Kept over a newer record, or another page, it waits.
+#[test]
+fn quitting_queues_no_page_the_server_has() {
+    let t = setup(Some(Direction::Manual));
+    t.service.set_open(t.book.clone(), 1);
+    let page = |position: &str| Local { position: Position(position.into()), progress: 5000, at: 1 };
+    t.service.set_page(1, page("/body/p[1]"));
+    assert_eq!(t.sync_now(), Ok(()));
+    let queued = |book: &Book, position: &str| {
+        t.service.send(Job::Queue { book: book.clone(), local: page(position) });
+        t.service.wait_idle();
+        t.state().pending.contains_key("a")
+    };
+    assert!(!queued(&t.book, "/body/p[1]"));
+    let phone = Seen { timestamp: 5000, device_id: "PHONE".into(), ..Default::default() };
+    assert!(queued(&Book { seen: Some(phone), ..t.book.clone() }, "/body/p[1]"));
+    // The same page again replaces another one still waiting.
+    assert!(queued(&t.book, "/body/p[2]") && queued(&t.book, "/body/p[1]"));
+}

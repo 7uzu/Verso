@@ -242,6 +242,7 @@ impl Worker {
             return;
         }
         self.state.pending.insert(book.id.clone(), local);
+        self.last_page = Some(book.id.clone());
         self.state.from_backfill.remove(&book.id);
         lock(&self.shared).stopped.remove(&book.id);
         if config.has_login() && config.login().fingerprint() == self.state.login {

@@ -8,8 +8,9 @@
 //! - **Sends.** Opening, returning and reconnecting check. Leaving the app,
 //!   closing and every few minutes of reading send the page once the reader
 //!   moved. A page only looked at, turned back to after its send, or moved by
-//!   a new layout, isn't sent. One whose send a newer record refused goes
-//!   again once the reader stayed over that offer. The jobs go out with sync
+//!   a new layout, isn't sent, nor is one *Sync now* already sent. One whose
+//!   send a newer record refused, or that a newer record replaced, goes again
+//!   once the reader stayed over that offer. The jobs go out with sync
 //!   off too: the service keeps what it can send later.
 //! - **Forms.** A record found while nothing was touched since the book opened
 //!   or the app came back is a card, later a pill. With automatic moves on,
@@ -138,6 +139,11 @@ impl Session {
         } else {
             service.closed(self.opened);
         }
+        if let Some(login) = &login
+            && self.sync.triggers.login_is(&login.fingerprint())
+        {
+            self.sync.moved = self.sync.triggers.unsent();
+        }
         self.sync.login = login;
         self.sync.landing = None;
         self.drop_offer();
@@ -148,11 +154,25 @@ impl Session {
         }
     }
 
+    /// The service sent the page it was handed or given since: it isn't sent
+    /// again. Asked before anything here depends on what counts as sent.
+    fn note_sent(&mut self) {
+        if self.sync.book.is_none() {
+            return;
+        }
+        let config = self.settings.config().get();
+        if let Some((page, login)) = self.store.sync().take_sent(self.opened, &config.progress_sync) {
+            self.sync.triggers.confirmed(page, login);
+            self.sync.moved = self.sync.triggers.unsent();
+        }
+    }
+
     /// A page reached the screen: `new` when another one was shown before it,
     /// `turned` when a turn led there, `relaid` when it is a fixed book's same
     /// page in another layout.
     pub(super) fn sync_presented(&mut self, new: bool, turned: bool, relaid: bool, at: Moment) {
         self.storyteller_presented(new, relaid, at);
+        self.note_sent();
         self.sync_login_changed();
         // A flush asked for in the app isn't followed by a return.
         self.sync.away = false;
@@ -172,9 +192,7 @@ impl Session {
             self.answer_sync(&remote, true);
         } else if new && relaid {
             // The same place in another layout.
-            if !self.sync.moved {
-                self.sync.triggers.laid_out_again(&page.position);
-            }
+            self.sync.triggers.laid_out_again(&page.position, self.sync.moved);
         } else if new {
             // Back on the page last sent: nothing is left to send.
             self.sync.moved = !self.sync.triggers.is_sent(&page.position);
@@ -241,6 +259,7 @@ impl Session {
     /// the record that refused it.
     fn page_due(&mut self) -> bool {
         let Some(page) = self.shown.clone() else { return false };
+        self.note_sent();
         let stopped = self.send_stopped();
         (self.sync.moved || self.sync.triggers.resends(stopped)) && self.sync.triggers.push(&page.position, stopped)
     }
@@ -523,6 +542,9 @@ impl Session {
     /// `taken`: they went to it.
     fn answer_sync(&mut self, remote: &Remote, taken: bool) {
         let seen = Seen::of(remote);
+        if !taken {
+            self.note_sent();
+        }
         let Some(book) = &mut self.sync.book else { return };
         book.seen = Some(seen.clone());
         if !taken {
