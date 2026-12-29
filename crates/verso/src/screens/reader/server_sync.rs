@@ -10,14 +10,15 @@
 //! unless they carry this open's generation and book. A new one goes to the
 //! card (`offer`) while the reader is still on the page it opened at;
 //! otherwise, and always after a wake, the newest waits in `State::pulled`
-//! for the pill (`sync_pill`). An offer dealt with is recorded as `sync_seen` through the
-//! position writer, and one taken only once its page is on screen
-//! (`sync_landed`): given up before, by a failed page, another jump, a close
-//! or another login, it stays unanswered, and a page waiting to be sent stays
-//! too: nothing goes out until then, and later the server's newer record
-//! refuses it. The service also knows the open
-//! book, so *Sync now* from Settings checks it too. Turning sync on or off in Settings starts
-//! or forgets it for the open book; another login drops the old one's offers
+//! for the pill (`sync_pill`). An offer dealt with is recorded as
+//! `sync_seen` through the position writer, and one taken only once its page
+//! is on screen, or the next one if the reader went on before that
+//! (`sync_landed`). Given up before, by a failed page, a close or another
+//! login, it stays unanswered, and a page waiting to be sent stays too:
+//! nothing goes out until then, and later the server's newer record refuses
+//! it. The service also knows the open book, so *Sync now* from Settings
+//! checks it too. Turning sync on or off in Settings starts or forgets it for
+//! the open book; another login drops the old one's offers
 //! and replies and checks again (`login_changed`). A saved highlight change
 //! is told to the service (`Job::Annotated`), whatever the sync settings.
 //!
@@ -50,8 +51,16 @@ enum Transition {
     None,
     /// The same place in another layout.
     Relayout,
-    /// The place of this offer of the server's, which the reader took.
-    ServerLanding(Remote),
+    /// The place of this offer of the server's, or one gone on to from it.
+    ServerLanding(Taken),
+}
+
+/// An offer of the server's the reader took.
+#[derive(Debug)]
+pub(super) struct Taken {
+    remote: Remote,
+    /// The reader went on elsewhere before its page was on screen.
+    passed: bool,
 }
 
 #[derive(Default)]
@@ -66,7 +75,7 @@ pub(super) struct State {
     /// doesn't make its page count as sent.
     moved: bool,
     /// The reader took this offer of the server's and its page isn't here yet.
-    pub landing: Option<Remote>,
+    pub landing: Option<Taken>,
     transition: Transition,
     /// The server's newer position from another device, with our last
     /// push's timestamp, waiting for the pill.
@@ -165,32 +174,34 @@ impl Reader {
 
     /// Another page is about to replace the one shown (`display`).
     pub(super) fn sync_displayed(&mut self, page: &Page, layout_changed: bool) {
-        let landed = matches!(self.sync.transition, Transition::ServerLanding(_));
         if layout_changed {
             // Only a position outlives the layout; a page number is dropped.
             if self.pending_position.is_none() {
                 self.sync.landing = None;
             }
             // A page taken but not on screen yet keeps its meaning.
-            if !landed {
+            if !matches!(self.sync.transition, Transition::ServerLanding(_)) {
                 self.sync.transition = Transition::Relayout;
             }
-        } else if let Some(remote) = self.offer_landed(page) {
-            self.sync.transition = Transition::ServerLanding(remote);
+        } else if let Some(taken) = self.offer_landed(page) {
+            self.sync.transition = Transition::ServerLanding(taken);
         } else {
-            if landed {
+            if let Transition::ServerLanding(taken) = &mut self.sync.transition {
                 // Turned on before the page taken was on screen: the one
-                // presented is still older than it.
+                // presented is still older than it. A repaint is no turn.
+                taken.passed |= self.shown.as_ref().is_some_and(|shown| shown.position != page.position);
                 self.sync.presented = None;
+            } else {
+                self.sync.transition = Transition::None;
             }
-            self.sync.transition = Transition::None;
             // Here too, as a layout may land before this page is on screen.
             self.sync.moved |= self.shown.is_some();
         }
     }
 
-    /// The server's offer the reader took, once `page` is where it leads.
-    fn offer_landed(&mut self, page: &Page) -> Option<Remote> {
+    /// The server's offer the reader took, once `page` is where it leads, or
+    /// where the reader went instead.
+    fn offer_landed(&mut self, page: &Page) -> Option<Taken> {
         let here = self.jump == 0 && self.pending_position.is_none() && self.is_target(page);
         self.sync.landing.take_if(|_| here)
     }
@@ -199,20 +210,28 @@ impl Reader {
     /// for it: an offer that led there has landed.
     pub(super) fn sync_on_target(&mut self) {
         let Some(page) = self.shown.clone() else { return };
-        let Some(remote) = self.offer_landed(&page) else { return };
+        let Some(taken) = self.offer_landed(&page) else { return };
         if self.sync.presented.as_ref().is_some_and(|(position, _)| *position == page.position) {
             // On screen: perhaps no frame follows to present it again.
-            self.sync_landed(&remote, &page.position);
+            self.sync_landed(&taken, &page.position);
         } else {
-            self.sync.transition = Transition::ServerLanding(remote);
+            self.sync.transition = Transition::ServerLanding(taken);
         }
     }
 
     /// The page `position` of the offer taken is on screen: only now is the
-    /// offer dealt with, and the server has the page.
-    fn sync_landed(&mut self, remote: &Remote, position: &Position) {
-        self.record_sync_seen(remote, true);
-        self.sync.on_server(position);
+    /// offer dealt with, and the server has the page. So is an offer the
+    /// reader went on from, but its page is a move to send, unless they are
+    /// back on the page last sent: that is staying.
+    fn sync_landed(&mut self, taken: &Taken, position: &Position) {
+        if taken.passed {
+            let back = self.sync.triggers.is_sent(position);
+            self.record_sync_seen(&taken.remote, !back);
+            self.sync.moved = !back;
+        } else {
+            self.record_sync_seen(&taken.remote, true);
+            self.sync.on_server(position);
+        }
     }
 
     /// The place an offer or the pill leads to, with the way back: its page
@@ -259,7 +278,7 @@ impl Reader {
             matches!(self.sync.transition, Transition::ServerLanding(_)) && page.generation != self.cache.generation;
         if !preview && !unsaved {
             match std::mem::take(&mut self.sync.transition) {
-                Transition::ServerLanding(remote) => self.sync_landed(&remote, &page.position),
+                Transition::ServerLanding(taken) => self.sync_landed(&taken, &page.position),
                 Transition::Relayout if !self.sync.moved => self.sync.triggers.laid_out_again(&page.position),
                 Transition::Relayout => {}
                 Transition::None => {
@@ -460,10 +479,24 @@ impl Reader {
 impl State {
     /// The server's offer the reader took, until its page is on screen.
     fn taken(&self) -> Option<&Remote> {
-        self.landing.as_ref().or(match &self.transition {
-            Transition::ServerLanding(remote) => Some(remote),
+        let taken = self.landing.as_ref().or(match &self.transition {
+            Transition::ServerLanding(taken) => Some(taken),
             _ => None,
-        })
+        });
+        taken.map(|taken| &taken.remote)
+    }
+
+    /// The reader goes somewhere: to `offer`'s page, or on from one taken
+    /// before, which the next page on screen then answers.
+    pub fn go(&mut self, offer: Option<Remote>) {
+        match offer {
+            Some(remote) => self.landing = Some(Taken { remote, passed: false }),
+            None => {
+                if let Some(taken) = &mut self.landing {
+                    taken.passed = true;
+                }
+            }
+        }
     }
 
     /// `page` is on screen and the server has it.

@@ -85,7 +85,7 @@ impl Reader {
         self.go_to_part(page, 0, stepping, None, cx);
     }
     /// `go_to` a part of a PDF page (`LAST_PART` for its last). `landing`:
-    /// the server's offer leads there; going anywhere else gives up one.
+    /// the server's offer leads there; going anywhere else passes one by.
     pub(super) fn go_to_part(
         &mut self,
         page: usize,
@@ -100,12 +100,12 @@ impl Reader {
         let page = page.min(self.pages - 1);
         if (self.target, self.target_part) == (page, part) {
             if landing.is_some() {
-                self.sync.landing = landing;
+                self.sync.go(landing);
                 self.sync_on_target();
             }
             return;
         }
-        self.sync.landing = landing;
+        self.sync.go(landing);
         self.back = None;
         self.jump = 0;
         self.jump_destination = None;
@@ -154,7 +154,7 @@ impl Reader {
         landing: Option<Remote>,
         cx: &mut EventCx,
     ) -> bool {
-        self.sync.landing = landing;
+        self.sync.go(landing);
         self.pending_turn = false;
         if self.layout.busy() {
             // Page numbers will change. Keep only the stable text destination;

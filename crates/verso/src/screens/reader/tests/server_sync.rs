@@ -651,6 +651,39 @@ fn turning_on_from_an_unseen_landing_sends_only_the_next_page() {
     }
 }
 
+/// Going on before an accepted offer's page is on screen answers the offer once
+/// the next page is: that one is sent, not refused for the offer. Back on the
+/// page last sent, the reader stayed: a page left waiting still goes.
+#[test]
+fn going_on_before_an_offer_lands_answers_it() {
+    let theme = Theme::for_dpi(150);
+    for (displayed, to, expected) in [(false, 10, "page-10"), (true, 10, "page-10"), (false, 1, "page-1")] {
+        let case = format!("displayed {displayed}, to {to}");
+        let reach: Box<Reach> =
+            Box::new(|trigger, _, _| if trigger == Trigger::Sleep { Err(Offline) } else { Ok(None) });
+        let t = setup_with(Some(Direction::Automatic), reach);
+        let mut reader = opened_at_0(&t);
+        show(&mut reader, 1);
+        reader.on_sleep();
+        take_offer(&mut reader, true, Some("/s"));
+        if displayed {
+            jumped(&mut reader, test_page(1, 9));
+        }
+        test_cx(&theme, |cx| {
+            reader.go(to, cx);
+            reader.receive(Reply::Page(test_page(1, to)), cx);
+        });
+        // A page still on screen needs no new frame.
+        assert_eq!(seen(&reader).is_some(), to == 1, "{case}");
+        reader.after_present();
+        assert!(seen(&reader).is_some(), "{case}");
+        t.service.wait_idle();
+        assert_eq!(t.state().pending.contains_key("a"), to == 1, "{case}");
+        reader.close().unwrap();
+        assert_eq!(sent(&t), [expected], "{case}");
+    }
+}
+
 /// KOReader's position is news to the server: its page is sent.
 #[test]
 fn an_accepted_koreader_offer_is_sent() {
@@ -782,14 +815,13 @@ fn an_offer_is_recorded_no_sooner_than_its_place() {
     }
 }
 
-/// An offer whose page never comes, or that the reader turned away from,
-/// stops holding sends back. It isn't recorded, and a page an offline sleep
+/// An offer whose page never comes stops holding sends back. It isn't recorded, and a page an offline sleep
 /// left waiting still waits.
 #[test]
 fn an_offer_given_up_lets_pages_go_again() {
     type GiveUp = fn(&mut Reader, &mut EventCx);
     // The page sent at close: one not queued before, and one that waited.
-    let ways: [(&str, Option<&str>, GiveUp, [&str; 2]); 4] = [
+    let ways: [(&str, Option<&str>, GiveUp, [&str; 2]); 3] = [
         (
             "error",
             Some("/s"),
@@ -815,15 +847,6 @@ fn an_offer_given_up_lets_pages_go_again() {
                 display(r, page);
             },
             ["page-1b", "page-1"],
-        ),
-        (
-            "turned",
-            Some("/s"),
-            |r, cx| {
-                r.go(10, cx);
-                r.receive(Reply::Page(test_page(1, 10)), cx);
-            },
-            ["page-10", "page-10"],
         ),
     ];
     for (name, position, give_up, expected) in ways {

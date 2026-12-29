@@ -591,7 +591,9 @@ impl Reader {
         }
         if layout_changed && let Some(position) = self.pending_position.take() {
             let landing = self.sync.landing.take();
-            self.jump_to(None, position, landing, cx);
+            self.jump_to(None, position, None, cx);
+            // The same jump goes on.
+            self.sync.landing = landing;
         }
         if let Some(step) = queued {
             self.step(step, cx);
