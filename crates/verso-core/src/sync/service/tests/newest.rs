@@ -261,7 +261,7 @@ fn a_round_finds_every_move_on_a_server_without_times() {
             let config = lock(&t.config).clone();
             t.service.offers(&config).pop().map(|(_, remote)| remote)
         };
-        let mut last = 0;
+
         for place in ["/body/p[8]", "/body/p[9]", "/body/p[8]"] {
             t.kindle("b.epub", 0);
             lock(&t.fake.records).get_mut("b.epub").unwrap().position = Some(Position(place.into()));
@@ -269,7 +269,7 @@ fn a_round_finds_every_move_on_a_server_without_times() {
             assert_eq!(found.position, Some(Position(place.into())));
             assert_eq!((found.newest, found.time()), (false, None));
             assert_eq!(offered().as_ref(), Some(&found), "saved={saved}: kept until it is answered");
-            last = found.timestamp;
+
             let seen = Seen::of(&found);
             if saved {
                 *lock(&t.stored) = Some(seen);
@@ -279,7 +279,7 @@ fn a_round_finds_every_move_on_a_server_without_times() {
             assert_eq!(offered(), None, "saved={saved}: answered at {place}");
         }
         lock(&t.config).username = "someone".into();
-        assert!(offered().is_some_and(|found| found.timestamp > last), "saved={saved}: another account's record");
+        assert!(offered().is_some_and(|found| found.timestamp == 1), "saved={saved}: another account's record");
     }
 }
 

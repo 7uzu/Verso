@@ -209,10 +209,18 @@ impl State {
         self.backfilled = false;
         changed
     }
+    fn forget_parked(&mut self, id: &str) {
+        for parked in &mut self.parked_pushed {
+            parked.pushed.remove(id);
+        }
+        self.parked_pushed.retain(|p| !p.pushed.is_empty());
+    }
+
     /// The book's key for the file at `path`, computed when the file's stamp
     /// or `matching` isn't the cached one's (a changed file gets a new key).
     /// A file name key is always computed: a renamed file keeps its stamp.
-    /// A new key forgets the book's `pushed` and `refused`. `compute` is
+    /// A change of matching alone preserves the timestamps parked by login.
+    /// A changed file with a new key forgets the book's `pushed` and `refused`. `compute` is
     /// `Server::book_key`. Returns the key and whether the state changed
     /// (and needs saving): a file name key computed again for the same file
     /// changes nothing.
@@ -224,26 +232,48 @@ impl State {
         matching: Matching,
         compute: impl FnOnce() -> io::Result<Key>,
     ) -> io::Result<(Key, bool)> {
-        if let Some(cached) =
-            self.keys.get(id).filter(|c| c.stamp == *stamp && c.matching == matching && matching == Matching::Contents)
+        if let Some(cached) = self
+            .keys
+            .get_mut(id)
+            .filter(|c| c.stamp == *stamp && c.matching == matching && matching == Matching::Contents)
         {
-            return Ok((cached.key.clone(), false));
+            let key = cached.key.clone();
+            if cached.path.as_deref() == Some(path) {
+                return Ok((key, false));
+            }
+            let renamed = cached.path.as_deref().is_some_and(|old| old.file_name() != path.file_name());
+            cached.path = Some(path.to_owned());
+            if renamed {
+                self.forget_parked(id);
+            }
+            return Ok((key, true));
         }
         let key = compute()?;
         let fresh = CachedKey { stamp: stamp.clone(), key: key.clone(), matching, path: Some(path.to_owned()) };
-        match self.keys.get(id) {
-            Some(cached) if *cached == fresh => return Ok((key, false)),
-            Some(cached) if cached.key != key || cached.matching != matching => {
+        if let Some(cached) = self.keys.get(id) {
+            if *cached == fresh {
+                return Ok((key, false));
+            }
+            let replaced = cached.stamp != *stamp;
+            let renamed = cached.path.as_deref().is_some_and(|old| old.file_name() != path.file_name());
+            let changed = if cached.matching == matching {
+                cached.key != key
+            } else {
+                replaced || (matching == Matching::Filename && renamed)
+            };
+            if changed {
                 self.pushed.remove(id);
                 self.sent.remove(id);
                 self.last_sent.remove(id);
                 self.refused.remove(id);
-                for parked in &mut self.parked_pushed {
-                    parked.pushed.remove(id);
-                }
-                self.parked_pushed.retain(|p| !p.pushed.is_empty());
             }
-            _ => {}
+            // The active key may still hold while the other matching's key changed.
+            if changed
+                || (cached.matching == Matching::Filename && replaced)
+                || (cached.matching == Matching::Contents && renamed)
+            {
+                self.forget_parked(id);
+            }
         }
         self.keys.insert(id.to_owned(), fresh);
         Ok((key, true))

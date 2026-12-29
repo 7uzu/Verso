@@ -1848,8 +1848,12 @@ impl Worker {
                         if let Some(timestamp) = timestamp {
                             self.note_clock(config, timestamp, asked.elapsed());
                         }
-                        let timestamp =
-                            timestamp.unwrap_or_else(|| next_number(self.newest_seen(id, seen).as_ref(), pushed));
+                        let timestamp = timestamp.unwrap_or_else(|| {
+                            let latest = self.newest_seen(id, seen, |s| {
+                                s.covers_key(config.matching, Some(key), Some(&fingerprint))
+                            });
+                            next_number(latest.as_ref(), pushed)
+                        });
                         let stale = readest && pre_timestamp.is_some_and(|t| t >= timestamp);
                         let kept = if first || stale {
                             self.in_time()?;
@@ -1998,7 +2002,8 @@ impl Worker {
         if !remote.undated {
             return remote;
         }
-        remote.number(self.newest_seen(id, seen).as_ref(), pushed)
+        let latest = self.newest_seen(id, seen, |s| s.covers(&remote));
+        remote.number(latest.as_ref(), pushed)
     }
 
     /// Asks the server for the book's record and replies with it; false,

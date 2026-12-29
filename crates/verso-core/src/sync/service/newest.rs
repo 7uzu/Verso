@@ -149,15 +149,15 @@ impl Worker {
     /// `books/<id>.json`, one not saved there yet and the record kept to be
     /// offered. After an older one, the number would be one already answered,
     /// or the answer to the kept record would end a later one too.
-    /// Elsewhere it is `seen`.
-    pub(super) fn newest_seen(&self, id: &str, seen: Option<&Seen>) -> Option<Seen> {
+    /// Elsewhere it is `seen`. Only the current key and login count.
+    pub(super) fn newest_seen(&self, id: &str, seen: Option<&Seen>, covers: impl Fn(&Seen) -> bool) -> Option<Seen> {
         if !self.hooks.newest {
-            return seen.cloned();
+            return seen.filter(|s| covers(s)).cloned();
         }
         let stored = (self.hooks.seen)(id);
         let kept = self.state.refused.get(id).map(Seen::of);
         let known = [seen, stored.as_ref(), self.settled.get(id), kept.as_ref()];
-        known.into_iter().flatten().max_by_key(|seen| seen.timestamp).cloned()
+        known.into_iter().flatten().filter(|s| covers(s)).max_by_key(|seen| seen.timestamp).cloned()
     }
 
     /// Whether the reader hasn't dealt with `remote` yet.

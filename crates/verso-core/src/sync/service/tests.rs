@@ -2220,3 +2220,32 @@ fn storyteller_sync_skips_storyteller_books_in_kosync_and_readest() -> anyhow::R
     assert_eq!(filtered, vec!["b"]);
     Ok(())
 }
+
+#[test]
+fn undated_pushes_and_pulls_start_at_one_after_a_dated_login() {
+    for newest in [false, true] {
+        for push in [false, true] {
+            let mut t = setup_as(Some(Direction::Automatic), Box::new(|_, _, _| Ok(None)), newest, |_| {});
+            t.record("PHONE", 1_700_000_000);
+            t.pull(Trigger::Open);
+            let [Reply::Pulled { remote: Some(old), .. }] = &t.service.take_replies()[..] else {
+                panic!("dated record")
+            };
+            t.book.seen = Some(Seen::of(old));
+            *lock(&t.stored) = t.book.seen.clone();
+            lock(&t.config).username = "another".into();
+            *lock(&t.fake.undated) = true;
+            if push {
+                lock(&t.fake.records).clear();
+                t.push("/body/p[1]");
+                assert_eq!(t.state().pushed["a"], 1);
+            } else {
+                t.pull(Trigger::Open);
+                let [Reply::Pulled { remote: Some(new), .. }] = &t.service.take_replies()[..] else {
+                    panic!("undated record")
+                };
+                assert_eq!(new.timestamp, 1);
+            }
+        }
+    }
+}

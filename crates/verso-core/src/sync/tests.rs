@@ -115,6 +115,11 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty_but_an_unreadable_on
     let mut old = State::load(&path)?;
     assert_eq!(old.key("b1", &book, &stamp, contents, || panic!("cached"))?.0.0, "k");
 
+    assert_eq!(old.cached_path("b1"), Some(book.as_path()));
+    let moved = Path::new("new").join(book.file_name().unwrap());
+    assert_eq!(old.key("b1", &moved, &stamp, contents, || panic!("cached"))?, (Key("k".into()), true));
+    assert_eq!(old.cached_path("b1"), Some(moved.as_path()));
+
     // Parked pushed survives a save and load; a missing or broken field
     // loads empty without failing the file.
     let mut parked = State::default();
@@ -696,4 +701,54 @@ fn login_log_label_hides_the_login_and_tells_logins_apart() -> anyhow::Result<()
     assert!(crosspoint.has_login());
     assert_eq!(crate::sync::kosync::base(&crosspoint), CROSSPOINT_SERVER);
     Ok(())
+}
+
+#[test]
+fn changing_matching_preserves_pushes_until_the_other_key_changes() -> anyhow::Result<()> {
+    use Matching::*;
+    let stamp = Stamp { size: 10, modified_secs: 1, modified_nanos: 0 };
+    let book = Path::new("book.epub");
+    for (active, other) in [(Contents, Filename), (Filename, Contents)] {
+        let mut state = State::default();
+        for (login, matching, previous, timestamp) in [
+            ("active", active, None, 1),
+            ("other", other, None, 2),
+            ("active", active, Some(1), 3),
+            ("other", other, Some(2), 4),
+            ("active", active, Some(3), 5),
+        ] {
+            state.for_login(login);
+            state.key("a", book, &stamp, matching, || Ok(Key(login.into())))?;
+            assert_eq!(state.pushed.insert("a".into(), timestamp), previous);
+        }
+        match active {
+            Contents => state.key("a", Path::new("renamed.epub"), &stamp, active, || panic!("cached"))?,
+            Filename => {
+                state.key("a", book, &Stamp { size: 20, ..stamp.clone() }, active, || Ok(Key("active".into())))?
+            }
+        };
+        assert_eq!(state.pushed["a"], 5);
+        state.for_login("other");
+        assert!(state.pushed.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn undated_percentages_are_compared_in_basis_points() {
+    for (p, expected) in
+        [(f64::NAN, None), (f64::INFINITY, None), (-0.3, Some(0)), (2.0, Some(10000)), (0.12346, Some(1235))]
+    {
+        assert_eq!(Seen::of(&remote(1, "PHONE", None, Some(p))).percent, expected);
+    }
+    let record = Remote { undated: true, ..remote(0, "PHONE", None, Some(0.2)) };
+    let mut dismissed = Seen::of(&record.clone().number(None, 0));
+    for p in [0.4, 0.1] {
+        let moved = Remote { percent: Some(p), ..record.clone() }.number(Some(&dismissed), 0);
+        assert_eq!(moved.timestamp, dismissed.timestamp + 1);
+        assert!(fresh(&moved, "HERE", Some(&dismissed), 0));
+        dismissed = Seen::of(&moved);
+        let again = moved.number(Some(&dismissed), 0);
+        assert!(!fresh(&again, "HERE", Some(&dismissed), 0));
+    }
 }
