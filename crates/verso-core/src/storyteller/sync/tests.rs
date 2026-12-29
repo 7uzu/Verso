@@ -336,6 +336,7 @@ fn offline_pending_queue_persists_backs_off_and_flushes_on_reconnect() {
         vec![Duration::from_secs(60)],
     );
     service2.drain();
+    assert_eq!(service2.high_water("book-1"), 2000);
     let before_reconnect = wakes2.load(Ordering::SeqCst);
     assert_eq!(service2.status().pending_count, 1);
     service2.send(SyncJob::Reconnected);
@@ -344,6 +345,18 @@ fn offline_pending_queue_persists_backs_off_and_flushes_on_reconnect() {
     assert_eq!(service2.status().pending_count, 0);
     assert_eq!(last_body.lock_unpoisoned().as_ref().map(|p| p.timestamp), Some(2000));
     assert!(wakes2.load(Ordering::SeqCst) > before_reconnect, "flush status clear must wake bridge");
+    service2.send(SyncJob::Settled { book_id: "book-1".into(), timestamp_ms: 3000, taken: false });
+    service2.drain();
+    assert_eq!(service2.high_water("book-1"), 3000);
+    let before_push = wakes2.load(Ordering::SeqCst);
+    service2.send(SyncJob::Push {
+        book_id: "book-1".into(),
+        source: source(),
+        position: pos("ch2.xhtml", None, Some(0.6), 4000),
+    });
+    service2.drain();
+    assert_eq!(service2.high_water("book-1"), 4000);
+    assert_eq!(wakes2.load(Ordering::SeqCst), before_push);
     service2.quit();
 }
 
@@ -424,17 +437,18 @@ fn unauthorized_401_pauses_auto_sync_until_credentials_change() {
 }
 
 #[test]
-fn rejected_book_400_or_422_drops_only_that_book_and_flushes_rest() {
-    let bad_uuid = "11111111-1111-1111-1111-111111111111";
-    let good_posts = Arc::new(AtomicUsize::new(0));
-    let good_srv = good_posts.clone();
-    let server = Server::answering(move |r| match (r.method.as_str(), r.path.as_str()) {
-        ("POST", p) if p == format!("/api/v2/books/{bad_uuid}/positions") => Reply::Status(422),
-        ("POST", p) if p == format!("/api/v2/books/{UUID}/positions") => {
-            good_srv.fetch_add(1, Ordering::SeqCst);
-            Reply::Status(204)
+fn rejected_books_drop_and_unreadable_books_stay_queued_without_blocking_later_books() {
+    let server = Server::answering(move |r| {
+        let id = r.path.split('/').nth(4).unwrap();
+        match (&id[..1], r.method.as_str()) {
+            ("1", _) => Reply::Status(422),
+            ("2", _) => Reply::Status(413),
+            ("3" | "4", "POST") => Reply::Status(409),
+            ("3", "GET") => Reply::Ok(b"invalid".to_vec()),
+            ("4", "GET") | ("5", "POST") => Reply::Ok(vec![b' '; MAX_POSITION_BYTES as usize + 1]),
+            ("6", "POST") => Reply::Status(204),
+            _ => Reply::Status(500),
         }
-        _ => Reply::Status(404),
     });
 
     let dir = tempfile::tempdir().unwrap();
@@ -451,25 +465,38 @@ fn rejected_book_400_or_422_drops_only_that_book_and_flushes_rest() {
         vec![Duration::from_secs(60)],
     );
 
-    // Queue a book that sorts first and gets 422, followed by a good book.
-    service.send(SyncJob::Push {
-        book_id: "a-bad".into(),
-        source: StorytellerSource { server_id: SERVER_ID.into(), book_uuid: bad_uuid.into(), edition: Edition::Ebook },
-        position: pos("ch1.xhtml", None, Some(0.1), 1000),
-    });
-    service.send(SyncJob::Push {
-        book_id: "b-good".into(),
-        source: source(),
-        position: pos("ch1.xhtml", Some("s1"), Some(0.2), 2000),
-    });
+    for id in 1..=6 {
+        service.send(SyncJob::Push {
+            book_id: id.to_string(),
+            source: StorytellerSource { book_uuid: format!("{id}1111111-1111-1111-1111-111111111111"), ..source() },
+            position: pos("ch1.xhtml", None, Some(0.1), 1000),
+        });
+    }
     service.drain();
-    assert_eq!(service.status().pending_count, 2);
+    assert_eq!(service.status().pending_count, 6);
 
     net.set(true);
-    service.send(SyncJob::Reconnected);
+    service.send(SyncJob::SyncNow { request_id: 1, open: None });
     service.drain();
-    assert_eq!(good_posts.load(Ordering::SeqCst), 1);
-    assert_eq!(service.status().pending_count, 0);
+    let state = SyncState::load(&SyncState::path(dir.path()));
+    assert_eq!(state.pending.keys().map(String::as_str).collect::<Vec<_>>(), ["3", "4", "5"]);
+    assert_eq!(state.pushed["6"], 1000);
+    assert_eq!(service.take_events(), [SyncEvent::SyncNowDone { request_id: 1, result: Ok(()) }]);
+
+    // Only unreadable books remain. Report the last error without scheduling a retry.
+    service.send(SyncJob::SyncNow { request_id: 2, open: None });
+    service.drain();
+    assert_eq!(
+        service.take_events(),
+        [SyncEvent::SyncNowDone { request_id: 2, result: Err(PositionSyncError::TooLarge) }]
+    );
+    service.send(SyncJob::Push {
+        book_id: "6".into(),
+        source: StorytellerSource { book_uuid: "61111111-1111-1111-1111-111111111111".into(), ..source() },
+        position: pos("ch2.xhtml", None, Some(0.2), 2000),
+    });
+    service.drain();
+    assert_eq!(SyncState::load(&SyncState::path(dir.path())).pushed["6"], 2000);
     service.quit();
 }
 
@@ -551,6 +578,10 @@ fn sync_now_skips_double_get_on_409_conflict_and_persists_settled_and_sign_out()
     }));
     assert!(events.contains(&SyncEvent::SyncNowDone { request_id: 7, result: Ok(()) }));
 
+    service.send(SyncJob::Settled { book_id: "book-1".into(), timestamp_ms: 4_000, taken: true });
+    service.drain();
+    assert_eq!(service.offers()[0].position, remote);
+
     // Settling the offer persists `seen` across restart so pulling the same remote doesn't re-offer it.
     service.send(SyncJob::Settled { book_id: "book-1".into(), timestamp_ms: 5_000, taken: false });
     service.drain();
@@ -578,6 +609,7 @@ fn sync_now_skips_double_get_on_409_conflict_and_persists_settled_and_sign_out()
     // SignOut clears persisted state across restart.
     service2.send(SyncJob::SignOut);
     service2.drain();
+    assert_eq!(service2.high_water("book-1"), 0);
     service2.quit();
 
     let reloaded = SyncState::load(&state_path);
@@ -585,6 +617,42 @@ fn sync_now_skips_double_get_on_409_conflict_and_persists_settled_and_sign_out()
     assert!(reloaded.offers.is_empty());
     assert!(reloaded.pending.is_empty());
     assert!(reloaded.server_key.is_empty());
+}
+
+#[test]
+fn reconnect_preserves_server_backoff_and_retry_after_respects_the_current_step() {
+    use PositionSyncError::*;
+    let dir = tempfile::tempdir().unwrap();
+    let now = Instant::now();
+    let hooks = Hooks {
+        credentials: Box::new(|| None),
+        network: ToggleNetwork::new(false),
+        is_frozen: Box::new(|| true),
+        clock: Box::new(move || now),
+        asleep: Box::new(|| Duration::ZERO),
+        backoff: DEFAULT_BACKOFF.to_vec(),
+        waker: Waker::new(|| {}),
+    };
+    let mut worker = Worker::new(SyncState::path(dir.path()), hooks, Arc::default(), mpsc::channel().1);
+    worker.queue_push("book".into(), source(), pos("ch.xhtml", None, None, 1000));
+    for (error, delay) in [
+        (TooManyRequests { retry_after: Some(0) }, DEFAULT_BACKOFF[0]),
+        (TooManyRequests { retry_after: Some(0) }, DEFAULT_BACKOFF[1]),
+        (TooManyRequests { retry_after: None }, DEFAULT_BACKOFF[2]),
+        (TooManyRequests { retry_after: Some(u64::MAX) }, MAX_RETRY_AFTER),
+        (Status(503), DEFAULT_BACKOFF[2]),
+        (Forbidden, DEFAULT_BACKOFF[2]),
+        (NotSecure, DEFAULT_BACKOFF[2]),
+        (Elsewhere, DEFAULT_BACKOFF[2]),
+        (Status(405), DEFAULT_BACKOFF[2]),
+    ] {
+        worker.record_error(&error, false);
+        worker.handle(SyncJob::Reconnected);
+        assert_eq!(worker.wait_duration(), Some(delay), "{error:?}");
+    }
+    worker.record_error(&Network("offline".into()), false);
+    worker.handle(SyncJob::Reconnected);
+    assert_eq!(worker.wait_duration(), None);
 }
 
 #[test]

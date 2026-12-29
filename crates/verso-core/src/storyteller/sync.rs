@@ -8,12 +8,13 @@
 //! - Conflicts resolve by last-update-wins ([`resolve_conflict`]): strictly
 //!   newer local wins on push, strictly newer remote is offered to the reader,
 //!   and equal timestamps are a no-op. A `409` on `POST` means the server has a
-//!   newer position, so the worker drops the stale push and immediately `GET`s
-//!   the server's position to offer it.
+//!   newer position, so the worker immediately fetches it with `GET`.
+//!   Unreadable replies leave that book queued without scheduling a retry
+//!   or blocking later books.
 //! - Offline pushes coalesce per book in `storyteller-sync-state.json`
-//!   (written atomically while the store isn't frozen), back off on network/5xx
-//!   errors (1, 5, 15 min, or `Retry-After` up to 1 h), and flush on
-//!   [`SyncJob::Reconnected`] or when the timer expires.
+//!   (written atomically while the store isn't frozen), back off on network and server
+//!   errors (1, 5, 15 min, extended by `Retry-After` up to 1 h), and flush
+//!   when the timer expires. Only network delays end on [`SyncJob::Reconnected`].
 //! - A `401 Unauthorized` pauses automatic sync without losing queued pushes
 //!   until the login changes ([`SyncJob::CredentialsChanged`]) or the user runs
 //!   a manual sync ([`SyncJob::SyncNow`]).
@@ -59,7 +60,7 @@ const MAX_PENDING: usize = 500;
 const MAX_TRACKED_BOOKS: usize = 5_000;
 const MAX_EVENTS: usize = 32;
 
-/// Default backoff steps for network / 5xx failures.
+/// Default backoff steps for network and server failures.
 const DEFAULT_BACKOFF: [Duration; 3] =
     [Duration::from_secs(60), Duration::from_secs(5 * 60), Duration::from_secs(15 * 60)];
 /// Longest server `Retry-After` honoured.
@@ -495,9 +496,9 @@ pub enum PositionSyncError {
     NotFound,
     /// 429, with `Retry-After` in seconds if provided.
     TooManyRequests { retry_after: Option<u64> },
-    /// TLS or insecure-transport failure (non-retryable).
+    /// TLS or insecure-transport failure.
     NotSecure,
-    /// Server reply exceeded the position size limit (non-retryable).
+    /// Server reply exceeded the position size limit.
     TooLarge,
     /// Redirected to another origin or invalid redirect.
     Elsewhere,
@@ -518,8 +519,13 @@ impl PositionSyncError {
     /// pushes queued for retry.
     pub fn is_retryable(&self) -> bool {
         match self {
-            Self::Network(_) | Self::TooManyRequests { .. } => true,
-            Self::Status(code) => *code >= 500 || *code == 408,
+            Self::Status(400 | 413 | 422) => false,
+            Self::Network(_)
+            | Self::TooManyRequests { .. }
+            | Self::Forbidden
+            | Self::NotSecure
+            | Self::Elsewhere
+            | Self::Status(_) => true,
             _ => false,
         }
     }
@@ -792,6 +798,7 @@ enum Message {
 struct Shared {
     events: Vec<SyncEvent>,
     offers: BTreeMap<String, SyncOffer>,
+    high_water: BTreeMap<String, u64>,
     status: SyncStatus,
     dead: bool,
     pending_sync_now: Vec<u64>,
@@ -925,6 +932,11 @@ impl SyncService {
         self.shared.lock_unpoisoned().status.clone()
     }
 
+    /// Latest published push, settled offer or queued position in UTC milliseconds.
+    pub fn high_water(&self, book_id: &str) -> u64 {
+        self.shared.lock_unpoisoned().high_water.get(book_id).copied().unwrap_or(0)
+    }
+
     /// Remembered remote offers, for offline opens or badges.
     pub fn offers(&self) -> Vec<SyncOffer> {
         self.shared.lock_unpoisoned().offers.values().cloned().collect()
@@ -968,8 +980,7 @@ struct Worker {
     auth_paused: bool,
     /// Current backoff step index into `hooks.backoff`.
     backoff_step: usize,
-    /// Wait deadline for retries, and whether it came from `Retry-After`
-    /// (which survives `Reconnected`) vs a network error (which `Reconnected` clears).
+    /// Retry deadline and whether the failure was a network error.
     backoff_until: Option<(Instant, bool)>,
     last_error: Option<PositionSyncError>,
 }
@@ -1052,8 +1063,22 @@ impl Worker {
             pending_count: self.state.pending.len(),
             last_error: self.last_error.clone(),
         };
+        // The three source maps are bounded. Build outside the bridge lock and
+        // swap even when an online push left the visible status unchanged.
+        let mut high_water = self.state.pushed.clone();
+        for (id, timestamp) in self
+            .state
+            .seen
+            .iter()
+            .map(|(id, &ts)| (id, ts))
+            .chain(self.state.pending.iter().map(|(id, p)| (id, p.position.timestamp)))
+        {
+            let entry = high_water.entry(id.clone()).or_default();
+            *entry = (*entry).max(timestamp);
+        }
         let changed = {
             let mut shared = self.shared.lock_unpoisoned();
+            std::mem::swap(&mut shared.high_water, &mut high_water);
             let changed = shared.offers != self.state.offers || shared.status != status;
             if changed {
                 shared.offers = self.state.offers.clone();
@@ -1130,7 +1155,9 @@ impl Worker {
             }
             SyncJob::Settled { book_id, timestamp_ms, taken } => {
                 self.state.record_seen(book_id.clone(), timestamp_ms);
-                self.state.offers.remove(&book_id);
+                if self.state.offers.get(&book_id).is_some_and(|o| o.position.timestamp <= timestamp_ms) {
+                    self.state.offers.remove(&book_id);
+                }
                 if taken && self.state.pending.get(&book_id).is_some_and(|p| p.position.timestamp <= timestamp_ms) {
                     self.state.pending.remove(&book_id);
                 }
@@ -1140,6 +1167,7 @@ impl Worker {
             SyncJob::CredentialsChanged => {
                 if let Some(creds) = self.sync_credentials()
                     && creds.enabled
+                    && !self.in_backoff()
                     && !self.auth_paused
                     && !self.state.pending.is_empty()
                 {
@@ -1148,8 +1176,7 @@ impl Worker {
                 self.publish();
             }
             SyncJob::Reconnected => {
-                // Clear network-error backoff; preserve server Retry-After.
-                if self.backoff_until.is_some_and(|(_, retry_after)| !retry_after) {
+                if self.backoff_until.is_some_and(|(_, network)| network) {
                     self.backoff_until = None;
                     self.backoff_step = 0;
                 }
@@ -1280,6 +1307,8 @@ impl Worker {
             }
         };
         let client = Client::new(&creds.login);
+        let mut succeeded = false;
+        let mut unreadable = None;
         let ids: Vec<String> = self.state.pending.keys().cloned().collect();
         for book_id in ids {
             let Some(item) = self.state.pending.get(&book_id).cloned() else {
@@ -1290,53 +1319,52 @@ impl Worker {
                 self.save();
                 continue;
             }
-            match client.post_position(&item.book_uuid, &item.position) {
+            let result = match client.post_position(&item.book_uuid, &item.position) {
                 Ok(PushOutcome::Saved) => {
-                    self.record_success();
-                    self.state.pending.remove(&book_id);
                     self.state.record_pushed(book_id.clone(), item.position.timestamp);
                     self.state.offers.remove(&book_id);
-                    self.save();
+                    Ok(None)
                 }
                 Ok(PushOutcome::Conflict) => {
+                    conflicted.insert(book_id.clone());
+                    client.get_position(&item.book_uuid)
+                }
+                Err(e) => Err(e),
+            };
+            match result {
+                Ok(remote) => {
+                    succeeded = true;
                     self.record_success();
-                    // Server has a newer (or equal-timestamp differing) position.
                     self.state.pending.remove(&book_id);
                     self.save();
-                    // Immediately fetch the server's position to offer it if newer.
-                    match client.get_position(&item.book_uuid) {
-                        Ok(Some(remote)) => {
-                            let generation = open_gen.and_then(|(id, g)| (id == book_id).then_some(g));
-                            self.apply_remote(
-                                &book_id,
-                                &item.book_uuid,
-                                remote,
-                                Some(item.position.timestamp),
-                                generation,
-                            );
-                            conflicted.insert(book_id);
-                        }
-                        Ok(None) => {
-                            conflicted.insert(book_id);
-                        }
-                        Err(e) => {
-                            self.record_error(&e, manual);
-                            return Err(e);
-                        }
+                    if let Some(remote) = remote {
+                        let generation = open_gen.and_then(|(id, g)| (id == book_id).then_some(g));
+                        self.apply_remote(&book_id, &item.book_uuid, remote, Some(item.position.timestamp), generation);
                     }
                 }
                 Err(
-                    PositionSyncError::NotFound | PositionSyncError::BadBook | PositionSyncError::Status(400 | 422),
+                    PositionSyncError::NotFound
+                    | PositionSyncError::BadBook
+                    | PositionSyncError::Status(400 | 413 | 422),
                 ) => {
-                    // Book doesn't exist or server rejected this payload: drop only this book.
                     self.state.pending.remove(&book_id);
                     self.save();
+                }
+                Err(e @ (PositionSyncError::TooLarge | PositionSyncError::Malformed)) => {
+                    unreadable = Some(e);
                 }
                 Err(e) => {
                     self.record_error(&e, manual);
                     return Err(e);
                 }
             }
+        }
+        if !succeeded && let Some(e) = unreadable {
+            // A manual flush can bypass an earlier retry deadline. Do not
+            // let that timer retry an unreadable book in the background.
+            self.backoff_until = None;
+            self.record_error(&e, manual);
+            return Err(e);
         }
         Ok(conflicted)
     }
@@ -1464,16 +1492,14 @@ impl Worker {
                 }
             }
             PositionSyncError::TooManyRequests { retry_after } => {
-                let delay = retry_after
-                    .map(|s| Duration::from_secs(s).min(MAX_RETRY_AFTER))
-                    .unwrap_or_else(|| self.next_backoff_delay());
-                let now = self.real_now();
-                self.backoff_until = Some((now + delay, retry_after.is_some()));
+                let step = self.next_backoff_delay();
+                let delay = retry_after.map(Duration::from_secs).unwrap_or(step).clamp(step, MAX_RETRY_AFTER.max(step));
+                self.backoff_until = Some((self.real_now() + delay, false));
             }
             e if e.is_retryable() => {
                 let delay = self.next_backoff_delay();
-                let now = self.real_now();
-                self.backoff_until = Some((now + delay, false));
+                let network = matches!(e, PositionSyncError::Network(_));
+                self.backoff_until = Some((self.real_now() + delay, network));
             }
             _ => {}
         }
