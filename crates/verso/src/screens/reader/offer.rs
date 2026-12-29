@@ -228,7 +228,7 @@ impl Reader {
                 self.offer_dropped(Some(source));
                 self.pill_locate(cx);
             }
-            offer::Located::Record(source) => self.offer_record(source),
+            offer::Located::Record(source) => self.offer_record(source, false),
             offer::Located::Offer { source, page, page_progress, by_progress, here } => {
                 let t = cx.theme;
                 // Main progress and page numbers, as the bars would show there.
@@ -257,11 +257,12 @@ impl Reader {
             self.sync_later(remote, pushed);
         }
     }
-    /// Records an offer as dealt with, through the position writer.
-    fn offer_record(&mut self, source: offer::Source) {
+    /// Records an offer as dealt with, through the position writer; `taken`:
+    /// the reader goes there.
+    fn offer_record(&mut self, source: offer::Source, taken: bool) {
         match source {
             offer::Source::Koreader(progress) => self.persistence.save_seen(progress.seen()),
-            offer::Source::Server(remote, _) => self.record_sync_seen(&remote),
+            offer::Source::Server(remote, _) => self.record_sync_seen(&remote, taken),
         }
     }
     /// The card shows over the page it was offered on, with nothing else
@@ -281,15 +282,14 @@ impl Reader {
     pub(super) fn offer_answer(&mut self, answer: offer::Answer, cx: Option<&mut EventCx>) {
         let Some(card) = self.offer.take_card() else { return };
         let offer::Card { source, page, jump, here, .. } = *card;
-        self.offer_record(source);
+        let page = (here.0 == self.cache.generation).then_some(page);
+        // A page found by its percentage is only known in its own layout.
+        let taken = cx.is_some() && answer == offer::Answer::Go && (jump.is_some() || page.is_some());
+        let server = matches!(source, offer::Source::Server(..));
+        self.offer_record(source, taken);
         let Some(cx) = cx else { return };
-        if answer == offer::Answer::Go {
-            let same_layout = here.0 == self.cache.generation;
-            match jump {
-                Some(position) => self.jump_away(same_layout.then_some(page), position, cx),
-                None if same_layout => self.jump_away_to_page(page, cx),
-                None => {}
-            }
+        if taken {
+            self.jump_to_offer(page, jump, server, cx);
         }
         cx.redraw();
     }

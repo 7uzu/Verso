@@ -1,5 +1,6 @@
 //! The position read last wins: `verso-sync`'s rules where the app's host asks
-//! for them (`Host::newest_wins`, the phone). Nothing here runs elsewhere.
+//! for them (`Host::newest_wins`, the phone). Elsewhere only a taken record's
+//! `Job::Settled` does anything here: it gives up the page still to send.
 //!
 //! - A record that is new to the reader (`super::super::fresh`; Readest's copy
 //!   of our own position never is, `Worker::pushed`) is weighed
@@ -260,17 +261,23 @@ impl Worker {
         }
     }
 
-    /// The reader answered `seen`; `taken` by going there.
+    /// The reader answered `seen`; `taken` by going there: then a page still
+    /// waiting to be sent, from an offline sleep say, is given up on every
+    /// host, or the next flush would send it over the record just taken.
     pub(super) fn settle(&mut self, id: String, seen: Seen, taken: bool) {
-        if !self.hooks.newest || !self.loaded() {
+        if !self.loaded() {
             return;
         }
-        self.settled.insert(id.clone(), seen);
+        if self.hooks.newest {
+            self.settled.insert(id.clone(), seen);
+        }
         if taken {
             // The page that was refused is given up.
             lock(&self.shared).stopped.remove(&id);
         }
-        let answered = self.state.refused.get(&id).is_some_and(|kept| !self.unanswered(&id, kept, None));
+        // Elsewhere `remembered` drops an answered record.
+        let answered =
+            self.hooks.newest && self.state.refused.get(&id).is_some_and(|kept| !self.unanswered(&id, kept, None));
         if answered {
             self.state.refused.remove(&id);
         }

@@ -95,7 +95,7 @@ fn sync_now_sends_the_page_on_screen_unless_another_device_read_further() {
     };
     assert_eq!(remote.device_id, "PHONE");
     // Stay here, then the phone re-sends the same position at a later time.
-    reader.record_sync_seen(&remote.clone());
+    reader.record_sync_seen(&remote.clone(), false);
     t.record("PHONE", 600);
     sync_now(Ok(()));
     present(&mut reader, 1);
@@ -185,7 +185,7 @@ fn staying_sends_the_refused_page_at_close() {
         t.service.wait_idle();
         test_cx(&Theme::for_dpi(150), |cx| reader.receive_sync(cx));
         let (remote, _) = reader.sync.pulled.clone().expect("waits for the pill");
-        reader.record_sync_seen(&remote);
+        reader.record_sync_seen(&remote, false);
         let before = t.fake.requests().len();
         reader.close().unwrap();
         t.service.wait_idle();
@@ -434,4 +434,359 @@ fn sleep_on_an_unmoved_page_flushes() {
     t.service.wait_idle();
     assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub page-1", "GET a.epub"]);
     assert!(t.state().pending.is_empty(), "sleep's flush sent it");
+}
+
+/// The open's first page or a turn arriving through `display`, on screen
+/// only once `after_present` runs.
+fn display(reader: &mut Reader, page: Arc<Page>) {
+    reader.target = page.number;
+    test_cx(&Theme::for_dpi(150), |cx| reader.display(page, cx));
+}
+
+/// Page `number` displayed and on screen.
+fn show(reader: &mut Reader, number: usize) {
+    display(reader, test_page(reader.cache.generation, number));
+    reader.after_present();
+}
+
+/// A new layout asked for, as a font size step does.
+fn relayout(reader: &mut Reader) {
+    reader.relayout();
+    reader.layout = LayoutState::Running { trying: false, notice: Notice::Hidden };
+}
+
+/// The new layout's page: `number`, starting at `position`.
+fn relaid(reader: &Reader, number: usize, position: &str) -> Arc<Page> {
+    let page = (*test_page(reader.cache.generation, number)).clone();
+    Arc::new(Page { position: Position(position.into()), ..page })
+}
+
+/// An open book of 20 pages with page 0 on screen, checking Manual, so that
+/// only sends reach the server.
+fn opened_at_0(t: &Setup) -> Reader {
+    t.config.lock().unwrap().check = Direction::Manual;
+    let mut reader = sync_reader(t, 1);
+    reader.pages = 20;
+    show(&mut reader, 0);
+    reader
+}
+
+fn always() -> Box<Reach> {
+    Box::new(|_, _, _| Ok(None))
+}
+
+/// The pages sent, in order.
+fn sent(t: &Setup) -> Vec<String> {
+    t.service.wait_idle();
+    t.fake.requests().iter().filter_map(|r| r.strip_prefix("PUT a.epub ")).map(str::to_owned).collect()
+}
+
+fn phone(position: Option<&str>) -> verso_core::sync::Remote {
+    verso_core::sync::Remote {
+        position: position.map(|p| Position(p.into())),
+        percent: Some(0.45),
+        device: "Phone".into(),
+        device_id: "PHONE".into(),
+        timestamp: 5000,
+        ..Default::default()
+    }
+}
+
+/// Offers `source` on page 9 with the card and takes it.
+fn take_card(reader: &mut Reader, source: super::offer::Source, position: Option<&str>) {
+    let theme = Theme::for_dpi(150);
+    let here = reader.shown.as_ref().map(|p| (p.generation, p.number)).unwrap();
+    let l10n = L10n::default();
+    let screen = reader.screen;
+    let card = super::offer::Card::new(source, 9, "10", position.is_none(), 45, here, None, &theme, screen, l10n);
+    reader.offer.show(card);
+    test_cx(&theme, |cx| reader.offer_answer(super::offer::Answer::Go, Some(cx)));
+}
+
+/// Takes the phone's position on page 9 from the pill or the card.
+fn take_offer(reader: &mut Reader, pill: bool, position: Option<&str>) {
+    let theme = Theme::for_dpi(150);
+    if !pill {
+        return take_card(reader, super::offer::Source::Server(phone(position), 0), position);
+    }
+    reader.sync.pill = Some(super::sync_pill::Pill {
+        remote: phone(position),
+        page: 9,
+        generation: reader.cache.generation,
+        jump: position.map(|p| Position(p.into())),
+        over: None,
+    });
+    draw_reader(reader, &theme);
+    let at = reader.sync.rect.center();
+    tap_at(reader, &theme, at);
+    assert!(reader.sync.pill.is_none(), "taken");
+}
+
+/// The book thread's answer to the jump under way.
+fn jumped(reader: &mut Reader, page: Arc<Page>) {
+    assert_ne!(reader.jump, 0, "a jump is under way");
+    let reply = Reply::Jumped { jump: reader.jump, page };
+    test_cx(&Theme::for_dpi(150), |cx| reader.receive(reply, cx));
+}
+
+/// The page an accepted offer leads to isn't sent back at close, sleep, quit
+/// or the interval, however it arrives; the page left for it, still unsent,
+/// isn't sent over it either. The next turn is.
+#[test]
+fn an_accepted_offers_page_is_not_sent_back() {
+    type Arrive = fn(&mut Reader);
+    let ways: [(&str, Option<&str>, bool, Arrive); 5] = [
+        ("jump", Some("/s"), false, |r| jumped(r, test_page(1, 9))),
+        ("cached", Some("/s"), true, |_| ()),
+        ("percentage", None, false, |r| {
+            test_cx(&Theme::for_dpi(150), |cx| r.receive(Reply::Page(test_page(1, 9)), cx));
+        }),
+        ("cached percentage", None, true, |_| ()),
+        ("after a relayout", Some("/s"), false, |r| {
+            relayout(r);
+            let page = relaid(r, 1, "page-1b");
+            display(r, page);
+            r.after_present();
+            jumped(r, relaid(r, 9, "page-9b"));
+        }),
+    ];
+    for (name, position, cached, arrive) in ways {
+        for pill in [false, true] {
+            let t = setup_with(Some(Direction::Automatic), always());
+            t.config.lock().unwrap().send_every = 1;
+            let mut reader = opened_at_0(&t);
+            show(&mut reader, 1);
+            if cached {
+                reader.cache.insert(test_page(1, 9), (9, 0));
+            }
+            take_offer(&mut reader, pill, position);
+            arrive(&mut reader);
+            assert_eq!(reader.shown.as_ref().unwrap().number, 9, "{name}");
+            // Not on screen yet: the page left isn't sent.
+            reader.on_sleep();
+            assert!(sent(&t).is_empty(), "{name}, pill {pill}: before it is on screen");
+            reader.after_present();
+            reader.sync_presented(Instant::now() + Duration::from_secs(120));
+            reader.on_sleep();
+            reader.on_quit().unwrap();
+            assert!(sent(&t).is_empty() && t.state().pending.is_empty(), "{name}, pill {pill}: sent back");
+            // A new layout of the page taken is no move either.
+            relayout(&mut reader);
+            let page = relaid(&reader, 8, "page-9c");
+            display(&mut reader, page);
+            reader.after_present();
+            reader.on_sleep();
+            assert!(sent(&t).is_empty(), "{name}, pill {pill}: laid out again");
+            show(&mut reader, 10);
+            reader.close().unwrap();
+            assert_eq!(sent(&t), ["page-10"], "{name}, pill {pill}: the next turn");
+        }
+    }
+}
+
+/// Taking an offer for the page already up lands at once.
+#[test]
+fn an_offer_for_the_page_on_screen_lands_without_a_new_page() {
+    for (on_screen, position) in [(true, None), (false, None), (true, Some("/s")), (false, Some("/s"))] {
+        let t = setup_with(Some(Direction::Automatic), always());
+        let mut reader = opened_at_0(&t);
+        if on_screen {
+            show(&mut reader, 9);
+        } else {
+            show(&mut reader, 1);
+            display(&mut reader, test_page(1, 9));
+        }
+        let to = position.map(|p: &str| Position(p.into()));
+        test_cx(&Theme::for_dpi(150), |cx| reader.jump_to_offer(Some(9), to, true, cx));
+        if position.is_some() {
+            jumped(&mut reader, test_page(1, 9));
+        }
+        assert!(!reader.sync.landing);
+        reader.on_sleep();
+        reader.after_present();
+        reader.close().unwrap();
+        assert!(sent(&t).is_empty(), "on screen {on_screen}, {position:?}");
+    }
+}
+
+/// Turning on from an accepted offer's page before it is on screen: until the
+/// next one is, there is nothing newer than the offer to send.
+#[test]
+fn turning_on_from_an_unseen_landing_sends_only_the_next_page() {
+    for on_screen in [false, true] {
+        let t = setup_with(Some(Direction::Automatic), always());
+        let mut reader = opened_at_0(&t);
+        show(&mut reader, 1);
+        take_offer(&mut reader, true, Some("/s"));
+        jumped(&mut reader, test_page(1, 9));
+        display(&mut reader, test_page(1, 10));
+        if on_screen {
+            reader.after_present();
+        }
+        reader.close().unwrap();
+        let expected: &[&str] = if on_screen { &["page-10"] } else { &[] };
+        assert_eq!(sent(&t), expected, "on screen {on_screen}");
+    }
+}
+
+/// KOReader's position is news to the server: its page is sent.
+#[test]
+fn an_accepted_koreader_offer_is_sent() {
+    let t = setup_with(Some(Direction::Automatic), always());
+    let mut reader = opened_at_0(&t);
+    let source = super::offer::Source::Koreader(verso_core::koreader::Progress {
+        position: Position("/k".into()),
+        percent: 0.45,
+        status: verso_core::koreader::Status::Reading,
+        modified: 100,
+        status_day: None,
+    });
+    take_card(&mut reader, source, Some("/k"));
+    jumped(&mut reader, test_page(1, 9));
+    reader.after_present();
+    reader.close().unwrap();
+    assert_eq!(sent(&t), ["page-9"]);
+}
+
+/// Closing right after taking an offer sends no older page over it: one
+/// moved to, one whose send was refused, or one an offline sleep left waiting.
+#[test]
+fn closing_before_an_accepted_offer_lands_sends_nothing() {
+    for case in ["moved", "refused", "offline"] {
+        let reach: Box<Reach> =
+            Box::new(
+                move |trigger, _, _| {
+                    if trigger == Trigger::Sleep && case == "offline" { Err(Offline) } else { Ok(None) }
+                },
+            );
+        let t = setup_with(Some(Direction::Automatic), reach);
+        let mut reader = opened_at_0(&t);
+        show(&mut reader, 1);
+        if case == "refused" {
+            t.record("PHONE", 5000);
+        }
+        if case != "moved" {
+            reader.on_sleep();
+            t.service.wait_idle();
+            assert_eq!(t.service.stopped("a"), case == "refused");
+            assert_eq!(t.state().pending.contains_key("a"), case == "offline");
+        }
+        take_offer(&mut reader, true, Some("/s"));
+        reader.close().unwrap();
+        assert!(sent(&t).is_empty(), "{case}");
+        assert!(t.state().pending.is_empty(), "{case}");
+    }
+}
+
+/// An offer whose page never comes, or that the reader turned away from,
+/// stops holding sends back.
+#[test]
+fn an_offer_given_up_lets_pages_go_again() {
+    type GiveUp = fn(&mut Reader, &mut EventCx);
+    let ways: [(&str, GiveUp, &str); 3] = [
+        (
+            "error",
+            |r, cx| r.receive(Reply::Error { generation: 1, message: "lost".into(), refused: None, jump: Some(1) }, cx),
+            "page-1",
+        ),
+        (
+            "failed page",
+            |r, cx| {
+                let part = r.target_part;
+                r.jump = 0;
+                r.receive(Reply::PageFailed { generation: 1, number: 9, part, message: "lost".into() }, cx);
+            },
+            "page-1",
+        ),
+        (
+            "turned",
+            |r, cx| {
+                r.go(10, cx);
+                r.receive(Reply::Page(test_page(1, 10)), cx);
+            },
+            "page-10",
+        ),
+    ];
+    for (name, give_up, expected) in ways {
+        let t = setup_with(Some(Direction::Automatic), always());
+        let mut reader = opened_at_0(&t);
+        show(&mut reader, 1);
+        take_offer(&mut reader, true, Some("/s"));
+        assert!(reader.sync.landing, "{name}");
+        test_cx(&Theme::for_dpi(150), |cx| give_up(&mut reader, cx));
+        reader.after_present();
+        reader.close().unwrap();
+        assert_eq!(sent(&t), [expected], "{name}");
+    }
+}
+
+/// The same place starting elsewhere in a new layout isn't sent, also after a
+/// send and before it is on screen; a page turned to before it is.
+#[test]
+fn a_new_layout_is_no_move() {
+    for (turned, sent_before, on_screen) in
+        [(false, false, true), (false, false, false), (true, true, true), (true, true, false), (true, false, true)]
+    {
+        let case = format!("turned {turned}, sent before {sent_before}, on screen {on_screen}");
+        let t = setup_with(Some(Direction::Automatic), always());
+        let mut reader = opened_at_0(&t);
+        if turned {
+            show(&mut reader, 1);
+        }
+        if sent_before {
+            reader.on_sleep();
+            assert_eq!(sent(&t), ["page-1"], "{case}");
+        }
+        relayout(&mut reader);
+        let page = relaid(&reader, 2, "page-1b");
+        display(&mut reader, page);
+        if on_screen {
+            reader.after_present();
+        }
+        reader.close().unwrap();
+        let expected: &[&str] = match (turned, sent_before) {
+            (true, true) => &["page-1"],
+            (true, false) => &["page-1b"],
+            _ => &[],
+        };
+        assert_eq!(sent(&t), expected, "{case}");
+    }
+}
+
+/// Over a Text preview, close, sleep and quit send the page read to before
+/// it, never the preview's; without one there is nothing to send.
+#[test]
+fn a_preview_is_never_sent_and_hides_no_progress() {
+    type Stop = fn(&mut Reader);
+    let stops: [(&str, Stop); 3] =
+        [("close", |r| r.close().unwrap()), ("sleep", |r| r.on_sleep()), ("quit", |r| r.on_quit().unwrap())];
+    for (name, stop) in stops {
+        for turned in [true, false] {
+            let t = setup_with(Some(Direction::Automatic), always());
+            let mut reader = opened_at_0(&t);
+            if turned {
+                show(&mut reader, 1);
+            }
+            relayout(&mut reader);
+            reader.layout = LayoutState::Running { trying: true, notice: Notice::Hidden };
+            let page = relaid(&reader, 3, "preview");
+            test_cx(&Theme::for_dpi(150), |cx| reader.receive(Reply::Preview(page), cx));
+            assert!(reader.bars.pages_stale);
+            reader.after_present();
+            stop(&mut reader);
+            let mut out = sent(&t);
+            out.extend(t.state().pending.get("a").map(|l| l.position.0.clone()));
+            assert_eq!(out, if turned { vec!["page-1"] } else { vec![] }, "{name}, turned {turned}");
+        }
+    }
+}
+
+/// Closing before the opening page is on screen has nothing to send.
+#[test]
+fn closing_before_the_opening_page_shows_sends_nothing() {
+    let t = setup_with(Some(Direction::Automatic), always());
+    let mut reader = sync_reader(&t, 1);
+    display(&mut reader, test_page(1, 5));
+    reader.close().unwrap();
+    assert!(sent(&t).is_empty() && t.state().pending.is_empty());
 }

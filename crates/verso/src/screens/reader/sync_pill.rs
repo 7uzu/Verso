@@ -79,7 +79,7 @@ impl Reader {
             }
             _ => {
                 self.sync.pill = None;
-                self.record_sync_seen(&remote);
+                self.record_sync_seen(&remote, false);
             }
         }
     }
@@ -94,7 +94,7 @@ impl Reader {
             } else if pill.over.is_some_and(|over| over != here) || pill.over.is_none() && pill.page == here.1 {
                 // Turned on, or reached its page another way.
                 let Some(pill) = self.sync.pill.take() else { return };
-                self.record_sync_seen(&pill.remote);
+                self.record_sync_seen(&pill.remote, false);
             }
         }
         self.pill_locate(cx);
@@ -149,18 +149,15 @@ impl Reader {
                 && let Some(pill) = self.sync.pill.take()
             {
                 if Toast::close_part(self.sync.rect, cx.theme).contains(p) {
-                    self.record_sync_seen(&pill.remote);
+                    self.record_sync_seen(&pill.remote, false);
                     cx.redraw();
                     return true;
                 }
                 if self.pending_turn {
                     self.commit_turn(cx);
                 }
-                self.record_sync_seen(&pill.remote);
-                match pill.jump {
-                    Some(position) => self.jump_away(Some(pill.page), position, cx),
-                    None => self.jump_away_to_page(pill.page, cx),
-                }
+                self.record_sync_seen(&pill.remote, true);
+                self.jump_to_offer(Some(pill.page), pill.jump, true, cx);
                 cx.redraw();
             }
         }

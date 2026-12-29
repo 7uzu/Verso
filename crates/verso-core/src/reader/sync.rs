@@ -95,9 +95,12 @@ impl Triggers {
 
     /// Close, sleep, reading and quit: true when `page` moved since the last
     /// send (or the open) or [`Self::resends`], and is now counted as sent;
-    /// the app sends it. `stopped` is `Service::stopped` for the book.
+    /// the app sends it. Never before the opening page was presented: there
+    /// is nothing it could have moved from. `stopped` is `Service::stopped`
+    /// for the book.
     pub fn push(&mut self, page: &Position, stopped: bool) -> bool {
-        if self.sent.as_ref() == Some(page) && !self.resends(stopped) {
+        let Some(sent) = &self.sent else { return false };
+        if sent == page && !self.resends(stopped) {
             return false;
         }
         self.on_server(page);
@@ -142,6 +145,7 @@ mod tests {
         // A preview hands nothing, but the open's pull goes with it.
         let first = triggers.presented(&page("a"), true, &config, t0, false);
         assert_eq!(first, Presented { pull: Some(Trigger::Open), ..Presented::default() });
+        assert!(!triggers.push(&page("a"), false), "nothing is sent before the opening page");
         assert_eq!(
             triggers.presented(&page("a"), false, &config, t0, false),
             Presented { hand: true, ..Presented::default() }

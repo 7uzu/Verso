@@ -313,6 +313,8 @@ impl Reader {
                     self.target_shown();
                     self.turn_pending = false;
                     self.pending_turn = false;
+                    // An offer's jump still on its way goes on.
+                    self.sync.landing &= self.jump != 0 || self.pending_position.is_some();
                     // A repaint of the target ends here too: it never displays.
                     self.annotations.paint_pending = false;
                     // So does an Adjust waiting for this page, or touches
@@ -346,6 +348,7 @@ impl Reader {
                 self.pending_position = None;
                 self.jump = 0;
                 self.jump_destination = None;
+                self.sync.landing = false;
                 self.turn_pending = false;
                 self.pending_turn = false;
                 self.target_shown();
@@ -414,8 +417,10 @@ impl Reader {
                     self.prefetch();
                 }
             }
+            self.sync_on_target();
             return;
         }
+        self.sync_displayed(&page, layout_changed);
         self.opening_notice_at = None;
         self.opening_dots.stop();
         if layout_changed {
@@ -583,7 +588,7 @@ impl Reader {
             );
         }
         if layout_changed && let Some(position) = self.pending_position.take() {
-            self.jump_position(None, position, cx);
+            self.jump_to(None, position, self.sync.landing, cx);
         }
         if let Some(step) = queued {
             self.step(step, cx);
